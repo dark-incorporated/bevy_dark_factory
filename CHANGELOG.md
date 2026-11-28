@@ -2,6 +2,10 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-11-28
+
+- **dev-debug0** Dev builds carry no debuginfo: a cold build is about a quarter faster and its target directory less than half the size *No clip: a build-profile change nobody sees; proved by the rust-speed-audit 2026-11-28 measurement (100 -> 77 s, 3.7 -> 1.5 GB) and a passing gate*
+
 ## 2026-11-27
 
 - **701** A carved volume meshes where a box stands flush on the ground or a column flush on a carved floor: each vertex's normal is the gradient of the edit the field took there (`Volume::gradient`, through the same fold as `Volume::sdf`, over the ground's own slope), exact and in one pass of the edit list, not isomesh's central differences of the whole field. Where two faces lie on one plane with solid on both sides the field peaks at zero, those differences read no slope at all, and a vertex there tripped isomesh's debug assertion "zero gradient at a surface vertex" (a release build divided by that zero); on that plane the tie keeps the field as it stood before the edit, so the vertex takes that face's normal *For you: A block set flush on the ground, or a pillar set flush on a carved floor, now meshes in a debug build instead of stopping it, and every vertex of the carved ground has a normal one long.* *No clip: a mesher fix measured headless; proved by tests/volume_flush_faces_mesh_with_unit_normals.rs (a_box_standing_on_the_ground_meshes_with_a_unit_normal_at_every_vertex and a_column_standing_on_a_carved_floor_meshes_with_a_unit_normal_at_every_vertex: both panic on "zero gradient at a surface vertex" without the fix and pass with it) and blueprint_model's volume::tests::the_gradient_is_the_fields_slope_and_a_faces_normal_on_a_seam*
