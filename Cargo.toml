@@ -80,6 +80,8 @@ opt-level = 1
 # on every push into its own target dir, exports CARGO_INCREMENTAL=0 (tools/loop/hooks/pre-push), and the workbench's
 # editor.sh deletes `debug/incremental` when the disk drops under 15 GB free.
 incremental = true
+# Debuginfo off in dev builds (rust-speed-audit 2026-11-28, measured on bevy_carnage: cold build 100 -> 77 s, target dir 3.7 -> 1.5 GB; CI already builds this way through CARGO_PROFILE_DEV_DEBUG=0).
+debug = 0
 
 [profile.dev.package."*"]
 opt-level = 3
