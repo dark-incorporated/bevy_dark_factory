@@ -84,6 +84,7 @@ impl Operation for CrowdPreview {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Walk walkers from one area to another over the open map and report what the crowd did, changing nothing.",
             "required": ["from", "to", "walkers"],
             "properties": {
                 "from": area("Where the walkers start: [min_x, min_z, max_x, max_z] in metres."),
