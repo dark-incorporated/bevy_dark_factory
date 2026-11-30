@@ -1039,7 +1039,7 @@ dependencies = [
 [[package]]
 name = "bevy_elements"
 version = "0.8.0"
-source = "git+https://github.com/dark-incorporated/bevy_elements?branch=feat%2Fisomesh-0.0.15#fcf2652913a2fb50e794fe6b912d69faf9295706"
+source = "git+https://github.com/dark-incorporated/bevy_elements?rev=cd567ea#cd567ea3cb2f59259987d593eecf9406b6a3017b"
 dependencies = [
  "bevy",
  "bevy_isomesh",
