@@ -756,7 +756,7 @@ dependencies = [
 [[package]]
 name = "bevy_carnage"
 version = "0.9.0"
-source = "git+https://github.com/dark-incorporated/bevy_carnage?branch=feat%2Fisomesh-0.0.15#89d8b2bd592323d0188714adc8229303906582d0"
+source = "git+https://github.com/dark-incorporated/bevy_carnage?rev=834a6e3#834a6e39e075788fef8dcf2e254b1a68373e4e11"
 dependencies = [
  "bevy",
  "isomesh",
