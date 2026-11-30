@@ -59,7 +59,7 @@ fn rig(tag: &str) -> App {
     add_a_stamp(&maps.join("m.map.yaml"));
     write_file(
         &maps.join("m.notes.yaml"),
-        "{version: 1, notes: [{id: \"lamp_note\", targets: [!Cell [1, 1]], text: \"a lamp belongs here\", state: Open}]}",
+        "{version: 2, notes: [{id: \"lamp_note\", anchors: [{subject: !cell [1, 1], role: change}], text: \"a lamp belongs here\", state: Open}]}",
     );
     let mut app = bevy_dark_factory::harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
     updates(&mut app, 8);
