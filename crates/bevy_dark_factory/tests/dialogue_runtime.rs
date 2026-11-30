@@ -57,7 +57,9 @@ fn the_conversation_a_piece_carries_is_walked_by_the_crates_runtime_down_the_cho
     let font = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts/FiraMono-Regular.ttf")).unwrap();
     game.insert_resource(BubbleAssets::from_font_bytes(Handle::default(), font).unwrap());
     game.world_mut().resource_mut::<Speakers>().0.insert("Mara".into(), Speaker { entity: Some(mara), name: "Mara".into(), portrait: None });
-    game.world_mut().write_message(StartConversation { id: name.clone() });
+    // **`..default()` keeps this test's conversation modal** (`Delivery::Modal`, the type's default), which is
+    // what it was before `bevy_speech_bubbles` split delivery out of the message; the assertions below are untouched.
+    game.world_mut().write_message(StartConversation { id: name.clone(), ..Default::default() });
     let mut entered: Vec<String> = Vec::new();
     let mut frame = |game: &mut App| {
         game.update();

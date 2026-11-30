@@ -57,8 +57,8 @@ bevy.workspace = true
 # **The agent's bridge**, so a task's `blueprint_present` step is made the way an agent makes one. The
 # editor puts it behind its `debugger` feature, which is on by default; a test that added the plugin itself
 # would be proving a graph the editor does not build.
-bevy_debugger_bevy = { package = "bevy_fairy", git = "https://github.com/dark-incorporated/bevy_fairy", rev = "c82f594434cf1301e70db4cf3d41089345f58610", default-features = false, features = ["plugin", "plugin-guide", "plugin-screenshot"] }
+bevy_debugger_bevy = { package = "bevy_fairy", git = "https://github.com/dark-incorporated/bevy_fairy", rev = "41130f6c4b5f46259ab0133eea1eb65cfa8ebfeb", default-features = false, features = ["plugin", "plugin-guide", "plugin-screenshot"] }
 # **The editor's own widget library, at the editor's own revision**, so a test reads the tooltip a disabled
 # button carries as the type that put it there (BM-07, #417). The same git revision as `bevy_dark_factory`'s, so
 # the lock holds one copy.
-bevy_gooey = { git = "https://github.com/dark-incorporated/bevy_gooey", rev = "3e7dde0a5d5612ec16cf0f0382980d218c3e1690", features = ["serde", "reflect"] }
+bevy_gooey = { git = "https://github.com/dark-incorporated/bevy_gooey", rev = "11e733914fecb4fb17fdf6346aae784640c837ba", features = ["serde", "reflect"] }

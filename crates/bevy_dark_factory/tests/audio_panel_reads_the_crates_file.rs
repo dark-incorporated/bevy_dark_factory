@@ -187,29 +187,37 @@ fn an_audition_is_a_play_and_the_panel_hears_it() {
         "Audition names the cue and the file to deliver, by the path the person creates: {absent}"
     );
 
-    // **The play still reaches `Played`**, because `Play::cue` asks whether a handle exists, not
-    // whether its file loaded. A voice whose asset never arrives is Bevy's own silent wait, which is
-    // exactly why the message above — not the log — is what tells a person.
+    // **A handle whose file failed to load is refused, not answered `Played`** (bevy_siren `c810111`).
+    // This test used to assert the opposite — "`Play::cue` asks whether a handle exists, not whether its
+    // file loaded" — which was true of the siren the editor pinned before 2026-11-29 and stopped being
+    // true when that pin moved. The refused branch below still covers "no handle at all"; this covers
+    // "a handle whose asset never arrived", and it is the more useful of the two: it means the panel's
+    // message and the crate's answer agree instead of one contradicting the other.
     app.world_mut().write_message(Play::cue("ui.click"));
     for _ in 0..3 {
         app.update();
     }
-    let answer = app
+    let failed_load = app
         .world()
         .resource::<Heard>()
-        .played
+        .refused
         .last()
         .cloned()
-        .expect("a held handle plays, whether or not its file loaded");
-    assert_eq!(answer.cue, "ui.click");
-    assert_eq!(answer.bus, "Effects");
-    assert!(answer.gain_db.is_finite());
+        .expect("a handle whose file failed to load is refused, not played");
+    assert_eq!(failed_load.cue, "ui.click");
+    assert_eq!(
+        failed_load.reason,
+        bevy_siren::Refusal::MissingSound {
+            sound: "click".to_owned()
+        },
+        "the refusal names the sound whose bytes never arrived"
+    );
     assert!(
         app.world()
             .resource::<SirenLog>()
             .iter()
-            .any(|e| matches!(e, bevy_siren::Entry::Played { cue, .. } if cue == "ui.click")),
-        "the panel's own log tail shows the audition"
+            .any(|e| matches!(e, bevy_siren::Entry::Refused { cue, .. } if cue == "ui.click")),
+        "the panel's own log tail shows the refused audition, with the cause"
     );
 
     // **No handle at all is the one case that still refuses, and it names the key.** A build whose

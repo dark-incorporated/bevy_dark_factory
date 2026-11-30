@@ -218,6 +218,11 @@ fn def_of(t: &Trigger, people: &People, watch: bool) -> Result<bevy_society::Tri
         then,
         once: t.once,
         cooldown_hours: t.cooldown_hours,
+        // **The three filters `bevy_society` added are left at their design defaults**, which is what this
+        // op's own trigger format means: absent `area` is anywhere, empty `factions`/`persons` is any actor.
+        area: None,
+        factions: Vec::new(),
+        persons: Vec::new(),
     })
 }
 

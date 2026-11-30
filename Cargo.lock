@@ -755,8 +755,8 @@ dependencies = [
 
 [[package]]
 name = "bevy_carnage"
-version = "0.7.0"
-source = "git+https://github.com/dark-incorporated/bevy_carnage?rev=615c264e28680448b934d3f28b73487dd8b98750#615c264e28680448b934d3f28b73487dd8b98750"
+version = "0.9.0"
+source = "git+https://github.com/dark-incorporated/bevy_carnage?rev=aae7dd5bee3077aabc15cfc0d8345e7b2aeb8268#aae7dd5bee3077aabc15cfc0d8345e7b2aeb8268"
 dependencies = [
  "bevy",
  "isomesh 0.0.10",
@@ -872,7 +872,7 @@ dependencies = [
  "dark_factory_snip",
  "dirs",
  "image",
- "isomesh 0.0.11",
+ "isomesh 0.0.15",
  "lsp-types",
  "rfd",
  "rustix 1.1.5",
@@ -1038,24 +1038,14 @@ dependencies = [
 
 [[package]]
 name = "bevy_elements"
-version = "0.7.8"
-source = "git+https://github.com/dark-incorporated/bevy_elements?rev=0778a620452368662771825ea568b7d79966b87c#0778a620452368662771825ea568b7d79966b87c"
+version = "0.8.0"
+source = "git+https://github.com/dark-incorporated/bevy_elements?branch=feat%2Fisomesh-0.0.15#fcf2652913a2fb50e794fe6b912d69faf9295706"
 dependencies = [
  "bevy",
  "bevy_isomesh",
  "bytemuck",
- "isomesh 0.0.11",
+ "isomesh 0.0.15",
  "serde",
-]
-
-[[package]]
-name = "bevy_emerge_rng"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee1fce0dd7e868beef35d4f2c6c3c5a34ca17ae2a1bbc6104a160319436990d0"
-dependencies = [
- "rand",
- "rand_chacha",
 ]
 
 [[package]]
@@ -1101,7 +1091,7 @@ dependencies = [
 [[package]]
 name = "bevy_fairy"
 version = "0.13.0"
-source = "git+https://github.com/dark-incorporated/bevy_fairy?rev=c82f594434cf1301e70db4cf3d41089345f58610#c82f594434cf1301e70db4cf3d41089345f58610"
+source = "git+https://github.com/dark-incorporated/bevy_fairy?rev=41130f6c4b5f46259ab0133eea1eb65cfa8ebfeb#41130f6c4b5f46259ab0133eea1eb65cfa8ebfeb"
 dependencies = [
  "bevy",
  "image",
@@ -1143,8 +1133,8 @@ dependencies = [
 
 [[package]]
 name = "bevy_flora"
-version = "0.46.0"
-source = "git+https://github.com/dark-incorporated/bevy_flora?rev=25e956b3f88ba32a1b6d75957360c6840da6afd9#25e956b3f88ba32a1b6d75957360c6840da6afd9"
+version = "0.48.0"
+source = "git+https://github.com/dark-incorporated/bevy_flora?rev=0e51f9b3d11a53e0941b1e1931db1194c3526101#0e51f9b3d11a53e0941b1e1931db1194c3526101"
 dependencies = [
  "bevy",
  "serde",
@@ -1273,12 +1263,22 @@ dependencies = [
 [[package]]
 name = "bevy_gooey"
 version = "0.66.0"
-source = "git+https://github.com/dark-incorporated/bevy_gooey?rev=3e7dde0a5d5612ec16cf0f0382980d218c3e1690#3e7dde0a5d5612ec16cf0f0382980d218c3e1690"
+source = "git+https://github.com/dark-incorporated/bevy_gooey?rev=11e733914fecb4fb17fdf6346aae784640c837ba#11e733914fecb4fb17fdf6346aae784640c837ba"
 dependencies = [
  "accesskit",
  "bevy",
  "pulldown-cmark",
  "serde",
+]
+
+[[package]]
+name = "bevy_grimoire_rng"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e892784a461fdb3083147c0e9dba44b443ea31907d9dedd1a1b2537e115ce5dd"
+dependencies = [
+ "rand",
+ "rand_chacha",
 ]
 
 [[package]]
@@ -1411,9 +1411,8 @@ dependencies = [
 
 [[package]]
 name = "bevy_isomesh"
-version = "0.0.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "021426302a141e4870cd876ae8a2f1286c9661b21fa8c7e8781ccaef3ef351f5"
+version = "0.0.15"
+source = "git+https://github.com/dark-incorporated/isomesh?rev=e145d17738438ae9677df60cf013e7bde74655e3#e145d17738438ae9677df60cf013e7bde74655e3"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1421,7 +1420,7 @@ dependencies = [
  "bevy_mesh",
  "bevy_platform",
  "bevy_tasks",
- "isomesh 0.0.11",
+ "isomesh 0.0.15",
  "tracing",
 ]
 
@@ -1456,7 +1455,7 @@ dependencies = [
 [[package]]
 name = "bevy_light_grid"
 version = "0.1.0"
-source = "git+https://github.com/dark-incorporated/bevy_light_grid?rev=8b4a3c760ccc05f39e81bb22e366b330080fcc95#8b4a3c760ccc05f39e81bb22e366b330080fcc95"
+source = "git+https://github.com/dark-incorporated/bevy_light_grid?rev=427cf26e521f48fe2139360509b0ea0d711105dd#427cf26e521f48fe2139360509b0ea0d711105dd"
 dependencies = [
  "bevy_ecs",
  "bevy_math",
@@ -1465,7 +1464,7 @@ dependencies = [
 [[package]]
 name = "bevy_lights"
 version = "0.5.0"
-source = "git+https://github.com/dark-incorporated/bevy_lights?rev=ae3b818e06cfcde24a0cbfed1a897732c1dfb444#ae3b818e06cfcde24a0cbfed1a897732c1dfb444"
+source = "git+https://github.com/dark-incorporated/bevy_lights?rev=b056fb6eeefdca39c4b094a3ee055e667639b8ed#b056fb6eeefdca39c4b094a3ee055e667639b8ed"
 dependencies = [
  "bevy",
  "serde",
@@ -1601,8 +1600,8 @@ dependencies = [
 
 [[package]]
 name = "bevy_orca"
-version = "0.2.0"
-source = "git+https://github.com/dark-incorporated/bevy_orca?rev=e7160df097dc75652633f801f6c0ab1c73356bc4#e7160df097dc75652633f801f6c0ab1c73356bc4"
+version = "0.2.1"
+source = "git+https://github.com/dark-incorporated/bevy_orca?rev=424369c6a6da124d55864dad3546e4b3f1ce4b8a#424369c6a6da124d55864dad3546e4b3f1ce4b8a"
 dependencies = [
  "bevy_math",
 ]
@@ -1946,7 +1945,7 @@ dependencies = [
 [[package]]
 name = "bevy_siren"
 version = "0.1.0"
-source = "git+https://github.com/dark-incorporated/bevy_siren?rev=7029b20#7029b20c6250d5ec05db3b50282bacfcaf2089a9"
+source = "git+https://github.com/dark-incorporated/bevy_siren?rev=681e9da42f2582c34913a33a744086a85843ee1f#681e9da42f2582c34913a33a744086a85843ee1f"
 dependencies = [
  "bevy",
  "ron",
@@ -1955,11 +1954,11 @@ dependencies = [
 
 [[package]]
 name = "bevy_society"
-version = "0.5.0"
-source = "git+https://github.com/dark-incorporated/bevy_society?rev=d2e39703e06ebf40b5e787a2da4b6882a9beee3e#d2e39703e06ebf40b5e787a2da4b6882a9beee3e"
+version = "0.9.0"
+source = "git+https://github.com/dark-incorporated/bevy_society?rev=7b83c4889d15c86d237b70e258e4776047c87e3e#7b83c4889d15c86d237b70e258e4776047c87e3e"
 dependencies = [
  "bevy",
- "bevy_emerge_rng",
+ "bevy_grimoire_rng",
  "rand_chacha",
  "rhai",
  "ron",
@@ -1968,12 +1967,13 @@ dependencies = [
 
 [[package]]
 name = "bevy_speech_bubbles"
-version = "0.2.1"
-source = "git+https://github.com/dark-incorporated/bevy_speech_bubbles?rev=b2d67f0d8a8a984a78f9bc9291cc63be867c6822#b2d67f0d8a8a984a78f9bc9291cc63be867c6822"
+version = "0.3.0"
+source = "git+https://github.com/dark-incorporated/bevy_speech_bubbles?rev=b4a23b31ec471039919b2be0fdaa178e3e1e7501#b4a23b31ec471039919b2be0fdaa178e3e1e7501"
 dependencies = [
  "ab_glyph",
  "bevy",
  "serde",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2068,11 +2068,10 @@ dependencies = [
 
 [[package]]
 name = "bevy_stigmergy"
-version = "0.2.0"
-source = "git+https://github.com/dark-incorporated/bevy_stigmergy?rev=6ecee6a3c2ff0bf7f18dab10f376c49b49914c44#6ecee6a3c2ff0bf7f18dab10f376c49b49914c44"
+version = "0.2.2"
+source = "git+https://github.com/dark-incorporated/bevy_stigmergy?rev=5a29cf26587547618b0193b8f9b783f96a0eab1c#5a29cf26587547618b0193b8f9b783f96a0eab1c"
 dependencies = [
  "bevy_math",
- "rayon",
 ]
 
 [[package]]
@@ -2947,25 +2946,6 @@ name = "crossbeam-channel"
 version = "0.5.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98b0cc327b5bc766e7fda9c9260cc0fa81b43a8e240440422dff70788e3f9ef1"
-dependencies = [
- "crossbeam-utils",
-]
-
-[[package]]
-name = "crossbeam-deque"
-version = "0.8.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
-dependencies = [
- "crossbeam-epoch",
- "crossbeam-utils",
-]
-
-[[package]]
-name = "crossbeam-epoch"
-version = "0.9.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
 dependencies = [
  "crossbeam-utils",
 ]
@@ -4264,8 +4244,8 @@ dependencies = [
 
 [[package]]
 name = "isomesh"
-version = "0.0.11"
-source = "git+https://github.com/dark-incorporated/isomesh?rev=d3dc6c0fb6b43b899e534643f51f76a856d2d9ee#d3dc6c0fb6b43b899e534643f51f76a856d2d9ee"
+version = "0.0.15"
+source = "git+https://github.com/dark-incorporated/isomesh?rev=e145d17738438ae9677df60cf013e7bde74655e3#e145d17738438ae9677df60cf013e7bde74655e3"
 dependencies = [
  "libm",
 ]
@@ -5917,26 +5897,6 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
-]
-
-[[package]]
-name = "rayon"
-version = "1.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
-dependencies = [
- "either",
- "rayon-core",
-]
-
-[[package]]
-name = "rayon-core"
-version = "1.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
-dependencies = [
- "crossbeam-deque",
- "crossbeam-utils",
 ]
 
 [[package]]

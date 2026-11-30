@@ -112,7 +112,13 @@ strip = "symbols"
 [profile.dev.package.bevy_oracle]
 strip = "symbols"
 
-# One isomesh for the whole build: `bevy_elements`' `isomesh` feature asks the registry for 0.0.11, and a
-# second copy would make our `Sdf` impls a different trait from the one its `SnowyField` wants (#101).
+# One isomesh for the whole build (#101). Two crates must agree, and they come from two places:
+#   `isomesh`      — this workspace takes the git rev,
+#   `bevy_isomesh` — `bevy_elements`' `isomesh` feature takes the registry, which resolves to 0.0.15.
+# A registry `isomesh 0.0.15` and a git one at the same rev are still two different crates to cargo, and a second
+# copy makes our `Sdf` impls a different trait from the one `SnowyField` wants. So both are patched, to one rev.
+# (Until 2026-11-29 this pinned 0.0.11, because `bevy_isomesh` 0.0.11 depended on `isomesh = "=0.0.11"` exactly;
+# `bevy_elements` `feat/isomesh-0.0.15` moved both to 0.0.15.)
 [patch.crates-io]
-isomesh = { git = "https://github.com/dark-incorporated/isomesh", rev = "d3dc6c0fb6b43b899e534643f51f76a856d2d9ee" }
+isomesh = { git = "https://github.com/dark-incorporated/isomesh", rev = "e145d17738438ae9677df60cf013e7bde74655e3" }
+bevy_isomesh = { git = "https://github.com/dark-incorporated/isomesh", rev = "e145d17738438ae9677df60cf013e7bde74655e3" }

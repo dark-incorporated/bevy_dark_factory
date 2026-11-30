@@ -253,7 +253,9 @@ impl Preview {
                 let cell = self.frame.world_to_cell(w.pos);
                 let to = self.wish(cell) - w.pos;
                 let pref = if to.length_squared() > 1e-6 { to.normalize() * speed } else { Vec2::ZERO };
-                CrowdMember { key: w.key, pos: w.pos, vel: w.vel, radius, max_speed: speed, pref_vel: Some(pref) }
+                // **`priority: 1.0`** is `CrowdMember::priority`'s own default: an equal share of the avoidance,
+                // the ORCA half, since the preview solves every walker as an ordinary member (bevy_orca `a22c7e8`).
+                CrowdMember { key: w.key, pos: w.pos, vel: w.vel, radius, max_speed: speed, pref_vel: Some(pref), priority: 1.0 }
             })
             .collect();
         let params = CrowdParams::new(2.0);
