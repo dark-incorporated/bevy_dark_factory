@@ -41,7 +41,9 @@ fn ids(ctx: &Ctx) -> Vec<String> {
 
 /// A note an agent worked: three pieces placed, then resolved naming those operations.
 fn done(ctx: &mut Ctx) -> (String, Vec<String>) {
-    run(ctx, "note_add", json!({"cells": [4, 4, 6, 6], "text": "three walls"})).unwrap();
+    // **A rectangle of ground is one Change anchor in map metres** (#705).
+    let note = json!({"anchors": [{"subject": {"region": {"rect": [4.0, 4.0, 6.0, 6.0]}}, "role": "change"}], "text": "three walls"});
+    run(ctx, "note_add", note).unwrap();
     run(ctx, "note_send", json!({})).unwrap();
     run(ctx, "note_claim", json!({"id": "n1", "agent": "omp", "at": 1000})).unwrap();
     let mut ops_run = Vec::new();
