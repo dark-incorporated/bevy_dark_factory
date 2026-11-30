@@ -102,7 +102,7 @@ These keys work in the Map workspace.
 | `[` / `]` | Any time | Lower / lift this piece. |
 | `X` | Any time | Enter removal mode. |
 | `Shift` and drag | Any time | Select every piece the box covers, primary first, in one act — no operation and no undo step, because a selection is where you are looking. `Shift` and a click adds one piece beside the primary, as before. |
-| `Option`-click (`Alt`-click elsewhere) | Nothing in hand | **Leave a note for an agent** at the pick: the note box opens with that piece as a Change anchor. `Option+Shift`-click adds a second piece; a click on an anchor's chip flips it to Like (the model you are matching). `Option`-drag on open ground makes one Region anchor. There is no Note tool: the pick is the note. |
+| `Option`-click (`Alt`-click elsewhere) | Nothing in hand | **Leave a note for an agent** at the pick: the note box opens with that piece as a Change anchor. `Option+Shift`-click adds a second piece; a click on an anchor's chip flips it to Like (the model you are matching). `Option`-drag on open ground makes one Region anchor, and a pick on an Outliner, Inspector or Kit row notes the piece the row stands for. There is no Note tool: the pick is the note. |
 | `Home` | Any time | Frame the view: the locked placement when there is one, otherwise the whole map. |
 | `B` | Any time | Move. |
 | `Shift+B` | Any time | Clone. |

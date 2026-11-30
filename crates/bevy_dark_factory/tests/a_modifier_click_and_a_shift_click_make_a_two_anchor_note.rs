@@ -113,6 +113,38 @@ fn tap(app: &mut App, logical: Key, code: KeyCode) {
     app.update();
 }
 
+/// **A click on the anchor at `at`'s chip**: the real node the box draws, through the `Activate` a
+/// person's press sends. A chip with no such anchor is a failure, not a no-op.
+fn click_chip(app: &mut App, at: usize) {
+    let mut chips = app.world_mut().query::<(Entity, &bevy_dark_factory::editor::AnchorChip)>();
+    let entity = chips
+        .iter(app.world())
+        .find(|(_, chip)| chip.0 == at)
+        .map(|(e, _)| e)
+        .unwrap_or_else(|| panic!("no chip for anchor {at}"));
+    app.world_mut().trigger(bevy::ui_widgets::Activate { entity });
+    app.update();
+}
+
+/// **Send every draft**, the operation the NOTES panel's Send button dispatches.
+fn send_drafts(app: &mut App) {
+    let open = app.world().resource::<OpenMap>().clone();
+    let mut ctx = bevy_dark_factory::ops::Ctx {
+        project: Some(app.world().resource::<bevy_dark_factory::project::Project>().clone()),
+        open: Some(open),
+        session: "test".to_owned(),
+        ..bevy_dark_factory::ops::Ctx::default()
+    };
+    bevy_dark_factory::ops::dispatch(&mut ctx, "note_send", &serde_json::json!({}))
+        .unwrap_or_else(|e| panic!("note_send was refused: {}", e.0));
+}
+
+/// The notes file's text, so a Send that wrote nothing is caught.
+fn state_of(app: &App) -> String {
+    let path = notes::path_for_map(&app.world().resource::<OpenMap>().map_path);
+    std::fs::read_to_string(&path).unwrap_or_default()
+}
+
 fn draft(app: &App) -> Option<blueprint_model::notes::Note> {
     app.world().resource::<NoteBox>().draft.as_ref().map(|d| blueprint_model::notes::Note {
         id: String::new(),
@@ -147,6 +179,11 @@ fn a_modifier_click_and_a_shift_click_make_a_two_anchor_note() {
     let p1 = app.world().resource::<OpenMap>().map.placements[0].id.clone();
     let p2 = app.world().resource::<OpenMap>().map.placements[1].id.clone();
 
+    // **Nothing is placed by the note gesture.** The select tool is the placing tool, and Option also
+    // means free placement there; an Option press that opens a note places no piece (the issue's item
+    // that one press answers once).
+    let pieces_before = app.world().resource::<OpenMap>().map.placements.len();
+
     let first = pixel_over(&mut app, (0.0, 0.0));
     click_with(&mut app, &[], first);
     let after_first = draft(&app).expect("a modifier-click opens the note box");
@@ -155,26 +192,36 @@ fn a_modifier_click_and_a_shift_click_make_a_two_anchor_note() {
         [Anchor { subject: Subject::Placement(p1.clone()), role: Role::Change }],
         "the pick is the note's first anchor, a Change"
     );
+    assert_eq!(
+        app.world().resource::<OpenMap>().map.placements.len(),
+        pieces_before,
+        "a modifier-click that opens a note places no piece"
+    );
 
     let second = pixel_over(&mut app, (6.0, 0.0));
     click_with(&mut app, &[KeyCode::ShiftLeft], second);
     let two = draft(&app).expect("a Shift modifier-click keeps the box open");
     assert_eq!(two.anchors.len(), 2, "the second pick is added, not replacing the first");
 
-    // **Clicking p2's chip flips it to Like**: the second thing is the model to match.
-    let flipped = app.world_mut().resource_mut::<NoteBox>().draft.as_mut().unwrap().flip_role(1);
-    assert!(flipped, "the second anchor has a chip");
+    // **Clicking p2's chip flips it to Like**: the second thing is the model to match. The chip is a
+    // real node in the note box, so the click goes through the same `Activate` a person's does.
+    click_chip(&mut app, 1);
     let want = vec![
         Anchor { subject: Subject::Placement(p1), role: Role::Change },
         Anchor { subject: Subject::Placement(p2), role: Role::Like },
     ];
     assert_eq!(draft(&app).expect("the box is open").anchors, want, "p1 is the Change, p2 the Like");
 
-    for (ch, code) in [('s', KeyCode::KeyS), ('w', KeyCode::KeyA), ('p', KeyCode::KeyP)] {
+    for (ch, code) in [('s', KeyCode::KeyS), ('w', KeyCode::KeyW), ('a', KeyCode::KeyA), ('p', KeyCode::KeyP)] {
         tap(&mut app, Key::Character(ch.to_string().into()), code);
     }
+    // **Enter saves the box as a draft; Send sends every draft**, which is the operation the issue's
+    // "text and Send" names.
     tap(&mut app, Key::Enter, KeyCode::Enter);
     assert!(app.world().resource::<NoteBox>().draft.is_none(), "Enter saves and closes the box");
+    let before = state_of(&app);
+    send_drafts(&mut app);
+    assert_ne!(state_of(&app), before, "Send wrote a line: the note is sent");
 
     let path = notes::path_for_map(&app.world().resource::<OpenMap>().map_path);
     let saved = Notes::load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -203,6 +250,11 @@ fn a_modifier_drag_on_open_ground_makes_a_region_anchor() {
     step(&mut app, Frame { keys: vec![modifier()], pointer: Some(to), mouse: None });
     step(&mut app, Frame { keys: vec![modifier()], pointer: Some(to), mouse: Some(false) });
 
+    assert_eq!(
+        app.world().resource::<OpenMap>().map.placements.len(),
+        0,
+        "a modifier-drag that opens a note places no piece"
+    );
     let draft = draft(&app).expect("a modifier-drag on open ground opens a note box");
     assert_eq!(draft.anchors.len(), 1, "one anchor: the rectangle");
     let Subject::Region { rect } = draft.anchors[0].subject else {

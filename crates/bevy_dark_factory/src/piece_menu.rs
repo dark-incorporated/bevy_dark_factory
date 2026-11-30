@@ -9,9 +9,9 @@
 //!   the secondary `PointerClick` its guide says a host sends when it does its own picking.
 //! - **What the items do.** Each item is the verb a key already has (`editor::piece_verb`), by the
 //!   piece's id and through the operation registry, so a menu choice is one log line and one `Cmd+Z`,
-//!   the same as the key. Move and Note are the two tools: they arm the move tool with this piece in hand
-//!   (`editor::carry_piece`) and the Note tool with its box open on this piece (`editor::note_pick_piece`,
-//!   shared with the Shift-click). The chord each item shows is the command's own, read from `commands`.
+//!   the same as the key. Move arms the move tool with this piece in hand (`editor::carry_piece`); Note
+//!   opens the note box on this piece (`editor::note_pick_piece`, shared with the select tool's
+//!   Option-click). The chord each item shows is the command's own, read from `commands`.
 //!
 //! The keyboard way in (Shift+F10 on a focused widget) is gooey's and needs nothing here.
 
@@ -46,7 +46,7 @@ enum Act {
     Verb(PieceVerb),
     /// The move tool, with this piece in hand: the next click on the map puts it down.
     Move,
-    /// The Note tool, with the note box open on this piece.
+    /// The note box, open on this piece with a Change anchor.
     Note,
 }
 

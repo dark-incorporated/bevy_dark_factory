@@ -727,7 +727,7 @@ fn tool_out<S: Serializer>(tool: &Tool, s: S) -> Result<S::Ok, S::Error> {
 fn tool_in<'de, D: Deserializer<'de>>(d: D) -> Result<Tool, D::Error> {
     let name = String::deserialize(d)?;
     tool_from_name(&name).ok_or_else(|| serde::de::Error::custom(format!(
-        "`{name}` is not a tool; the tools are place, remove, move, clone, run, note"
+        "`{name}` is not a tool; the tools are place, remove, move, clone, run"
     )))
 }
 

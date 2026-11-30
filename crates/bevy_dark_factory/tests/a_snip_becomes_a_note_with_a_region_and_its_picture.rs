@@ -23,7 +23,6 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::ScreenshotCaptured;
 use bevy::window::{PrimaryWindow, Window};
 use blueprint_model::notes::{self, Notes, Role, Subject};
-use bevy_dark_factory::editor::EditorState;
 use bevy_dark_factory::snip::SnipEdit;
 use bevy_dark_factory::harness;
 use bevy_dark_factory::keys;
