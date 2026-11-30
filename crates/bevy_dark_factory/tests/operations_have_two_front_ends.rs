@@ -767,7 +767,8 @@ fn a_world_verb_is_reachable_by_an_agent_through_a_door_that_is_not_the_registry
 /// armed the remove tool, and the test passed. That is exactly what `Action::Remove` did: its own
 /// command is titled "Remove mode" and its handler called `arm_tool`, yet it claimed
 /// `placement_remove`, so an agent reading the mapping would believe `X` had already deleted
-/// something. `Action::NoteTool` made the same claim about `note_add`.
+/// something. `Action::NoteTool` made the same claim about `note_add` until #709 retired it: a note
+/// starts from the select tool's pick now, so no key claims to write one.
 ///
 /// So this pins the two facts that separate the kinds, by name and in both directions:
 ///
@@ -797,7 +798,8 @@ fn a_key_that_arms_a_tool_names_the_arming_operation_and_no_write() {
     // **The keys that used to lie.** Named here rather than inferred, because a regression would be
     // a quiet rename: these three are the tool keys whose operations were corrected in the commit
     // that added this test, and each must stay on the arming side.
-    for action in [Action::Remove, Action::NoteTool] {
+    // **`Action::NoteTool` is gone (#709)**; `Action::Remove` is the one the correction was filed for.
+    for action in [Action::Remove] {
         assert_eq!(
             action.operation(),
             Some("tool_arm"),
