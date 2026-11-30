@@ -105,11 +105,14 @@ fn the_operations_are_discoverable() {
          operation. It names: {names:?}"
     );
     // **And the schema is there**, because an agent cannot call an operation whose parameters it
-    // cannot describe.
-    let schema = &listed["operations"][0]["parameters"];
+    // cannot describe. Since #722 the index's rows carry no `parameters`, so the schema is read from
+    // the one form that answers with them, `operation=`'s help.
+    let help = call(&mut app, "blueprint/operation_list", serde_json::json!({"operation": "map_set_settings"}))
+        .unwrap_or_else(|e| panic!("one operation's help answers: {e}"));
+    let schema = &help["parameters"];
     assert!(
-        schema.is_object(),
-        "the operation's parameters have no schema, so an agent would have to guess them: \
+        schema.is_array(),
+        "the operation's parameters are not a list of rows, so an agent would have to guess them: \
          {schema}"
     );
 }
