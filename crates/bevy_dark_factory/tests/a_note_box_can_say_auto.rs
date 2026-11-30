@@ -22,7 +22,16 @@ fn a_draft_with_auto_saves_an_auto_note_and_one_without_does_not() {
         session: "test".to_owned(),
         ..Ctx::default()
     };
-    let mut draft = NoteDraft { area: [0, 0, 2, 2], editing: None, text: "decide the height".into(), pieces: Vec::new(), auto: true };
+    // **A rectangle of ground is one Region anchor in map metres** (#705): the draft says what the note
+    // points at, and `auto` rides through the operation on whichever anchor it names.
+    let mut draft = NoteDraft {
+        anchors: vec![blueprint_model::notes::Anchor::change(blueprint_model::notes::Subject::Region {
+            rect: [0.0, 0.0, 2.0, 2.0],
+        })],
+        editing: None,
+        text: "decide the height".into(),
+        auto: true,
+    };
     ops::dispatch(&mut ctx, "note_add", &note_add_params(&draft, None)).unwrap();
     draft.auto = false;
     draft.text = "ask me".into();
