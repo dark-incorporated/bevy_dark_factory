@@ -31,7 +31,7 @@ const SETTLE_FRAMES: usize = 10;
 
 /// **Every control the map's bar draws, in its order**: the mode group (Place, which has no command, then
 /// the four tool commands), Fill beside it, then the pictures. Named by command id, and Place by its own word.
-const THE_MAP_BAR: [&str; 13] = [
+const THE_MAP_BAR: [&str; 12] = [
     "place",
     "map.move_mode",
     "map.remove_mode",
@@ -41,7 +41,6 @@ const THE_MAP_BAR: [&str; 13] = [
     "edit.undo",
     "edit.redo",
     "file.save",
-    "map.note",
     "map.generate",
     "view.frame",
     "tools.snip",
