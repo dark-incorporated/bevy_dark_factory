@@ -140,15 +140,18 @@ fn replace_true_replaces_and_reports_what_it_replaced() {
 fn the_schema_tells_an_agent_about_replace() {
     let root = project("overlap_schema");
     let mut app = editor(&root);
-    let listed = call(&mut app, "blueprint/operation_list", json!({"query": "placement_add"})).unwrap_or_else(|e| panic!("{e}"));
-    let row = listed["operations"]
-        .as_array()
-        .and_then(|rows| rows.iter().find(|r| r["operation"] == "placement_add"))
-        .unwrap_or_else(|| panic!("placement_add is listed: {listed}"));
-    let schema = &row["parameters"];
-    let replace = &schema["properties"]["replace"];
-    assert_eq!(replace["type"], "boolean", "the schema has no boolean `replace`: {schema}");
-    let said = format!("{} {}", replace["description"].as_str().unwrap_or_default(), schema["description"].as_str().unwrap_or_default());
+    let help = call(&mut app, "blueprint/operation_list", json!({"operation": "placement_add"})).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(help["operation"], "placement_add", "{help}");
+    // **The one place parameters are answered** (#722): `parameters` is a list of rows, each with the
+    // parameter's name, whether it is required, its description, and the rest of its schema.
+    let parameters = help["parameters"].as_array().unwrap_or_else(|| panic!("the help lists parameters: {help}"));
+    let replace = parameters.iter().find(|p| p["name"] == "replace").unwrap_or_else(|| panic!("the help names replace: {help}"));
+    assert_eq!(replace["schema"]["type"], "boolean", "the schema has no boolean `replace`: {help}");
+    let said = format!(
+        "{} {}",
+        replace["description"].as_str().unwrap_or_default(),
+        help["description"].as_str().unwrap_or_default()
+    );
     assert!(
         said.contains("refused") && said.contains("overlap") && said.contains("replace"),
         "the schema does not say an overlap is refused unless replace is true: {said:?}"
