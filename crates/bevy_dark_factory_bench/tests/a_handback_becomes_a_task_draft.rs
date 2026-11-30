@@ -29,6 +29,7 @@ use bevy_dark_factory::ops::{self, Applied, Ctx};
 use bevy_dark_factory::wish_view::{WishOf, WishOpen, WishUnfold};
 use bevy_dark_factory::workspace::Workspace;
 use bevy_dark_factory_bench::{fixture, Grading, Outcome, Snapshot, Task, PRESENT_STEP};
+use bevy_gooey::Role;
 
 /// Frames a press is given to settle in.
 const SETTLE_FRAMES: usize = 12;
@@ -131,6 +132,26 @@ fn switch_to(app: &mut App, workspace: Workspace) {
 fn press(app: &mut App, entity: Entity) {
     app.world_mut().commands().trigger(bevy::ui_widgets::Activate { entity });
     updates(app, SETTLE_FRAMES);
+}
+
+/// **The dialog's own button with these words**, found the way a pointer's press finds it: a gooey
+/// button's text carries `Role::ButtonText`, and the answer's name is what the person reads on it.
+fn button_saying(app: &mut App, words: &str) -> Entity {
+    let world = app.world_mut();
+    let mut children = world.query::<(Entity, &Children)>();
+    let mut texts = world.query::<(&Role, &Text)>();
+    let found: Vec<Entity> = children
+        .iter(world)
+        .filter_map(|(entity, kids)| {
+            kids.iter()
+                .find_map(|kid| texts.get(world, kid).ok().filter(|(role, text)| **role == Role::ButtonText && text.0 == words).map(|_| entity))
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "no button says `{words}` — the dialog's answers read {:?}", {
+        let mut all = world.query::<(&Role, &Text)>();
+        all.iter(world).filter(|(role, _)| **role == Role::ButtonText).map(|(_, text)| text.0.clone()).collect::<Vec<_>>()
+    });
+    found[0]
 }
 
 /// **The map file the editor holds open**, as the agent left it.
@@ -448,18 +469,12 @@ fn a_hand_back_nobody_kept_offers_no_task() {
         serde_json::json!({"title": "Not kept", "summary": "taken back", "specified": ["x"], "operation_ids": ids}),
     );
     let handback = presented["presentation"].as_str().unwrap_or_default().to_owned();
-    // **The person answers Y**: undo all, which keeps nothing.
-    for state in [ButtonState::Pressed, ButtonState::Released] {
-        app.world_mut().write_message(KeyboardInput {
-            key_code: KeyCode::KeyY,
-            logical_key: Key::Character("y".into()),
-            state,
-            text: (state == ButtonState::Pressed).then(|| "y".into()),
-            repeat: false,
-            window: Entity::PLACEHOLDER,
-        });
-        app.update();
-    }
+    // **The person takes it back with the modal's red Undo button** (#719): `Y` answers nothing on a
+    // hand-back, because on the Map `Y` is *tip about x* and a reflex press there took a whole turn
+    // back. The dialog is built the frame after the question is asked.
+    updates(&mut app, 2);
+    let undo = button_saying(&mut app, &bevy_dark_factory::present::undo_label(3));
+    press(&mut app, undo);
     updates(&mut app, SETTLE_FRAMES);
     switch_to(&mut app, Workspace::Agent);
     updates(&mut app, SETTLE_FRAMES);
