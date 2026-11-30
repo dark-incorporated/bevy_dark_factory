@@ -2,6 +2,10 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-11-30
+
+- **721** `d1ce7e55` The editor's state says when a person has paused the agent's writes and how many that pause refused *For you: An agent can now read that its writes are paused, and how many it has had turned away, instead of learning it one refusal at a time.* *No clip: visible, not yet recorded: fleet worker*
+
 ## 2026-11-28
 
 - **dev-debug0** Dev builds carry no debuginfo: a cold build is about a quarter faster and its target directory less than half the size *No clip: a build-profile change nobody sees; proved by the rust-speed-audit 2026-11-28 measurement (100 -> 77 s, 3.7 -> 1.5 GB) and a passing gate*
