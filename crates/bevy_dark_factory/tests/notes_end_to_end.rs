@@ -52,9 +52,9 @@ fn two_notes_kept_and_one_undone_leave_the_map_file_with_only_the_kept_work() {
     let (stall, table) = (before[0].0.clone(), before[1].0.clone());
 
     // The person: a note on empty ground, one on a piece, one asking about another; then Send.
-    run(&mut ctx, "note_add", json!({"cells": [2, 2, 4, 4], "text": "a wall here"}));
-    run(&mut ctx, "note_add", json!({"pieces": [table], "text": "a wall beside this one"}));
-    run(&mut ctx, "note_add", json!({"pieces": [stall], "text": "this one stands empty: clear it?"}));
+    run(&mut ctx, "note_add", json!({"anchors": [{"subject": {"region": {"rect": [2.0, 2.0, 4.0, 4.0]}}, "role": "change"}], "text": "a wall here"}));
+    run(&mut ctx, "note_add", json!({"anchors": [{"subject": {"placement": table}, "role": "change"}], "text": "a wall beside this one"}));
+    run(&mut ctx, "note_add", json!({"anchors": [{"subject": {"placement": stall}, "role": "change"}], "text": "this one stands empty: clear it?"}));
     run(&mut ctx, "note_send", json!({}));
 
     // Two agents, each holding a note at once.
