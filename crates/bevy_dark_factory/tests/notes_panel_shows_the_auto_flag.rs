@@ -3,7 +3,7 @@
 //! any other note's, so a person could not see which notes the agent would not ask about.
 
 use bevy::prelude::*;
-use blueprint_model::notes::{self, Notes, Target};
+use blueprint_model::notes::{self, Anchor, Notes, Subject};
 use bevy_dark_factory::project::OpenMap;
 
 use crate::fixtures;
@@ -20,8 +20,8 @@ fn an_auto_note_carries_an_auto_chip_and_a_plain_note_does_not() {
     app.world().resource::<bevy_dark_factory::project_index::ProjectIndex>().set_sweep(bevy_dark_factory::project_index::MIN_SWEEP);
     let path = notes::path_for_map(&app.world().resource::<OpenMap>().map_path);
     let mut n = Notes::default();
-    n.add(vec![Target::Cell(0, 0)], "courtyard").unwrap();
-    n.add(vec![Target::Cell(1, 1)], "a wall").unwrap();
+    n.add(vec![Anchor::change(Subject::Cell(0, 0))], "courtyard").unwrap();
+    n.add(vec![Anchor::change(Subject::Cell(1, 1))], "a wall").unwrap();
     n.set_auto("n1", true).unwrap();
     n.save(&path).unwrap();
     // **A wait on the panel, not on the clock**: the view follows the index, so what is waited for is the row it draws.
