@@ -8,8 +8,12 @@
 //!
 //! `docs/loop/borrowing-from-mixar.md`'s catalogue row for this beat maps Mixar's Keep / Undo all to
 //! a yes/no the person already knows how to answer: this editor has one confirm modal, and a second
-//! surface for one decision would be a second dialect. **`Y` undoes, `N` or `Esc` keeps**, which is
-//! the safe default — a key pressed by reflex must not throw away a turn's work.
+//! surface for one decision would be a second dialect. **`N` or `Esc` keeps, which is the safe
+//! default** — a key pressed by reflex must not throw away a turn's work — and since #719 the
+//! destructive answer is **not on a key at all**: `Y` answers nothing on a hand-back, and Undo all is
+//! the red button, because on the Map `Y` is *tip about x*.
+//!
+//! **And the question waits for the person's gesture to end** (NS-08, #720): see [`HeldHandBack`].
 //!
 //! # The two halves
 //!
@@ -56,6 +60,10 @@ pub struct Presented {
     /// **Asked in the AGENT block, not in the modal.** With the block open the hand-back is answered there, where the
     /// agent's other work is (Accept, Undo, Dismiss); with it closed the modal asks as it always did.
     pub inline: bool,
+    /// **The question waits for the person's gesture to end** (NS-08, #720): `true` while nothing has been asked
+    /// because they are working the view, cleared by [`ask_a_held_hand_back`] on the frame it asks. `blueprint_state`
+    /// reads it so the agent knows not to present again.
+    pub held: bool,
     /// **The style lines the agent says it followed** (SG-09, #408), each checked against what `blueprint_style` served it. The text of a line is for the card;
     /// `blueprint_state` carries the path and the line number only.
     pub followed: Vec<crate::style_followed::Followed>,
@@ -218,6 +226,7 @@ impl Plugin for PresentPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Presenting>()
             .init_resource::<PresentationReply>()
+            .init_resource::<HeldHandBack>()
             .init_resource::<HandBacks>()
             .init_resource::<Wishes>()
             .init_resource::<Lessons>()
@@ -228,6 +237,11 @@ impl Plugin for PresentPlugin {
                 Update,
                 (
                     (answer_presentation, ask_again_when_the_block_closes).chain(),
+                    // **The held hand-back is asked after the follow's own clock has been read** (NS-08, #720):
+                    // `Following::busy` is cleared by `take_the_follow_request`, and a release ordered before it
+                    // would ask one frame early — on the frame the person is still, by the follow's own account,
+                    // working the view.
+                    ask_a_held_hand_back.after(crate::follow::TheIdleClockHasBeenRead),
                     // **After the notes have been read this frame**, so a resolve made a moment ago is
                     // already in the file `NotesView` holds and is recorded in the same frame.
                     record_handed_back_notes.after(crate::notes_view::sync_notes_view),
@@ -1021,14 +1035,109 @@ pub(crate) fn undo_logged(
 fn ask_again_when_the_block_closes(
     mut confirm: ResMut<crate::confirm::Confirm>,
     mut presenting: ResMut<Presenting>,
-    block: Query<(), With<crate::night_shift::NightShift>>,
+    // **Laid out, not merely spawned** (review of #720): with the block folded to a 0 x 0 node — Zen mode, a collapsed
+    // dock — the card is drawn where nobody sees it, so the fallback must fire on the same test `blueprint/present`
+    // and the release use.
+    block: Query<Option<&bevy::ui::ComputedNode>, With<crate::night_shift::NightShift>>,
 ) {
     let Some(presented) = presenting.0.as_mut() else { return };
-    if !presented.inline || presented.answer.is_some() || !block.is_empty() || confirm.is_open() {
+    if !presented.inline || presented.answer.is_some() || block_is_laid_out(&block) || confirm.is_open() {
         return;
     }
     confirm.ask(Asked::Presentation, presented.title.clone(), presented.body.clone(), undo_label(presented.operation_ids.len()), "Keep");
     presented.inline = false;
+}
+
+/// **A hand-back the editor is holding until the person's gesture ends** (NS-08, #720).
+///
+/// `blueprint/present` used to put the question up the moment the agent called it, so a person
+/// mid-drag was asked Keep or Undo with their hand still on the view. Iqbal and Bailey (2006,
+/// [10.1145/1124772.1124882](https://doi.org/10.1145/1124772.1124882)) measured what that costs: a
+/// task interrupted at a random moment takes up to 30% longer to resume, with up to twice the errors,
+/// than one interrupted at a boundary. Horvitz (1999,
+/// [10.1145/302979.303030](https://doi.org/10.1145/302979.303030)) states the rule taken here — an
+/// agent weighs deferring an action to a time when it is less distracting.
+///
+/// **The one idle clock is the follow's.** [`crate::follow::Following::busy`] is already this editor's
+/// answer to "is the person using the view", cleared by the same [`crate::follow::FOLLOW_IDLE_S`] that
+/// holds a follow back, so a hand-back and a camera move cannot disagree about whether the person is
+/// at work.
+///
+/// **The words are kept, not just a flag**, because the question is asked later, by a system that did
+/// not see the agent's call: a title, a body, the operations' own undo label, and whether the answer
+/// belongs in the AGENT block or in the modal.
+#[derive(Resource, Default)]
+pub struct HeldHandBack(pub Option<HeldAsk>);
+
+/// **One hand-back's own words**, as `Confirm::ask` would have been given them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeldAsk {
+    /// **Which `Presenting` this is the question for.** A door change, or a later hand-back, can replace the
+    /// record before the hold is released; an ask whose id no longer matches is dropped rather than asked over
+    /// somebody else's record.
+    pub id: String,
+    /// The title the question stands under, and `Presented::title` beside it.
+    pub title: String,
+    /// The body the person reads, built at the call so it cannot go stale behind a changed log.
+    pub body: String,
+    /// **`Undo N operations`**: named at the call, from the operations the turn listed.
+    pub undo: String,
+    /// **Ask it in the AGENT block**, which is where the person asked for hand-backs — re-measured at the ask,
+    /// because the block can be folded between the call and the release.
+    pub inline: bool,
+}
+
+/// **Is the AGENT block laid out at a size a person can read?**
+///
+/// A node under a folded ancestor — Zen mode, a collapsed dock — is laid out at nought by nought, and a question in
+/// it is a question nobody sees. `ComputedNode` is in physical pixels, so the test is against zero and no
+/// threshold: a block with any room at all is drawn, and a block with none is not.
+///
+/// **A block with no `ComputedNode` yet has not been laid out at all**, which is the ordinary state of a block spawned
+/// in the frame a question is asked; it is not a folded one, so it counts as room. Only a measured nought is a fold.
+///
+/// **One name for the rule, read at both ends of a hold** (NS-08, #720): `blueprint/present` decides whether to ask in
+/// the block, and [`ask_a_held_hand_back`] decides again when it asks, because the block can be folded in between.
+pub fn block_is_laid_out(blocks: &Query<Option<&bevy::ui::ComputedNode>, With<crate::night_shift::NightShift>>) -> bool {
+    blocks.iter().any(|node| node.is_none_or(|node| node.size().min_element() > 0.0))
+}
+
+/// **Ask a held hand-back on the first frame the person is not working the view and no question is
+/// up**, then clear the hold.
+///
+/// **After [`crate::follow::Following`]'s own clock has been read**, so a gesture whose
+/// [`crate::follow::FOLLOW_IDLE_S`] has just run out asks on the same frame the follow may move: one
+/// clock, one answer. A question already on screen holds the hand-back rather than replacing it, which
+/// is the same rule the second `blueprint/present` meets.
+fn ask_a_held_hand_back(
+    mut held: ResMut<HeldHandBack>,
+    mut confirm: ResMut<crate::confirm::Confirm>,
+    mut presenting: ResMut<Presenting>,
+    following: Option<Res<crate::follow::Following>>,
+    blocks: Query<Option<&bevy::ui::ComputedNode>, With<crate::night_shift::NightShift>>,
+    here: Option<Res<crate::night_shift::HandBackHere>>,
+) {
+    let Some(ask) = held.0.as_ref() else { return };
+    if following.is_some_and(|following| following.busy()) || confirm.is_open() {
+        return;
+    }
+    // **The record it was asked for, or nothing.** A door change or a later hand-back replaces `Presenting`; asking
+    // this one over another's record would set a flag on a question nobody asked and leave the agent waiting.
+    let Some(presented) = presenting.0.as_mut().filter(|presented| presented.id == ask.id) else {
+        held.0 = None;
+        return;
+    };
+    // **The block is measured again here** (review of #720): it can be folded between the call and the release, and a
+    // question in a 0 x 0 node is a question nobody sees.
+    let inline = here.is_some_and(|here| here.0) && block_is_laid_out(&blocks);
+    // **The block's card is drawn from `Presented::inline`, so that is what a released question turns on**;
+    // while it waits, nothing on screen asks, which is the whole point of the hold.
+    presented.inline = inline;
+    presented.held = false;
+    if !inline {
+        confirm.ask(Asked::Presentation, ask.title.clone(), ask.body.clone(), ask.undo.clone(), "Keep");
+    }
+    held.0 = None;
 }
 
 /// What the answer that takes a turn back is called, in the modal and in the block.

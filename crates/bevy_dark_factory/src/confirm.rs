@@ -20,6 +20,10 @@
 //! `Esc` means in every other layer of this editor and a modal that ignored it would be the one
 //! place it did not work — but `Esc` is a synonym for `N`, never a third outcome.
 //!
+//! **One question is the exception, and it is a hand-back** (NS-07, #719): its affirmative takes a
+//! turn of work back, and on the Map `Y` is *tip about x*, so `Y` answers nothing there and the
+//! destructive answer is the button alone. Everything else keeps the rule above.
+//!
 //! # It is modal, and centred
 //!
 //! The old prompts were a line of text in the status bar at the bottom-left, which is where this
@@ -393,7 +397,7 @@ impl Plugin for ConfirmPlugin {
     }
 }
 
-/// **`Y` proceeds, `N` stops, `Esc` is a synonym for `N`.**
+/// **`Y` proceeds, `N` stops, `Esc` is a synonym for `N` — except on a hand-back, where `Y` answers nothing** (#719).
 ///
 /// Read raw rather than through `keys::just_pressed`: this is not a tab's verb and it must answer
 /// identically on the menu, where the editor's key census does not exist at all. gooey's navigation
@@ -413,9 +417,20 @@ fn answer_by_key(mut keyboard: ResMut<ButtonInput<KeyCode>>, mut confirm: ResMut
     // **`Y` on a note is taken and does nothing.** Left unread, it would be read by whatever verb follows —
     // a note owns the keyboard like any other question — and a key that answered nothing would still turn
     // a mesh or open a field behind the card.
-    let note = confirm.question.as_ref().is_none_or(|q| q.yes.is_none());
+    //
+    // **And `Y` on a hand-back too** (NS-07, #719): its affirmative is `Undo N operations`, and on the Map
+    // `Y` is *tip about x* for the piece under the pointer. A person tipping a piece as the question opens
+    // must not take the Night Shift's whole turn back, which is the accident Price reported at the keyboard
+    // (2024, *How to improve Blender's UI*, Blender Conference): a barely tapped flick in a pie menu turned
+    // an option on and finding out how was a mystery. Undo stays on the red button — the pointer, or `Tab`
+    // to it and `Space`/`Enter` — so the one answer that throws a turn away is a deliberate act. Every other
+    // [`Asked`] keeps `Y`.
+    let y_answers = confirm
+        .question
+        .as_ref()
+        .is_some_and(|q| q.yes.is_some() && q.of != Asked::Presentation);
     if take(&mut keyboard, KeyCode::KeyY) {
-        if !note {
+        if y_answers {
             confirm.settle(true);
         }
     } else if alt_key.is_some_and(|key| take(&mut keyboard, key)) {
@@ -550,6 +565,12 @@ fn sync_dialog(
                         }
                     });
                     card.spawn(label(match (&q.yes, &q.alt) {
+                        // **A hand-back says what `N` does and where the undo is** (NS-07, #719): `Y` answers nothing on this
+                        // one, so a line offering it would be a key that does not work, and the answer that throws a turn
+                        // away must name where it is.
+                        (Some(_), None) if q.of == Asked::Presentation => {
+                            "N or Esc keeps  ·  click Undo to take it back".to_owned()
+                        }
                         (Some(yes), Some(alt)) => format!("Y {yes}  ·  {} {}  ·  N {}", key_letter(alt.key), alt.label, q.no),
                         (Some(_), None) => "Y proceeds  ·  N stops".to_owned(),
                         (None, _) => "N stops".to_owned(),

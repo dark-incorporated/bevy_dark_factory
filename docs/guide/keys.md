@@ -20,6 +20,7 @@ The "Works when" column names the state the editor must be in:
 - **While a derivation waits** means the editor has proposed a result and is waiting for a yes or no.
 - **While browsing tiles** means the Tiles panel is live, and the arrow keys walk the tiles.
 - **While a composition is being picked** means the composition picker has the keys that walk it.
+- **While a question is up** means the confirm card has the keyboard and the keys are its answers.
 
 A row that says **Any time, but not while …** works in every state of its tab except the one it names, which is the state where the page on screen owns the keys. The key is a stance's opposite rather than a stance: it fires on both sides of a state, not only inside one.
 
@@ -237,3 +238,16 @@ A real shell is docked across the bottom of every screen, already in your projec
 ## Text fields and menus
 
 While a name, an id, or a filter box has focus, the editor reads your keys as text. Every shortcut above pauses, except the list keys marked "Works in filter boxes".
+
+## A question on screen
+
+A question is the only thing to answer while it is up: a veil dims everything behind it, and a card in the middle carries the words.
+
+| Key | Works when | Does |
+| --- | --- | --- |
+| `Y` | While a question is up | Answers *yes*: proceed, save and go, or the question's third answer where it has one. **Not on a hand-back** — see below. |
+| `N` | While a question is up | Answers *no*: stop, keep the map, or stay. |
+| `Esc` | While a question is up | The same as `N`. Backing out never commits anything. |
+| `Tab`, `Space` / `Enter` | While a question is up | Walk to an answer, then take it, for the one question whose affirmative is not on `Y`. Every answer is clickable too. |
+
+**A hand-back's Undo is not on a key.** The Night Shift's hand-back asks **Keep** or **Undo N operations**, and Undo is the destructive answer: it takes the whole turn back. `Y` answers nothing on this one — on the Map it is *tip about x*, so a key meant for a piece must not undo the agent's work — and the line under the answers says so. Take it back by clicking the red Undo button, or `Tab` to it and press `Space` or `Enter`. `N`, `Esc` or a click on **Keep** keeps the turn.
