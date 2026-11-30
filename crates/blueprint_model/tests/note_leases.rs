@@ -2,11 +2,16 @@
 //! and two notes whose reach overlaps are worked one at a time, in send order.
 
 use blueprint_model::map::Map;
-use blueprint_model::notes::{Notes, State, What};
+use blueprint_model::notes::{Anchor, Notes, State, Subject, What};
 
-/// A sent area note at `cells` (margin 1), sent at the clock's `t`.
+/// **A sent note over `cells`, one Change anchor per tile** (#705): the anchors fold to the one rectangle
+/// the old area note marked, so the note's reach is that rectangle and its margin.
 fn sent(notes: &mut Notes, cells: (i32, i32, i32, i32)) -> String {
-    let id = notes.add_area(&Map::default(), cells, 1.0, (0.0, 0.0, 0.0, 0.0, 0.0), "do it").unwrap();
+    let (x0, z0, x1, z1) = cells;
+    let anchors: Vec<Anchor> = (x0..=x1)
+        .flat_map(|x| (z0..=z1).map(move |z| Anchor::change(Subject::Cell(x, z))))
+        .collect();
+    let id = notes.add_on(&Map::default(), anchors, (0.0, 0.0, 0.0, 0.0, 0.0), "do it").unwrap();
     notes.send(&id).unwrap();
     id
 }
@@ -73,7 +78,9 @@ fn an_overlapping_note_sent_later_waits_for_the_one_sent_first() {
 #[test]
 fn a_draft_or_a_resolved_note_cannot_be_claimed() {
     let mut n = Notes::default();
-    let d = n.add_area(&Map::default(), (0, 0, 0, 0), 1.0, (0.0, 0.0, 0.0, 0.0, 0.0), "x").unwrap();
+    let d = n
+        .add_on(&Map::default(), vec![Anchor::change(Subject::Cell(0, 0))], (0.0, 0.0, 0.0, 0.0, 0.0), "x")
+        .unwrap();
     assert!(n.claim(&d, "omp", 1).unwrap_err().contains("draft"));
     n.send(&d).unwrap();
     n.claim(&d, "omp", 1).unwrap();
