@@ -44,7 +44,9 @@ fn damage_the_log(ctx: &Ctx) {
 #[test]
 fn a_note_undo_refuses_when_a_later_log_line_does_not_read_and_changes_nothing() {
     let mut ctx = ctx("note_work_reads_the_whole_log_undo");
-    run(&mut ctx, "note_add", json!({"cells": [4, 4, 6, 6], "text": "a wall"})).unwrap();
+    // **A rectangle of ground is one Change anchor in map metres** (#705).
+    let note = json!({"anchors": [{"subject": {"region": {"rect": [4.0, 4.0, 6.0, 6.0]}}, "role": "change"}], "text": "a wall"});
+    run(&mut ctx, "note_add", note).unwrap();
     run(&mut ctx, "note_send", json!({})).unwrap();
     run(&mut ctx, "note_claim", json!({"id": "n1", "agent": "omp", "at": 1000})).unwrap();
     let op = run(&mut ctx, "placement_add", json!({"piece": "site/wall", "at": [4.5, 4.5]})).unwrap();
@@ -63,7 +65,8 @@ fn a_note_undo_refuses_when_a_later_log_line_does_not_read_and_changes_nothing()
 #[test]
 fn an_agent_fence_refuses_when_the_log_does_not_read_because_it_cannot_tell_whose_pieces_they_are() {
     let mut ctx = ctx("note_work_reads_the_whole_log_fence");
-    run(&mut ctx, "note_add", json!({"cells": [0, 0, 2, 2], "text": "tidy"})).unwrap();
+    let note = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 2.0, 2.0]}}, "role": "change"}], "text": "tidy"});
+    run(&mut ctx, "note_add", note).unwrap();
     run(&mut ctx, "note_send", json!({})).unwrap();
     run(&mut ctx, "note_claim", json!({"id": "n1", "agent": "omp"})).unwrap();
     let add = json!({"piece": "site/wall", "at": [0.5, 0.5]});
