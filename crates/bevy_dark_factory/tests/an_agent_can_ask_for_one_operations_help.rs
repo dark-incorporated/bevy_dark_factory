@@ -40,13 +40,13 @@ fn call(app: &mut App, method: &str, params: Value) -> Result<Value, String> {
     app.world_mut().run_system_with(id, Some(params)).map_err(|e| format!("{method}: {e:?}"))?.map_err(|e| format!("{method}: {e:?}"))
 }
 
-/// **The registry's own parameter names for one operation**, from the whole list: the source the help must agree with.
-fn schema_of(whole: &Value, operation: &str) -> Value {
-    whole["operations"]
-        .as_array()
-        .and_then(|rows| rows.iter().find(|r| r["operation"] == operation))
-        .unwrap_or_else(|| panic!("the whole list has no `{operation}`"))["parameters"]
-        .clone()
+/// **The registry's own schema for one operation**: the source the help must agree with. It is read from the
+/// operation itself, because since #722 the index's rows carry no `parameters`, and `operation=` is the one form
+/// that answers with them — a schema taken from the help could not hold the help to it.
+fn schema_of(operation: &str) -> Value {
+    bevy_dark_factory::ops::find(operation)
+        .unwrap_or_else(|| panic!("the registry has no `{operation}`"))
+        .schema()
 }
 
 /// **1. `data_set` comes back under 2 KB with every parameter its schema has.**
@@ -63,7 +63,7 @@ fn one_operations_help_is_small_and_names_every_parameter() {
     assert_eq!(help["operation"], "data_set", "{help}");
     assert_eq!(help["undo"], "inverse", "how it is undone stays in the help: {help}");
 
-    let schema = schema_of(&whole, "data_set");
+    let schema = schema_of("data_set");
     let wanted: Vec<&str> = schema["properties"].as_object().expect("the schema has properties").keys().map(String::as_str).collect();
     assert!(wanted.len() >= 3, "{schema}");
     let parameters = help["parameters"].as_array().unwrap_or_else(|| panic!("the help has a parameter list: {help}"));
@@ -110,11 +110,13 @@ fn every_operation_has_help_with_an_example() {
         let help = call(&mut app, "blueprint/operation_list", json!({"operation": name})).unwrap_or_else(|e| panic!("`{name}` has no help: {e}"));
         assert_eq!(help["operation"], name, "{help}");
         let parameters = help["example"]["parameters"].as_object().unwrap_or_else(|| panic!("`{name}`'s example has no parameters object: {help}"));
-        for required in row["parameters"]["required"].as_array().cloned().unwrap_or_default() {
+        // **The schema's own required list**, read from the operation: the index's rows carry no `parameters` (#722).
+        let schema = bevy_dark_factory::ops::find(name).unwrap_or_else(|| panic!("the registry has no `{name}`")).schema();
+        for required in schema.get("required").and_then(Value::as_array).cloned().unwrap_or_default() {
             let required = required.as_str().expect("a name");
             assert!(parameters.contains_key(required), "`{name}`'s example leaves out the required `{required}`: {help}");
         }
-        let properties = row["parameters"]["properties"].as_object().map_or(0, serde_json::Map::len);
+        let properties = schema["properties"].as_object().map_or(0, serde_json::Map::len);
         assert_eq!(help["parameters"].as_array().map_or(0, Vec::len), properties, "`{name}`'s help does not list every parameter");
     }
 }
