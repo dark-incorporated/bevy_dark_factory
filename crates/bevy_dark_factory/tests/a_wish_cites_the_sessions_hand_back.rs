@@ -127,7 +127,8 @@ fn wish_body(after: serde_json::Value) -> serde_json::Value {
 /// The whole real path — `note_add`, `note_send`, `note_claim`, an operation under the note, and
 /// `note_resolve` — so the file that ends up on disk is the file an agent leaves.
 fn resolve_a_note(app: &mut App) -> String {
-    apply(app, "note_add", serde_json::json!({"cells": [0, 0, 2, 2], "text": "tidy the wall"}));
+    let note = serde_json::json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 2.0, 2.0]}}, "role": "change"}], "text": "tidy the wall"});
+    apply(app, "note_add", note);
     apply(app, "note_send", serde_json::json!({}));
     apply(app, "note_claim", serde_json::json!({"id": "n1", "agent": "omp"}));
     let worked = apply(app, "placement_add", serde_json::json!({"piece": "site/wall", "at": [1.0, 1.0]}));
