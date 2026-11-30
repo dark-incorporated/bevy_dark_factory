@@ -66,6 +66,13 @@ const NARROW: (u32, u32) = (1024, 640);
 /// inside by a hair less than the arithmetic says.
 const EDGE_SLACK_PX: f32 = 0.5;
 
+/// **How long the drawing must stand still before the sweep measures it**, and the most it waits: the project
+/// index's first listing sets the pace, and a loaded host takes seconds where an idle one takes milliseconds.
+const SETTLE_QUIET: std::time::Duration = std::time::Duration::from_millis(400);
+const SETTLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+/// The pause between looks, so the frame runs and the index sweeps between them.
+const SETTLE_PAUSE: std::time::Duration = std::time::Duration::from_millis(16);
+
 /// **How deep `subtree_text` walks before giving up**, nodes. The editor's deepest drawn text is a chip label
 /// three or four nodes down; this only bounds a malformed tree, so a cycle cannot hang the suite.
 const SUBTREE_BUDGET: usize = 512;
@@ -283,9 +290,7 @@ fn editor(tag: &str, window: (u32, u32), scale: f32) -> App {
     let mut app = harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("the fixture project must open: {e}"));
     app.insert_resource(bevy_dark_factory::settings::UserSettingsFile(user));
     harness::resize_surface(&mut app, window.0, window.1).unwrap_or_else(|e| panic!("{e}"));
-    for _ in 0..12 {
-        app.update();
-    }
+    settle(&mut app);
     app
 }
 
@@ -314,8 +319,40 @@ fn switch(app: &mut App, workspace: Workspace) {
         app.update();
         app.update();
     }
-    for _ in 0..8 {
+    settle(app);
+}
+
+/// **Wait until the drawing stops changing**, rather than a fixed count of frames.
+///
+/// A workspace's panels are filled from the project index, which arrives a few frames after a switch on an
+/// idle host and much later on a loaded one. A fixed count measured fewer rows under load — the suite caught
+/// the World panel's four biome chips on a busy host, rows a warm run had not yet drawn — so the sweep waits
+/// until the target list has been the same for [`SETTLE_QUIET`] of real time, bounded by [`SETTLE_LIMIT`] so a
+/// host that never settles fails rather than hanging.
+///
+/// **Wall time, not frames**: a loaded host runs fewer frames a second, and a frame count that was long enough
+/// here was a fraction of a second there.
+fn settle(app: &mut App) {
+    let started = std::time::Instant::now();
+    let mut last = String::new();
+    let mut quiet_since = std::time::Instant::now();
+    loop {
         app.update();
+        let now = the_targets(app)
+            .iter()
+            .map(|t| format!("{}:{}x{}@{}x{}", t.name, t.w, t.h, t.x, t.y))
+            .collect::<Vec<_>>()
+            .join("|");
+        if now != last || now.is_empty() {
+            last = now;
+            quiet_since = std::time::Instant::now();
+        } else if quiet_since.elapsed() >= SETTLE_QUIET {
+            return;
+        }
+        if started.elapsed() >= SETTLE_LIMIT {
+            return;
+        }
+        std::thread::sleep(SETTLE_PAUSE);
     }
 }
 
@@ -323,9 +360,7 @@ fn switch(app: &mut App, workspace: Workspace) {
 /// what is left is the viewport over the art.
 fn look(app: &mut App, on: bool) {
     app.world_mut().resource_mut::<ShellView>().zen = on;
-    for _ in 0..10 {
-        app.update();
-    }
+    settle(app);
 }
 
 /// **Where the owner's allow-list is**: the repository's `docs/ui/target-allow.yaml`, from the crate's manifest
@@ -392,7 +427,8 @@ fn sweep() -> Vec<String> {
 #[test]
 fn every_target_is_big_enough_or_spaced() {
     let allowed = allowed();
-    let unlisted: Vec<String> = sweep().into_iter().filter(|row| !allowed.iter().any(|name| row.starts_with(name.as_str()))).collect();
+    let swept = sweep();
+    let unlisted: Vec<String> = swept.into_iter().filter(|row| !allowed.iter().any(|name| row.starts_with(name.as_str()))).collect();
     assert!(
         unlisted.is_empty(),
         "**{} target(s) are under {TARGET_PX} px on their smaller side and their {TARGET_PX}-px spacing circle \

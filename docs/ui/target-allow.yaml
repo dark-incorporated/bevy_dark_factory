@@ -85,7 +85,26 @@ allowed:
     reason: a `.chrome-chip` in the Project workspace's page, 1268 x 23 px, wide enough that its 24-px circle
       reaches the chip under it; 23 px tall like every other chip
     decided: first audit 2026-11-30
+  # **The World panel's climate presets and the Map's filter chip** are plain gooey buttons with no class, so
+  # each is named by the words it draws. They are drawn only once the project index has filled their rows, which
+  # is why a warm run missed them and the suite's loaded one found them: still 23 px, the same control height.
+  - name: Temperate
+    reason: the World panel's climate preset, 83 x 23 px
+    decided: first audit 2026-11-30
+  - name: Alpine
+    reason: the World panel's climate preset, 62 x 23 px
+    decided: first audit 2026-11-30
+  - name: Desert
+    reason: the World panel's climate preset, 63 x 23 px
+    decided: first audit 2026-11-30
+  - name: Tropical
+    reason: the World panel's climate preset, 77 x 23 px
+    decided: first audit 2026-11-30
+  - name: Show: all
+    reason: the Map's filter chip listing every category, 83 x 23 px
+    decided: first audit 2026-11-30
 # The rows decided `first audit 2026-11-30` are the ones the owner-decision issue names: the status band's
 # chips (Undo, Redo, Save, Snip, Frame, Fill, the note chip), the Game panel's Play/Stop/Show window, the look
-# chip, the activity bar's two 24 x 23 px tabs, and `.chrome-chip` on the Project page. All of them are the
-# skin's 23-px control height; the divider above is the one the owner ruled on.
+# chip, the activity bar's two 24 x 23 px tabs, `.chrome-chip` on the Project page, the World panel's four climate
+# presets and the Map's `Show: all` filter chip. All of them are the skin's 23-px control height; the divider above
+# is the one the owner ruled on.
