@@ -993,7 +993,8 @@ fn finder_editor(tag: &str) -> App {
         session: "nav".to_owned(),
         ..bevy_dark_factory::ops::Ctx::default()
     };
-    let note = bevy_dark_factory::ops::dispatch(&mut ctx, "note_add", &serde_json::json!({"cells": [0, 0, 0, 0], "text": "mind the gap"}));
+    let note_params = serde_json::json!({"anchors": [{"subject": {"cell": [0, 0]}, "role": "change"}], "text": "mind the gap"});
+    let note = bevy_dark_factory::ops::dispatch(&mut ctx, "note_add", &note_params);
     assert!(matches!(note, Ok(bevy_dark_factory::ops::Applied::Done { .. })), "the finder fixture could not leave its note");
     for _ in 0..40 {
         app.update();
