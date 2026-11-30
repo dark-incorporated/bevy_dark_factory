@@ -2518,9 +2518,31 @@ fn talk_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut Edit
     dispatch_note(project, open, state, op, params, "talk on a note");
 }
 
-/// **Undo a done note's work as one step through the registry** (#93).
+/// **Undo a done note's work as one step through the registry** (#93, #704).
+///
+/// **The walk is the log's own undo, and it lands on the history as one step.**
+/// `note_undo_work` dispatches each of the note's stamped lines through [`crate::ops::undo`] — the
+/// path Cmd+Z and the hand-back's Undo all take, so a terrain stroke and a placement come back by what
+/// they recorded rather than by a second implementation of "undo a piece" — and then groups the lines
+/// it wrote, so one Cmd+Z puts back exactly what the walk took away. The group is the same collapse the
+/// hand-back's Undo all makes (`EditorState::group_turn`), and it is why a note's work is one operation
+/// to the person even when it was ten to the agent (Masson et al. 2023, 10.1145/3613904.3642462: a
+/// batch a person set going at once is one revertible operation).
 fn undo_note_work(project: Option<&mut Project>, open: &mut OpenMap, state: &mut EditorState, id: &str) {
-    dispatch_note(project, open, state, "note_undo_work", serde_json::json!({"id": id}), "undo a note's work");
+    let Some(mine) = project.as_deref() else { return };
+    let log = crate::ops::oplog_path(mine);
+    let walked = dispatch_note(project, open, state, "note_undo_work", serde_json::json!({"id": id}), "undo a note's work");
+    if !walked {
+        return;
+    }
+    // **The note's undo lines are its own stamp** (#703): an undo carries the note of the line it took
+    // back, so the group is every line of `id`'s that has taken something back.
+    let lines: Vec<String> = crate::ops::read_entries(&log)
+        .into_iter()
+        .filter(|e| e.undoes.is_some() && e.note.as_deref() == Some(id))
+        .map(|e| e.operation_id)
+        .collect();
+    state.group_turn(&lines);
 }
 
 /// **Take a note off the map through the registry.**
@@ -7423,10 +7445,13 @@ fn refresh_notes_list(
                 }
                 let ops: &[(&'static str, &str, &'static str)] = match (*status, *waiting) {
                     ("sent", _) => &[("note_claim", "Claim", "")],
-                    ("claimed", true) => &[("note_answer", "Yes", "yes"), ("note_answer", "No", "no"), ("note_release", "Release", "")],
+                    ("claimed", true) => &[("note_answer", "Yes", "yes"), ("note_answer", "No", "no"), ("note_stop", "Stop", "")],
                     ("claimed", false) => &[
                         ("note_renew", "Renew", ""),
-                        ("note_release", "Release", ""),
+                        // **Stop, not Release** (#707): a release hands the note back and lifts the
+                        // fence, so an agent that keeps going writes unfenced; a stop ends its work
+                        // where it stands and keeps what was done for review.
+                        ("note_stop", "Stop", ""),
                         ("note_ask", "Ask", "Is this what you meant me to do?"),
                         ("note_resolve", "Done", "finished by hand"),
                     ],

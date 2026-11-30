@@ -128,6 +128,13 @@ pub enum What {
     Unkept,
     /// The person undid the note's work as one step; the note is open again with its history intact.
     WorkUndone,
+    /// **The person stopped the note's work where it stood** (#707), keeping what was already done.
+    ///
+    /// Unlike [`What::Released`] — the agent handing the note back, or a lease let go — a stop ends
+    /// the note: the work done so far is kept for review, and the next write the stopped agent makes
+    /// under this note is refused (Horvitz 1999, 10.1145/302979.303030: an agent should end its work
+    /// cleanly, at a word from the person, rather than keep acting).
+    Stopped,
 }
 
 fn now() -> u64 {
@@ -169,6 +176,10 @@ pub const DEFAULT_MARGIN: i32 = 1;
 
 /// More pieces than this in one note's work must be asked about first (#92).
 pub const LARGE_CHANGE: usize = 10;
+
+/// **What a stopped note's result says**: the person's word, in the note's own record, so a reviewer
+/// reads why the work ends where it does rather than mistaking it for the agent's completion.
+pub const STOPPED_BY_THE_PERSON: &str = "stopped by the person";
 
 /// What an agent's change would do, for [`Notes::fence`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -833,6 +844,43 @@ impl Notes {
         ))
     }
 
+    /// **The person stops a held note where it stands** (#707): the work done so far is kept as the
+    /// note's result, its stamped operations become the record Keep and Undo this note act on, and the
+    /// note is done. The holder's next write is refused, naming this note.
+    ///
+    /// **The person's own verb.** An agent hands a note back with [`Self::release`] when it is
+    /// finished; a stop is a person ending work the agent has not finished, so there is no `by`
+    /// argument a caller could supply to stop someone else's note under their name.
+    pub fn stop(&mut self, id: &str, ops: Vec<String>, now: u64) -> Result<(), String> {
+        let note = self.get_mut(id)?;
+        if note.holder().is_none() {
+            return Err(format!("notes: {id} is not held by an agent, so there is no work to stop"));
+        }
+        let summary = STOPPED_BY_THE_PERSON.to_owned();
+        note.state = State::Resolved { ops, summary, assumptions: Vec::new(), captures: Vec::new() };
+        note.log_at(now, "person", What::Stopped);
+        Ok(())
+    }
+
+    /// **Whether the note was stopped by the person and no agent has written under it since.**
+    ///
+    /// A stop is a word the person said and the agent has not yet heard. It holds until the note
+    /// itself moves on — an undo of the stop's work sends it again, which reopens it for the next
+    /// agent — so the word is read from the note's own history and not from a flag beside it.
+    pub fn stopped(&self, id: &str) -> bool {
+        let Some(note) = self.get(id) else { return false };
+        let stopped_at = note.history.iter().rposition(|e| e.what == What::Stopped);
+        let resumed_at = note
+            .history
+            .iter()
+            .rposition(|e| matches!(e.what, What::WorkUndone | What::Sent | What::Claimed { .. }));
+        match (stopped_at, resumed_at) {
+            (Some(s), Some(r)) => s > r,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+
     /// Puts a resolved note back to open (the undo of a resolve).
     pub fn reopen(&mut self, id: &str) -> Result<(), String> {
         let note = self.get_mut(id)?;
@@ -892,20 +940,17 @@ impl Notes {
         Ok(())
     }
 
-    /// The person undoes a done note's work. `note_ops` is what its operations touched and `later`
-    /// what the operations logged after them touched. Refused, naming the later operation, when one
-    /// of them depends on the work ([`undo_blocker`]); otherwise the note is `sent` again (its sign
-    /// back), with its whole history and a `WorkUndone` event. The editor reverts the operations as
-    /// one undo step only when this accepts.
-    pub fn undo_work(&mut self, id: &str, note_ops: &[Footprint], later: &[Footprint], now: u64) -> Result<(), String> {
+    /// **The person undoes a done note's work**: the note is `sent` again (its sign back), with its
+    /// whole history and a `WorkUndone` event.
+    ///
+    /// **The overlap check lives with the log** (#704): only the editor can say which later operation
+    /// touched what the note's work made, because that is read from the log's own lines. It refuses
+    /// with [`undo_blocker`] before anything is walked, and this is called once the walk is known to
+    /// be safe.
+    pub fn undo_work(&mut self, id: &str, now: u64) -> Result<(), String> {
         let note = self.get_mut(id)?;
         if !matches!(note.state, State::Resolved { .. }) {
             return Err(format!("notes: {id} is not done, so there is no work to undo"));
-        }
-        if let Some((op, what)) = undo_blocker(note_ops, later) {
-            return Err(format!(
-                "notes: {id}'s work was not undone: later operation {op} touched {what}, which the note's work made, so undoing would overwrite it. Undo {op} first"
-            ));
         }
         note.state = State::Open;
         note.log_at(now, "person", What::WorkUndone);

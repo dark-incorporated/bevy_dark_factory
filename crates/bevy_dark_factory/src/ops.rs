@@ -166,6 +166,23 @@ pub struct Entry {
     /// **The state this line left behind**, for the guard [`undo`] runs. See [`Outcome::after`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<serde_json::Value>,
+    /// **The note this write was made under** (#703, research I1's prerequisite P1).
+    ///
+    /// **The editor's own record, never the call's word.** It is set by the agent's door
+    /// ([`crate::ops_brp`]) from the note the calling agent holds on a lease, so an agent that never
+    /// claimed a note cannot put a line under one and a person's line never carries one — the person
+    /// holds no lease. It is what "stop this note", "undo this note" and an object's own history ask
+    /// instead of a list an agent typed at `note_resolve`.
+    ///
+    /// **A line written before this field existed has none**, and reads as a line made outside any note:
+    /// there is no way to recover which note caused it, and guessing one would credit work to a note
+    /// that never did it.
+    ///
+    /// Research: 10.1145/3706598.3714259 (Riche et al. 2025) found that prompts embodied as instruments
+    /// lose the history of earlier edits; 10.1145/3610220 (Cheng et al. 2023) found that a person needs to
+    /// act on a subset of a project rather than the whole file, which is why every change names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// **The session this editor is running under.**
@@ -8233,6 +8250,7 @@ pub fn registry() -> Vec<Box<dyn Operation>> {
         Box::new(crate::ops_notes::NoteResolve),
         Box::new(crate::ops_notes::NoteKeep),
         Box::new(crate::ops_notes::NoteUndoWork),
+        Box::new(crate::ops_notes::NoteStop),
     ]
 }
 
@@ -8697,6 +8715,9 @@ pub const UI_ENTRY_POINTS: &[(&str, &str)] = &[
     // through `talk_note`, Undo this note dispatches `note_undo_work` through `undo_note_work`.
     ("note_keep", "talk_note("),
     ("note_undo_work", "undo_note_work("),
+    // **Stop on a held note (#707)** — the person ends an agent's work where it stands, keeping what
+    // was done; the row dispatches `note_stop` through `lease_note` as the person.
+    ("note_stop", "lease_note("),
     // **The Terrain field's `plan clear` line (E-069)** dispatches `plan_set` with no items through
     // `clear_plan`, so a person can empty an agent's plan the way an agent replaces it. The checklist
     // panel that shows it is owed (it needs a display to verify).
@@ -8720,7 +8741,18 @@ pub const UI_ENTRY_POINTS: &[(&str, &str)] = &[
 /// **And the log is written here, once**, so an operation cannot be applied without being
 /// recorded — which is what makes the log a source of truth rather than a report.
 pub fn dispatch(ctx: &mut Ctx, name: &str, params: &serde_json::Value) -> Result<Applied, Refusal> {
-    dispatch_as(ctx, name, params, None, When::Once)
+    dispatch_as(ctx, name, params, None, When::Once, None)
+}
+
+/// **[`dispatch`] for the agent's door, with the note the calling agent holds stamped on the line**
+/// (#703).
+///
+/// **The note is the editor's own finding, not the call's word.** The door reads it from the lease the
+/// agent holds on the open map (`crate::ops_notes::held_note`), so an agent cannot file its work under a
+/// note it does not hold, and a line written with no lease carries none. That is why this is a
+/// separate entrance rather than a field on `parameters`.
+pub fn dispatch_noted(ctx: &mut Ctx, name: &str, params: &serde_json::Value, note: &str) -> Result<Applied, Refusal> {
+    dispatch_as(ctx, name, params, None, When::Once, Some(note))
 }
 
 /// **Apply an operation a held key is repeating, and change the same state without a second log line.**
@@ -8735,7 +8767,7 @@ pub fn dispatch(ctx: &mut Ctx, name: &str, params: &serde_json::Value) -> Result
 /// the rules still live in one body. What is absent is the append, and with it the operation id: `Applied::Done`
 /// answers with an empty one, which is the honest answer for a change that has no line to cite.
 pub fn dispatch_repeat(ctx: &mut Ctx, name: &str, params: &serde_json::Value) -> Result<Applied, Refusal> {
-    dispatch_as(ctx, name, params, None, When::Repeating)
+    dispatch_as(ctx, name, params, None, When::Repeating, None)
 }
 
 /// **The refusal for a change only an undo may make**, the same wherever it is found: [`dispatch`]
@@ -8807,6 +8839,7 @@ fn dispatch_as(
     params: &serde_json::Value,
     undoes: Option<&str>,
     when: When,
+    note: Option<&str>,
 ) -> Result<Applied, Refusal> {
     let Some(op) = find(name) else {
         return Err(Refusal::new(format!(
@@ -8850,6 +8883,7 @@ fn dispatch_as(
         undoes: undoes.map(str::to_owned),
         inverse: outcome.inverse.clone(),
         after: outcome.after.clone(),
+        note: note.map(str::to_owned),
     };
     // **A log that could not be written is a refusal, and the change does not stay.**
     //
@@ -8993,7 +9027,11 @@ pub fn undo_target(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusal>
     // **A map's creation belongs to the project, not to the map it made** (E-066): it is taken back
     // by naming it, whichever map is open, and it is never the "newest change" of the open map.
     let map_of = |l: &Entry| {
-        if l.op == "map_create" {
+        // **A note's own operations are the notes file's, not the map's** (#703, #704): they carry
+        // the open map's name only because every note is filed beside its map, and a person undoing
+        // a note's work must not be blocked by the agent's own `note_resolve` sitting in the map's
+        // scope. [`piece_of`] gives them one scope of their own.
+        if l.op == "map_create" || l.op.starts_with("note_") {
             return None;
         }
         l.after
@@ -9006,6 +9044,9 @@ pub fn undo_target(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusal>
     // changes have no piece, and a library change shares a scope only with its own piece. A created
     // map's scope is its own name, so two creations never block each other.
     let piece_of = |l: &Entry| {
+        if l.op.starts_with("note_") {
+            return Some("notes".to_owned());
+        }
         let key = if l.op == "map_create" { "name" } else { "id" };
         l.after
             .as_ref()
@@ -9312,12 +9353,16 @@ fn moved_under_a_put_back(
 /// inverted. **Nothing is deleted from the log.**
 pub fn undo(ctx: &mut Ctx, target: Option<&str>) -> Result<(UndoPlan, Applied), Refusal> {
     let plan = undo_target(ctx, target)?;
+    // **The put-back keeps the note the change was made under**, read from the log and not from the
+    // caller: a note's own undo stays on the note's chain, so "undo this note" finds it again.
+    let note = plan.line.note.clone();
     let applied = dispatch_as(
         ctx,
         &plan.line.op,
         &plan.inverse,
         Some(&plan.line.operation_id),
         When::Once,
+        note.as_deref(),
     )?;
     Ok((plan, applied))
 }

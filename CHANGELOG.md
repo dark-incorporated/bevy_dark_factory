@@ -2,6 +2,13 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-11-30
+
+- **NS-06** `07ebc8f1` Stop a note's work at the person's word, keeping what was already done *No clip: visible, not yet recorded: fleet worker*
+- **NS-05** `07ebc8f1` Fence every agent write by the note it holds, not by a name the call carries *No clip: an API; proved by a_write_without_the_agent_argument_is_still_fenced*
+- **NS-04** `07ebc8f1` Undo a note's work in one step through the log's own walk, terrain included *No clip: visible, not yet recorded: fleet worker*
+- **NS-03** `07ebc8f1` Every oplog line an agent writes names the note it was written under, and a note's record is read from those lines *No clip: an API and a log field; proved by an_agent_line_names_the_note_it_was_written_under*
+
 ## 2026-11-28
 
 - **dev-debug0** Dev builds carry no debuginfo: a cold build is about a quarter faster and its target directory less than half the size *No clip: a build-profile change nobody sees; proved by the rust-speed-audit 2026-11-28 measurement (100 -> 77 s, 3.7 -> 1.5 GB) and a passing gate*

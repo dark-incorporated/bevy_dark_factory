@@ -106,7 +106,9 @@ An agent never writes a file itself. The server passes each call to the editor, 
 4. The editor writes the file it changed under `assets/blueprint/`, and appends one line to `assets/blueprint/oplog.jsonl`. The editor watches the project files, so the open editor shows the new state.
 5. To take a change back, the agent calls `blueprint_undo_operation`. The undo is a new log line.
 
-Each apply answers with an `operation_id`, which names its line in the log.
+Each apply answers with an `operation_id`, which names its line in the log. **While the agent holds a note, every line it writes carries the note's id** (`note` on the entry), so the editor knows a note's work without the agent listing it. A person's line carries none, and an undo carries the note of the line it took back.
+
+**A note can be stopped.** A note the person sent is claimed by one agent, which works it inside the note's area plus one cell; the editor refuses a write outside that reach, and refuses removing a piece the person placed until the agent has asked (`note_ask`) and the person has answered (`note_answer`). The **Stop** button on a held note ends that agent's work where it stands: the note becomes done with what was stamped so far as its result, and the agent's next write under it is refused, naming the note. **Keep** accepts the partial work and **Undo this note** takes all of it back as one step. Stop is not Release: Release hands a note back and lets the agent start over, Stop says the note is finished.
 
 `placement_add` onto a footprint that overlaps a piece already there is refused, naming both pieces, and changes nothing. Add `"replace": true` to replace the piece on purpose: the answer names what it replaced (id, kind, at, cell), and the hand-back lists it as a replacement. A person's click on the map still replaces what it lands on.
 
