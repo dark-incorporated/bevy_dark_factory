@@ -222,7 +222,8 @@ fn a_persons_edit_of_other_pieces_adds_no_label() {
     assert_eq!(labels_of(&read).iter().map(|l| l.label.as_str()).collect::<Vec<_>>(), ["kept"], "an edit of the person's own piece labelled the agent's turn");
 }
 
-/// **3. A snip over the turn's pieces is a per-item label with the person's note and the region**; one over a piece no turn touched is none.
+/// **3. A note's picture over the turn's pieces is a per-item label with the person's words and the rectangle**;
+/// one over a piece no turn touched is none (#710: a snip *is* a note's Region anchor).
 #[test]
 fn a_snip_over_the_turns_pieces_is_an_item_label() {
     let (mut app, labels) = editor("verdict_snip");
@@ -231,39 +232,27 @@ fn a_snip_over_the_turns_pieces_is_an_item_label() {
     let piece = made(&app).remove(0);
     let root = app.world().resource::<Project>().root.clone();
 
-    let snip = |stem: &str, ids: &[&str]| dark_factory_snip::SnipRecord {
-        stem: stem.to_owned(),
-        taken_at_ms: 1,
-        map: "m".to_owned(),
-        active_tool: "Select".to_owned(),
-        note: "the bed is too low".to_owned(),
-        rect_window_px: [10.0, 20.0, 110.0, 120.0],
-        scale_factor: 1.0,
-        rect_picture_px: [10, 20, 110, 120],
-        size: [100, 100],
-        picture: [800, 600],
-        picture_file: format!("{stem}.png"),
-        camera: None,
-        cursor_world: None,
-        placements: ids
-            .iter()
+    // **A snip is a note's Region anchor with its picture (#710)**: the ledger's `note_pictured` takes the
+    // note's words, the picture's path, what stood on the rectangle and the rectangle in map metres.
+    let covered = |ids: &[&str]| -> Vec<dark_factory_snip::PlacedIn> {
+        ids.iter()
             .map(|id| dark_factory_snip::PlacedIn { id: (*id).to_owned(), world: [0.0; 3], stamp: None })
-            .collect(),
+            .collect()
     };
     {
         let mut ledger = app.world_mut().resource_mut::<TurnLedger>();
-        ledger.snip_taken(&snip("snip-over-the-bed", &[piece.as_str(), "bed@0"]), &root);
-        ledger.snip_taken(&snip("snip-over-nothing-of-the-turns", &["bed@0"]), &root);
+        ledger.note_pictured("the bed is too low", "snip-over-the-bed.png", &covered(&[piece.as_str(), "bed@0"]), [1.0, 2.0, 11.0, 12.0], &root);
+        ledger.note_pictured("the bed is too low", "snip-over-nothing-of-the-turns.png", &covered(&["bed@0"]), [1.0, 2.0, 11.0, 12.0], &root);
     }
     let read = ledger_of(&labels);
     let items: Vec<&Label> = labels_of(&read).into_iter().filter(|l| l.label == "item").collect();
     assert_eq!(items.len(), 1, "only the snip over the turn's piece labels it: {items:?}");
     let item = items[0].item.as_ref().expect("the item");
     assert_eq!(items[0].tier, "gold");
-    assert_eq!((item.source.as_str(), item.name.as_str()), ("snip", "snip-over-the-bed"));
+    assert_eq!((item.source.as_str(), item.name.as_str()), ("note", "snip-over-the-bed.png"));
     assert_eq!(item.note, "the bed is too low", "the person's words travel with the label");
     assert_eq!(item.pieces, [piece.as_str()], "only the turn's own pieces are named");
-    assert_eq!(item.region["window_px"], serde_json::json!([10.0, 20.0, 110.0, 120.0]));
+    assert_eq!(item.region["map_m"], serde_json::json!([1.0, 2.0, 11.0, 12.0]));
 }
 
 /// **4. A later agent turn that takes this one back is a silver `superseded` label** naming that turn.
