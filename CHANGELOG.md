@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-11-30
 
+- **snip-is-a-note** `45f98cee` A snip is a note's region with its picture, and the snip record is gone *No clip: visible, not yet recorded: fleet worker*
 - **note-select-pick** `2c34b6f7` A note starts from the select tool's Option-click, and the armed Note tool is gone *No clip: visible, not yet recorded: fleet worker*
 - **notes-anchors** `5848db55` A note points at typed anchors, each a Change to work or a Like to match *No clip: visible, not yet recorded: fleet worker*
 
