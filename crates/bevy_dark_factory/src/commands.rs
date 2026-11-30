@@ -355,7 +355,6 @@ pub fn identity(action: Action) -> (&'static str, &'static str) {
         Action::RunMode => ("map.run_mode", "Run mode"),
         Action::GroupFromSet => ("map.keep_as_composition", "Keep the set as a composition"),
         Action::RenameMap => ("map.rename", "Rename the map"),
-        Action::NoteTool => ("map.note", "Leave a note for an agent"),
         Action::SetRule => ("map.set_rule", "Set the rule seed"),
         Action::OwnToggle => ("map.pin", "Pin or unpin the piece"),
         Action::Fill => ("map.fill", "Fill with the brush"),

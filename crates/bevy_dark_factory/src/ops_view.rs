@@ -702,7 +702,6 @@ pub(crate) fn tool_name(tool: Tool) -> &'static str {
         Tool::Move => "move",
         Tool::Clone => "clone",
         Tool::Run => "run",
-        Tool::Note => "note",
     }
 }
 
@@ -713,7 +712,6 @@ pub(crate) fn tool_from_name(name: &str) -> Option<Tool> {
         "move" => Some(Tool::Move),
         "clone" => Some(Tool::Clone),
         "run" => Some(Tool::Run),
-        "note" => Some(Tool::Note),
         _ => None,
     }
 }

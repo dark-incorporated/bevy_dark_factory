@@ -58,15 +58,17 @@ Or right-click the piece's row in the palette: its menu opens with Place, Mount 
 
 **If it goes wrong:** A row that does not match the search is not in the tree, so it cannot be reached from there until the search is cleared. Hide is per session: it is not a map field, so a piece hidden here is drawn by the game.
 
-## Edit a note's text on several lines
+## Leave a note for an agent, and edit its text on several lines
 
-**Goal:** Correct a note you left, with room for more than one line.
+**Goal:** Point an agent at what you are looking at, and correct the note afterwards.
 
-1. Open the Map workspace's INSPECTOR and find **NOTES**. Every note is a row, with its buttons under it.
-2. Press **Edit** on the note. A text area opens under the list holding the note's text.
-3. Type. Enter adds a line. Press Ctrl+Enter (Cmd+Enter on a Mac) to save, or move to another field.
+1. With the select tool (no tool in hand), hold **Option** (Alt elsewhere) and **click a piece** — the note box opens with that piece as the note's first anchor, a **Change**. **Option+Shift-click** a second piece to add it. **Click an anchor's chip** to flip it from Change (the thing to work) to **Like** (the model you are matching); the agent may read a Like and never writes it. **Option-drag on open ground** instead, and the rectangle you draw is one **Region** anchor.
+2. Type the note. **Enter** saves it as a draft, **Shift+Enter** adds a line, **Esc** leaves it unsaved.
+3. To send it, use the NOTES panel's **Send all drafts** in the INSPECTOR.
 
-**What you see:** The note's row reads the new text, and the change is one `note_edit` in the log: Cmd+Z takes it back. Text left as it was saves nothing, and text cleared away removes the note. Writing a note on the map still saves on plain Enter.
+**What you see:** The note's sign stands over its ground, white while it is a draft. The change is one `note_add` in the log, and Cmd+Z takes it back.
+
+To edit the text later: open the Map workspace's INSPECTOR and find **NOTES**. Every note is a row, with its buttons under it. Press **Edit**, type, and press Ctrl+Enter (Cmd+Enter on a Mac) or move to another field. The change is one `note_edit`, and Cmd+Z takes it back; text cleared away removes the note.
 
 **If it goes wrong:** Moving to another field saves too, so press Edit again to change it once more. A refused edit (the note is gone from the map) says why on the status line and writes nothing.
 
@@ -123,7 +125,7 @@ Or right-click the piece's row in the palette: its menu opens with Place, Mount 
 
 **What you see:** The piece comes off the map. `Cmd+Z` puts it back.
 
-Or right-click the piece: its menu opens at the pointer with Turn left, Turn right, Tip about x, Tip about z, Lift, Lower and Remove. Each is the same act as its key, on that one piece, and each is one line in the history, so `Cmd+Z` takes it back. Move picks that piece up with the move tool, so the next click on the map puts it down (one move in the history); Note arms the Note tool with its box already open on that piece, so you type it and Enter leaves the note.
+Or right-click the piece: its menu opens at the pointer with Turn left, Turn right, Tip about x, Tip about z, Lift, Lower and Remove. Each is the same act as its key, on that one piece, and each is one line in the history, so `Cmd+Z` takes it back. Move picks that piece up with the move tool, so the next click on the map puts it down (one move in the history); Note opens the note box on that piece with a Change anchor, the same box an Option-click opens, so you type it and Enter leaves the note.
 
 ## Clone and run
 

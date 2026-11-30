@@ -505,8 +505,8 @@ const PLACE_TITLE: &str = "Place pieces";
 /// How many options come before the tool commands in the mode group: Place.
 const PLACE_OPTIONS: usize = 1;
 
-/// The group option that stands for `tool`, or `None` for a tool the group has no option for (a
-/// note). Place is option 0; the tool commands follow in [`tools`]'s order.
+/// The group option that stands for `tool`, or `None` for a tool the group has no option for. Place is
+/// option 0; the tool commands follow in [`tools`]'s order.
 pub fn group_index(tool: Tool) -> Option<usize> {
     if tool == Tool::Place {
         return Some(0);
@@ -521,7 +521,6 @@ fn leaving_command(tool: Tool) -> Option<&'static str> {
         .iter()
         .find(|(_, mode)| *mode == Some(tool))
         .map(|(id, _)| *id)
-        .or((tool == Tool::Note).then_some("map.note"))
 }
 
 /// The word under a tool's icon.
@@ -532,7 +531,6 @@ fn tool_label(tool: Tool) -> &'static str {
         Tool::Remove => "Erase",
         Tool::Clone => "Clone",
         Tool::Run => "Run",
-        Tool::Note => "Note",
     }
 }
 

@@ -61,7 +61,7 @@ const ITEMS: [Option<(&str, Act, Option<Action>)>; 11] = [
     Some(("Lower", Act::Verb(PieceVerb::Lower), Some(Action::LiftDown))),
     None,
     Some(("Move", Act::Move, Some(Action::MoveMode))),
-    Some(("Note", Act::Note, Some(Action::NoteTool))),
+    Some(("Note", Act::Note, None)),
     None,
     Some(("Remove", Act::Verb(PieceVerb::Remove), None)),
 ];
