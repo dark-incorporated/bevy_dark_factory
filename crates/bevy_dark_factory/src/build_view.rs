@@ -341,6 +341,7 @@ impl Operation for GameBuild {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Build the game and relaunch the editor on the new build, so a change to the Rust code is running.",
             "properties": {
                 "camera": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
                     "description": "Where the editor's camera is, [x, y, z], handed to the game when it relaunches. Default: the editor's own camera."}

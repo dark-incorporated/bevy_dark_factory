@@ -124,6 +124,7 @@ impl Operation for LabelsSuggest {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Photograph a piece in the editor's booth and ask the model for its labels, as pressing L does.",
             "required": ["piece"],
             "properties": {
                 "piece": {"type": "string", "description": "A library piece's id, or a candidate's mesh path as the Meshes tab lists it."}
@@ -247,6 +248,7 @@ impl Operation for LabelsWalk {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Walk every piece in scope through the labeller, or hold the running walk, or let a held one go on.",
             "properties": {
                 "relabel": {
                     "type": "boolean",
@@ -298,7 +300,7 @@ impl Operation for LabelsAbandon {
         Undo::None
     }
     fn schema(&self) -> serde_json::Value {
-        json!({"type": "object", "additionalProperties": false, "properties": {}})
+        json!({"type": "object", "additionalProperties": false, "description": "Drop everything the labeller holds: the proposals, the queue, the booth's shots and the requests in flight.", "properties": {}})
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         Ok(json!({ "says": Self::decide(ctx, params)? }))

@@ -173,6 +173,7 @@ impl Operation for PieceSetNote {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Describe one library piece in a sentence, or clear the description it has.",
             "required": ["id", "note"],
             "properties": {
                 "id": {"type": "string", "description": "The library piece's id, as blueprint/pieces names it."},
@@ -323,6 +324,7 @@ impl Operation for PieceSetWidth {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Resize one library piece to stand a given width, scaling its depth, height and mesh in proportion.",
             "required": ["id", "width"],
             "properties": {
                 "id": {"type": "string", "description": "The library piece's id, as blueprint/pieces names it."},
@@ -421,6 +423,7 @@ impl Operation for PieceEdit {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Open one library piece on the Meshes tab so its definition can be edited and every copy follows.",
             "required": ["id"],
             "properties": {
                 "id": {"type": "string", "description": "The library piece's id, as blueprint/pieces names it."}

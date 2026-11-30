@@ -151,6 +151,7 @@ impl CreateParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Make a file with its folder, or duplicate one, and never overwrite a path that is already there.",
             "required": ["path"],
             "properties": {
                 "path": {"type": "string", "description": "The file to make, relative to the project's root, with its folder (`notes/new.yaml`). A path already there is refused: a create never overwrites."},
@@ -314,6 +315,7 @@ impl RenameParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Rename a file, keeping its extension, and refuse when another file of the project names the one moved.",
             "required": ["path", "to"],
             "properties": {
                 "path": {"type": "string", "description": "The file as it is now, relative to the project's root."},
@@ -459,6 +461,7 @@ impl DeleteParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Delete a file, keeping its text in the log so one undo puts it back byte for byte.",
             "required": ["path"],
             "properties": {
                 "path": {"type": "string", "description": "The file to take out, relative to the project's root. A command file is refused, so is a file another file of the project names (naming it), and so is a map that places pieces (naming them)."}

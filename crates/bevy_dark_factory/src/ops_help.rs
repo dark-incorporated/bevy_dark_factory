@@ -24,6 +24,73 @@ const CLOSE: usize = 2;
 /// **How many closest operations a refusal names.**
 const CLOSEST_SHOWN: usize = 3;
 
+/// **How many characters an operation's one-line summary may use** (NS-10, #722), past which it is cut at a
+/// word and ends with [`CUT`]. The number is the issue's, and the same one the MCP tool description states.
+pub const SUMMARY_CHARS: usize = 120;
+
+/// **The mark a summary carries when it was cut**: one character, so a reader can tell a whole sentence from a
+/// shortened one.
+const CUT: char = '…';
+
+/// **One sentence of what an operation does** (NS-10, #722): the first sentence of the schema's top-level
+/// `description`, cut at a word to at most [`SUMMARY_CHARS`] characters with [`CUT`].
+///
+/// **The schema's own words, and the only source.** A description is where an operation says what it is, so the
+/// index cannot narrate the operation differently from its help. **An operation with no description is an
+/// error, never an empty summary**: a row that said nothing would read as "this operation does nothing", which
+/// is worse than the whole list it replaced. The director's decision of 2026-11-30 is that no fallback narrates
+/// it — every operation carries a description, or the index refuses and names the one that does not.
+pub fn summary(op: &dyn Operation) -> Result<String, String> {
+    let schema = op.schema();
+    let Some(description) = schema.get("description").and_then(Value::as_str) else {
+        return Err(format!(
+            "`{}` has no top-level `description` in its schema, so the operation index has no sentence to \
+             say what it does. Every operation's `schema()` carries one, as `placement_add`'s does.",
+            op.name()
+        ));
+    };
+    Ok(summarized(description))
+}
+
+/// **The first sentence of `description`, at most [`SUMMARY_CHARS`] characters.** Public so the rule can be
+/// read and tested without a schema around it.
+pub fn summarized(description: &str) -> String {
+    let whole = first_sentence(description);
+    if whole.chars().count() <= SUMMARY_CHARS {
+        return whole;
+    }
+    // **Cut at a word, not in one**: the last space that fits, so the summary ends where a word does and the
+    // `…` takes the place of the rest of that sentence rather than of a letter.
+    let budget = SUMMARY_CHARS.saturating_sub(1);
+    let kept: String = whole.chars().take(budget).collect();
+    let at_word = kept.rsplit_once(char::is_whitespace).map_or(kept.as_str(), |(head, _)| head).trim_end();
+    format!("{at_word}{CUT}")
+}
+
+/// **The first sentence of a text, on one line.** The sentence ends at its first `.`, `!` or `?` that is followed
+/// by a space or the end — so a decimal point (`0.5 m`), an ellipsis or an abbreviation mid-word is not the end.
+/// Newlines and runs of whitespace fold to one space.
+fn first_sentence(text: &str) -> String {
+    let folded: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut end = folded.len();
+    let bytes = folded.as_bytes();
+    for (i, c) in folded.char_indices() {
+        if matches!(c, '.' | '!' | '?') {
+            let after = bytes.get(i + c.len_utf8()).copied();
+            if after.is_none() || after == Some(b' ') {
+                // A decimal point sits between two digits and does not end a sentence.
+                let before = folded[..i].chars().next_back();
+                if c == '.' && before.is_some_and(|b| b.is_ascii_digit()) && after.is_some_and(|a| a.is_ascii_digit()) {
+                    continue;
+                }
+                end = i + c.len_utf8();
+                break;
+            }
+        }
+    }
+    folded[..end].trim().to_owned()
+}
+
 /// **The help for one operation**: its name, how it is undone, each parameter (name, whether it is required, its description and
 /// the rest of its schema) and one example call.
 pub fn help(op: &dyn Operation) -> Value {
@@ -188,5 +255,34 @@ mod tests {
             .map(|p| p.iter().filter(|(k, _)| required.contains(&k.as_str())).map(|(k, v)| (k.clone(), sample(k, v, SAMPLE_DEPTH))).collect())
             .unwrap_or_default();
         assert_eq!(Value::Object(built), json!({"id": "<id>", "at": [1, 1], "mode": "a", "count": 3, "on": true}));
+    }
+
+    /// **The first sentence, and only it**: a second sentence is left off, a decimal point is not the end, and a
+    /// line break folds to one space.
+    #[test]
+    fn a_summary_is_the_first_sentence_on_one_line() {
+        assert_eq!(super::summarized("Place one piece. A footprint that overlaps is refused."), "Place one piece.");
+        assert_eq!(super::summarized("Lower the ground by 0.5 m at a point."), "Lower the ground by 0.5 m at a point.");
+        assert_eq!(super::summarized("One line\nthat wraps.\nSecond."), "One line that wraps.");
+        assert_eq!(super::summarized("No sentence end at all"), "No sentence end at all");
+    }
+
+    /// **A long first sentence is cut at a word, to the cap, with `…`**: never in the middle of a word, never over
+    /// the character budget, and a sentence already short is left whole.
+    #[test]
+    fn a_long_summary_is_cut_at_a_word_to_the_cap() {
+        let long = "This operation does a great many things across the whole project and its files and its \
+                    maps and everything else besides, so it must be shortened.";
+        let cut = super::summarized(long);
+        assert!(cut.chars().count() <= super::SUMMARY_CHARS, "{} chars: {cut}", cut.chars().count());
+        assert!(cut.ends_with('…'), "a cut sentence says so: {cut}");
+        assert!(cut.chars().count() >= super::SUMMARY_CHARS - 15, "the cut fills most of the budget: {cut}");
+        let kept = cut.trim_end_matches('…').trim_end();
+        // **Cut at a word**: every word the summary keeps is a whole word of the sentence, and the next word of the
+        // sentence is not half-kept.
+        let folded: String = long.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(folded.starts_with(kept), "{kept:?} is not the start of the sentence");
+        let next = folded[kept.len()..].chars().next();
+        assert!(next == Some(' '), "the cut ends mid-word at {next:?}: {cut}");
     }
 }

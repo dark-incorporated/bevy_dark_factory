@@ -107,6 +107,7 @@ impl Operation for LabelSuggest {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Ask the chosen model about one library piece's two shots and return its proposal without writing anything.",
             "required": ["id", "front", "side"],
             "properties": {
                 "id": {"type": "string", "description": "The library piece's id, as blueprint/pieces names it."},
@@ -290,6 +291,7 @@ impl Operation for LabelApply {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Write a model's proposal onto one library piece, so its provenance says the model said it.",
             "required": ["id", "suggestion", "provenance"],
             "properties": {
                 "id": {"type": "string", "description": "The library piece's id, as blueprint/pieces names it."},

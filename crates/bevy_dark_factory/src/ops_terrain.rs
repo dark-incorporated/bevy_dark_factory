@@ -41,6 +41,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Sculpt a map's heightfield with one stroke, raising, lowering, smoothing, flattening or roughening it.",
             "required": ["map"],
             "properties": {
                 "map": {"type": "string", "description": "The map whose terrain is sculpted."},
@@ -246,6 +247,7 @@ impl ImportParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Replace a map's heightfield with a 16-bit height map image, scaled between two heights.",
             "required": ["map"],
             "properties": {
                 "map": {"type": "string", "description": "The map whose terrain is replaced by the height map."},
@@ -387,6 +389,7 @@ impl PresetParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Replace a map's heightfield with a procedural preset surface, sampled and stored as its terrain.",
             "required": ["map"],
             "properties": {
                 "map": {"type": "string", "description": "The map whose terrain is replaced by the preset's surface."},

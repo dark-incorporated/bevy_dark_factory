@@ -1009,6 +1009,7 @@ pub mod map_create {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Make a new map's file and open it, on the menu or through an agent.",
                 "required": ["name"],
                 "properties": {
                     "name": {
@@ -1281,6 +1282,7 @@ pub mod layout_propose {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Propose a layout of the map's pieces from the kit, without writing it, so a person can choose.",
                 "required": ["source"],
                 "properties": {
                     "source": {
@@ -1589,6 +1591,7 @@ pub mod layout_accept {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Keep the layout that was proposed, placing its pieces on the map and logging the change.",
                 "properties": {
                     "delta": {
                         "description": "The rows an undo puts back. Only an undo may set this: to keep the layout on screen, call with no parameters.",
@@ -1878,7 +1881,7 @@ pub mod layout_discard {
         }
 
         fn schema(&self) -> serde_json::Value {
-            json!({"type": "object", "additionalProperties": false, "properties": {}})
+            json!({"type": "object", "additionalProperties": false, "description": "Throw a proposed layout away, leaving the map as it was.", "properties": {}})
         }
 
         fn plan(&self, ctx: &Ctx, _params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -1949,6 +1952,7 @@ pub mod fill {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Flood the open floor with one piece, from where the brush is, and log the change.",
                 "required": ["piece", "at"],
                 "properties": {
                     "piece": {
@@ -2266,7 +2270,7 @@ pub mod snip_arm {
         }
 
         fn schema(&self) -> serde_json::Value {
-            json!({"type": "object", "additionalProperties": false, "properties": {}})
+            json!({"type": "object", "additionalProperties": false, "description": "Arm the snip tool, or put it away, so the next drag cuts a rectangle out of the editor.", "properties": {}})
         }
 
         fn plan(&self, ctx: &Ctx, _params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -2341,6 +2345,7 @@ pub mod tool_arm {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Arm one of the Map door's tools, or put the armed one back, so the next click does what that tool does.",
                 "required": ["tool"],
                 "properties": {
                     "tool": {"type": "string", "enum": TOOLS},
@@ -2430,7 +2435,7 @@ pub mod view_toggle_journal {
         }
 
         fn schema(&self) -> serde_json::Value {
-            json!({"type": "object", "additionalProperties": false, "properties": {}})
+            json!({"type": "object", "additionalProperties": false, "description": "Show the journal panel or put it away, the panel that lists the editor's steps and problems.", "properties": {}})
         }
 
         fn plan(&self, ctx: &Ctx, _params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -2500,7 +2505,7 @@ pub mod view_toggle_rigs {
         }
 
         fn schema(&self) -> serde_json::Value {
-            json!({"type": "object", "additionalProperties": false, "properties": {}})
+            json!({"type": "object", "additionalProperties": false, "description": "Show the rig bench's list or put it away, the Animation workspace's right column.", "properties": {}})
         }
 
         fn plan(&self, ctx: &Ctx, _params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -2564,7 +2569,7 @@ pub mod view_toggle_style_inspector {
         }
 
         fn schema(&self) -> serde_json::Value {
-            json!({"type": "object", "additionalProperties": false, "properties": {}})
+            json!({"type": "object", "additionalProperties": false, "description": "Show the style inspector or put it away, the overlay naming the style sheet rules of the node under the pointer.", "properties": {}})
         }
 
         fn plan(&self, ctx: &Ctx, _params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -2630,7 +2635,7 @@ pub mod view_toggle_ghost {
         }
 
         fn schema(&self) -> serde_json::Value {
-            json!({"type": "object", "additionalProperties": false, "properties": {}})
+            json!({"type": "object", "additionalProperties": false, "description": "Show the rig bench's ghost or put it away, the translucent figure that plays the measured gait.", "properties": {}})
         }
 
         fn plan(&self, ctx: &Ctx, _params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -2740,6 +2745,7 @@ pub mod sight {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Take one piece out of the viewport for this session, or put it back.",
                     "required": ["id", "hidden"],
                     "properties": {
                         "id": {"type": "string", "description": "The placement's id, as the map file names it."},
@@ -2816,6 +2822,7 @@ pub mod sight {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Hide a whole layer of the map, or show it again.",
                     "required": ["layer", "visible"],
                     "properties": {
                         "layer": {"type": "string", "enum": LAYERS, "description": "The layer a piece stands in, from its descriptor's mount: floor, wall, ceiling, surface, opening or decal."},
@@ -2886,6 +2893,7 @@ pub mod sight {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Lock one piece against the viewport's clicks, or unlock it.",
                     "required": ["id", "locked"],
                     "properties": {
                         "id": {"type": "string", "description": "The placement's id, as the map file names it."},
@@ -2994,6 +3002,7 @@ pub mod composition_picker {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Move the composition picker's cursor one row, stopping at the ends of the list.",
                     "required": ["by"],
                     "properties": {
                         "by": {"type": "string", "enum": DIRECTIONS, "description": "Which way to move the composition picker's cursor one row. It stops at the ends of the list. `composition_arm` arms what it is on."},
@@ -3048,7 +3057,7 @@ pub mod composition_picker {
                 Undo::None
             }
             fn schema(&self) -> serde_json::Value {
-                json!({"type": "object", "additionalProperties": false, "properties": {}})
+                json!({"type": "object", "additionalProperties": false, "description": "Give the arrow keys to the composition picker, or give them back to the palette.", "properties": {}})
             }
             fn plan(&self, ctx: &Ctx, _params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
                 let view = need_view(ctx, "toggle")?;
@@ -3271,6 +3280,7 @@ pub mod compose_cursor {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Walk whichever COMPOSE list has the arrows, stopping at its ends.",
                     "required": ["by"],
                     "properties": {
                         "by": {"type": "string", "enum": DIRECTIONS, "description": "Which way to move the cursor of whichever COMPOSE list has the arrows (`compose_focus` chooses it). It stops at the ends of the list."},
@@ -3359,6 +3369,7 @@ pub mod compose_cursor {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Choose which COMPOSE list the arrows walk, the compositions or the selected one's members.",
                     "properties": {
                         "by": {"type": "string", "enum": DIRECTIONS, "description": "Which way to move the COMPOSE tab's focus between its two lists, COMPOSITIONS and MEMBERS. There are two, so either direction chooses the other. Name this or `list`, not both."},
                         "list": {"type": "string", "enum": ["compositions", "members"], "description": "The list to hand the arrows to, for a click that lands in one. Name this or `by`, not both."},
@@ -3441,6 +3452,7 @@ pub mod compose_cursor {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Step the COMPOSE carousel round its ring, so the previous or next composition becomes the focal one.",
                     "properties": {
                         "by": {"type": "string", "enum": DIRECTIONS, "description": "Which way to step the COMPOSE carousel: the previous or next composition becomes the focal one. It wraps round the ring and leaves the focused list alone. Name this or `to`, not both."},
                         "to": {"type": "integer", "minimum": 0, "description": "The composition to make focal, as its row in the project's compositions, for a click on its row. Clamped to the list. Name this or `by`, not both."},
@@ -3549,6 +3561,7 @@ pub mod list_cursors {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Walk the rig bench's list round its ring, stopping at the ends.",
                     "properties": {
                         "by": {"type": "string", "enum": DIRECTIONS, "description": "Which way to move the rig bench's cursor along the rig list. The list is a ring: it wraps from the last rig to the first. Name this or `to`, not both."},
                         "to": {"type": "integer", "minimum": 0, "description": "The rig to land on, as its row in the manifest, for a click on its row or the summary's. Clamped to the list. Name this or `by`, not both."},
@@ -3642,6 +3655,7 @@ pub mod list_cursors {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Walk the Tiles page's rows, stopping at its ends: the new-tile row, the kit's tiles, or the draft.",
                     "required": ["by"],
                     "properties": {
                         "by": {"type": "string", "enum": DIRECTIONS, "description": "Which way to move the Tiles page's cursor along its rows (`+ New Tile`, then the kit's tiles). It stops at the ends of the page. Refused unless the Tiles page is up."},
@@ -3750,6 +3764,7 @@ pub mod shelf_cursors {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Open or close one group on the candidate list, a pack or the excluded band at the bottom.",
                     "properties": {
                         "pack": {"type": "string", "description": "The pack's folder, as its heading on the Meshes tab's candidate list spells it: a folder name under assets/, not a mesh path. A name no heading draws folds nothing and says so; it is not refused, because a pack can be added between a caller reading the list and calling. Name this or `excluded`, not both."},
                         "excluded": {"type": "boolean", "description": "`true` for the EXCLUDED band at the bottom of the list instead of a pack."},
@@ -3835,6 +3850,7 @@ pub mod shelf_cursors {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Put the keyboard in a filter box and start its search fresh.",
                     "required": ["pane"],
                     "properties": {
                         "pane": {"type": "string", "enum": pane_names(), "description": "Which filter box takes the keyboard: the Map tab's PLACE palette, the Meshes and Tiles tabs' candidate list, the Anim tab's rig list, or the tag block. Its search starts fresh."},
@@ -4003,6 +4019,7 @@ pub mod shelf_cursors {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Choose which shelf list the arrows walk, the candidates or the library.",
                     "required": ["to"],
                     "properties": {
                         "to": {"type": "string", "enum": LISTS, "description": "Which list the arrows walk on the Meshes tab: the candidates (meshes not in the library yet) or the library shelf. Choosing the library selects the row the cursor last stood on (or the first) when none is selected."}
@@ -4118,6 +4135,7 @@ pub mod shelf_cursors {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Walk the shelf one step or one stride, in whichever list has the arrows.",
                     "required": ["by"],
                     "properties": {
                         "by": {"type": "string", "enum": list_walk::DIRECTIONS, "description": "The direction along the list the arrows have: the library shelf or the candidate list on the Meshes tab, the library on the Tiles tab."},
@@ -4214,6 +4232,7 @@ pub mod stage {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Play the figure on the rig bench, or pause it into a scrub, keeping the phase across the change.",
                     "properties": {
                         "playing": {"type": "boolean", "description": "`true` plays the staged figure at its own authored speed; `false` pauses it, and the arrows then scrub its phase. Absent toggles, as Space does."},
                     },
@@ -4304,6 +4323,7 @@ pub mod stage {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Scrub the paused figure's phase, for as long as a key would be held.",
                     "required": ["by"],
                     "properties": {
                         "by": {"type": "string", "enum": DIRECTIONS, "description": "Which way to scrub the paused figure's phase: `back` is the left arrow and `fwd` the right. Refused while the figure is playing (`stage_play` pauses it)."},
@@ -4374,6 +4394,7 @@ pub mod stage {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Frame the stage camera on the next preset, or on the one named.",
                     "properties": {
                         "preset": {"type": "string", "enum": names(), "description": "How the rig bench's stage camera frames the figure: the whole figure, its feet, a low side profile, or near ground level. Absent steps to the next, as V does."},
                     },
@@ -4502,6 +4523,7 @@ pub mod camera {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Pan the Map view along the screen's axes, as the movement keys do.",
                     "required": ["directions"],
                     "properties": {
                         "directions": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": names()}, "description": "Which pan keys are held: `forward` is W, `left` A, `back` S and `right` D, along the screen's axes at the view's current turn. Two at once are the diagonal; opposite keys cancel and are refused."},
@@ -4582,6 +4604,7 @@ pub mod camera {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Turn the Map view in quarter turns, as the turn keys do.",
                     "required": ["by"],
                     "properties": {
                         "by": {"type": "string", "enum": DIRECTIONS, "description": "Which way to turn the view: `left` is Q and `right` is E."},
@@ -4646,7 +4669,7 @@ pub mod rig_check_all {
             Undo::None
         }
         fn schema(&self) -> serde_json::Value {
-            json!({"type": "object", "additionalProperties": false, "properties": {}})
+            json!({"type": "object", "additionalProperties": false, "description": "Check every rig on the bench and ask the watcher to measure each one that has no measurement yet.", "properties": {}})
         }
         fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
             Ok(json!({ "queued": Self::unmeasured(ctx, params)? }))
@@ -4706,7 +4729,7 @@ pub mod kit_rescan {
             Undo::None
         }
         fn schema(&self) -> serde_json::Value {
-            json!({"type": "object", "additionalProperties": false, "properties": {}})
+            json!({"type": "object", "additionalProperties": false, "description": "Rescan the kit's mesh directory so meshes that arrived while the editor was open are listed.", "properties": {}})
         }
         fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
             Self::check(ctx, params)?;
@@ -4805,6 +4828,7 @@ pub mod rig_history_step {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Step the rig bench's history of `rigs.yaml` back or forward, as undo and redo do.",
                 "required": ["by"],
                 "properties": {
                     "by": {"type": "string", "enum": ["back", "forward"], "description": "back restores the manifest the bench held before its newest write; forward puts back what a step back took away."}
@@ -4929,6 +4953,7 @@ pub mod lattice_cursor_step {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Step the lattice grid's cursor along a layer or step the layer the grid shows.",
                 "required": ["by"],
                 "properties": {
                     "by": {"type": "string", "enum": STEPS, "description": "Which way to step the lattice grid's cursor on the Meshes tab: `left`, `right`, `forward` and `back` move the selected cell along the layer shown (F, H, T and G), `down` and `up` show the previous or next layer (`[` and `]`) and the cursor rides it. Every step stops at the grid's edge. Refused unless a library piece is selected."},
@@ -5041,9 +5066,10 @@ pub mod tile_hand {
         };
     }
 
-    /// **The one schema of a verb that takes nothing**: the tile in hand is what it acts on.
-    fn no_parameters() -> serde_json::Value {
-        json!({"type": "object", "additionalProperties": false, "properties": {}})
+    /// **The one schema of a verb that takes nothing**: the tile in hand is what it acts on. The sentence is the
+    /// verb's own, because the index reads it to say what the verb does.
+    fn no_parameters(description: &str) -> serde_json::Value {
+        json!({"type": "object", "additionalProperties": false, "description": description, "properties": {}})
     }
 
     /// **A verb that takes nothing refuses anything it is given**, so a field an agent meant is never silently dropped. No
@@ -5087,6 +5113,7 @@ pub mod tile_hand {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Arm the tile in hand so the arrows steer it, or put it back so they walk the library.",
                 "properties": {
                     "placing": {"type": "boolean", "description": "`true` takes the piece, so the arrows steer the tile in hand; `false` puts it back, so they walk the library list. Absent toggles, as Space does. Refused unless a bounded tile is open."},
                 },
@@ -5128,6 +5155,7 @@ pub mod tile_hand {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Move the focus through the tile in hand from one member to the next, stopping at its ends.",
                 "required": ["by"],
                 "properties": {
                     "by": {"type": "string", "enum": DIRECTIONS, "description": "Which way to move the focus through the open tile's members (`,` and `.`). It stops at the ends of the list. Refused when the tile has no members."},
@@ -5154,7 +5182,7 @@ pub mod tile_hand {
             Ok((TileHand { depth, ..hand.clone() }, said, json!({ "depth": depth, "steps": n })))
         }
 
-        hand_operation!(TileGridDeepen, "tile_grid_deepen", no_parameters(), landing);
+        hand_operation!(TileGridDeepen, "tile_grid_deepen", no_parameters("Make the tile in hand's arrow ladder finer by thirds, wrapping round at the finest."), landing);
     }
 
     /// **Turn the focused member a quarter**, as `R` does: a tile is a quarter-turn object, and anything between is a tile
@@ -5185,7 +5213,7 @@ pub mod tile_hand {
             Ok((TileHand { open, ..hand.clone() }, said, json!({ "yaw": yaw })))
         }
 
-        hand_operation!(TileMemberTurn, "tile_member_turn", no_parameters(), landing);
+        hand_operation!(TileMemberTurn, "tile_member_turn", no_parameters("Turn the focused member of the tile in hand a quarter, as a tile is a quarter-turn object."), landing);
     }
 
     /// **Take the focused member out of the tile**, as the remove key does. A host cannot be removed out from under what
@@ -5217,7 +5245,7 @@ pub mod tile_hand {
             Ok((TileHand { open, focus, ..hand.clone() }, format!("`{id}` removed"), json!({ "removed": id, "members": left })))
         }
 
-        hand_operation!(TileMemberRemove, "tile_member_remove", no_parameters(), landing);
+        hand_operation!(TileMemberRemove, "tile_member_remove", no_parameters("Take the focused member out of the tile in hand, refusing a host something still rests on."), landing);
     }
 
     /// **Empty the tile**, as Shift and the remove key do: one door call, so the tab's history records it as one step.
@@ -5243,7 +5271,7 @@ pub mod tile_hand {
             Ok((TileHand { open, focus: 0, ..hand.clone() }, said, json!({ "taken_out": n })))
         }
 
-        hand_operation!(TileClear, "tile_clear", no_parameters(), landing);
+        hand_operation!(TileClear, "tile_clear", no_parameters("Empty the tile in hand of every member, as one step the tab can take back."), landing);
     }
 
     /// **A step along one axis**: `-1`, `0` or `1`, refused for anything else so a wild number is never silently clamped.
@@ -5348,6 +5376,7 @@ pub mod tile_hand {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Move the focused member of the tile in hand to the next stop on its ladder, along an axis or a layer.",
                 "properties": {
                     "x": {"type": "integer", "minimum": -1, "maximum": 1, "description": "The step along the tile's X axis: -1 or 1; absent is none. The arrow keys' direction depends on the camera, so an agent names the tile's own axis."},
                     "z": {"type": "integer", "minimum": -1, "maximum": 1, "description": "The step along the tile's Z axis: -1 or 1; absent is none."},
@@ -5416,6 +5445,7 @@ pub mod tile_hand {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Put the focused member flush against one side of the tile in hand, where its own width allows.",
                 "properties": {
                     "x": {"type": "integer", "minimum": -1, "maximum": 1, "description": "Flush against the tile's -X (-1) or +X (1) side. Give `x` or `z`, not both."},
                     "z": {"type": "integer", "minimum": -1, "maximum": 1, "description": "Flush against the tile's -Z (-1) or +Z (1) side. Give `x` or `z`, not both."},
@@ -5466,6 +5496,7 @@ pub mod tile_hand {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Drop a library piece into the middle of the open tile, taking it in hand so the arrows adjust it.",
                 "required": ["descriptor"],
                 "properties": {
                     "descriptor": {"type": "string", "description": "The library piece to drop into the open tile, by its id. Refused unless the library carries it, and unless a bounded tile is open."},
@@ -5521,6 +5552,7 @@ pub mod tile_hand {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Drop a hole into the open tile for a token of the project's slot axis, absent being the first.",
                 "properties": {
                     "accepts": {"type": "string", "description": "The slot token the hole accepts, from vocab.yaml's slot axis; absent is the axis's first. Refused when the project declares none."},
                 },
@@ -5604,6 +5636,7 @@ pub mod tile_hand {
                 json!({
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "Step the Tiles tab's own history of the tile in hand back or forward.",
                     "required": ["by"],
                     "properties": {
                         "by": {"type": "string", "enum": ["back", "forward"], "description": "`back` takes back the last change to the tile in hand, as Cmd+Z does; `forward` puts back what was taken back, as Cmd+Shift+Z does. Refused when there is nothing to step."},
@@ -5665,7 +5698,7 @@ pub mod view_cycle_grid {
         }
 
         fn schema(&self) -> serde_json::Value {
-            json!({"type": "object", "additionalProperties": false, "properties": {}})
+            json!({"type": "object", "additionalProperties": false, "description": "Cycle the Map view's grid from off through its sizes back to off.", "properties": {}})
         }
 
         fn plan(&self, ctx: &Ctx, _params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -5731,7 +5764,7 @@ pub mod map_save {
         }
 
         fn schema(&self) -> serde_json::Value {
-            json!({"type": "object", "additionalProperties": false, "properties": {}})
+            json!({"type": "object", "additionalProperties": false, "description": "Save the open map's file, validating it and expanding its stamps as the game reads them.", "properties": {}})
         }
 
         fn plan(&self, ctx: &Ctx, _params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -5808,6 +5841,7 @@ pub mod map_open {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Open a map by its name on the Map workspace, as a map tab and an agent both do.",
                 "required": ["name"],
                 "properties": {
                     "name": {
@@ -6407,6 +6441,7 @@ pub mod piece_import {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Import one mesh file from the project into the kit as a library piece, and measure it.",
                 "properties": {
                     "glb": {
                         "description": "The mesh to import, as a path relative to the project root. It must be inside the project's assets folder and must be a .glb: a .gltf is refused, because a .gltf is a file plus its .bin and golem exports .glb.",
@@ -6868,6 +6903,7 @@ pub mod piece_remove {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Send one piece back out of the library, or put it back, logging the change.",
                 "required": ["id"],
                 "properties": {
                     "id": {
@@ -7180,6 +7216,7 @@ pub mod piece_turn {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Turn one library piece's mesh a quarter turn about an axis, re-measuring it.",
                 "required": ["id", "axis"],
                 "properties": {
                     "id": {
@@ -7650,6 +7687,7 @@ pub mod piece_set_cells {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Set which lattice cells of a library piece are solid, and which edge token each presents.",
                 "required": ["id"],
                 "properties": {
                     "id": {
@@ -7829,6 +7867,7 @@ pub mod vocab_add_token {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Add one token to an axis of the project's vocabulary.",
                 "required": ["axis", "name", "note"],
                 "properties": {
                     "axis": {
@@ -8023,6 +8062,7 @@ pub mod rig_adopt_measured {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Adopt a rig's measured gait values into `rigs.yaml`, stamping where they came from.",
                 "required": ["rig"],
                 "properties": {
                     "rig": {
@@ -9589,6 +9629,7 @@ pub mod map_set_settings {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Change a map's bounds, origin or note, as the Map door's own size field does.",
                 "properties": {
                     "origin": {
                         "type": "array",
@@ -9936,6 +9977,7 @@ pub mod placement_set_pin {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Pin one placement so a later change may not move it, or unpin it.",
                 "required": ["id", "pinned"],
                 "properties": {
                     "id": {
@@ -10114,6 +10156,7 @@ pub mod placement_set_yaw {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Face one placement at an angle in degrees about the up axis.",
                 "required": ["id", "yaw"],
                 "properties": {
                     "id": {
@@ -10299,6 +10342,7 @@ pub mod placement_set_tip {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Set which variant of a tipped piece a placement shows.",
                 "required": ["id", "tip"],
                 "properties": {
                     "id": {
@@ -10543,6 +10587,7 @@ pub mod placement_set_pose {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Set one placement's whole pose, its angle and its tip, in one change.",
                 "required": ["id", "yaw", "tip"],
                 "properties": {
                     "id": {
@@ -10853,6 +10898,7 @@ pub mod placement_set_lift {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Raise one placement off the ground by a number of metres, or put it down.",
                 "required": ["id", "lift"],
                 "properties": {
                     "id": {
@@ -11063,6 +11109,7 @@ pub mod placement_move {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Move one placement to another place on the map, as a drag does, and log the change.",
                 "properties": {
                     "id": {
                         "type": "string",
@@ -11947,6 +11994,7 @@ pub mod label_set {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Set one library piece's label axis to a list of vocabulary tokens, recording who put them there.",
                 "required": ["id", "axis", "tokens"],
                 "properties": {
                     "id": {
@@ -12256,6 +12304,7 @@ pub mod piece_set_mount {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Set where a library piece belongs, its mount, so a generator knows whether it stands on the floor, a wall or a surface.",
                 "required": ["id", "mount"],
                 "properties": {
                     "id": {
@@ -12506,6 +12555,7 @@ pub mod pack_set_excluded {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Leave a pack out of the kit, or bring it back, writing the kit's project file.",
                 "required": ["pack", "excluded"],
                 "properties": {
                     "pack": {
@@ -12625,6 +12675,7 @@ pub mod brush_arm {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Arm a library piece to place, or put the armed one back, as a palette click does.",
                 "required": ["descriptor"],
                 "properties": {
                     "descriptor": {
@@ -12800,6 +12851,7 @@ pub mod composition_arm {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Arm a composition for the Map, or put it down, as the picker's Enter does.",
                 "required": ["composition"],
                 "properties": {
                     "composition": {
@@ -12908,6 +12960,7 @@ pub mod door_open {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Open one of the editor's workspaces, or a tab inside it, as the door keys do.",
                 "required": ["door"],
                 "properties": {
                     "door": {
@@ -13102,6 +13155,7 @@ pub mod piece_select {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Select a library piece on the Meshes shelf, as a row's click does.",
                 "required": ["id"],
                 "properties": {
                     "id": {
@@ -13231,6 +13285,7 @@ pub mod placement_remove {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Remove one placement from the map, and what stands on it, logging the change.",
                 "properties": {
                     "id": {
                         "type": "string",
@@ -13594,6 +13649,7 @@ pub mod stamp_remove {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Take one stamp off the map whole, logging the change.",
                 "properties": {
                     "id": {
                         "type": "string",
@@ -13931,6 +13987,7 @@ pub mod rules_set {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Write one block of a map's rules with new numbers, editing the file as text.",
                 "required": ["example"],
                 "properties": {
                     "example": {
@@ -14368,6 +14425,7 @@ pub mod map_rename {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Rename the open map, moving its file and the files that sit beside it.",
                 "required": ["name"],
                 "properties": {
                     "name": {

@@ -106,6 +106,7 @@ impl Operation for LightPoolBudget {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Read the light pool's budget from a viewer position: which wanting fixtures are real lights and which are starved.",
             "required": ["focus"],
             "properties": {
                 "focus": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "Map-space [x, z] the viewer stands at."},

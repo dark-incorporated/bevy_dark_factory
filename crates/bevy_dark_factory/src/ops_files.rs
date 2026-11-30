@@ -67,6 +67,7 @@ impl ReplaceParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Replace text across the project's files in one change, with one undo that puts every file back byte for byte.",
             "required": ["query", "replacement"],
             "properties": {
                 "query": {"type": "string", "description": "What to find in the project's text files: the text, or a regular expression when `regex` is true."},
@@ -327,6 +328,7 @@ impl EditParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Edit a project file's YAML fields or its lines, keeping comments, and write only when the file still reads.",
             "required": ["path", "edits"],
             "properties": {
                 "path": {"type": "string", "description": "The file to edit, relative to the project's root. The command files (agent, play) and the guide are refused: they are changed on their own pages."},

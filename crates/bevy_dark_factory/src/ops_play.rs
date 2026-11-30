@@ -255,6 +255,7 @@ impl Operation for Play {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Start the project's game on the open map, after the person's trust allows this command and project.",
             "properties": {
                 "map": {"type": "string", "description": "The map to play. Default: the open map."},
                 "camera": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
@@ -328,7 +329,8 @@ impl Operation for PlayStop {
         Undo::None
     }
     fn schema(&self) -> serde_json::Value {
-        json!({"type": "object", "additionalProperties": false, "properties": {}})
+        json!({"type": "object", "additionalProperties": false,
+            "description": "Stop the game this editor started and return to the editor.", "properties": {}})
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let _: serde_json::Map<String, serde_json::Value> = parse(params)?;

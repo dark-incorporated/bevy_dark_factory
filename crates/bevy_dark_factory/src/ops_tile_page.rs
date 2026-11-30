@@ -144,7 +144,7 @@ impl Operation for TilePageEnter {
         Undo::None
     }
     fn schema(&self) -> serde_json::Value {
-        json!({"type": "object", "additionalProperties": false, "properties": {}})
+        json!({"type": "object", "additionalProperties": false, "description": "Open the tile under the Tiles page's cursor and drill to its Meshes page, as right does.", "properties": {}})
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let (answer, said) = Self::decide(ctx, params)?;
@@ -200,7 +200,7 @@ impl Operation for TilePageLeave {
         Undo::None
     }
     fn schema(&self) -> serde_json::Value {
-        json!({"type": "object", "additionalProperties": false, "properties": {}})
+        json!({"type": "object", "additionalProperties": false, "description": "Go back from the Meshes page to the Tiles page, as left does, leaving no tile open.", "properties": {}})
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let (answer, said) = Self::decide(ctx, params)?;
@@ -285,6 +285,7 @@ impl Operation for TileOpen {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Open a tile for editing, as Enter does on the Tiles page, naming the row under the cursor when none is given.",
             "properties": {
                 "id": {"type": "string", "description": "A tile's id as the Tiles page lists it. Absent opens the row under the page's cursor, and on `+ New Tile` raises the name prompt."}
             }
@@ -347,7 +348,7 @@ impl Operation for TileClose {
         Undo::None
     }
     fn schema(&self) -> serde_json::Value {
-        json!({"type": "object", "additionalProperties": false, "properties": {}})
+        json!({"type": "object", "additionalProperties": false, "description": "Put the tile in hand down, as C does, and go back to the Tiles page.", "properties": {}})
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let (answer, said) = Self::decide(ctx, params)?;
@@ -427,6 +428,7 @@ impl Operation for TileNew {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Start a new blank tile, named at once or through the prompt a person types into.",
             "properties": {
                 "name": {"type": "string", "description": "The new tile's name, snake_cased into the kit's namespace. Absent raises the name prompt on the editor's screen for the person to type one."}
             }

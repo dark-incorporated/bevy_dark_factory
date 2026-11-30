@@ -168,6 +168,7 @@ impl Operation for DestructibleSet {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Mark a piece destructible, baking its fracture once and caching the chunks, or take the mark off.",
             "required": ["piece", "on"],
             "properties": {
                 "piece": {"type": "string", "description": "The library piece id."},
@@ -269,6 +270,7 @@ impl Operation for DestructibleHit {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Preview a hit on a destructible piece, reporting which chunks break loose and changing nothing.",
             "required": ["piece", "point", "radius"],
             "properties": {
                 "piece": {"type": "string", "description": "A piece marked destructible."},

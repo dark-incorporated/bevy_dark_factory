@@ -30,6 +30,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Turn the clutter copies of pieces on the open map that look like an earlier one in range.",
             "properties": {
                 "delta": {
                     "description": "The rows an undo puts back. Only an undo may set this: to turn the repeats, call with no parameters.",

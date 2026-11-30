@@ -91,6 +91,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Add a picture to a place's board, remove one, say again what to take from one, or reorder them.",
             "properties": {
                 "action": {"type": "string", "enum": ["add", "remove", "caption", "move"], "description": "add a picture, remove one, say again what to take from one (caption), or reorder (move)."},
                 "place": {"type": "string", "description": "The place whose board: `design` (the game), `design/levels/<map>`, `design/regions/<region>`, or an area. Omit it for the level of the open map."},

@@ -161,6 +161,7 @@ impl Operation for KitCreate {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Make a new, empty kit folder and bind it in the project's kits, as the chooser's new kit row does.",
             "required": ["name"],
             "properties": {
                 "name": {"type": "string", "description": "What the kit is called. Forced to snake_case: lowercase letters, digits and single underscores, starting with a letter. A kit is a directory under assets/blueprint with an empty library.yaml and project.yaml, bound in kits.yaml as its own namespace; the first kit of a project is also where new work lands."}
@@ -259,6 +260,7 @@ impl Operation for KitSetAuthoring {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Point the project's authoring kit at a bound kit, so new imports and tiles land in it.",
             "required": ["kit"],
             "properties": {
                 "kit": {"type": "string", "description": "The directory of a kit this project binds (see blueprint/state or the kits column). New imports and tiles land in it. A kit that is not bound is refused, naming the ones that are, and the kit that is already authoring is refused as a change of nothing."}

@@ -49,6 +49,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Make a reusable composition, a named group of pieces, from the open map's placements or a given set.",
             "required": ["id"],
             "properties": {
                 "id": {"type": "string", "description": "The group's name, snake_case. It is the id stamps refer to."},
@@ -333,6 +334,7 @@ impl Operation for CompositionSetEnvelope {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Change whether one composition claims no tile or fills a tile-shaped box, and fit that box to its members.",
             "required": ["id", "envelope"],
             "properties": {
                 "id": {"type": "string", "description": "The group to change, by id."},
@@ -435,6 +437,7 @@ impl Operation for CompositionRename {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Rename one composition, and every map that stamps it, all or none.",
             "required": ["composition", "name"],
             "properties": {
                 "composition": {"type": "string", "description": "The id of the composition to rename."},
