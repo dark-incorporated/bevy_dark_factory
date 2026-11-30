@@ -6,9 +6,10 @@
 //! thing**, so a toolbar added later cannot arm Move one way and `B` arm it another.
 //!
 //! **What is not claimed: that a "Fill" button arms the fill.** Measured and recorded on the issue:
-//! `Tool` has six variants (Place, Remove, Move, Clone, Run, Note) and **no `Fill`**; `Action::Fill` is a
+//! `Tool` has five variants (Place, Remove, Move, Clone, Run) and **no `Fill`**; `Action::Fill` is a
 //! one-shot flood from the cursor, not a mode. A Fill *toggle* would invent a mode to match a checklist
-//! line, so the toolbar carries the six tools and Fill stays the command `F` is.
+//! line, so the toolbar carries the five tools and Fill stays the command `F` is. **`Note` was the sixth
+//! and is gone (#709)**: a note starts from the select tool's pick, so there is no note mode to arm.
 
 use bevy_dark_factory::editor::{arm_tool, EditorState, Tool};
 
@@ -40,18 +41,18 @@ fn arming_a_tool_through_the_shared_body_toggles_and_says_one_thing() {
 /// **Every tool has a sentence**, so a toolbar can label a button without inventing wording.
 #[test]
 fn every_tool_arms_and_un_arms_with_a_distinct_sentence() {
-    let tools = [Tool::Place, Tool::Remove, Tool::Move, Tool::Clone, Tool::Run, Tool::Note];
+    let tools = [Tool::Place, Tool::Remove, Tool::Move, Tool::Clone, Tool::Run];
     let mut state = EditorState::default();
     let mut said: Vec<String> = Vec::new();
     for tool in tools {
         state.tool = Tool::Place;
         said.push(arm_tool(&mut state, tool, "K"));
     }
-    assert_eq!(said.len(), 6, "six tools, six sentences");
+    assert_eq!(said.len(), 5, "five tools, five sentences");
     // **No two tools say the same thing on the way in**, or a status line cannot tell the author which
     // mode they are in.
     let mut sorted = said.clone();
     sorted.sort();
     sorted.dedup();
-    assert_eq!(sorted.len(), 6, "two tools arm to the same sentence: {said:?}");
+    assert_eq!(sorted.len(), 5, "two tools arm to the same sentence: {said:?}");
 }
