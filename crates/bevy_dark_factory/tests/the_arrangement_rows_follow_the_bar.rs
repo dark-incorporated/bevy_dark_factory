@@ -172,3 +172,70 @@ fn a_switch_to_another_workspace_draws_that_workspaces_rows() {
     assert!(arrangement_rows(&mut app).is_empty(), "Kit has kept none, so its menu has no Map row");
     assert!(nothing_to_choose(&mut app), "and says so");
 }
+
+/// **`Option+Cmd+A` while a field has the keys opens nothing** — the guard `shell_view`'s left-panel and Zen
+/// reader has, and the palette's: the box's `Enter` and `Esc` would eat the next keypress meant for whatever
+/// the person is typing in. `Live(Context::Typing, ..)` with a holder that is not the terminal is a field.
+#[test]
+fn the_save_chord_is_refused_while_a_field_has_the_keys() {
+    let Rig { mut app, .. } = rig("bar_guard");
+    let command = bevy_dark_factory::chords::by_id("layout.save_arrangement").expect("the chord has an id").fixed;
+    let chord = bevy_dark_factory::chords::chord(command);
+
+    // **A field owns the keyboard**: the chord pressed here must do nothing. `Live` is recomputed by
+    // `editor::sense_context` every frame, so the field is opened the way a person opens one — the rule seed's
+    // text field, a real `Option<String>` in `EditorState` — and the frame's own sense then says `Typing`.
+    app.world_mut().resource_mut::<bevy_dark_factory::editor::EditorState>().rule_seed = Some("1".to_owned());
+    updates(&mut app, 3);
+    assert_eq!(app.world().resource::<keys::Live>().0, keys::Context::Typing, "the field is the thing taking the keys");
+    press_chord(&mut app, chord);
+    assert!(
+        !app.world().resource::<bevy_dark_factory::layout_arrangements::ArrangementName>().is_open(),
+        "the box stayed shut while a filter box had the keys"
+    );
+
+    // **And the same press with the tab holding the keys opens it**, so the test is not passing on a chord
+    // that never fires at all.
+    app.world_mut().resource_mut::<bevy_dark_factory::editor::EditorState>().rule_seed = None;
+    updates(&mut app, 3);
+    assert_eq!(app.world().resource::<keys::Live>().0, keys::Context::Map, "the field is shut, so the tab has them");
+    press_chord(&mut app, chord);
+    assert!(
+        app.world().resource::<bevy_dark_factory::layout_arrangements::ArrangementName>().is_open(),
+        "with the tab holding the keys the box opens"
+    );
+}
+
+/// Press `chord` for one frame, its modifiers held, the way `command_run::press_waiting` presses one.
+fn press_chord(app: &mut App, chord: bevy_gooey::Shortcut) {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
+    let mut keys: Vec<KeyCode> = Vec::new();
+    if chord.modifiers.ctrl {
+        keys.push(KeyCode::ControlLeft);
+    }
+    if chord.modifiers.shift {
+        keys.push(KeyCode::ShiftLeft);
+    }
+    if chord.modifiers.alt {
+        keys.push(KeyCode::AltLeft);
+    }
+    if chord.modifiers.meta {
+        keys.push(KeyCode::SuperLeft);
+    }
+    keys.push(chord.key);
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        for key in &keys {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: *key,
+                logical_key: Key::Unidentified(NativeKey::Unidentified),
+                state,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+        updates(app, 2);
+    }
+    updates(app, 4);
+}
