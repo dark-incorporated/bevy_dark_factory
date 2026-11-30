@@ -2,11 +2,13 @@
 //! fence still refuses what needs the person, and the flag is saved with the note.
 
 use blueprint_model::map::Map;
-use blueprint_model::notes::{Change, Notes};
+use blueprint_model::notes::{Anchor, Change, Notes, Subject};
 
 fn claimed(auto: bool) -> (Notes, String) {
     let mut n = Notes::default();
-    let id = n.add_area(&Map::default(), (4, 4, 5, 5), 1.0, (0.0, 0.0, 0.0, 0.0, 0.0), "tidy").unwrap();
+    let anchors: Vec<Anchor> =
+        [(4, 4), (4, 5), (5, 4), (5, 5)].into_iter().map(|(x, z)| Anchor::change(Subject::Cell(x, z))).collect();
+    let id = n.add_on(&Map::default(), anchors, (0.0, 0.0, 0.0, 0.0, 0.0), "tidy").unwrap();
     n.set_auto(&id, auto).unwrap();
     n.send(&id).unwrap();
     n.claim(&id, "omp", 1000).unwrap();
