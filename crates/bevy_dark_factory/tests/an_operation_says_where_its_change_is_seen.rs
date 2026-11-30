@@ -540,7 +540,13 @@ slot:
         ("map_rename", serde_json::json!({"name": "town_two"})),
         ("vocab_add_token", serde_json::json!({"axis": "kind", "name": "crate", "note": "a boxy thing"})),
         ("layout_propose", serde_json::json!({"source": "learned"})),
-        ("note_add", serde_json::json!({"cells": [0, 0, 2, 2], "text": "a wall here"})),
+        (
+            "note_add",
+            serde_json::json!({
+                "anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 2.0, 2.0]}}, "role": "change"}],
+                "text": "a wall here"
+            }),
+        ),
     ];
     let mut agreed = 0usize;
     for (operation, params) in cases {
