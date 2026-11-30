@@ -24,6 +24,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Show the agent's plan to the person as the whole ordered list of steps and their status, replacing what was there.",
             "required": ["items"],
             "properties": {
                 "items": {

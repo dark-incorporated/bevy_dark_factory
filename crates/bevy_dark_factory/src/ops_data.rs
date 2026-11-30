@@ -30,6 +30,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Set one scalar leaf of a registered data file, leaving the rest of the file as it is.",
             "required": ["file", "path", "value"],
             "properties": {
                 "file": {"type": "string", "description": "The registry id of the data file, as listed in data.yaml (blueprint_state project.data_files)."},

@@ -420,6 +420,7 @@ impl Operation for TriggerSet {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Set, change or remove one trigger in a map's scripts file, checked by compiling it.",
             "required": ["map"],
             "properties": {
                 "map": {"type": "string", "description": "The map the trigger belongs to."},

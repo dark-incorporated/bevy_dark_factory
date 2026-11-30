@@ -123,6 +123,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Plant a forest under one stroke on a map's terrain, or one tree by hand, and write it to the map's forest file.",
             "required": ["map"],
             "properties": {
                 "map": {"type": "string", "description": "The map whose forest is planted."},

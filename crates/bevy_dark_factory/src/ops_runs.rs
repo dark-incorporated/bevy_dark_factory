@@ -163,6 +163,7 @@ impl AddParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Add a run to the map: one piece repeated along a path, stored as the run and saved.",
             "required": ["id", "run"],
             "properties": {
                 "id": {"type": "string", "description": "The run's id, unique among the map's placements, stamps and runs. Its rows are `<id>/<n>`."},
@@ -293,6 +294,7 @@ impl SetParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Change one run's path, pitch, corners or gaps, and lay its rows again to match.",
             "required": ["id"],
             "properties": {
                 "id": {"type": "string", "description": "The run to change."},
@@ -416,6 +418,7 @@ impl RemoveParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Take one run off the open map, whole, with every row it lays.",
             "required": ["id"],
             "properties": {"id": {"type": "string", "description": "The run to remove, whole, with every row it lays."}}
         })
@@ -528,6 +531,7 @@ impl ToRunParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Replace a line of rows with the run that lays exactly them, storing the run instead.",
             "required": ["id", "rows"],
             "properties": {
                 "id": {"type": "string", "description": "The id the new run is given."},

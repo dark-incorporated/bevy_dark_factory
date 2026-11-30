@@ -42,6 +42,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Write or edit one tree file, starting it from a preset or setting its fields by dotted path.",
             "required": ["name"],
             "properties": {
                 "name": {"type": "string", "description": "The tree file's name: trees/<name>.tree.yaml in the project."},

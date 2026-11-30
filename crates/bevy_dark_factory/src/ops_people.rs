@@ -355,6 +355,7 @@ impl Operation for PersonSet {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Add or change one person on a map (name, place, faction, home, work, tie), or take them off it.",
             "required": ["map"],
             "properties": {
                 "map": {"type": "string", "description": "The map the person lives on."},
@@ -665,6 +666,7 @@ impl Operation for PeopleRun {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Run a map's people forward a few game days and say where each of them ended up.",
             "required": ["map"],
             "properties": {
                 "map": {"type": "string", "description": "The open map whose people are run."},

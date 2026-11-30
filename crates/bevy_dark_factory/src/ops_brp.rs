@@ -2288,18 +2288,27 @@ fn staged_panels(_: In<Value>, screen: Option<Res<State<crate::screen::Screen>>>
     }))
 }
 
-/// **`blueprint/operation_list` — every operation, its schema, and how it is undone.**
+/// **`blueprint/operation_list` — the operation index, and one operation's help.**
 ///
 /// **A discovery tool, not a page of tools.** The MCP server exposes one tool per operation, but
 /// the *BRP* surface is one list, because a BRP caller can ask. **The always-loaded MCP toolset
 /// stays small** and the rare ones are found here.
 ///
-/// **`{"query": "..."}` searches instead of listing** (#141): only the operations `ops::search`
-/// finds, best first, with the query and the registry's `total` beside them, so a caller knows how
-/// much it did not read. No query, or a blank one, lists every operation as before.
+/// **An index, not a schema dump** (NS-10, #722). With no arguments it answers
+/// `{"total", "operations": [{operation, summary, undo}]}` in registry order: the name, **one
+/// sentence** of what the operation does, and how it is undone. **No row carries `parameters`** —
+/// that is the whole point, and the point SWE-agent, RAG-MCP and the MCP-metadata study all make
+/// from measurement: an agent shown every schema chooses worse than one shown a sentence and the
+/// search that finds the right one. `summary` is [`crate::ops_help::summary`]: the first sentence of
+/// the schema's top-level `description`, cut at a word to [`crate::ops_help::SUMMARY_CHARS`]
+/// characters with `…`; **an operation with no description is an error, never an empty summary**.
+///
+/// **`{"query": "..."}` searches instead of listing** (#141): the same compact rows, the operations
+/// `ops::search` finds, best first, with the query and the registry's `total` beside them, so a
+/// caller knows how much it did not read. No query, or a blank one, lists every operation.
 ///
 /// **`{"operation": "data_set"}` answers for one operation** (#444): its parameters and one example call
-/// ([`crate::ops_help::help`]), a few hundred bytes where the whole list is tens of kilobytes. The name is exact; one that is
+/// ([`crate::ops_help::help`]), a few hundred bytes — **and it is the only form that returns parameters**. The name is exact; one that is
 /// not an operation is refused naming the closest ones. `operation` and `query` are two ways to ask, and asking both is refused.
 fn operation_list(In(p): In<serde_json::Value>) -> Result<Value, String> {
     let query = match p.get("query") {
@@ -2325,22 +2334,24 @@ fn operation_list(In(p): In<serde_json::Value>) -> Result<Value, String> {
         };
         return Ok(crate::ops_help::help(op.as_ref()));
     }
-    let row = |op: &dyn ops::Operation| {
-        json!({
+    // **A compact row: the name, one sentence of what it does, and how it is undone** (NS-10, #722).
+    // **No schema**, which is the whole point of the index; `operation=` above is where parameters are.
+    let row = |op: &dyn ops::Operation| -> Result<Value, String> {
+        Ok(json!({
             "operation": op.name(),
+            "summary": crate::ops_help::summary(op)?,
             "undo": match op.undo() {
                 ops::Undo::None => "none",
                 ops::Undo::Inverse => "inverse",
                 ops::Undo::Snapshot => "snapshot",
             },
-            "parameters": op.schema(),
-        })
+        }))
     };
     let Some(query) = query else {
-        let list: Vec<Value> = ops::registry().iter().map(|op| row(op.as_ref())).collect();
-        return Ok(json!({ "operations": list }));
+        let list: Vec<Value> = ops::registry().iter().map(|op| row(op.as_ref())).collect::<Result<_, _>>()?;
+        return Ok(json!({ "total": list.len(), "operations": list }));
     };
-    let found: Vec<Value> = ops::search(&query).iter().map(|op| row(op.as_ref())).collect();
+    let found: Vec<Value> = ops::search(&query).iter().map(|op| row(op.as_ref())).collect::<Result<_, _>>()?;
     Ok(json!({
         "query": query,
         "total": ops::registry().len(),

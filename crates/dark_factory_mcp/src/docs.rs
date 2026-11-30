@@ -115,16 +115,17 @@ pub const TOOLS: &[ToolDoc] = &[
     },
     ToolDoc {
         name: "blueprint_list_operations",
-        description: "Every operation the running bevy_blueprint editor knows, with each one's parameters' \
-                      JSON schema and how it is undone. Call this before blueprint_apply_operation so the \
-                      parameters are the ones the operation actually takes. Returns the list; it does not \
-                      change anything. The undo column names the strategy an operation declares; \
-                      blueprint_undo_operation performs it. Pass query (words such as \"carve\" or \"note\") \
-                      to get only the operations whose name or parameters match, best first, and total, \
-                      the number of operations there are. Pass operation (an operation's exact name, \
-                      such as data_set) to get only that one operation: each parameter with its \
-                      description, and one example call, in a few hundred bytes rather than the \
-                      whole list. Ask with query or with operation, not both.",
+        description: "Every operation the editor knows, as a compact index: each one's name, one \
+                      sentence of what it does (summary) and how it is undone (undo), in registry \
+                      order. It carries no parameters: that is the whole point of an index, and an \
+                      agent that reads a schema for every operation chooses worse. Search with \
+                      query (words such as \"carve\" or \"note\", or a plain phrase such as \
+                      \"place a piece\"): the same compact rows, best match first, with total, the \
+                      number of operations there are. Then ask operation with an exact name (such \
+                      as data_set) for that one operation's parameters and one example call, a few \
+                      hundred bytes rather than the whole list. A name that is not an operation is \
+                      refused with the closest ones. Ask with query or with operation, not both \
+                      — operation is the one place parameters come back.",
         read_only: true,
         destructive: false,
         idempotent: true,
@@ -858,8 +859,8 @@ pub fn schemas() -> Value {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "query": {"type": "string", "description": "Words to search for, such as carve or note. With them, only the operations whose name or parameters match, best first, and total. Without them, every operation."},
-                "operation": {"type": "string", "description": "One operation's exact name, such as data_set. With it, only that operation: each parameter with its description, and one example call. An unknown name is refused naming the closest. Not with query."},
+                "query": {"type": "string", "description": "Words to search for, such as carve or note, or a phrase such as place a piece. With them, the operations whose name or parameters match, best first, as the same compact rows, and total. Without them, every operation in registry order."},
+                "operation": {"type": "string", "description": "One operation's exact name, such as data_set. With it, only that operation: each parameter with its description, and one example call. The only form that returns parameters. An unknown name is refused naming the closest. Not with query."},
             },
         },
         "blueprint_preview_operation": {

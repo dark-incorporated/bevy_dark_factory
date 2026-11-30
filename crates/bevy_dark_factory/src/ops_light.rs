@@ -141,6 +141,7 @@ impl Operation for LightMap {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Read the light map over the open map: the illuminance each requested cell gets from the map's fixtures.",
             "properties": {
                 "cell_m": {"type": "number", "description": "Metres per grid cell. Default 1."},
                 "range_m": {"type": "number", "description": "How far a fixture reaches, metres. Default 6."},

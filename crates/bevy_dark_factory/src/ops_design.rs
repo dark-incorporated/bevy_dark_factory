@@ -73,6 +73,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Create, move, resize or remove an area of a level, keeping any page written beside it.",
             "required": ["name"],
             "properties": {
                 "map": {"type": "string", "description": "The map whose level the area is on. The open map when omitted."},
@@ -417,6 +418,7 @@ impl StyleParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Change a level's or an area's style page by small edits, or create a new topic page.",
             "required": ["path"],
             "properties": {
                 "path": {"type": "string", "description": "The page, relative to the project root: a Markdown file of a level or an area of the design tree, such as `design/levels/yard/style.md` or `design/levels/yard/areas/docks/dialogue.md`. A game or region page is changed only by a proposal (`blueprint_style_propose`); a board is changed only by `board_set` and an area's rectangle only by `design_area_set`."},

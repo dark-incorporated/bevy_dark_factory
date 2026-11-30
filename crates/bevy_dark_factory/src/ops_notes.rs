@@ -137,6 +137,7 @@ impl AddParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Leave a draft note on a cell rectangle or on pieces of the map, for an agent to work.",
             "required": ["text"],
             "properties": {
                 "cells": {
@@ -268,6 +269,7 @@ impl EditParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Change the text of a draft or open note a person or agent is working.",
             "required": ["id", "text"],
             "properties": {
                 "id": {"type": "string", "description": "The note's id."},
@@ -360,6 +362,7 @@ impl RemoveParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Take a note off the map, so its sign and instructions go with it.",
             "required": ["id"],
             "properties": {"id": {"type": "string", "description": "The note's id. Its sign comes off the map."}}
         })
@@ -444,6 +447,7 @@ impl SendParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Send one draft note, or every draft on the map, so an agent may claim them.",
             "properties": {"id": {"type": "string", "description": "The draft to send. Omit it to send every draft on the map."}}
         })
     }
@@ -552,6 +556,7 @@ impl LeaseParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Hold, keep or hand back the lease on a sent note, so no other agent works it at the same time.",
             "required": ["id", "agent"],
             "properties": {
                 "id": {"type": "string", "description": format!("The note to {what}.")},
@@ -765,7 +770,8 @@ impl Talk {
             "at": {"type": "integer", "minimum": 0, "description": "The call's time in seconds since the Unix epoch. Omit it."}
         });
         props.as_object_mut().expect("object").extend(extra.as_object().expect("object").clone());
-        json!({"type": "object", "additionalProperties": false, "required": required, "properties": props})
+        json!({"type": "object", "additionalProperties": false,
+            "description": "Carry a sent note through the exchange between the person and the agent, from asking to finishing and keeping.", "required": required, "properties": props})
     }
 
     fn apply(self, ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
@@ -1057,6 +1063,7 @@ impl Operation for NoteUndoWork {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Undo all the work a done note's operations did on the map, as one step, and send the note again.",
             "required": ["id"],
             "properties": {
                 "id": {"type": "string", "description": "A done note whose work to undo: every operation it ran is reverted as one step and the note is sent again with its history. Refused, naming the later operation, when one touched the same placements or cells."},

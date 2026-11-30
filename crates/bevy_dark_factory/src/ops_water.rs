@@ -37,6 +37,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Place a spring, a sink or a lake in a map's water plan, or clear every one of them.",
             "required": ["map"],
             "properties": {
                 "map": {"type": "string", "description": "The map whose water is edited."},
@@ -296,6 +297,7 @@ impl Operation for WaterRun {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Run a map's springs, sinks and lakes over its terrain until the water settles, and keep the result.",
             "required": ["map"],
             "properties": {
                 "map": {"type": "string", "description": "The map whose water is run."},

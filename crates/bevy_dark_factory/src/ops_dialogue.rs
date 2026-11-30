@@ -110,6 +110,7 @@ impl Operation for DialoguePreview {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Walk one path through a conversation, reporting the lines and choices met and changing nothing.",
             "required": ["conversation"],
             "properties": {
                 "conversation": {"type": "string", "description": "The conversation's name in the project's dialogue script."},

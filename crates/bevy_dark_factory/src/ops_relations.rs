@@ -26,6 +26,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Nudge the open map's pieces until its relation rules hold, writing the rows it moved.",
             "properties": {
                 "delta": {
                     "description": "The rows an undo puts back. Only an undo may set this: to mend the map, call with no parameters.",
@@ -342,6 +343,7 @@ pub mod relations_add {
             json!({
                 "type": "object",
                 "additionalProperties": false,
+                "description": "Add one relation to the open map's relations file, or take one out again.",
                 "properties": {
                     "of": {"type": "string", "description": "The placement id the relation is about."},
                     "kind": {"type": "object", "description": "The relation, in relations::Kind's shape: {\"Faces\": \"id\"}, {\"Near\": {\"to\": \"id\", \"within\": 2.0}}, {\"ReachableFrom\": {\"from\": \"id\", \"clearance\": 0.6}}, ..."},

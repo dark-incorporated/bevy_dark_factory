@@ -52,6 +52,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Put one composition on the open map as a stamp, at an anchor, yaw and id on it.",
             "required": ["of", "at"],
             "properties": {
                 "of": {"type": "string", "description": "The composition to stamp, by id (see composition_define)."},

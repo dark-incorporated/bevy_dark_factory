@@ -71,6 +71,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Add or carve one primitive in a map's volume, replace one, remove one, or clear the list.",
             "required": ["map"],
             "properties": {
                 "map": {"type": "string", "description": "The map whose volume is edited."},
@@ -328,6 +329,7 @@ impl SetParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Set a map's whole volume carve list in one logged, undoable change, or refuse it whole.",
             "required": ["map", "edits"],
             "properties": {
                 "map": {"type": "string", "description": "The map whose volume is replaced."},

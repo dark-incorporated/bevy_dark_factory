@@ -29,6 +29,7 @@ impl Params {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Set one field of a family crate's settings file, refusing a value its own type cannot read.",
             "required": ["crate", "field", "value"],
             "properties": {
                 "crate": {"type": "string", "description": "The family crate whose settings are written, as listed in family.yaml."},
@@ -144,6 +145,7 @@ impl PieceParams {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Put a family crate's settings on one placement of the open map, or take them off it.",
             "required": ["id", "crate"],
             "properties": {
                 "id": {"type": "string", "description": "The placement's id, as the map file names it."},
