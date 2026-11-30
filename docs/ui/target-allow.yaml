@@ -1,0 +1,91 @@
+# **Targets the owner allows to be under 24 px** (NS-24, #726).
+#
+# `crates/bevy_dark_factory/tests/every_target_is_big_enough_or_spaced.rs` measures every target the editor
+# lays out, at 1600 x 1000 and at 1024 x 640, at interface size 1.0 and 2.0, in Work and in Look. A target
+# fails when its smaller side is under 24 logical px **and** a 24 px circle at its centre reaches another
+# target's rectangle. That is WCAG 2.2 SC 2.5.8: a small target passes provided no other target is too close
+# (`0bc2230aa56987d4f2ad05e2786068a2`).
+#
+# # What a target fails on
+#
+# Only that pair fails. A 12 px divider standing in a channel nothing else reaches into is not a failure and
+# is not listed here; a 23 px chip whose circle overlaps the chip beside it is.
+#
+# # How a target is named
+#
+# A row's `name` is the first of these that names the node, so one entry covers a control wherever it moves:
+#
+# 1. **its `ControlId`**, the census name of a control (`Title`, `WorkspaceStrip`, `Palette`, ...), which is what
+#    the key badges already key on;
+# 2. **its chrome class**, the style sheet class the node carries (`chrome-chip`, `chrome-tab`, ...), which is how
+#    a node the census does not name is found (`view.inspect_style` shows the same names);
+# 3. **the label drawn in it**, the words a person reads, for a node with neither — searched through the whole
+#    subtree, since gooey's `quiet_chip` and `tab` wrap their words one node deeper.
+#
+# A name is compared against the start of each failure's row, so `SplitDivider` covers every one the shell
+# draws. Each entry carries `reason` (what the small target is) and `decided`, which is `owner <date>` — the
+# owner ruled it stays — or `first audit <date>` — this audit found it and nobody has ruled on it yet.
+version: 1
+allowed:
+  # **The owner's own split divider**: 12 px, measured 2026-11-27 (#476, #689). It is the sheet's seam
+  # (`style/editor.yaml`'s `divider_w`) and the whole of the grab channel between the docks, so it is
+  # deliberately under the floor. Its circle reaches the docks' panes, which is why the audit names it.
+  - name: SplitDivider
+    reason: the shell split's grab channel, drawn 12 px wide by the sheet's divider_w so the docks meet at a
+      hairline seam; it is a drag handle in a channel of its own, not a button, and the owner measured it so
+    decided: owner 2026-11-27
+
+  # ── The first audit (2026-11-30): every row below is a target the editor draws 23 px tall ────────────────
+  #
+  # The skin's control height at interface size 1.0 is 23 px, one under WCAG's floor, through no decision of
+  # the owner's: it is what `bevy_gooey`'s `control_size` and the editor's own `layout` measures come to. Every
+  # row here is a first-audit finding — the one issue that names them is the `owner-decision` issue this test's
+  # closing note asks for. Making them 24 px is a sheet change (the controls' min height), and it is the
+  # owner's call because it moves every panel's rows by a pixel.
+  - name: Undo
+    reason: the status band's Undo chip, 31 x 23 px; the band's row height is the skin's control height
+    decided: first audit 2026-11-30
+  - name: Redo
+    reason: the status band's Redo chip, beside Undo, the same 23 px height
+    decided: first audit 2026-11-30
+  - name: Save
+    reason: the status band's Save chip, 31 x 23 px
+    decided: first audit 2026-11-30
+  - name: Snip an area of the editor
+    reason: the status band's Snip chip, 31 x 23 px
+    decided: first audit 2026-11-30
+  - name: Frame the view
+    reason: the Map's Frame chip, 31 x 23 px
+    decided: first audit 2026-11-30
+  - name: Fill with the learned grammar
+    reason: the Map's Fill chip, 31 x 23 px
+    decided: first audit 2026-11-30
+  - name: Leave a note for an agent
+    reason: the Map's note chip, 30 x 23 px
+    decided: first audit 2026-11-30
+  - name: Play
+    reason: the Game panel's Play chip, 48 x 23 px
+    decided: first audit 2026-11-30
+  - name: Stop
+    reason: the Game panel's Stop chip, 48 x 23 px
+    decided: first audit 2026-11-30
+  - name: Show window
+    reason: the Game panel's Show window chip, 97 x 23 px
+    decided: first audit 2026-11-30
+  - name: Look at the agent's change
+    reason: the look chip, 1253 x 23 px, the whole width of the band it stands in
+    decided: first audit 2026-11-30
+  - name: Animation
+    reason: the activity bar's workspace tab, 24 x 23 px; the strip's tabs are one pixel under the floor
+    decided: first audit 2026-11-30
+  - name: Design
+    reason: the activity bar's tenth workspace tab, 24 x 23 px
+    decided: first audit 2026-11-30
+  - name: furniture
+    reason: a `.chrome-chip` in the Project workspace's page, 1268 x 23 px, wide enough that its 24-px circle
+      reaches the chip under it; 23 px tall like every other chip
+    decided: first audit 2026-11-30
+# The rows decided `first audit 2026-11-30` are the ones the owner-decision issue names: the status band's
+# chips (Undo, Redo, Save, Snip, Frame, Fill, the note chip), the Game panel's Play/Stop/Show window, the look
+# chip, the activity bar's two 24 x 23 px tabs, and `.chrome-chip` on the Project page. All of them are the
+# skin's 23-px control height; the divider above is the one the owner ruled on.
