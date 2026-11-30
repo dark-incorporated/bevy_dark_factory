@@ -38,7 +38,7 @@ Leave out `env` unless you moved the port. The server does not start the editor:
 
 | flag | meaning |
 |---|---|
-| `--project <dir>` | the project the editor is working on; a change made while the editor has another one open is refused. **Without it the server follows the editor**: whatever it has open, including none (the Projects home), and `blueprint_open_project` opens one. Tools that read project files from disk (`blueprint_decide`, `blueprint_list_rules`, `blueprint_list_snips`, `blueprint_project_feedback_list`) need it. |
+| `--project <dir>` | the project the editor is working on; a change made while the editor has another one open is refused. **Without it the server follows the editor**: whatever it has open, including none (the Projects home), and `blueprint_open_project` opens one. Tools that read project files from disk (`blueprint_decide`, `blueprint_list_rules`, `blueprint_project_feedback_list`) need it. |
 | `--hide-tools <a,b>` | tool names not served at all, so an agent's tool list does not hold them; a benchmark arm, not a permission. A name this build has no tool for is refused at start. |
 | `--emit-docs` | print the generated tool reference to stdout and exit. |
 | `--help` | print the usage and exit. |
@@ -55,13 +55,13 @@ ssh <mac> "'/Applications/Dark Factory.app/Contents/MacOS/dark_factory_mcp'"
 
 ## The tools
 
-There are 32 tools — the table below names every one, and a test (`the_readme_names_every_tool`) fails naming any it leaves out — and the set is small on purpose: an agent pays for every tool it is offered, on every turn. The operation tools are a discovery surface. `blueprint_list_operations` says what the editor can do (`query` searches, `operation` answers for one with its parameters and an example), `blueprint_preview_operation` shows what one would change, `blueprint_apply_operation` runs it and records it in the operation log, and `blueprint_undo_operation` takes one back.
+There are 31 tools — the table below names every one, and a test (`the_readme_names_every_tool`) fails naming any it leaves out — and the set is small on purpose: an agent pays for every tool it is offered, on every turn. The operation tools are a discovery surface. `blueprint_list_operations` says what the editor can do (`query` searches, `operation` answers for one with its parameters and an example), `blueprint_preview_operation` shows what one would change, `blueprint_apply_operation` runs it and records it in the operation log, and `blueprint_undo_operation` takes one back.
 
 | group | tools |
 |---|---|
 | Orient | `blueprint_guide`, `blueprint_self_test`, `blueprint_state`, `blueprint_read_oplog`, `blueprint_read_log`, `blueprint_schema`, `blueprint_list_pieces`, `blueprint_list_rules` |
 | Change | `blueprint_list_operations`, `blueprint_preview_operation`, `blueprint_apply_operation`, `blueprint_undo_operation`, `blueprint_run_command`, `blueprint_open_project`, `blueprint_jobs_stop` |
-| See | `blueprint_capture_still`, `blueprint_capture_sequence`, `blueprint_frame_view`, `blueprint_snip`, `blueprint_list_snips` |
+| See | `blueprint_capture_still`, `blueprint_capture_sequence`, `blueprint_frame_view`, `blueprint_snip` |
 | Style and checks | `blueprint_style`, `blueprint_style_propose`, `blueprint_decide`, `blueprint_volume_report` |
 | Hand back | `blueprint_present`, `blueprint_wish`, `blueprint_lesson` |
 | Reports | `blueprint_feedback_list`, `blueprint_project_feedback_list`, `blueprint_feedback_file_issue` |

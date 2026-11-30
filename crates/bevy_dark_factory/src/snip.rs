@@ -28,7 +28,7 @@ use bevy::prelude::*;
 use bevy::ui::Pressed;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::window::{PrimaryWindow, Window};
-use dark_factory_snip::{CameraView, PlacedIn, SnipRecord, write_snip};
+use dark_factory_snip::{CameraView, PlacedIn};
 
 use crate::chrome;
 use crate::editor::{EditorState, Placement, StampedPiece};
@@ -91,15 +91,21 @@ fn picture_px(rect: [f32; 4]) -> [i64; 4] {
     rect.map(|v| v.round() as i64)
 }
 
+/// A surface rectangle in the window's logical pixels: the surface is the logical size times the scale factor.
+///
+/// **The note writes no window rectangle**, because a note has no record of its own; this stays because the
+/// snip crate's coordinate rule is the editor's answer for a rectangle in logical pixels, and the unit test
+/// below pins it. `#[allow(dead_code)]` for the one build the test is not in.
+#[allow(dead_code)]
+fn logical_px(surface: [f32; 4], scale: f32) -> [f32; 4] {
+    surface.map(|v| v / scale)
+}
+
 /// Is a point inside a rectangle, edges included? Both are in surface pixels.
 fn under(rect: [f32; 4], at: Vec2) -> bool {
     at.x >= rect[0] && at.x <= rect[2] && at.y >= rect[1] && at.y <= rect[3]
 }
 
-/// A surface rectangle in the window's logical pixels: the surface is the logical size times the scale factor.
-fn logical_px(surface: [f32; 4], scale: f32) -> [f32; 4] {
-    surface.map(|v| v / scale)
-}
 
 /// `Cmd+\` arms the snip, and pressed again it disarms. Escape disarms while no note is open.
 pub fn snip_key(
@@ -300,24 +306,41 @@ pub fn placements_under(
 /// rectangle, written beside the note's notes file and named on the note, so **one note is the whole
 /// record** — the rectangle, the words and the picture — and `target/loop/captures/snips/` holds nothing.
 ///
-/// **The picture lands after the confirm**, a frame or more later, because the renderer captures
-/// asynchronously. The note is written when it lands, and a headless editor ([`CanRender`] false) is
-/// refused before anything is asked of the renderer.
+/// **One picture and no second record.** The crop goes through [`dark_factory_snip::crop_png`], the same
+/// code `blueprint_snip` uses, so no `.json` is written beside it: the note is where the words, the
+/// rectangle and the picture's path live, and a record file beside the picture would be a second answer
+/// to "what did the person ask" — the thing this issue deletes.
+///
+/// **The note is a registered operation.** The picture lands after the confirm, a frame or more later,
+/// because the renderer captures asynchronously; when it lands the editor dispatches `note_add`, the
+/// same call a pick makes and an agent makes, so the snip is one line in the log and one `Cmd+Z`. A
+/// headless editor ([`CanRender`] false) is refused before anything is asked of the renderer.
 #[allow(clippy::too_many_arguments)]
 pub fn snip_commit(
     mut snip: ResMut<SnipEdit>,
     mut state: ResMut<EditorState>,
-    project: Option<Res<Project>>,
-    open: Option<Res<OpenMap>>,
+    mut project: Option<ResMut<Project>>,
+    mut open: Option<ResMut<OpenMap>>,
     can_render: Option<Res<CanRender>>,
     camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
+    // **What stands in the rectangle**, placements and stamped rows alike, so a note over a stamp names
+    // its rows (B-031): the picture is of the window, and the pieces recorded with it are the same list a
+    // snip used to keep.
+    placed: Query<(&Placement, &GlobalTransform)>,
+    stamped: Query<(&StampedPiece, &GlobalTransform)>,
     mut commands: Commands,
 ) {
     let Some(pending) = snip.confirmed.take() else {
         return;
     };
-    let Some(project) = project.as_deref() else {
+    // **A picture is of the window**, so no window is no picture; the check is the refusal's, and the
+    // value itself is not read (the readback carries the picture).
+    if window.is_none() {
+        state.status.problem("there is no window to take a picture of; nothing was saved.".to_owned());
+        return;
+    }
+    let (Some(project), Some(open)) = (project.as_deref_mut(), open.as_deref_mut()) else {
         state.status.problem("no project is open, so nothing was saved.".to_owned());
         return;
     };
@@ -327,15 +350,6 @@ pub fn snip_commit(
         );
         return;
     }
-    let Some(window) = window else {
-        state.status.problem("there is no window to take a picture of; nothing was saved.".to_owned());
-        return;
-    };
-    let Some(open) = open.as_deref() else {
-        state.status.problem("no map is open, so there is no ground to note; nothing was saved.".to_owned());
-        return;
-    };
-    let scale = window.resolution.scale_factor();
     let r = pending.rect;
     let physical = picture_px(r);
 
@@ -362,59 +376,58 @@ pub fn snip_commit(
     let stem = format!("note-picture-{taken_at_ms}");
     let text = pending.note;
     let root: PathBuf = project.root.clone();
-    let map = open.map.clone();
     let camera_view = CameraView { translation: cam_tf.translation().to_array(), forward: cam_tf.forward().as_vec3().to_array() };
+    // **The pieces the rectangle covers**, taken here, where the camera and the two queries are: the
+    // readback's observer may run a frame later and holds no world of its own.
+    let covered = placements_under(r, cam, cam_tf, &placed, &stamped);
 
     commands.spawn(Screenshot::primary_window()).observe(
-        move |shot: On<ScreenshotCaptured>, mut state: ResMut<EditorState>, mut ledger: Option<ResMut<crate::turn_ledger::TurnLedger>>| {
-            let rgba = match shot.image.clone().try_into_dynamic() {
-                Ok(dynamic) => dynamic.to_rgba8(),
-                Err(e) => {
-                    state.status.problem(format!("the capture cannot become a picture ({e:?}); nothing was saved."));
-                    return;
-                }
+        move |shot: On<ScreenshotCaptured>,
+              mut state: ResMut<EditorState>,
+              mut project: Option<ResMut<Project>>,
+              mut open: Option<ResMut<OpenMap>>,
+              mut ledger: Option<ResMut<crate::turn_ledger::TurnLedger>>| {
+            let Ok(dynamic) = shot.image.clone().try_into_dynamic() else {
+                state.status.problem("the capture cannot become a picture; nothing was saved.".to_owned());
+                return;
             };
-            let (w, h) = rgba.dimensions();
-            let record = SnipRecord {
-                stem: stem.clone(),
-                taken_at_ms,
-                map: map.name.clone(),
-                active_tool: "note".to_owned(),
-                note: text.clone(),
-                rect_window_px: logical_px(r, scale),
-                scale_factor: scale,
-                rect_picture_px: physical,
-                size: [0, 0],
-                picture: [0, 0],
-                picture_file: String::new(),
-                camera: Some(camera_view.clone()),
-                cursor_world: None,
-                placements: Vec::new(),
-            };
-            let files = match write_snip(&dir, &stem, (w, h, rgba.into_raw()), physical, record) {
-                Ok(files) => files,
+            // **The whole window as a PNG, then the rectangle cut from it**, both through the snip
+            // crate: `cuto` is the one encoder and `crop_png` the one cut, so the bytes on disk are the
+            // bytes `blueprint_snip` would write for the same rectangle.
+            let crop = match dark_factory_snip::window_crop(&dynamic, physical) {
+                Ok(crop) => crop,
                 Err(e) => {
                     state.status.problem(e);
                     return;
                 }
             };
-            let picture = files.png.strip_prefix(&root).unwrap_or(&files.png).display().to_string().replace('\\', "/");
-            let anchors = vec![blueprint_model::notes::Anchor::change(blueprint_model::notes::Subject::Region { rect })];
-            let Ok(mut notes) = blueprint_model::notes::Notes::load(&notes_path) else {
-                state.status.problem("the notes file could not be read, so the note was not left.".to_owned());
-                return;
-            };
-            let Ok(id) = notes.add_on(&map, anchors, (camera_view.translation[0], camera_view.translation[1], camera_view.translation[2], 0.0, 0.0), &text) else {
-                state.status.problem("the notes file refused the note.".to_owned());
-                return;
-            };
-            if notes.set_picture(&id, Some(picture.clone())).is_err() || notes.save(&notes_path).is_err() {
-                state.status.problem("the notes file refused the note.".to_owned());
+            // **One file, and never a second record**: `create_new` refuses to replace an earlier picture.
+            let at = dir.join(format!("{stem}.png"));
+            if at.exists() {
+                state.status.problem(format!("{} already exists, so nothing was saved.", at.display()));
                 return;
             }
-            state.status.note(format!("note {id} left with the picture of its region"));
+            if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&at, &crop.png)) {
+                state.status.problem(format!("could not write {}: {e}; nothing was saved.", at.display()));
+                return;
+            }
+            let picture = at.strip_prefix(&root).unwrap_or(&at).display().to_string().replace('\\', "/");
+            let anchors = vec![blueprint_model::notes::Anchor::change(blueprint_model::notes::Subject::Region { rect })];
+            let params = serde_json::json!({
+                "anchors": anchors,
+                "text": text,
+                "picture": picture,
+                "camera": [camera_view.translation[0], camera_view.translation[1], camera_view.translation[2], 0.0, 0.0],
+            });
+            // **The one door every note takes**: the same `note_add` a pick and an agent dispatch, so the
+            // snip is one line in the log and one `Cmd+Z`.
+            let (Some(project), Some(open)) = (project.as_deref_mut(), open.as_deref_mut()) else {
+                state.status.problem("the project closed before the picture landed; nothing was saved.".to_owned());
+                return;
+            };
+            crate::editor::dispatch_note(Some(project), open, &mut state, "note_add", params, "snip a region");
             if let Some(ledger) = ledger.as_mut() {
-                ledger.note_pictured(&id, &text, &picture, rect, &map, &root);
+                ledger.note_pictured(&text, &picture, &covered, rect, &root);
             }
         },
     );

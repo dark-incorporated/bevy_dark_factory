@@ -27,6 +27,7 @@ use bevy_dark_factory::snip::SnipEdit;
 use bevy_dark_factory::harness;
 use bevy_dark_factory::keys;
 use bevy_dark_factory::project::OpenMap;
+use bevy_dark_factory::editor::{Placement, StampedPiece};
 use bevy_dark_factory::sequencer::CanRender;
 use bevy_dark_factory::surface::Surface;
 use bevy_dark_factory::view::MainCamera;
@@ -180,6 +181,16 @@ fn a_snip_becomes_a_note_with_a_region_and_its_picture() {
     let at = root.join(picture);
     assert!(at.is_file(), "the note's picture exists at {}: {picture}", at.display());
 
+    // **One picture and no second record**: the folder holds the PNG the note names, and no `.json`.
+    let folder = at.parent().expect("the picture has a folder");
+    let beside: Vec<String> =
+        std::fs::read_dir(folder).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    assert!(beside.iter().any(|f| *f == format!("{}.png", at.file_stem().unwrap().to_string_lossy())), "the picture is there: {beside:?}");
+    assert!(
+        !beside.iter().any(|f| f.ends_with(".json") && f.starts_with("note-picture-")),
+        "no record is written beside the picture: {beside:?}"
+    );
+
     // **Nothing is written where snips used to go.**
     let snips = root.join("target/loop/captures/snips");
     assert!(!snips.exists() || std::fs::read_dir(&snips).map(|d| d.count()).unwrap_or(0) == 0, "nothing is written under {}", snips.display());
@@ -192,5 +203,81 @@ fn a_snip_becomes_a_note_with_a_region_and_its_picture() {
         state["bundle"]["picture_path"].as_str(),
         Some(picture.as_str()),
         "blueprint_state note= returns the picture's path: {state}"
+    );
+
+    // **The note is a registered operation**: one `note_add` line in the log, carrying the picture, and
+    // one `Cmd+Z` takes the note off.
+    let log = std::fs::read_to_string(root.join("assets/blueprint/oplog.jsonl")).unwrap_or_default();
+    let line = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .find(|e| e["op"] == "note_add" && e["params"]["picture"].as_str() == Some(picture.as_str()))
+        .unwrap_or_else(|| panic!("no note_add line carrying the picture in:\n{log}"));
+    assert_eq!(line["outcome"], "applied", "the note_add applied: {line}");
+
+    // **Undo takes the note off the map**, and **its picture stays** so the undo of a later resolve can
+    // put the note back: a removed note's picture is never deleted (#710).
+    let open_now = app.world().resource::<OpenMap>().clone();
+    let mut ctx = bevy_dark_factory::ops::Ctx {
+        project: Some(app.world().resource::<bevy_dark_factory::project::Project>().clone()),
+        open: Some(open_now),
+        session: "test".to_owned(),
+        ..bevy_dark_factory::ops::Ctx::default()
+    };
+    bevy_dark_factory::ops::undo(&mut ctx, None).unwrap_or_else(|e| panic!("the undo was refused: {}", e.0));
+    let after = Notes::load(&notes_path).unwrap_or_else(|e| panic!("{}: {e}", notes_path.display()));
+    assert!(after.notes.is_empty(), "the undo took the note off: {:?}", after.notes);
+    assert!(at.is_file(), "the picture stays after the note is undone, so a redo can restore the note");
+
+
+}
+
+/// **A snip over a stamp names the stamp's rows**, under the stamp's own id (B-031): `snip_taken` used
+/// to record them, and `note_pictured` takes its pieces from what the editor gathered through
+/// `placements_under`, so a note over a stamped house labels the turn that touched its rows.
+#[test]
+fn a_snip_over_a_stamp_names_its_rows_under_the_stamp() {
+    let root = fixtures::Fixture::new("snip_over_a_stamp")
+        .descriptor("site/wall", "alpha")
+        .composition("site/room", &[("site/wall", "site/wall", (0.0, 0.0))])
+        .build("m");
+    let map = root.join("assets/blueprint/maps/m.map.yaml");
+    fixtures::add_stamp(
+        &map,
+        r#"{id: "room@1", of: "site/room", at: [0.0, 0.0], yaw: 0.0, overrides: [], of_fingerprint: null, owned: false, owned_because: null, note: null}"#,
+    );
+    // **The gathering the snip does, against the editor's own entities**: a readback needs a render
+    // world, so this asks `placements_under` where `snip_commit` does, on the same camera and the same
+    // two queries.
+    let mut app = harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    for _ in 0..8 {
+        app.update();
+    }
+    use bevy::ecs::system::RunSystemOnce;
+    let found = app
+        .world_mut()
+        .run_system_once(
+            |camera: Single<(&Camera, &GlobalTransform), With<MainCamera>>,
+             placed: Query<(&Placement, &GlobalTransform)>,
+             stamped: Query<(&StampedPiece, &GlobalTransform)>,
+             window: Single<&Window>| {
+                let (cam, tf) = *camera;
+                let size = window.resolution.physical_size();
+                bevy_dark_factory::snip::placements_under(
+                    [0.0, 0.0, size.x as f32, size.y as f32],
+                    cam,
+                    tf,
+                    &placed,
+                    &stamped,
+                )
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    // **A stamped row is listed under its row id, with the stamp it belongs to**, which is what
+    // `stamp_remove` takes: `room@1/site/wall` belongs to `room@1`.
+    assert!(
+        found.iter().any(|p| p.stamp.as_deref() == Some("room@1") && p.id.starts_with("room@1/")),
+        "a snip over the stamp records its row under the stamp's id: {found:?}"
     );
 }

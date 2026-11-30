@@ -81,11 +81,11 @@
   },
   {
    "at": 3.85,
-   "mcp": "blueprint_list_snips",
+   "mcp": "blueprint_state",
    "args": {
-    "limit": 1
+    "note": "n1"
    },
-   "caption": "agent: reads the snip"
+   "caption": "agent: reads the note the snip left"
   },
   {
    "at": 4.15,

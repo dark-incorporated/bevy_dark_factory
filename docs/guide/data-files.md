@@ -250,6 +250,7 @@ A `Fire` standing on a placement draws the crate's flame and the light the pool 
 | Written by | The editor's snip (`Cmd+\`) and the MCP server's `blueprint_snip`, both through `dark_factory_snip`. Each file is created new, so an existing file is never replaced. |
 | Live reload | No. |
 | Read by | An agent, through `blueprint_state note=<id>`; the editor's notes list names it. The game does not read it. |
+| Removed with the note? | **No.** A note removed by `note_remove` or by `Cmd+Z` of its own `note_add` leaves its picture where it is, so undoing a later edit that put the note back has the picture to put back with it. Nothing in the editor deletes these files; a person pruning the folder deletes only pictures no note names. |
 | Format version | None. |
 
 ## Feedback reports about the project

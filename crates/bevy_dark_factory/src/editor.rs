@@ -2712,7 +2712,7 @@ fn remove_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut Ed
 
 /// The one dispatch the three note verbs share: build the context, dispatch, put the map back, and
 /// put the change on the undo stack so Cmd+Z takes it back.
-fn dispatch_note(
+pub(crate) fn dispatch_note(
     project: Option<&mut Project>,
     open: &mut OpenMap,
     state: &mut EditorState,

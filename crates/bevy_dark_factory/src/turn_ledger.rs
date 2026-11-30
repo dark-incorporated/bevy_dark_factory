@@ -887,20 +887,16 @@ impl TurnLedger {
     /// the picture's path, on the turns whose pieces stand on that rectangle.
     ///
     /// This replaces `snip_taken`, because a snip is a note now: the label comes from the note's own
-    /// picture rather than from a second record beside it. A piece is on the rectangle when its
-    /// position is inside it, in map metres — the same test the sign over a note is drawn by.
-    pub fn note_pictured(&mut self, id: &str, text: &str, picture: &str, rect: [f32; 4], map: &blueprint_model::map::Map, root: &Path) {
-        let pieces: Vec<String> = map
-            .placements
-            .iter()
-            .filter(|p| p.at.0 >= rect[0] && p.at.0 < rect[2] && p.at.1 >= rect[1] && p.at.1 < rect[3])
-            .map(|p| p.id.clone())
-            .collect();
+    /// picture rather than from a second record beside it. `covered` is what the editor recorded standing
+    /// in the rectangle — the placements and the stamped rows, a stamp's row under the stamp's own id
+    /// (B-031) — so a note over a stamped house labels the turn that touched its rows.
+    pub fn note_pictured(&mut self, text: &str, picture: &str, covered: &[dark_factory_snip::PlacedIn], rect: [f32; 4], root: &Path) {
+        let pieces: Vec<String> = covered.iter().map(|placed| placed.id.clone()).collect();
         self.item_noted(
             root,
             Item {
                 source: "note".to_owned(),
-                name: id.to_owned(),
+                name: picture.to_owned(),
                 note: text.to_owned(),
                 region: json!({"map_m": rect, "picture": picture}),
                 pieces,
