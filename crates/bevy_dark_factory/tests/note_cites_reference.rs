@@ -28,7 +28,9 @@ fn a_resolve_citing_a_picture_no_board_has_is_refused() {
     let open = app.world().resource::<OpenMap>().clone();
     let path = notes::path_for_map(&open.map_path);
     let mut c = Ctx { project: Some(app.world().resource::<Project>().clone()), open: Some(open), session: "test".to_owned(), source: Source::Agent, ..Ctx::default() };
-    run(&mut c, "note_add", json!({"cells": [0, 0, 2, 2], "text": "like the courthouse"})).unwrap();
+    // **A rectangle of ground is one Change anchor in map metres** (#705).
+    let note = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 2.0, 2.0]}}, "role": "change"}], "text": "like the courthouse"});
+    run(&mut c, "note_add", note).unwrap();
     run(&mut c, "note_send", json!({})).unwrap();
     let id = Notes::load(&path).unwrap().notes[0].id.clone();
     run(&mut c, "note_claim", json!({"id": id, "agent": "omp", "at": 1000})).unwrap();
