@@ -1220,6 +1220,12 @@ impl Blueprint {
                        terminal is the pane Cmd+J cycles: placement (maximised, collapsed or quarter), next (what the next \
                        press reaches), tabs, shell_live (whether a shell is actually running) and height in logical pixels, \
                        so a drive that pressed the chord reads what moved. \
+                       agent_writes says whether a person has paused your writes and what that pause refused: \
+                       paused (true while View > Pause agent writes is on, when every write and your undo are \
+                       refused) and refused, how many writes this pause has turned away. Read it before a write \
+                       rather than learning by a refusal, and do not retry while paused is true; refused goes \
+                       back to 0 when the person turns the switch on again, so a number that fell is a fresh \
+                       request. Previews are not writes and still answer. \
                        Returns that summary \
                        as JSON, and changes nothing. \
                        Call it before a change to know what you are changing, and after one to check \

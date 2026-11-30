@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-11-30
 
+- **721** `d1ce7e55` The editor's state says when a person has paused the agent's writes and how many that pause refused *For you: An agent can now read that its writes are paused, and how many it has had turned away, instead of learning it one refusal at a time.* *No clip: visible, not yet recorded: fleet worker*
 - **718** `a6548e4cf4` The design vision says the shortcut badges show while K is held, credits ExposeHK to its real authors, and its research-gap paragraph names the papers the corpus now holds *No clip: a docs-only correction of docs/ui/vision.md; proved by rg finding no 'holding a modifier' in it and 'Harrison' in P4*
 
 ## 2026-11-28

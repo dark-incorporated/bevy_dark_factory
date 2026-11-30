@@ -50,6 +50,16 @@ use crate::world_lists::Follow;
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AgentPause(pub bool);
 
+/// **How many agent writes this pause has refused** (NS-09, #721).
+///
+/// The count belongs to **one** pause, not to the sitting: turning the pause on sets it to zero. A number
+/// that climbed across every pause would answer "how often has a person stopped me today", which is a
+/// different question from the one an agent asks — *is this refusal new, or am I retrying into the same
+/// wall?* **It is the state's to say and nothing else's**: an agent reads it from
+/// `blueprint_state.agent_writes.refused`, and a person's switch is the only thing that resets it.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PauseRefusals(pub u32);
+
 /// The View ▸ Pause agent writes row.
 #[derive(Component)]
 pub struct PauseItem;
@@ -116,20 +126,24 @@ pub struct NightShiftPlugin;
 impl Plugin for NightShiftPlugin {
     fn build(&self, app: &mut App) {
         crate::project_index::ensure(app);
-        app.init_resource::<AgentPause>().init_resource::<AgentActivity>().init_resource::<HandBackHere>().add_systems(
-            Update,
-            (
-                tick_the_menu_row,
-                tick_the_follow_row,
-                tick_the_night_shift_row,
-                follow_the_agent,
-                follow_the_plan,
-                follow_the_pause,
-                follow_the_hand_back_switch,
-                follow_the_hand_back,
-            )
-                .run_if(in_state(Screen::Editor)),
-        );
+        app.init_resource::<AgentPause>()
+            .init_resource::<PauseRefusals>()
+            .init_resource::<AgentActivity>()
+            .init_resource::<HandBackHere>()
+            .add_systems(
+                Update,
+                (
+                    tick_the_menu_row,
+                    tick_the_follow_row,
+                    tick_the_night_shift_row,
+                    follow_the_agent,
+                    follow_the_plan,
+                    follow_the_pause,
+                    follow_the_hand_back_switch,
+                    follow_the_hand_back,
+                )
+                    .run_if(in_state(Screen::Editor)),
+            );
     }
 }
 
@@ -499,9 +513,17 @@ pub fn refusal(operation: &str) -> String {
 }
 
 /// The row was chosen: the switch follows the tick.
-pub fn toggle_the_pause(change: On<ValueChange<bool>>, mut pause: ResMut<AgentPause>) {
+///
+/// **Turning it on starts its count at zero** (NS-09, #721): `PauseRefusals` answers "how many writes has
+/// *this* pause refused", so a person asking for quiet a second time reads as a new request rather than as
+/// the tail of the last one. Turning it off leaves the number where it stands — what the pause refused is
+/// still worth reading after it lifts.
+pub fn toggle_the_pause(change: On<ValueChange<bool>>, mut pause: ResMut<AgentPause>, mut refused: ResMut<PauseRefusals>) {
     if pause.0 != change.value {
         pause.0 = change.value;
+        if pause.0 {
+            refused.0 = 0;
+        }
     }
 }
 
