@@ -937,6 +937,9 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // pieces that are not on the new map are dropped the next frame.
     // **`Session`**: whether the agent may write is the person's call about the whole sitting, not a door's.
     ("bevy_dark_factory::night_shift::AgentPause", Ownership::Session),
+    // **`Session`, with the switch it counts for**: what one pause refused belongs to that pause, and a pause
+    // is the person's call about the whole sitting, not a door's. Reset by the switch itself (NS-09, #721).
+    ("bevy_dark_factory::night_shift::PauseRefusals", Ownership::Session),
     ("bevy_dark_factory::night_shift::AgentActivity", Ownership::Session),
     // **`Session`**: which client is talking is true for the whole sitting, not for one door — the
     // agent that made a wish about the last map is still the agent after a switching.

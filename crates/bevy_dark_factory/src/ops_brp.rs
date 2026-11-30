@@ -894,6 +894,10 @@ struct Gates<'w, 's> {
     /// read and what carries their answers out, the same body a key's request uses. Its `confirm` is also what says a question is up.
     labeller: crate::labels::Labeller<'w>,
     pause: Option<Res<'w, crate::night_shift::AgentPause>>,
+    /// **What this pause has refused** (NS-09, #721): the refusal below is the only writer, so the count
+    /// `blueprint_state.agent_writes.refused` shows is exactly the number of writes turned away since a
+    /// person last turned the switch on.
+    pause_refusals: Option<ResMut<'w, crate::night_shift::PauseRefusals>>,
     activity: Option<ResMut<'w, crate::night_shift::AgentActivity>>,
     time: Option<Res<'w, Time<Real>>>,
     /// **The camera the editor follows an agent's map change with**, asked for here so the request is
@@ -1201,6 +1205,18 @@ impl Gates<'_, '_> {
         }
     }
 
+    /// **The person's pause refused this write** (UI-60, #246; NS-09, #721): the count `blueprint_state`
+    /// reads goes up by the one this call turned away.
+    ///
+    /// **One writer**, so `agent_writes.refused` and the two refusals that raise it cannot disagree — an
+    /// `operation_apply` and an agent's `operation_undo` both come through here, and a person's own press
+    /// never reaches it (a person is never paused).
+    fn refuse(&mut self) {
+        if let Some(refused) = self.pause_refusals.as_mut() {
+            refused.0 = refused.0.saturating_add(1);
+        }
+    }
+
     /// **An operation of the agent's was applied**: the ledger keeps it, and where it was shown, with the turn that is open.
     fn turn_sees(&mut self, entry: &ops::Entry, shown: &ops::Shown) {
         if let Some(turns) = self.turns.as_mut() {
@@ -1296,6 +1312,12 @@ struct Loaded<'w> {
     files: Option<Res<'w, crate::files::Files>>,
     session: Option<Res<'w, crate::session::Session>>,
     style_proposals: Option<Res<'w, crate::style_proposals::StyleProposals>>,
+    /// **The person's pause switch, and what it has refused** (NS-09, #721): `agent_writes` says both, so an
+    /// agent learns its writes are off before it is refused rather than after. Both are reads, which is what
+    /// this bundle is for; `editor_state` already takes the sixteen parameters Bevy's system functions admit,
+    /// so a seventeenth is not one.
+    pause: Option<Res<'w, crate::night_shift::AgentPause>>,
+    pause_refusals: Option<Res<'w, crate::night_shift::PauseRefusals>>,
 }
 
 /// **The parameters of `blueprint/state`.** Only the pin page is a parameter; the rest of the summary is
@@ -1374,7 +1396,7 @@ fn editor_state(
     #[cfg(feature = "bevy_elements")] clock: Option<Res<bevy_elements::WorldClock>>,
     #[cfg(feature = "bevy_elements")] scrub: Option<Res<crate::environment::ClockScrub>>,
 ) -> Result<Value, String> {
-    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals } = loaded;
+    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals } = loaded;
     // **Is the workbench the screen?** Read once, because two fields ask it: `screen` names the screen and
     // `mode` only means anything while this holds (#601).
     // **The viewport is the marked node; the window is the widest unmarked one** ([`measure_rects`], the
@@ -1697,6 +1719,17 @@ fn editor_state(
             crate::screen::Screen::Loading => "loading",
             crate::screen::Screen::Project => "project",
             crate::screen::Screen::Editor => "editor",
+        }),
+        // **Whether the person has paused the agent's writes, and what that pause has refused** (NS-09, #721).
+        // Before this, an agent learned the switch was on only when its write came back refused, and nothing it
+        // could read counted the refusals — so it could not tell one refusal from ten, or a fresh pause from a
+        // stale one. Both answers are one sentence long: Yang et al. 2024 (10.48550/arxiv.2405.15793) state the
+        // rule the shape follows — informative but concise — and Horvitz 1999 (10.1145/302979.303030) is why the
+        // fact deserves to be readable at all: an agent weighing whether to defer needs to see that the person
+        // asked it to. A missing resource is a harness without the Night Shift's plugin, and reads as unpaused.
+        "agent_writes": json!({
+            "paused": pause.as_deref().is_some_and(|p| p.0),
+            "refused": pause_refusals.map_or(0, |r| r.0),
         }),
     }))
 }
@@ -2456,6 +2489,7 @@ fn operation_apply(
     // editor's own sentence, on the status line as a problem and in the answer; nothing is changed or logged.
     if !p.dry_run && gates.pause.as_deref().is_some_and(|pause| pause.0) {
         let why = crate::night_shift::refusal(&p.operation);
+        gates.refuse();
         if let Some(state) = state.as_mut() {
             state.problem_agent_refusal(&p.operation, &why);
         }
@@ -2996,6 +3030,7 @@ fn undo_by_id(p: UndoParams, person: bool, world: UndoWorld) -> Result<Value, St
     // **Taking a change back is a write too** (UI-60, #246): paused, it is refused like the change was.
     if !person && !p.dry_run && gates.pause.as_deref().is_some_and(|pause| pause.0) {
         let why = crate::night_shift::refusal("undo");
+        gates.refuse();
         if let Some(state) = state.as_mut() {
             state.problem_agent_refusal("undo", &why);
         }
