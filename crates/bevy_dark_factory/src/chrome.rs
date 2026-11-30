@@ -3625,10 +3625,18 @@ type NameLine<'w, 's, F> = Query<'w, 's, &'static mut Text, F>;
 ///
 /// Reads the Map's own state rather than a shared projection, and formats the value the way the Map
 /// commits it — snake_case as you type. Relocating the prompt must not quietly change what is saved.
+/// **The four questions the box can be asking, grouped so its argument list stays under clippy's limit.**
+#[derive(bevy::ecs::system::SystemParam)]
+struct NameBoxAskers<'w> {
+    editor: Res<'w, crate::editor::EditorState>,
+    build: Res<'w, crate::build::Build>,
+    compose: Res<'w, crate::compose::ComposeState>,
+    /// **The shell's arrangement** (NS-27, #729), the fourth field on the rule the other three keep.
+    arrangement: Res<'w, crate::layout_arrangements::ArrangementName>,
+}
+
 fn paint_name_box(
-    editor: Res<crate::editor::EditorState>,
-    build: Res<crate::build::Build>,
-    compose: Res<crate::compose::ComposeState>,
+    ask: NameBoxAskers,
     mut roots: Query<&mut bevy_gooey::Shown, With<NameBox>>,
     mut titles: NameLine<'_, '_, (With<NameBoxTitle>, Without<NameBoxValue>, Without<NameBoxHint>)>,
     mut values: NameLine<'_, '_, (With<NameBoxValue>, Without<NameBoxTitle>, Without<NameBoxHint>)>,
@@ -3650,7 +3658,8 @@ fn paint_name_box(
     // owns its own `Option<String>`. That is what this function's own note asked for when the
     // second one arrived: *"another field, not another condition on this one."* They cannot both be
     // open, because the tabs are never live together, and the title says which is being answered.
-    let asking: Option<(&str, String, String)> = editor
+    let asking: Option<(&str, String, String)> = ask
+        .editor
         .grouping
         .as_ref()
         .map(|raw| {
@@ -3662,7 +3671,7 @@ fn paint_name_box(
             )
         })
         .or_else(|| {
-            build.naming.as_ref().map(|prompt| {
+            ask.build.naming.as_ref().map(|prompt| {
                 (
                     "NAME THIS TILE",
                     format!("{}_", blueprint_model::naming::to_snake_case(&prompt.raw)),
@@ -3671,11 +3680,26 @@ fn paint_name_box(
             })
         })
         .or_else(|| {
+            // **The shell's own question** (NS-27, #729): the arrangement being named, prefilled with
+            // `<Workspace> <n>`. A fourth field on the same rule the two above keep — the tabs are
+            // never live together, and neither is this box with any of their fields, so the chain
+            // picks the one that is asking.
+            ask.arrangement.0.as_ref().map(|raw| {
+                (
+                    "NAME THIS ARRANGEMENT",
+                    // **Not snake_case**: an arrangement is a name a person reads in a menu, not an id
+                    // a file references, so it keeps its capitals and its spaces.
+                    raw.clone(),
+                    "Enter keeps it.   Esc leaves the layout as it is.".to_owned(),
+                )
+            })
+        })
+        .or_else(|| {
             // **The COMPOSE tab's own question.** A third field, not a third condition on one of
             // the two above — this function's own note asked for exactly that: *"if a second tab
             // ever asks again the answer is another field, not another condition on this one."* The
             // tabs are never live together, so the chain picks the one that is asking.
-            compose.renaming.as_ref().map(|rename| {
+            ask.compose.renaming.as_ref().map(|rename| {
                 (
                     "RENAME THIS COMPOSITION",
                     // **The same spelling the commit will write** — `to_id`, not `to_snake_case`,

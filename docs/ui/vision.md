@@ -144,6 +144,12 @@ tab, `Cmd/Ctrl+Shift+T` reopens the last one closed, and `Ctrl+Tab` (with Shift,
   layout is the person's to arrange.
 - **Reset layout** (View ▸ Reset layout) restores the *current* workspace's default and takes that one key out of the file,
   leaving the others alone.
+- **Arrangements** (NS-27, #729): the layout can be kept by name in the person's file, listed under
+  View ▸ Arrangements and brought back with one row; the layout it replaces waits in a swap-back slot, and
+  `layout.swap_back` trades the two. **A project's layout applies only to a workspace the person's file does
+  not state** (owner, 2026-11-30) — Reset layout is what lets a project's apply — and the Night Shift
+  proposes none. Sources: McGrenere, Baecker and Booth 2002 ([10.1145/503376.503406](https://doi.org/10.1145/503376.503406)),
+  Park et al. 2007 ([10.1016/j.ergon.2007.04.006](https://doi.org/10.1016/j.ergon.2007.04.006)).
 - The **status bar** left side shows the project, map, workspace and selection count. The right side
   shows the live link, the reload state, background jobs and the problems count.
 - The **activity bar** (NV-03, #380) is a vertical bar at the window's far left with one icon per

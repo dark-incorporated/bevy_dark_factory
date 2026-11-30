@@ -74,6 +74,14 @@ pub enum AppVerb {
     /// **Make the terminal cover the window below the menu bar, or give it back its height** (#426): View ▸ Maximise terminal, the row of the
     /// `terminal.maximise` chord (Shift+Cmd+J, Shift+Ctrl+J off a mac).
     MaximiseTerminal,
+    /// **Keep the shell's layout under a name** (NS-27, #729): View ▸ Save arrangement, the row of the
+    /// `layout.save_arrangement` chord. Opens the name box prefilled `<Workspace> <n>`.
+    SaveArrangement,
+    /// **Bring back one the person kept** (NS-27, #729): the row of `View ▸ Arrangements ▸ <name>`.
+    ChooseArrangement(String),
+    /// **Trade the layout on screen with the swap-back slot** (NS-27, #729): Window ▸ Swap back, the row
+    /// of the `layout.swap_back` chord.
+    SwapBackArrangement,
 }
 
 impl AppVerb {
@@ -96,6 +104,9 @@ impl AppVerb {
             AppVerb::ResetLayout => "Reset layout".to_owned(),
             AppVerb::ShowProblems => "Show problems".to_owned(),
             AppVerb::MaximiseTerminal => "Maximise terminal".to_owned(),
+            AppVerb::SaveArrangement => "Save arrangement…".to_owned(),
+            AppVerb::ChooseArrangement(name) => name.clone(),
+            AppVerb::SwapBackArrangement => "Swap back".to_owned(),
         }
     }
 
@@ -188,6 +199,9 @@ pub fn run(world: &mut World, verb: AppVerb) {
         AppVerb::ResetLayout => reset_the_layout(world),
         AppVerb::ShowProblems => crate::problems_view::ask_for_the_problems(world),
         AppVerb::MaximiseTerminal => crate::terminal_pane::maximise_from_world(world),
+        AppVerb::SaveArrangement => crate::layout_arrangements::open_the_name_box(world),
+        AppVerb::ChooseArrangement(name) => crate::layout_arrangements::choose(world, &name),
+        AppVerb::SwapBackArrangement => crate::layout_arrangements::swap_back(world),
     }
 }
 

@@ -1225,6 +1225,12 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // system overwrites the first time it finds a row whose cells differ. What the row *says* is that
     // the cache is not a fact about a project, which is the question the table asks.
     ("bevy_dark_factory::terminal_view::Drawn", Ownership::Session),
+    // **The shell's arrangements** (NS-27, #729). The swap-back slot is *where you were*, so it is the session's:
+    // opening another door and coming back starts with nothing to swap to, which is what a slot means. The name
+    // box's field is the workspace's the person opened it in — a half-typed name is that workspace's question,
+    // not the next one's.
+    ("bevy_dark_factory::layout_arrangements::SwapBack", Ownership::Session),
+    ("bevy_dark_factory::layout_arrangements::ArrangementName", Ownership::Workspace),
 ];
 
 /// What a door change does to this resource, or `None` if nobody has said.
