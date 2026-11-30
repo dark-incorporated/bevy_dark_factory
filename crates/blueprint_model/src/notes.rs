@@ -62,6 +62,10 @@ pub enum Subject {
     Region { rect: [f32; 4] },
     /// **A style area of the map's design tree**, by the area's folder path relative to the project
     /// root (`design/levels/yard/areas/docks`), which is what `blueprint_model::design` names it by.
+    ///
+    /// **Named `style_area` in the file**, not the variant's own `stylearea`: `rename_all` lowercases a
+    /// variant's whole name, and a snake_case key is what the tool schema, the bundle and the docs say.
+    #[serde(rename = "style_area")]
     StyleArea(String),
 }
 
@@ -302,12 +306,6 @@ pub struct Change {
     pub person_placed: Vec<String>,
     /// What the note asks for that the kit cannot supply, when the agent found something.
     pub needs_unmapped: Option<String>,
-    /// **The ground of a [`Role::Like`] style area, in cells, resolved by the caller.** An area's
-    /// rectangle is its `area.yaml` in the design tree, which the caller that has a project root reads
-    /// ([`crate::design::areas_of_level`]); the note names the area by its folder. Empty when the caller
-    /// resolved none, in which case the note's own Like anchors are still checked by placement id and by
-    /// their own ground.
-    pub like_cells: Vec<(String, (i32, i32, i32, i32))>,
 }
 
 /// What the holder records when it resolves a note.
@@ -1112,8 +1110,6 @@ fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
 ///
 /// - **A placement** it names, in `change.placements`.
 /// - **A region** it names, when the change's own cell rectangle reaches into it.
-/// - **A style area** it names, when the caller resolved the area's rectangle into `change.like_cells`
-///   and the change reaches into that.
 ///
 /// A Like on a bare cell is a subject a person does not point at with a role in practice, but the check
 /// covers it through the same region path: a cell is a one-cell rectangle.
@@ -1134,17 +1130,10 @@ fn touched_like(note: &Note, change: &Change) -> Option<String> {
                     }
                 }
             }
-            Subject::StyleArea(a) => {
-                if let Some((_, area)) = change.like_cells.iter().find(|(name, _)| name == a)
-                    && let Some((x0, z0, x1, z1)) = change.cells
-                    && x0 <= area.2
-                    && area.0 <= x1
-                    && z0 <= area.3
-                    && area.1 <= z1
-                {
-                    return Some(anchor.said());
-                }
-            }
+            // **A style area is named but not yet measured**: its rectangle is its `area.yaml` in the
+            // design tree, and no operation that writes one is fenced here (the fence covers the map's
+            // own writes). #711 measures style pages; until then a note may name an area and an agent
+            // may not be held to it.
             _ => {}
         }
     }

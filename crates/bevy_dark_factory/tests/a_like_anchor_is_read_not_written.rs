@@ -87,15 +87,19 @@ fn a_like_anchor_refuses_the_move_it_names_and_the_change_anchor_lands() {
     run(&mut ctx, "note_send", json!({})).expect("send it");
     run(&mut ctx, "note_claim", json!({"id": "n1", "agent": "omp"})).expect("claim it");
 
+    // **A move that stays inside p1's own cell**: the note's area is p1's tile plus the default margin,
+    // and the fence asks before a change that crosses into the margin (a rule of #92, not of the Like
+    // role). This test is about the Like, so the Change move must be one the fence allows outright.
     let like_move = json!({"id": p2, "by": [0.5, 0.0]});
-    let change_move = json!({"id": p1, "by": [0.5, 0.0]});
+    let change_move = json!({"id": p1, "by": [0.25, 0.0]});
 
     // **The Like is the model**, so moving it is refused before anything is written, and the refusal
     // names the anchor's role rather than only its id.
     let why = fence_refusal(&ctx, "omp", "placement_move", &like_move).expect("a Like anchor is not written");
     assert!(why.contains("like") || why.contains("Like"), "the refusal names the Like anchor: {why}");
     assert!(why.contains(&p2), "the refusal names the placement it protects: {why}");
-    assert!(fence_refusal(&ctx, "omp", "placement_move", &change_move).is_none(), "the Change anchor is the one to work");
+    let why_change = fence_refusal(&ctx, "omp", "placement_move", &change_move);
+    assert!(why_change.is_none(), "the Change anchor is the one to work: {why_change:?}");
 
     // Nothing was written by the refused trial, and the Change lands.
     let before = ctx.open.as_ref().expect("a map").map.clone();
@@ -123,8 +127,19 @@ fn a_region_anchor_survives_a_save_and_a_reload_with_its_role() {
         .expect("a note with a region and a style area");
     notes.save(&path).expect("saved");
 
+    // **The file spells the style area `!style_area`**, which is what the tool schema, the agent's
+    // bundle and the docs call it: a variant renamed by `rename_all` alone would write `stylearea` and
+    // no anchor naming one could be created or read.
+    let text = std::fs::read_to_string(&path).expect("the notes file");
+    assert!(text.contains("!style_area"), "the file names a style area `style_area`: {text}");
+
     let back = Notes::load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     assert_eq!(back, notes, "a Region and a StyleArea anchor survive a save and a reload");
+    assert_eq!(
+        back.get("n1").expect("n1").anchors[1],
+        Anchor { subject: Subject::StyleArea("docks".to_owned()), role: Role::Like },
+        "the style area comes back with its path and its role"
+    );
     assert_eq!(
         back.get("n1").expect("n1").anchors[0],
         Anchor { subject: Subject::Region { rect: [1.0, 2.0, 5.0, 6.0] }, role: Role::Change }

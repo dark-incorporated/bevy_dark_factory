@@ -1374,27 +1374,7 @@ pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Valu
         Ok(ids) => ids,
         Err(refusal) => return Some(refusal.0),
     };
-    let mut change = measure(&open.map, &trial.open.as_ref()?.map, &agent_made);
-    // **A Like style area is resolved here**, because its rectangle is its `area.yaml` in the design tree
-    // and the fence is the one place with the project root (10.1145/3706598.3713822: the model a person
-    // names must not move while they match against it).
-    let wanted: Vec<String> =
-        held.iter().filter_map(|id| notes.get(id)).flat_map(|n| n.like_anchors()).filter_map(|a| match &a.subject {
-            notes::Subject::StyleArea(path) => Some(path.clone()),
-            _ => None,
-        }).collect();
-    if !wanted.is_empty() {
-        let areas = crate::ops_design::areas_by_folder(&ctx.root_or_project()?);
-        let t = blueprint_model::grid::TILE;
-        let cell = |v: f32| (v / t).floor() as i32;
-        change.like_cells = wanted
-            .into_iter()
-            .filter_map(|path| {
-                let r = areas.get(&path)?;
-                Some((path, (cell(r[0]), cell(r[1]), cell(r[2]), cell(r[3]))))
-            })
-            .collect();
-    }
+    let change = measure(&open.map, &trial.open.as_ref()?.map, &agent_made);
     if change == notes::Change::default() {
         return None;
     }

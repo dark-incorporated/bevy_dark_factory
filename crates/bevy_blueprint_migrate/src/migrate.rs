@@ -436,6 +436,116 @@ fn io_problem(path: &Path, e: std::io::Error) -> Problem {
     )
 }
 
+/// **A note's target before #705**: a placement id or a cell, and no role.
+///
+/// A notes file of `NOTES_VERSION` 1 states these, and a note made of them is migrated into the typed
+/// anchors the editor writes now. Frozen here rather than in `blueprint_model`, because the current
+/// reader refuses the old shape on purpose (`Notes::parse` is strict): this crate is the one that has to
+/// read what a release wrote.
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+enum TargetV1 {
+    Placement(String),
+    Cell(i32, i32),
+}
+
+/// A note of a version-1 notes file.
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+struct NoteV1 {
+    id: String,
+    targets: Vec<TargetV1>,
+    text: String,
+    state: blueprint_model::notes::State,
+    #[serde(default)]
+    site: Option<blueprint_model::notes::Site>,
+    #[serde(default)]
+    history: Vec<blueprint_model::notes::Event>,
+}
+
+/// **A version-1 notes file**, as a release wrote it.
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+struct NotesV1 {
+    version: u32,
+    notes: Vec<NoteV1>,
+    #[serde(default = "default_lease")]
+    lease_secs: u64,
+}
+
+fn default_lease() -> u64 {
+    blueprint_model::notes::DEFAULT_LEASE_SECS
+}
+
+/// **A notes file as the current `Notes`**, a version-1 file migrated (#705).
+///
+/// Version 1 named a note's things as `targets`, with no role: each becomes an anchor of
+/// [`blueprint_model::notes::Role::Change`], because a person pointing at one thing meant "this is what
+/// to work". A version-2 file has nothing to migrate and is written as it stands. A file of any other
+/// version is refused by the current reader, and this conversion says so through it rather than guessing.
+///
+/// **The frozen file is never edited**: `tests/old_data/core-0.3.0/notes.ron` is read as it was written,
+/// converted here, and the converted text is what the round-trip tests compare.
+#[allow(clippy::result_large_err)]
+fn convert_notes(text: &str, file: &str, command: &str) -> Result<Converted, Problem> {
+    use blueprint_model::notes::{Anchor, Role, Subject};
+    let Ok(v1) = ron::from_str::<NotesV1>(text) else {
+        return convert::<Notes>(text, file, command);
+    };
+    if v1.version != 1 {
+        return convert::<Notes>(text, file, command);
+    }
+    let migrated = Notes {
+        version: blueprint_model::notes::NOTES_VERSION,
+        notes: v1
+            .notes
+            .into_iter()
+            .map(|n| blueprint_model::notes::Note {
+                id: n.id,
+                anchors: n
+                    .targets
+                    .into_iter()
+                    .map(|t| Anchor {
+                        subject: match t {
+                            TargetV1::Placement(p) => Subject::Placement(p),
+                            TargetV1::Cell(x, z) => Subject::Cell(x, z),
+                        },
+                        role: Role::Change,
+                    })
+                    .collect(),
+                text: n.text,
+                state: n.state,
+                site: n.site,
+                picture: None,
+                history: n.history,
+                auto: false,
+            })
+            .collect(),
+        lease_secs: v1.lease_secs,
+    };
+    let plain = yaml::to_string(&migrated).map_err(|p| {
+        Problem::with(format!("{file} did not write as YAML, so nothing was migrated"), p.detail())
+    })?;
+    let (written, comments_carried, unplaced) = carry_comments(text, &plain, file);
+    let back: Notes = yaml::from_str(&written, file).map_err(|p| {
+        Problem::with(
+            format!("{file} wrote as YAML and did not read back, so nothing was migrated"),
+            p.detail(),
+        )
+    })?;
+    let again = yaml::to_string(&back).map_err(|p| {
+        Problem::with(format!("{file} did not write again as YAML, so nothing was migrated"), p.detail())
+    })?;
+    if again != plain {
+        return Err(Problem::with(
+            format!("{file} would change value if it were written as YAML, so nothing was migrated"),
+            Detail::default()
+                .at(Location::file(file.to_owned()))
+                .because(first_difference(&plain, &again))
+                .fix("a file this build cannot round-trip is left as it is; report it, do not hand-edit it".to_owned())
+                .docs(DOCS),
+        ));
+    }
+    Ok(Converted { rom: String::new(), yaml: String::new(), kind: "", comments_carried, unplaced, text: written })
+}
+
 /// **The YAML text `text` becomes, its comments placed, or a refusal that says the value would change.**
 ///
 /// The one conversion, and the one place a comment is allowed to touch a file:
@@ -581,7 +691,7 @@ fn write_kind(kind: &FileKind, text: &str, file: &str, command: &str) -> Result<
         "standards" => convert::<Standards>(text, file, command),
         "repetition" => convert::<RepetitionRules>(text, file, command),
         "rigs" => convert::<Rigs>(text, file, command),
-        "notes" => convert::<Notes>(text, file, command),
+        "notes" => convert_notes(text, file, command),
         "plan" => convert::<Plan>(text, file, command),
         "references" => convert_references(text, file, command),
         "relations" => convert::<Relations>(text, file, command),

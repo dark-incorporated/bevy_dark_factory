@@ -119,9 +119,8 @@ fn floor_of(ctx: &Ctx, root: &Path, map: &str) -> Result<[f32; 4], Refusal> {
     design::floor_of_map(root, map).ok_or_else(|| Refusal::new(format!("the project has no map `{map}` that reads, so there is no level to draw an area on. Nothing was changed.")))
 }
 
-/// **Every area of every level**, by folder, which is the state an undo checks, and which a note's
-/// [`blueprint_model::notes::Subject::StyleArea`] anchor is resolved through (#705).
-pub(crate) fn areas_by_folder(root: &Path) -> std::collections::BTreeMap<String, [f32; 4]> {
+/// **Every area of every level**, by folder, which is the state an undo checks.
+fn areas_by_folder(root: &Path) -> std::collections::BTreeMap<String, [f32; 4]> {
     design::levels_of(root).iter().flat_map(|level| design::areas_of_level(root, level)).map(|a| (a.path, a.rect)).collect()
 }
 
