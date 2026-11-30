@@ -4,9 +4,9 @@
 
 The Dark Factory, a standalone world-building editor for Bevy games, for developers who build levels with an AI agent working beside them: open a project folder, author maps from a library of pieces, and save plain YAML that your game loads.
 
-![The editor's 3D view of the bedroom map that ships in this repository: a snip box is dragged round the bed and the dresser beside it, "remove the bed" is typed, the agent reads the snip and removes the bed through an MCP call, and the person presses Ctrl+Z to put it back](https://raw.githubusercontent.com/dark-incorporated/bevy_dark_factory/main/docs/media/hero.gif)
+![The editor's 3D view of the bedroom map that ships in this repository: a snip box is dragged round the bed and the dresser beside it, "remove the bed" is typed, the snip leaves a note with that region and its picture, the agent reads the note and removes the bed through an MCP call, and the person presses Ctrl+Z to put it back](https://raw.githubusercontent.com/dark-incorporated/bevy_dark_factory/main/docs/media/hero.gif)
 
-*A person snips part of the map and writes "remove the bed"; the agent reads the snip, removes the bed with `placement_remove`, and Ctrl+Z puts it back.*
+*A person snips part of the map and writes "remove the bed"; that leaves a note with the region and its picture, the agent reads the note, removes the bed with `placement_remove`, and Ctrl+Z puts it back.*
 
 ![The whole editor window on the Map workspace with the bedroom map, after an agent removed the bed and turned the sofa 90 degrees: the inspector names the agent's change, the palette lists the furniture kit, and the terminal is docked across the bottom](https://raw.githubusercontent.com/dark-incorporated/bevy_dark_factory/main/docs/media/editor.png)
 
@@ -57,7 +57,7 @@ The editor has ten workspaces, one per job, and crossing between them keeps the 
 - **Agent** and **Design**: what the agent is doing and waiting on, and the game's style as a tree of pages with a dream board of pictures per place.
 - **Project**: the project's maps and kits, the guide and what is new.
 
-A terminal is docked across the bottom of every screen, already in the project's directory, and can start your agent already connected to the editor. Pressing `Cmd+\` (`Ctrl+\` elsewhere) snips a rectangle of the editor with a note the agent can read and see.
+A terminal is docked across the bottom of every screen, already in the project's directory, and can start your agent already connected to the editor. Pressing `Cmd+\` (`Ctrl+\` elsewhere) snips a rectangle of the map, which leaves a note on that map with a Region anchor and the picture of the crop for the agent to read.
 
 ## Driving it from an agent
 

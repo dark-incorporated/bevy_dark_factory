@@ -216,9 +216,7 @@ Goal: give the agent a picture of the editor, and read back what the person saw.
 
 `blueprint_relaunch_editor` is the editor development agent's (the `editor dev` tab `Option+Cmd+D` opens, which runs `.omp/commands/editor-dev.md`): after `cargo build -p bevy_dark_factory`, it saves as `Cmd+S` does, starts the new build on the same arguments and quits, and the new editor restores the agent's omp session in its terminal (`--restore-dev-agent`). It is refused, saying why, for any other agent, before the agent has said its session, and when there is no new build (`no new build: ...`).
 
-A snip is a region you mark for the agent. Press Cmd+\ in the editor, drag a rectangle, type a one-line note, and press Enter to save. Press Escape to cancel. The editor writes `snip-<ms>.png` and `snip-<ms>.json` under `target/loop/captures/snips/`. Those files stay out of `assets/blueprint/`, so a game never loads them.
-
-A snip that is confirmed but not yet written is pending. The editor clears pending snips once, when a project is first opened in the session. `blueprint_list_snips` reads the snips you took. It takes a `limit` from 1 to 20, default 5. It changes nothing. A snip is not logged and not undoable.
+A snip is a note with a picture of its region. Press Cmd+\ in the editor, drag a rectangle, type a line, and press Enter. Press Escape to cancel. The rectangle is one `Region` anchor on a `note_add` draft in the open map, and the crop of the window inside it is the note's `picture`, written beside the notes file as `note-picture-<ms>.png`. **Nothing is written under `target/loop/captures/snips/`**, and there is no `blueprint_list_snips`: an agent reads the rectangle and the picture's path from `blueprint_state note=<id>`. The note is logged and undoable like any other.
 
 `blueprint_snip` is a different tool. The agent gives it a `label` and a `rect` in window pixels, and it writes one crop of the editor's picture. The crop is not logged and not undoable.
 

@@ -185,12 +185,15 @@ An agent can lay only part of the map: `layout_propose` takes an `area`, `[x0, z
 
 ## Snip a region for an agent
 
-**Goal:** Send a region of the screen to an agent.
+**Goal:** Send a region of the map to an agent, with a picture of it.
 
-1. Press `Cmd+\` to snip an area.
-2. Drag a rectangle over the region you want.
+1. Press `Cmd+\` to arm the snip.
+2. Drag a rectangle over the region you want, and type the line an agent should read.
+3. Press Enter.
 
-**What you see:** The snip is saved as a picture and a small file. Both go to `target/loop/captures/snips/`. The agent reads them through MCP.
+**What you see:** One note, not a snip and a note: a `note_add` draft on that map with one **Region** anchor (the rectangle you drew, in map metres) and the crop of the window inside it as the note's picture, written beside the notes file as `note-picture-<ms>.png`. Nothing goes under `target/loop/captures/snips/`. The agent reads the rectangle and the picture's path from the note's bundle in `blueprint_state note=`; the picture is one file beside the note, not a second record. Press Send in the NOTES panel when you want the agent to start.
+
+**If it goes wrong:** A rectangle not over the ground, or one too thin to be a picture, says so on the status line and writes nothing. A headless editor has no render world, so it refuses the snip rather than writing a note with no picture.
 
 ## Put a picture on the dream board
 

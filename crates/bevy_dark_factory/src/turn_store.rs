@@ -165,9 +165,10 @@ pub struct Turn {
 /// pointing, on the turn that made the pieces (DL-02, #461).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Item {
-    /// `snip` or `report`.
+    /// `note` or `report`: what the person's words came with — a note carrying the picture of its region
+    /// (#710), or a filed report.
     pub source: String,
-    /// The snip's or report's own name (`snip-<ms>`, `feedback-<ms>`), which finds its files.
+    /// The note's id (`n1`) or the report's own name (`feedback-<ms>`), which finds its files.
     pub name: String,
     /// What the person typed. May be empty.
     pub note: String,

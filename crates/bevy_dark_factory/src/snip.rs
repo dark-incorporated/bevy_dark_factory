@@ -1,20 +1,21 @@
-//! **The person's half of E-014: arm, drag a rectangle, type one line, Enter saves a capture.**
+//! **A snip is a note's region with its picture** (#710): `Cmd+\`, drag a rectangle, type a line, Enter.
 //!
-//! A snip is a capture, not a registry operation: nothing here changes a map, so no operation is
-//! registered for it. `Cmd+\` arms it. A press and a release over the window mark a rectangle, and
-//! the release asks for a one-line note. Enter confirms and the window is captured; Escape cancels
-//! and writes nothing.
+//! A snip used to be a second way to point at an agent — a rectangle and a one-line note under
+//! `target/loop/captures/snips/`, read with `blueprint_list_snips`, not logged and not undoable, and
+//! apart from notes. Two paths for one act meant two places an agent had to look and two records of
+//! what the person asked, so the snip is now the note's own gesture: the rectangle is one
+//! [`blueprint_model::notes::Subject::Region`] anchor, and the crop of the window inside it is the
+//! note's [`blueprint_model::notes::Note::picture`].
 //!
-//! **What is written.** `<root>/target/loop/captures/snips/snip-<ms>.png`, the crop of the window
-//! inside the rectangle, and `snip-<ms>.json`, its metadata (map, tool, camera, cursor, placements
-//! inside the rectangle, the note). Both go through [`dark_factory_snip::write_snip`], the same code
-//! `blueprint_snip` uses, and `create_new` means an earlier snip is never replaced. Nothing is written
-//! under `assets/blueprint`, which games load.
+//! **What is written.** The picture, `<root>/assets/blueprint/maps/note-picture-<ms>.png`, beside the
+//! notes file it belongs to, through [`dark_factory_snip::write_snip`] — the same code `blueprint_snip`
+//! uses, and `create_new` means an earlier picture is never replaced. Nothing is written under
+//! `target/loop/captures/snips/`, which holds no new file from this release on.
 //!
-//! **A headless app cannot write the picture.** It has no render world, so no screenshot is ever
-//! read back. A confirmed snip there is refused in `Status::problem`, with the reason, and no file
-//! is created. The gesture is proved headless; the bytes on disk are proved by the crate's test and
-//! by a live run.
+//! **A headless app cannot write the picture.** It has no render world, so no screenshot is ever read
+//! back. A confirmed snip there is refused in `Status::problem`, with the reason, and no note is made.
+//! The gesture is proved headless by standing a real `ScreenshotCaptured` in for the readback; the bytes
+//! on disk are proved by the crate's own test and by a live run.
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,9 +36,6 @@ use crate::keys::{self, Action, Live, Phase};
 use crate::project::{OpenMap, Project};
 use crate::sequencer::CanRender;
 use crate::view::{MainCamera, Pointer, cursor_ground};
-
-/// Where snips are written, relative to the project root. Under `target/`, never `assets/blueprint`.
-pub const SNIP_DIR: &str = "target/loop/captures/snips";
 
 /// The smallest drag that is a picture. Below this a release is a slip of the hand.
 const MIN_SIDE_PX: f32 = 8.0;
@@ -294,11 +292,17 @@ pub fn placements_under(
     out
 }
 
-/// Takes a confirmed snip, gathers its metadata from the editor as it stands, and asks the
-/// window for a picture. The file is written when the readback lands, by the observer.
+/// **A confirmed snip becomes a note**: a `note_add` draft on one `Region` anchor, with the picture of
+/// that region attached (#710).
 ///
-/// A headless app has no render world ([`CanRender`] is false or absent), so the snip is refused
-/// here, before anything is asked of the renderer.
+/// The rectangle the person dragged is in window pixels; the anchor is the same rectangle on the map,
+/// in metres, so an agent works the ground the picture is of. The picture is the window's crop of that
+/// rectangle, written beside the note's notes file and named on the note, so **one note is the whole
+/// record** — the rectangle, the words and the picture — and `target/loop/captures/snips/` holds nothing.
+///
+/// **The picture lands after the confirm**, a frame or more later, because the renderer captures
+/// asynchronously. The note is written when it lands, and a headless editor ([`CanRender`] false) is
+/// refused before anything is asked of the renderer.
 #[allow(clippy::too_many_arguments)]
 pub fn snip_commit(
     mut snip: ResMut<SnipEdit>,
@@ -308,120 +312,109 @@ pub fn snip_commit(
     can_render: Option<Res<CanRender>>,
     camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
-    placed: Query<(&Placement, &GlobalTransform)>,
-    stamped: Query<(&StampedPiece, &GlobalTransform)>,
     mut commands: Commands,
 ) {
     let Some(pending) = snip.confirmed.take() else {
         return;
     };
     let Some(project) = project.as_deref() else {
-        state
-            .status
-            .problem("no project is open, so nothing was saved.".to_owned());
+        state.status.problem("no project is open, so nothing was saved.".to_owned());
         return;
     };
     if !can_render.is_some_and(|c| c.0) {
         state.status.problem(
-            "this editor has no render world, so no picture could be taken; nothing was saved."
-                .to_owned(),
+            "this editor has no render world, so no picture could be taken; nothing was saved.".to_owned(),
         );
         return;
     }
     let Some(window) = window else {
-        state
-            .status
-            .problem("there is no window to take a picture of; nothing was saved.".to_owned());
+        state.status.problem("there is no window to take a picture of; nothing was saved.".to_owned());
+        return;
+    };
+    let Some(open) = open.as_deref() else {
+        state.status.problem("no map is open, so there is no ground to note; nothing was saved.".to_owned());
         return;
     };
     let scale = window.resolution.scale_factor();
     let r = pending.rect;
     let physical = picture_px(r);
 
-    let taken_at_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    let stem = format!("snip-{taken_at_ms}");
-    let map = open
-        .as_deref()
-        .map(|o| o.map.name.clone())
-        .unwrap_or_default();
-
-    let mut camera_view = None;
-    let mut cursor_world = None;
-    let mut placements = Vec::new();
-    if let Some(camera) = camera.as_deref() {
-        let (cam, cam_tf) = *camera;
-        camera_view = Some(CameraView {
-            translation: cam_tf.translation().to_array(),
-            forward: cam_tf.forward().as_vec3().to_array(),
-        });
-        cursor_world = cursor_ground(Some(pending.release), cam, cam_tf).map(|v| v.to_array());
-        placements = placements_under(r, cam, cam_tf, &placed, &stamped);
-    }
-
-    let record = SnipRecord {
-        stem: stem.clone(),
-        taken_at_ms,
-        map,
-        active_tool: format!("{:?}", state.tool),
-        note: pending.note,
-        rect_window_px: logical_px(r, scale),
-        scale_factor: scale,
-        rect_picture_px: physical,
-        size: [0, 0],
-        picture: [0, 0],
-        picture_file: String::new(),
-        camera: camera_view,
-        cursor_world,
-        placements,
-    };
-    let dir = project.root.join(SNIP_DIR);
-    let root: PathBuf = project.root.clone();
-
-    if let Err(e) = dark_factory_snip::write_pending(&dir, &record) {
-        state.status.problem(e);
+    // **The rectangle on the map**: the two corners the drag covered, in map metres. A rectangle whose
+    // corners could not be put on the ground is a drag over the sky, and there is no region to note.
+    let Some(camera) = camera.as_deref() else {
+        state.status.problem("the Map camera has no viewport yet, so there is no ground to note.".to_owned());
         return;
-    }
+    };
+    let (cam, cam_tf) = *camera;
+    let (Some(a), Some(b)) = (cursor_ground(Some(Vec2::new(r[0], r[1])), cam, cam_tf), cursor_ground(Some(Vec2::new(r[2], r[3])), cam, cam_tf)) else {
+        state.status.problem("the rectangle is not over the ground, so there is no region to note; nothing was saved.".to_owned());
+        return;
+    };
+    let (a, b) = (open.map.to_map_space((a.x, a.z)), open.map.to_map_space((b.x, b.z)));
+    let rect = [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)];
+
+    let notes_path = blueprint_model::notes::path_for_map(&open.map_path);
+    let Some(dir) = notes_path.parent().map(|p| p.to_path_buf()) else {
+        state.status.problem("the notes file has no folder to hold a picture.".to_owned());
+        return;
+    };
+    let taken_at_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let stem = format!("note-picture-{taken_at_ms}");
+    let text = pending.note;
+    let root: PathBuf = project.root.clone();
+    let map = open.map.clone();
+    let camera_view = CameraView { translation: cam_tf.translation().to_array(), forward: cam_tf.forward().as_vec3().to_array() };
+
     commands.spawn(Screenshot::primary_window()).observe(
         move |shot: On<ScreenshotCaptured>, mut state: ResMut<EditorState>, mut ledger: Option<ResMut<crate::turn_ledger::TurnLedger>>| {
             let rgba = match shot.image.clone().try_into_dynamic() {
                 Ok(dynamic) => dynamic.to_rgba8(),
                 Err(e) => {
-                    dark_factory_snip::clear_pending(&dir, &stem);
-                    state.status.problem(format!(
-                        "the capture cannot become a picture ({e:?}); nothing was saved."
-                    ));
+                    state.status.problem(format!("the capture cannot become a picture ({e:?}); nothing was saved."));
                     return;
                 }
             };
             let (w, h) = rgba.dimensions();
-            match write_snip(
-                &dir,
-                &stem,
-                (w, h, rgba.into_raw()),
-                physical,
-                record.clone(),
-            ) {
-                Ok(files) => {
-                    dark_factory_snip::clear_pending(&dir, &stem);
-                    let shown = files
-                        .png
-                        .strip_prefix(&root)
-                        .unwrap_or(&files.png)
-                        .display()
-                        .to_string();
-                    state.status.note(format!("snip saved to {shown}"));
-                    // **What the person said about these pieces is a label on the turn that made them** (DL-02, #461).
-                    if let Some(ledger) = ledger.as_mut() {
-                        ledger.snip_taken(&record, &root);
-                    }
-                }
+            let record = SnipRecord {
+                stem: stem.clone(),
+                taken_at_ms,
+                map: map.name.clone(),
+                active_tool: "note".to_owned(),
+                note: text.clone(),
+                rect_window_px: logical_px(r, scale),
+                scale_factor: scale,
+                rect_picture_px: physical,
+                size: [0, 0],
+                picture: [0, 0],
+                picture_file: String::new(),
+                camera: Some(camera_view.clone()),
+                cursor_world: None,
+                placements: Vec::new(),
+            };
+            let files = match write_snip(&dir, &stem, (w, h, rgba.into_raw()), physical, record) {
+                Ok(files) => files,
                 Err(e) => {
-                    dark_factory_snip::clear_pending(&dir, &stem);
-                    state.status.problem(e)
+                    state.status.problem(e);
+                    return;
                 }
+            };
+            let picture = files.png.strip_prefix(&root).unwrap_or(&files.png).display().to_string().replace('\\', "/");
+            let anchors = vec![blueprint_model::notes::Anchor::change(blueprint_model::notes::Subject::Region { rect })];
+            let Ok(mut notes) = blueprint_model::notes::Notes::load(&notes_path) else {
+                state.status.problem("the notes file could not be read, so the note was not left.".to_owned());
+                return;
+            };
+            let Ok(id) = notes.add_on(&map, anchors, (camera_view.translation[0], camera_view.translation[1], camera_view.translation[2], 0.0, 0.0), &text) else {
+                state.status.problem("the notes file refused the note.".to_owned());
+                return;
+            };
+            if notes.set_picture(&id, Some(picture.clone())).is_err() || notes.save(&notes_path).is_err() {
+                state.status.problem("the notes file refused the note.".to_owned());
+                return;
+            }
+            state.status.note(format!("note {id} left with the picture of its region"));
+            if let Some(ledger) = ledger.as_mut() {
+                ledger.note_pictured(&id, &text, &picture, rect, &map, &root);
             }
         },
     );
@@ -517,21 +510,6 @@ fn snip_gates_picking(
     }
 }
 
-/// **Clears the pending records an earlier editor left, once a project is open.** A record present
-/// on the first frame with a project was written by an editor that ended before its picture landed,
-/// so no readback is still waiting on it. It runs on a frame with a project, not at plugin build,
-/// because the project is a resource the editor may not have yet.
-fn sweep_stale_pending(project: Option<Res<Project>>, mut swept: Local<bool>) {
-    if *swept {
-        return;
-    }
-    let Some(project) = project else {
-        return;
-    };
-    dark_factory_snip::clear_all_pending(&project.root.join(SNIP_DIR));
-    *swept = true;
-}
-
 /// Registers the snip. Its own plugin so the editor's `Update` tuple stays under Bevy's cap.
 pub struct SnipPlugin;
 
@@ -552,8 +530,7 @@ impl Plugin for SnipPlugin {
                     .after(snip_commit)
                     .after(snip_note_keys),
             )
-            .add_systems(Update, snip_gates_picking)
-            .add_systems(Update, sweep_stale_pending);
+            .add_systems(Update, snip_gates_picking);
     }
 }
 

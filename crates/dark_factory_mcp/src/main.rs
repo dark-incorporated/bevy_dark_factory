@@ -32,7 +32,6 @@
 //! | `blueprint_lesson` | after the hand-back, propose one line for the project's guide |
 //! | `blueprint_schema` | one kind of project file's JSON Schema, generated from the type the reader reads |
 //! | `blueprint_list_pieces` | the library's pieces, a page at a time, with their label provenance |
-//! | `blueprint_list_snips` | the snips the person took, newest first, with the newest picture |
 //! | `blueprint_feedback_list` | the reports the person filed about Dark Factory itself, newest first |
 //! | `blueprint_project_feedback_list` | the reports the person filed about the open project, newest first |
 //! | `blueprint_feedback_file_issue` | one report as the GitHub issue the loop reads: title, seven-section body, picture URLs |
@@ -63,7 +62,7 @@
 //! change made while the editor has another project open, and the editor writes the project's files.
 //! **Without it the server follows the editor**: whatever it has open, including none (the Projects
 //! home). Captures then go to the per-user data folder (`blueprint_model::user_dirs`), and the tools
-//! that read project files from disk (`blueprint_decide`, `blueprint_list_rules`, `blueprint_list_snips`)
+//! that read project files from disk (`blueprint_decide`, `blueprint_list_rules`)
 //! refuse and ask for `--project`.
 
 use std::path::PathBuf;
@@ -287,26 +286,18 @@ pub struct SnipParams {
     pub rect: [i64; 4],
 }
 
-/// **The parameters of `blueprint_list_snips`.**
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ListSnipsParams {
-    /// **How many snips to list, newest first**, from 1 to 20. The default is 5, a screenful.
-    #[serde(default = "five")]
-    pub limit: usize,
-}
-
-/// **Five snips, a screenful of metadata.**
-fn five() -> usize {
-    5
-}
-
 /// **The parameters of `blueprint_feedback_file_issue`** (#495): the report's stem.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FeedbackIssueParams {
     /// **The report's stem**, its folder name: `feedback-1794921159460`.
     pub stem: String,
+}
+
+/// **Five reports, a screenful of metadata** — the default `blueprint_feedback_list` and
+/// `blueprint_project_feedback_list` take.
+fn five() -> usize {
+    5
 }
 
 /// **The parameters of `blueprint_feedback_list` and `blueprint_project_feedback_list`.**
@@ -385,8 +376,7 @@ fn list_reports(dir: &std::path::Path, limit: usize) -> CallToolResult {
                 base64_encode(&bytes),
                 "image/png",
             )),
-            // **A picture that cannot be read is named, and the list still answers** — the same rule
-            // `blueprint_list_snips` follows.
+            // **A picture that cannot be read is named, and the list still answers.**
             Err(e) => problems.push(format!(
                 "{}: the picture could not be read: {e}",
                 path.display()
@@ -1855,128 +1845,6 @@ impl Blueprint {
             Ok(v) => CallToolResult::structured(v),
             Err(e) => refusal(&e),
         })
-    }
-
-    /// **`blueprint_list_snips` -- the snips the person took, newest first.**
-    ///
-    /// **A read of files the editor wrote.** It needs no editor running and changes nothing: the
-    /// records are the editor's own, read back in the shape the editor wrote them.
-    #[tool(
-        name = "blueprint_list_snips",
-        description = "The snips the person took in the editor, newest first: each one's name, when \
-                       it was taken, the map and the active tool, the note the person typed, the \
-                       rectangle in window and picture pixels, the camera view, the cursor's world \
-                       position and the placements inside the rectangle. Each entry names its \
-                       picture file, and the newest picture comes back as an image. It reads files \
-                       the editor wrote, so it needs no editor running and changes nothing. Returns \
-                       how many snips there are, how many are shown, the snips still being saved \
-                       (pending: confirmed in the editor, picture not yet written, so not yet in \
-                       the snips list) and each .json file in the snips folder that is not a snip \
-                       record or has no picture file, with the reason.",
-        annotations(
-            title = "List the snips the person took",
-            read_only_hint = true,
-            destructive_hint = false,
-            idempotent_hint = true,
-            open_world_hint = false
-        )
-    )]
-    async fn list_snips(
-        &self,
-        Parameters(p): Parameters<ListSnipsParams>,
-    ) -> Result<CallToolResult, ErrorData> {
-        if !(1..=20).contains(&p.limit) {
-            return Ok(refusal(&format!(
-                "limit is {}, and it must be from 1 to 20.",
-                p.limit
-            )));
-        }
-        if self.project.is_none() {
-            return Ok(refusal(
-                "blueprint_list_snips needs --project: the snips are files the editor writes in the project",
-            ));
-        }
-        let dir = match self.capture_dir("snips") {
-            Ok(dir) => dir,
-            Err(e) => return Ok(refusal(&e)),
-        };
-        let (records, mut not_snips) = dark_factory_snip::read_snips(&dir);
-        let (open, pending_problems) = dark_factory_snip::read_pending(&dir);
-        not_snips.extend(pending_problems);
-        // **A snip that already has its picture is finished, not pending.** Between the picture's
-        // write and the pending record's removal, one stem is in both lists.
-        let open: Vec<_> = open
-            .into_iter()
-            .filter(|r| !records.iter().any(|done| done.stem == r.stem))
-            .collect();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        let pending_total = open.len();
-        let pending: Vec<Value> = open
-            .iter()
-            .take(p.limit)
-            .map(|r| {
-                let age_ms = now.saturating_sub(r.taken_at_ms);
-                let status = if age_ms > dark_factory_snip::PENDING_ABANDONED_AFTER_MS {
-                    format!(
-                        "abandoned: no picture after {} s, so it is not in snips. The editor quit or the capture was lost; take the snip again.",
-                        age_ms / 1000
-                    )
-                } else {
-                    "being saved: the picture has not landed yet, so it is not in snips".to_string()
-                };
-                let mut entry = serde_json::to_value(r).unwrap_or(Value::Null);
-                if let Value::Object(map) = &mut entry {
-                    map.insert("status".to_string(), json!(status));
-                    map.insert("age_ms".to_string(), json!(age_ms));
-                }
-                entry
-            })
-            .collect();
-        let mut content = Vec::new();
-        if let Some(newest) = records.first() {
-            let path = dir.join(format!("{}.png", newest.stem));
-            match std::fs::read(&path) {
-                Ok(bytes) => content.push(rmcp::model::ContentBlock::image(
-                    base64_encode(&bytes),
-                    "image/png",
-                )),
-                // **A picture that cannot be read is named, and the list still answers.**
-                Err(e) => not_snips.push(format!(
-                    "{}: the picture could not be read: {e}",
-                    path.display()
-                )),
-            }
-        }
-        let shown: Vec<Value> = records
-            .iter()
-            .take(p.limit)
-            .map(|r| {
-                let mut entry = serde_json::to_value(r).unwrap_or(Value::Null);
-                if let Value::Object(map) = &mut entry {
-                    map.insert(
-                        "picture_path".to_string(),
-                        json!(dir.join(format!("{}.png", r.stem)).to_string_lossy()),
-                    );
-                }
-                entry
-            })
-            .collect();
-        let answer = json!({
-            "dir": dir.to_string_lossy(),
-            "total": records.len(),
-            "shown": shown.len(),
-            "snips": shown,
-            "pending": pending,
-            "pending_total": pending_total,
-            "not_snips": not_snips,
-        });
-        content.push(rmcp::model::ContentBlock::text(
-            serde_json::to_string_pretty(&answer).unwrap_or_default(),
-        ));
-        Ok(CallToolResult::success(content))
     }
 
     /// **`blueprint_feedback_list` -- the reports the person filed about Dark Factory itself.**

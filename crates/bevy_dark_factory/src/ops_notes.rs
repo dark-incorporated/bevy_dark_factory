@@ -119,6 +119,10 @@ pub struct AddParams {
     /// The camera pose when written: `[x, y, z, yaw, pitch]`. Zeros when the writer has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<[f32; 5]>,
+    /// **The picture of the region the person snipped**, relative to the map file (#710). Omitted for a
+    /// note made by a pick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// Decide open choices yourself: the agent that takes the note may not ask about them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto: bool,
@@ -157,6 +161,7 @@ impl AddParams {
                     }
                 },
                 "text": {"type": "string", "description": "The instruction, for an agent, about those things."},
+                "picture": {"type": "string", "description": "The picture of the region snipped, relative to the map file. Omit it for a note made by a pick."},
                 "camera": {
                     "type": "array", "items": {"type": "number"}, "minItems": 5, "maxItems": 5,
                     "description": "The camera pose when written: x, y, z, yaw, pitch. Optional."
@@ -206,6 +211,9 @@ impl NoteAdd {
                 return put_back(notes, pb, true);
             }
             let id = leave_note(notes, map, p.anchors.clone(), &p.text, p.camera).map_err(Refusal::new)?;
+            if let Some(picture) = &p.picture {
+                notes.set_picture(&id, Some(picture.clone())).map_err(Refusal::new)?;
+            }
             if p.auto {
                 notes.set_auto(&id, true).map_err(Refusal::new)?;
             }
@@ -1161,6 +1169,9 @@ pub fn bundle(notes: &Notes, id: &str, map: &blueprint_model::map::Map, library:
         "status": note.status(),
         "holder": note.holder(),
         "anchors": anchors,
+        // **The note's own picture**, named apart from the `picture` above, which is the advice for
+        // taking one (#710): this is the file the snip wrote.
+        "picture_path": note.picture,
         "area_cells": note.site.as_ref().map(|s| [s.cells.0, s.cells.1, s.cells.2, s.cells.3]),
         "reach_cells": note.site.as_ref().map(|s| { let r = s.reach(); [r.0, r.1, r.2, r.3] }),
         "reach_world": reach,

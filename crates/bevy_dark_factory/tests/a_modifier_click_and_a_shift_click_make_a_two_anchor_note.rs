@@ -120,6 +120,7 @@ fn draft(app: &App) -> Option<blueprint_model::notes::Note> {
         text: d.text.clone(),
         state: blueprint_model::notes::State::Draft,
         site: None,
+        picture: None,
         history: Vec::new(),
         auto: false,
     })

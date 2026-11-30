@@ -187,6 +187,11 @@ pub struct Note {
     /// Where the person drew it and what stood there; `None` for a note made from targets alone.
     #[serde(default)]
     pub site: Option<Site>,
+    /// **The picture of the region the person snipped, relative to the map file** (#710): set when the
+    /// note was made by a snip, `None` for one made by a pick. The path is where the PNG went, so an
+    /// agent reads it from the note and needs no second tool to find it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// What happened to this note, oldest first. Append-only: an edit keeps the text it replaced.
     #[serde(default)]
     pub history: Vec<Event>,
@@ -216,6 +221,8 @@ pub enum What {
     Edited { old: String },
     /// **The anchors were changed** (#705): what the note points at, or what role each thing has.
     Anchored,
+    /// **A picture was attached to the note, or taken away** (#710).
+    Pictured,
     /// A draft was sent, so an agent may now claim it.
     Sent,
     /// An agent took the lease, to `until`.
@@ -614,6 +621,7 @@ impl Notes {
         self.notes.push(Note { id: id.clone(), anchors, text: text.to_owned(),
             state: State::Open,
             site: None,
+            picture: None,
             history: Vec::new(),
             auto: false,
         });
@@ -708,6 +716,21 @@ impl Notes {
             return Err(format!("notes: {id} is resolved; reopen it to change it"));
         }
         note.auto = auto;
+        Ok(())
+    }
+
+    /// **Attach a picture to a standing note**, by the path under the map's file. Only on a note that
+    /// still stands; a resolved note is a record, and its own `captures` are the pictures of its work.
+    pub fn set_picture(&mut self, id: &str, picture: Option<String>) -> Result<(), String> {
+        let note = self.get_mut(id)?;
+        if !note.stands() {
+            return Err(format!("notes: {id} is resolved; reopen it to change it"));
+        }
+        if picture.as_deref().is_some_and(|p| p.trim().is_empty()) {
+            return Err("notes: a picture path is not empty".to_owned());
+        }
+        note.picture = picture;
+        note.log(What::Pictured);
         Ok(())
     }
 

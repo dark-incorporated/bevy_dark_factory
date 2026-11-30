@@ -245,11 +245,11 @@ A `Fire` standing on a placement draws the crate's flame and the light the pool 
 
 | | |
 |---|---|
-| Where | `target/loop/captures/snips/`, under the project root. Each snip is a `snip-<ms>.png` with a `.json` beside it. |
-| What it holds | A cut-out of the editor's window, written by the editor and the MCP server. |
-| Written by | The editor and `dark_factory_snip`. Each file is created new, so an existing file is never replaced. |
+| Where | `assets/blueprint/maps/note-picture-<ms>.png`, beside the notes file of the map the snip was drawn over. **Nothing is written under `target/loop/captures/snips/`**: the snip is a note's picture now (#710). |
+| What it holds | A crop of the editor's window, inside the rectangle the person dragged. It is named on that note's `picture` in `<map>.notes.yaml`. |
+| Written by | The editor's snip (`Cmd+\`) and the MCP server's `blueprint_snip`, both through `dark_factory_snip`. Each file is created new, so an existing file is never replaced. |
 | Live reload | No. |
-| Read by | Nothing in the project. The game does not read it. |
+| Read by | An agent, through `blueprint_state note=<id>`; the editor's notes list names it. The game does not read it. |
 | Format version | None. |
 
 ## Feedback reports about the project

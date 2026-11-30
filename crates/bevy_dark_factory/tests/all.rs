@@ -43,6 +43,7 @@ mod a_capture_is_filed_as_an_issue_in_order;
 mod a_scale_chord_steps_the_whole_interface;
 mod a_second_press_of_the_quit_key_ends_a_quit_that_is_stuck;
 mod a_settings_change_updates_only_its_row;
+mod a_snip_becomes_a_note_with_a_region_and_its_picture;
 mod a_sound_cue_is_listed_without_bevy_siren;
 mod a_style_edit_stays_in_design_and_an_undo_grants_nothing;
 mod a_stuck_quit_ends_the_process_itself;
