@@ -211,8 +211,8 @@ A `Fire` standing on a placement draws the crate's flame and the light the pool 
 | | |
 |---|---|
 | Where | `assets/blueprint/oplog.jsonl` |
-| What it holds | The editor's history of changes, one JSON object per line. It is only appended to. |
-| Written by | The editor, one line per operation. |
+| What it holds | The editor's history of changes, one JSON object per line. It is only appended to. **A line an agent wrote while holding a note carries `note`, the note's id**; a person's line carries none, and an undo carries the note of the line it took back. |
+| Written by | The editor, one line per operation. The note stamp is the editor's own finding from the agent's lease, never a field of the call. |
 | Live reload | Yes. Appended by the dispatcher and read by the log tools, the undo walk and the steps feed; nothing holds it. The editor looks at it when its size or modification time moves and says in `blueprint_state.reloads` whether every line reads: a line that does not is named (`line 3.seq`), the readers skip it and an undo refuses until it is repaired. |
 | Read by | The MCP server's oplog read tools. The game does not read it. |
 | Format version | 1 (`OPLOG_VERSION`), on every line: the log is one JSON entry per line, so its version is a field of each. A line from before the field existed reads as the first. |

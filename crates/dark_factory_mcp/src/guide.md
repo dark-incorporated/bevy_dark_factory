@@ -125,8 +125,8 @@ A person leaves notes on the map (a rectangle, a picked piece, or a style area, 
 
 1. **List.** `blueprint_state` has a notes section: the sent and claimed notes with `id`, `holder` and `lease_until`. Pass `note=<id>` for a note's bundle: text, its `anchors` with their roles, area and margin, nearby pieces, the palette, the camera and earlier notes.
 2. **Claim.** `note_claim` with your name as `agent` holds the note for a lease. `note_renew` keeps it while you work, `note_release` gives it back. A note another agent holds is refused.
-3. **Work inside the fence.** Every `blueprint_apply_operation` you make with `agent` set is checked against your note: an operation that touches a `like` anchor, or one reaching outside the note's area plus one cell, is refused before anything is written. Removing a piece a person placed is refused until you have asked with `note_ask` and the person has answered with `note_answer`. Capture a before and an after still with `blueprint_capture_still`.
-4. **Resolve.** `note_resolve` closes the note with a one-line `summary`, your `assumptions`, the `ops` (operation ids) you ran and `captures` `[before, after]`. The person then keeps the result or undoes the whole note in one step, which reopens it.
+3. **Work inside the fence.** Every write you make while you hold a note is checked against it, whether or not you name yourself: an operation that touches a `like` anchor, or one reaching outside the note's area plus one cell, is refused before anything is written. Removing a piece a person placed is refused until you have asked with `note_ask` and the person has answered with `note_answer`. Capture a before and an after still with `blueprint_capture_still`. **Every write is also stamped with the note you hold**, so the editor knows which of its lines are this note's work without being told. With two notes held on one map the oldest claim is the one a write is fenced by and stamped with: the door carries no caller identity.
+4. **Resolve.** `note_resolve` closes the note with a one-line `summary`, your `assumptions` and `captures` `[before, after]`. The operations the note ran are read from the log's stamps, so there is nothing to list and nothing to get wrong. The person then keeps the result or undoes the whole note in one step, which reopens it — and the person can **stop** the note at any point, keeping what was done so far for exactly that review.
 
 Worked example: the person's note `n1` covers the ground from 0,0 to 6,6 in map metres ("tidy the wall"), and the agent `omp` works it. A second anchor — `{"subject": {"placement": "site/door@3"}, "role": "like"}` — would make that door the model to match, and no operation of yours may move it. Operations, one per line:
 
@@ -134,7 +134,7 @@ Worked example: the person's note `n1` covers the ground from 0,0 to 6,6 in map 
 {"operation": "note_add", "parameters": {"anchors": [{"subject": {"region": {"rect": [0, 0, 6, 6]}}, "role": "change"}], "text": "tidy the wall"}}
 {"operation": "note_send", "parameters": {}}
 {"operation": "note_claim", "parameters": {"id": "n1", "agent": "omp"}}
-{"operation": "placement_add", "parameters": {"piece": "site/wall", "at": [0.5, 0.5]}, "agent": "omp"}
+{"operation": "placement_add", "parameters": {"piece": "site/wall", "at": [0.5, 0.5]}}
 {"operation": "note_resolve", "parameters": {"id": "n1", "agent": "omp", "summary": "added a wall", "captures": ["before.png", "after.png"], "assumptions": ["the wall belongs in the corner"]}}
 ```
 

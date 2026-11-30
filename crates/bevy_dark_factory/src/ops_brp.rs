@@ -61,11 +61,6 @@ pub struct ApplyParams {
     /// description in front of it**, and an agent that reads it knows what it is asking for.
     #[serde(default = "yes")]
     pub dry_run: bool,
-    /// **Who is asking, when the caller holds a note (#92).** The name the note was claimed under.
-    /// An operation that would change anything outside that note's area plus its margin, or that
-    /// needs a question answered first, is refused and changes nothing. Omitted: no fence.
-    #[serde(default)]
-    pub agent: Option<String>,
 }
 
 /// **The parameters of `blueprint/operation_undo`.**
@@ -2558,25 +2553,45 @@ fn operation_apply(
             }));
         }
     }
-    // **The fence of a held note (#92)**, found before anything is written, for a preview and an
+    // **The fence of a held note (#92, #706)**, found before anything is written, for a preview and an
     // apply alike: a preview never says "would change" for a change the apply would refuse.
-    if let Some(agent) = p.agent.as_deref() {
-        let read = Ctx {
-        view: None, trust_file: None, decisions: None,
-            root: None,
-            project: project.as_deref().cloned(),
-            open: open.as_deref().cloned(),
-            source: Source::Agent,
-            session: crate::ops::session_id(),
-            proposal: proposal.as_deref().and_then(|r| r.0.clone()),
-        };
-        if let Some(why) = crate::ops_notes::fence_refusal(&read, agent, &p.operation, &p.parameters) {
-            return Ok(json!({
-                "operation": p.operation,
-                "outcome": "refused",
-                "refusal": why,
-            }));
-        }
+    //
+    // **The lease decides who is asking.** A name the call carries is only what the fence answers to;
+    // the note the agent holds on this map is what widens or narrows it. Without a held note there is
+    // no fence, which is the old behaviour for an agent that has claimed nothing.
+    let read = Ctx {
+        view: None,
+        trust_file: None,
+        decisions: None,
+        root: None,
+        project: project.as_deref().cloned(),
+        open: open.as_deref().cloned(),
+        source: Source::Agent,
+        session: crate::ops::session_id(),
+        proposal: proposal.as_deref().and_then(|r| r.0.clone()),
+    };
+    //
+    // **A stopped note outranks a held one**: the person said stop, and the agent's next write under
+    // that note is refused until it claims again (#707).
+    //
+    // **The one write a stop does not refuse is the one that lifts it**: `note_undo_work` puts the
+    // note back — it is sent again — and the person's review of the stopped work is exactly that
+    // undo, so the door lets the walk through and the operation itself decides who may make it. Every
+    // other word is the agent's, and a stop refuses it.
+    let refusal = if p.operation == "note_undo_work" {
+        None
+    } else {
+        crate::ops_notes::stopped_note(&read).or_else(|| {
+            let (_, holder) = crate::ops_notes::held_note(&read)?;
+            crate::ops_notes::fence_refusal(&read, &holder, &p.operation, &p.parameters)
+        })
+    };
+    if let Some(why) = refusal {
+        return Ok(json!({
+            "operation": p.operation,
+            "outcome": "refused",
+            "refusal": why,
+        }));
     }
     // **A preview is the plan, and nothing else.**
     //
@@ -2688,7 +2703,22 @@ fn operation_apply(
     // by `put_back` below.
     let checked = crate::checks::wanted(&p.operation);
     let before = crate::checks::before(&p.operation, &ctx);
-    let applied = ops::dispatch(&mut ctx, &p.operation, &params);
+    // **The note the agent holds is stamped on the line** (#703), read here from the lease and not
+    // from the call: a line filed under a note the agent does not hold would let it speak for work it
+    // never did. An undo of a stamped line keeps the note, so the note's whole work is one chain.
+    // **The stamp names the note a line's *work* belongs to** (#703), so a note's own bookkeeping —
+    // its resolve, its ask, its undo of itself — carries none: undoing a `note_resolve` would put the
+    // note back to `Claimed`, and a walk that began with that would never reach the map at all.
+    // **A stopped note stamps nothing but its own review**: the claim the stop followed is named by
+    // the note's history, not by a lease the agent still holds, and handing the note back or undoing
+    // its work does not become the work.
+    let stamped = (!p.operation.starts_with("note_"))
+        .then(|| crate::ops_notes::held_note(&ctx).map(|(id, _)| id))
+        .flatten();
+    let applied = match stamped.as_deref() {
+        Some(note) => ops::dispatch_noted(&mut ctx, &p.operation, &params, note),
+        None => ops::dispatch(&mut ctx, &p.operation, &params),
+    };
     // **And what is there now**, while `ctx` still owns both. `None` unless the operation applied and
     // changes a document: a refusal changed nothing, and a preview never reaches here.
     let checks = (checked && matches!(applied, Ok(ops::Applied::Done { .. })))

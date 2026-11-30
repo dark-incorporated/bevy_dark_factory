@@ -58,12 +58,14 @@ struct Change {
 fn run(
     ctx: &mut Ctx,
     write: bool,
-    change: impl FnOnce(&mut Notes, &blueprint_model::map::Map) -> Result<Change, Refusal>,
+    change: impl FnOnce(&mut Notes, &blueprint_model::map::Map, &Ctx) -> Result<Change, Refusal>,
 ) -> Result<Option<Outcome>, Refusal> {
     let path = notes_path(ctx)?;
     let mut notes = Notes::load(&path).map_err(Refusal::new)?;
-    let open = ctx.open.as_ref().expect("notes_path checked the map");
-    let done = change(&mut notes, &open.map)?;
+    let done = {
+        let open = ctx.open.as_ref().expect("notes_path checked the map");
+        change(&mut notes, &open.map, ctx)?
+    };
     if !write {
         return Ok(None);
     }
@@ -204,7 +206,7 @@ pub struct NoteAdd;
 impl NoteAdd {
     fn apply(ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
         let p = AddParams::parse(params)?;
-        run(ctx, write, |notes, map| {
+        run(ctx, write, |notes, map, _| {
             if let Some(id) = &p.take_back {
                 return take_out(notes, id, "took back");
             }
@@ -328,7 +330,7 @@ impl NoteEdit {
         let p = EditParams::parse(params)?;
         let source = ctx.source;
         let agent = p.agent.clone().unwrap_or_else(|| "an agent".to_owned());
-        run(ctx, write, |notes, _| {
+        run(ctx, write, |notes, _, _| {
             if let Some(old) = &p.restore {
                 let at = notes
                     .notes
@@ -423,7 +425,7 @@ pub struct NoteRemove;
 impl NoteRemove {
     fn apply(ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
         let p = RemoveParams::parse(params)?;
-        run(ctx, write, |notes, _| match (&p.id, &p.put_back) {
+        run(ctx, write, |notes, _, _| match (&p.id, &p.put_back) {
             (Some(id), _) => take_out(notes, id, "removed"),
             (None, Some(pb)) => put_back(notes, pb, false),
             (None, None) => unreachable!("parse refused it"),
@@ -502,7 +504,7 @@ pub struct NoteSend;
 impl NoteSend {
     fn apply(ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
         let p = SendParams::parse(params)?;
-        run(ctx, write, |notes, _| {
+        run(ctx, write, |notes, _, _| {
             if let Some(before) = &p.restore {
                 for old in before {
                     let at = notes
@@ -644,7 +646,7 @@ impl Lease {
     fn apply(self, ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
         let p = LeaseParams::parse(params, self.what())?;
         let source = ctx.source;
-        run(ctx, write, |notes, _| {
+        run(ctx, write, |notes, _, _| {
             if let Some(before) = &p.restore {
                 *notes = Notes { notes: before.clone(), ..notes.clone() };
                 return Ok(Change { summary: format!("took back {}", self.what()), inverse: json!({}) });
@@ -755,9 +757,6 @@ pub struct TalkParams {
     pub summary: Option<String>,
     #[serde(default)]
     pub assumptions: Vec<String>,
-    /// `note_resolve`: ids of the operations the agent ran under the note.
-    #[serde(default)]
-    pub ops: Vec<String>,
     /// `note_resolve`: `[before, after]` capture paths.
     #[serde(default)]
     pub captures: Vec<String>,
@@ -798,9 +797,8 @@ impl Talk {
             })),
             Talk::Resolve => (json!(["id", "agent", "summary", "captures"]), json!({
                 "agent": {"type": "string", "description": "Your name: the holder of the note."},
-                "summary": {"type": "string", "description": "One line: what you did."},
+                "summary": {"type": "string", "description": "One line: what you did. The operations that did it are read from the log by the note each write was stamped with, so there is nothing to list."},
                 "assumptions": {"type": "array", "items": {"type": "string"}, "description": "What you assumed."},
-                "ops": {"type": "array", "items": {"type": "string"}, "description": "Ids of the operations you ran under the note."},
                 "captures": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2, "description": "[before, after]: paths of two pictures of the area."}
             })),
         };
@@ -815,7 +813,7 @@ impl Talk {
 
     fn apply(self, ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
         let p: TalkParams = serde_json::from_value(params.clone())
-            .map_err(|e| bad_params(self.name(), "`id`, `agent`, `question`, `answer`, `summary`, `assumptions`, `ops`, `captures`", e))?;
+            .map_err(|e| bad_params(self.name(), "`id`, `agent`, `question`, `answer`, `summary`, `assumptions`, `captures`", e))?;
         let source = ctx.source;
         // **Every picture on any board of the project**: a note cites one by its path (`board picture <path>`).
         let on_boards: Vec<String> = ctx
@@ -828,7 +826,7 @@ impl Talk {
                     .collect()
             })
             .unwrap_or_default();
-        run(ctx, write, |notes, _| {
+        run(ctx, write, |notes, _, ctx| {
             let before = notes.notes.clone();
             if let Some(before) = &p.restore {
                 *notes = Notes { notes: before.clone(), ..notes.clone() };
@@ -839,13 +837,29 @@ impl Talk {
             let need = |v: &Option<String>, what: &str| -> Result<String, Refusal> {
                 v.clone().ok_or_else(|| Refusal::new(format!("{} needs `{what}`. Nothing was changed.", self.name())))
             };
+            // **The holder is the lease, not the call** (#703, #706): the note's own claim says who
+            // asked and who resolves, so the one word for "who is holding this" is the note's, not a
+            // name the agent types beside the note it already claimed under that name.
+            // **The holder is the lease, and a name that disagrees with it is not the holder** (#703,
+            // #706): the note's own claim says who asked and who resolves, so a call that names
+            // another agent is refused rather than allowed to speak for the one holding the note.
+            let holder = notes.get(id).and_then(|n| n.holder()).map(str::to_owned);
+            if let (Some(named), Some(held)) = (p.agent.as_deref(), holder.as_deref())
+                && named != held
+            {
+                return Err(Refusal::new(format!(
+                    "note {id} is held by {held}, not {named}, so {} cannot be sent for it. \
+                     Nothing was changed.",
+                    self.name()
+                )));
+            }
             let said = match self {
                 Talk::Keep => {
                     notes.keep(id, now).map_err(Refusal::new)?;
                     format!("kept note {id}: its sign is gone")
                 }
                 Talk::Ask => {
-                    let by = need(&p.agent, "agent")?;
+                    let by = holder.or_else(|| p.agent.clone()).ok_or_else(|| Refusal::new(format!("{} needs a note you hold. Nothing was changed.", self.name())))?;
                     notes.ask(id, &by, &need(&p.question, "question")?, now).map_err(Refusal::new)?;
                     format!("{by} asked on note {id}")
                 }
@@ -854,7 +868,7 @@ impl Talk {
                     format!("answered the question on note {id}")
                 }
                 Talk::Resolve => {
-                    let by = need(&p.agent, "agent")?;
+                    let by = holder.or_else(|| p.agent.clone()).ok_or_else(|| Refusal::new(format!("{} needs the note's holder. Nothing was changed.", self.name())))?;
                     let mut captures = p.captures.clone();
                     if captures.is_empty() && source != crate::ops::Source::Agent {
                         // A person finishing a note by hand has no pictures to name; the record says so.
@@ -867,7 +881,11 @@ impl Talk {
                     if !cited.is_empty() {
                         return Err(Refusal::new(format!("{} cites the board picture {} but no board of this project has it (see `board` in blueprint_state). Nothing was changed.", self.name(), cited.join(", "))));
                     }
-                    let record = notes::Resolution { summary: need(&p.summary, "summary")?, assumptions: p.assumptions.clone(), ops: p.ops.clone(), captures };
+                    // **The operations are the log's, not the caller's** (#703): the lines the agent
+                    // wrote while stamped with this note, read from the project's own record.
+                    let project = ctx.project.as_ref().ok_or_else(|| Refusal::new("no project is open, so there is no log to read the note's operations from. Nothing was changed."))?;
+                    let ops = ops_of_note(project, id, "which operations you ran under the note")?;
+                    let record = notes::Resolution { summary: need(&p.summary, "summary")?, assumptions: p.assumptions.clone(), ops, captures };
                     notes.resolve_record(id, &by, record, now).map_err(Refusal::new)?;
                     format!("{by} resolved note {id}")
                 }
@@ -956,7 +974,16 @@ pub struct UndoWorkParams {
 #[serde(deny_unknown_fields)]
 pub struct Redo {
     pub notes: Vec<Note>,
-    pub deltas: Vec<crate::ops::RowDelta>,
+    /// Each line the walk took back, in the order it was made, so putting the work back runs the
+    /// operations again through the registry rather than a second implementation of them.
+    pub lines: Vec<RedoLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RedoLine {
+    pub op: String,
+    pub params: serde_json::Value,
 }
 
 /// The placement ids and cells one logged operation touched, read from what it recorded. Cells come
@@ -996,86 +1023,209 @@ fn state_with_rows(ctx: &Ctx) -> Option<serde_json::Value> {
     Some(json!({"map": open.map.name, "notes": serde_json::to_value(&notes).ok()?, "placements": ids}))
 }
 
+/// **What `note_undo_work` will take back, and the two sets the model's overlap check needs** (#704):
+/// the note's own footprints, and the later ones that would be overwritten.
+struct Walk {
+    mine: Vec<crate::ops::Entry>,
+    ids: Vec<String>,
+    note_fps: Vec<notes::Footprint>,
+    later_fps: Vec<notes::Footprint>,
+}
+
 pub struct NoteUndoWork;
 
 impl NoteUndoWork {
-    fn apply(ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
-        let p: UndoWorkParams = serde_json::from_value(params.clone()).map_err(|e| bad_params("a note's work undone", "`id` and `at`", e))?;
-        let path = notes_path(ctx)?;
+    /// **Every line the note wrote, newest first, and the overlap check that says whether taking them
+    /// back would overwrite someone else's later work** (#93, #704).
+    fn plan_walk(ctx: &Ctx, id: &str) -> Result<Walk, Refusal> {
         let Some(project) = ctx.project.as_ref() else {
             return Err(Refusal::new("no project is open, so there is no operation log to undo from."));
         };
-        let open = ctx.open.as_ref().expect("notes_path checked the map");
+        let open = ctx.open.as_ref().ok_or_else(|| Refusal::new("no map is open, so there is nothing to undo."))?;
+        let notes = Notes::load(&notes::path_for_map(&open.map_path)).map_err(Refusal::new)?;
+        let note = notes.get(id).ok_or_else(|| Refusal::new(format!("no note {id} on this map. Nothing was changed.")))?;
+        if !matches!(note.state, notes::State::Resolved { .. }) {
+            return Err(Refusal::new(format!("note {id} is not done, so there is no work to undo. Nothing was changed.")));
+        }
+        let entries = crate::ops::read_entries_strict(project, "what was done after the note's work, or what is already undone")?;
+        let undone: std::collections::HashSet<&str> = entries
+            .iter()
+            .filter(|e| e.outcome == "applied")
+            .filter_map(|e| e.undoes.as_deref())
+            .collect();
+        // **The note's work is its stamped lines** (#703), not the list a resolve named.
+        let mine: Vec<crate::ops::Entry> = entries
+            .iter()
+            .filter(|e| e.outcome == "applied" && e.note.as_deref() == Some(id) && e.undoes.is_none())
+            .filter(|e| !e.op.starts_with("note_"))
+            .filter(|e| !undone.contains(e.operation_id.as_str()))
+            .cloned()
+            .collect();
+        // **The overlap check, unchanged**: a later operation that touched the note's placements or
+        // cells would be overwritten by the walk, so it is refused, naming that operation.
+        let first = mine.iter().map(|e| e.seq).min();
+        let note_fps: Vec<notes::Footprint> = mine.iter().map(|e| footprint(e, &open.map)).collect();
+        let later_fps: Vec<notes::Footprint> = entries
+            .iter()
+            .filter(|e| e.outcome == "applied" && first.is_some_and(|f| e.seq > f))
+            .filter(|e| e.note.as_deref() != Some(id) && !e.op.starts_with("note_"))
+            .filter(|e| e.undoes.as_deref().is_none_or(|u| !mine.iter().any(|m| m.operation_id == u)))
+            .map(|e| footprint(e, &open.map))
+            .collect();
+        if let Some((op, what)) = notes::undo_blocker(&note_fps, &later_fps) {
+            return Err(Refusal::new(format!(
+                "note {id}'s work was not undone: later operation {op} touched {what}, which the note's work made, so undoing would overwrite it. Undo {op} first"
+            )));
+        }
+        let ids: Vec<String> = mine.iter().rev().map(|e| e.operation_id.clone()).collect();
+        // **Both sets go back to the model**, which enforces the same rule at the commit (#704): the
+        // preview and the apply refuse a walk for one reason, found in one place.
+        Ok(Walk { mine, ids, note_fps, later_fps })
+    }
+
+    /// **Put back the lines a refused walk already took back**, so the walk is all or nothing.
+    ///
+    /// The walk runs newest-first, so its own undo lines are put back oldest-first: an undo of an undo
+    /// is a redo, and the log refuses a change while a newer one in the same scope is still in effect.
+    fn put_the_walk_back(ctx: &mut Ctx, walked: &[String]) -> Result<(), Refusal> {
+        for op in walked.iter().rev() {
+            crate::ops::undo(ctx, Some(op))?;
+        }
+        Ok(())
+    }
+
+    fn apply(ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
+        let p: UndoWorkParams = serde_json::from_value(params.clone()).map_err(|e| bad_params("a note's work undone", "`id` and `at`", e))?;
+        let path = notes_path(ctx)?;
+        if ctx.project.is_none() {
+            return Err(Refusal::new("no project is open, so there is no operation log to undo from."));
+        }
         let mut notes = Notes::load(&path).map_err(Refusal::new)?;
         let before_notes = notes.notes.clone();
-        let mut map = open.map.clone();
-        let mut inverses: Vec<crate::ops::RowDelta> = Vec::new();
         let summary;
+        let inverse;
+        // **A stopped note's work is the person's to undo, not the stopped agent's** (#707). A walk
+        // reopens the note — it is sent again, and `Notes::stopped` stops answering once its history
+        // says `WorkUndone` — so an agent that called this on the note the person stopped would clear
+        // the very stop that ended its work and go on writing. Every other walk is untouched: a note
+        // no one stopped is undone by whoever asks for it, as it always was.
+        //
+        // **The walk is left to the person's own undo too** (`redo`, the inverse): a person's Cmd+Z
+        // after Undo this note puts the work back, and a stopped note must let that press through or
+        // Cmd+Z would silently do nothing.
+        if p.redo.is_none()
+            && ctx.source == crate::ops::Source::Agent
+            && let Some(id) = p.id.as_deref()
+            && Notes::load(&path).map_err(Refusal::new)?.stopped(id)
+        {
+            return Err(Refusal::new(format!(
+                "the person stopped note {id}, and undoing its work is theirs: it would send the note \
+                 again and reopen a stop you cannot lift. Nothing was changed."
+            )));
+        }
         if let Some(redo) = &p.redo {
-            notes.notes = redo.notes.clone();
-            for d in &redo.deltas {
-                inverses.push(d.apply(&mut map)?);
-            }
-            summary = "took back a note's undo".to_owned();
-        } else {
-            let id = p.id.as_deref().ok_or_else(|| Refusal::new("note_undo_work names the note by `id`. Nothing was changed."))?;
-            let now = p.at.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
-            let ops: Vec<String> = match notes.get(id).map(|n| &n.state) {
-                Some(notes::State::Resolved { ops, .. }) => ops.clone(),
-                Some(_) => return Err(Refusal::new(format!("note {id} is not done, so there is no work to undo. Nothing was changed."))),
-                None => return Err(Refusal::new(format!("no note {id} on this map. Nothing was changed."))),
-            };
-            let entries = crate::ops::read_entries_strict(project, "what was done after the note's work, or what is already undone")?;
-            let undone: Vec<&str> = entries.iter().filter(|e| e.outcome == "applied").filter_map(|e| e.undoes.as_deref()).collect();
-            let mut mine: Vec<&crate::ops::Entry> = Vec::new();
-            for op in &ops {
-                let e = entries
-                    .iter()
-                    .find(|e| &e.operation_id == op && e.outcome == "applied")
-                    .ok_or_else(|| Refusal::new(format!("operation {op}, which note {id} ran, is not in the log, so its work cannot be undone. Nothing was changed.")))?;
-                if !undone.contains(&e.operation_id.as_str()) {
-                    mine.push(e);
+            // **A note's undo put back**: the notes as they stood, and each operation it took back run
+            // again from the parameters the log recorded.
+            //
+            // **The notes are written, not only held in memory** (#704's review): `notes.save` is the
+            // one write the walk's undo made, and a redo that skipped it left the notes file saying a
+            // note had been undone while the map was put back — two records that disagree, and the
+            // next `note_undo_work` reading the stale one. The redo writes the map through each line's
+            // own operation and the notes through this save, so both records move together.
+            let mut restore = redo.notes.clone();
+            std::mem::swap(&mut notes.notes, &mut restore);
+            // **The inverse of a redo is the undo again**, from the lines the redo ran, in the order it
+            // ran them. A second Cmd+Z therefore takes the note's work back once more instead of doing
+            // nothing: an inverse of `{}` is an entry that cannot be repeated.
+            for line in &redo.lines {
+                // **Put back under the note's own stamp**, so the replay is the note's work again: a
+                // replay through the plain dispatch would leave lines the note does not own, and the
+                // next Undo this note would find nothing to walk.
+                let applied = match p.id.as_deref() {
+                    Some(note) => crate::ops::dispatch_noted(ctx, &line.op, &line.params, note),
+                    None => crate::ops::dispatch(ctx, &line.op, &line.params),
+                };
+                if !matches!(applied, Ok(crate::ops::Applied::Done { .. })) {
+                    return Err(Refusal::new(format!("`{}` was refused while putting a note's work back. Nothing was changed.", line.op)));
                 }
             }
-            let first = mine.iter().map(|e| e.seq).min();
-            let note_fps: Vec<notes::Footprint> = mine.iter().map(|e| footprint(e, &map)).collect();
-            let later_fps: Vec<notes::Footprint> = entries
-                .iter()
-                .filter(|e| e.outcome == "applied" && first.is_some_and(|f| e.seq > f))
-                .filter(|e| !ops.contains(&e.operation_id) && !e.op.starts_with("note_"))
-                .filter(|e| e.undoes.as_deref().is_none_or(|u| !ops.iter().any(|o| o == u)))
-                .map(|e| footprint(e, &map))
-                .collect();
-            notes.undo_work(id, &note_fps, &later_fps, now).map_err(Refusal::new)?;
-            for e in mine.iter().rev() {
-                let delta = e
-                    .inverse
-                    .as_ref()
-                    .and_then(crate::ops::RowDelta::undoing)
-                    .ok_or_else(|| Refusal::new(format!("{} ({}) changed more than pieces, so note {id}'s work cannot be undone in one step. Undo it by hand.", e.operation_id, e.op)))?;
-                inverses.push(delta.apply(&mut map)?);
+            notes.save(&path).map_err(|e| Refusal::new(format!("the notes file refused the change, so nothing was written: {e}")))?;
+            announce_written(ctx, &path);
+            summary = "took back a note's undo".to_owned();
+            // **The redo's own inverse puts the undone state back**, which is the notes as they stood
+            // before this call (`restore`, after the swap), so a Cmd+Z after a Cmd+Z moves one step and
+            // not two.
+            inverse = json!({"id": p.id, "redo": Redo { notes: restore, lines: redo.lines.clone() }});
+        } else {
+            let id = p.id.as_deref().ok_or_else(|| Refusal::new("note_undo_work names the note by `id`. Nothing was changed."))?;
+            let Walk { mine, ids, note_fps, later_fps } = Self::plan_walk(ctx, id)?;
+            if !write {
+                // **The plan is the overlap check and changes nothing.** The plan runs before a
+                // dispatch commits anything, so the walk itself cannot run here: it would take the
+                // work back twice. What a refusal would find — a later operation that overwrote the
+                // note's work — is found here, before anything is written.
+                return Ok(None);
             }
-            summary = format!("undid note {id}'s work ({} operation(s)); the note is sent again", mine.len());
+            // **The walk is the log's own undo, one line at a time** (#704): the same path Cmd+Z and
+            // the hand-back's Undo all take, so a terrain stroke, a stamp and a placement all come
+            // back by what they recorded rather than by a second implementation of "undo a piece".
+            //
+            // **All or nothing.** A line the log refuses mid-walk — a piece a hand edit moved after it,
+            // a state `undo_target` no longer recognises — would leave half the note's work taken back
+            // and the other half on the map, which is neither the note's result nor the map before it.
+            // The lines it did take back are put back through their own recorded inverses before the
+            // refusal is returned, so a refused walk changed nothing, as every other refusal does.
+            let mut walked: Vec<String> = Vec::with_capacity(ids.len());
+            for op in &ids {
+                match crate::ops::undo(ctx, Some(op)) {
+                    Ok((_, crate::ops::Applied::Done { .. })) => walked.push(op.clone()),
+                    Ok((_, crate::ops::Applied::Refused(e))) => {
+                        Self::put_the_walk_back(ctx, &walked)?;
+                        return Err(e);
+                    }
+                    Err(e) => {
+                        Self::put_the_walk_back(ctx, &walked)?;
+                        return Err(e);
+                    }
+                }
+            }
+            // **What the person can put back**: each line as the log had it, in the order it was made.
+            // Replaying them is the redo, and it goes through the registry like any other change.
+            let redo_lines: Vec<RedoLine> = mine
+                .iter()
+                .map(|e| RedoLine { op: e.op.clone(), params: e.params.clone() })
+                .collect();
+            let now = p.at.unwrap_or_else(now_secs);
+            notes = Notes::load(&path).map_err(Refusal::new)?;
+            // **The overlap check is the model's** (#704): the walk hands in the note's footprints
+            // and the later ones, so a note reopened after a hand edit is refused. The plan made the
+            // same check before a line was taken back, and this second one is the model's own at the
+            // commit; a refusal here still puts the lines back, so the walk stays all or nothing.
+            if let Err(why) = notes.undo_work(id, &note_fps, &later_fps, now) {
+                Self::put_the_walk_back(ctx, &walked)?;
+                return Err(Refusal::new(why));
+            }
+            notes.save(&path).map_err(|e| Refusal::new(format!("the notes file refused the change, so nothing was written: {e}")))?;
+            announce_written(ctx, &path);
+            // **The walk is one step on the history because it is one line in the log.** Each undo line
+            // it wrote carries the note's stamp, so the record of the note's work is readable
+            // (`ops_of_note`, `Resolved.ops`); the *step* the person presses Cmd+Z on is this
+            // `note_undo_work` line, whose recorded inverse is the redo below — so one press puts the
+            // whole note's work back however many operations the walk took, and no group has to be
+            // built on the editor's stacks.
+            summary = format!("undid note {id}'s work ({} operation(s)); the note is sent again", ids.len());
+            // **The redo carries the note's id**, so its replay is stamped with the note and the next
+            // Undo this note has lines to walk: an id-less redo would re-make the work as the person's
+            // own lines, and the note would never own it again.
+            inverse = json!({"id": id, "redo": Redo { notes: before_notes, lines: redo_lines }});
         }
-        if !write {
-            return Ok(None);
-        }
-        inverses.reverse();
-        let inverse = json!({"redo": Redo { notes: before_notes, deltas: inverses }});
-        let affected = map.placements.len().abs_diff(open.map.placements.len());
-        let open = ctx.open.as_mut().expect("checked");
-        let old = std::mem::replace(&mut open.map, map);
-        if let Err(e) = open.save(ctx.project.as_ref().expect("checked")) {
-            open.map = old;
-            return Err(Refusal::new(format!("the map file refused the change, so nothing was written: {e}")));
-        }
-        if let Err(e) = notes.save(&path) {
-            open.map = old;
-            let _ = open.save(ctx.project.as_ref().expect("checked"));
-            return Err(Refusal::new(format!("the notes file refused the change, so nothing was written: {e}")));
-        }
-        announce_written(ctx, &path);
-        Ok(Some(Outcome { summary, affected, saved: true, inverse: Some(inverse), after: state_with_rows(ctx) }))
+        Ok(Some(Outcome {
+            summary,
+            affected: 1,
+            saved: write,
+            inverse: Some(inverse),
+            after: state_with_rows(ctx),
+        }))
     }
 }
 
@@ -1115,6 +1265,125 @@ impl Operation for NoteUndoWork {
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { open: ctx.open.clone(), project: ctx.project.clone(), source: ctx.source, ..Ctx::default() };
+        Self::apply(&mut scratch, params, false)?;
+        Ok(params.clone())
+    }
+    fn commit(&self, ctx: &mut Ctx, params: &serde_json::Value) -> Result<Outcome, Refusal> {
+        Ok(Self::apply(ctx, params, true)?.expect("a write returns its outcome"))
+    }
+}
+
+/// **What `note_stop` is asked** (#707).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopParams {
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
+    /// Undo only: the notes as they stood before the stop, put back whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore: Option<Vec<Note>>,
+}
+
+/// **The person stops a held note where it stands** (#707), keeping what was done.
+///
+/// A stop is not a release: a release hands the note back and lifts the fence, so an agent that keeps
+/// going writes unfenced; a stop ends the work, keeps the operations already stamped with the note as
+/// its result, and refuses the next write the stopped agent makes under it with one sentence. The note
+/// becomes done, so Keep and Undo this note act on exactly the partial work — one reviewable record,
+/// and the walk of #704 makes its undo one step.
+///
+/// Research: Horvitz 1999, 10.1145/302979.303030 — an agent should act, ask, or *end cleanly*, and the
+/// cost of deferring is the person's attention, not the agent's momentum. Masson et al. 2023,
+/// 10.1145/3613904.3642462 — a batch of changes a person set going is one revertible operation, which
+/// is what Undo this note then is.
+pub struct NoteStop;
+
+impl NoteStop {
+    fn apply(ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
+        let p: StopParams = serde_json::from_value(params.clone()).map_err(|e| bad_params("a note stopped", "`id` and `at`", e))?;
+        let path = notes_path(ctx)?;
+        let Some(project) = ctx.project.as_ref() else {
+            return Err(Refusal::new("no project is open, so there is no log to read the note's work from. Nothing was changed."));
+        };
+        let mut notes = Notes::load(&path).map_err(Refusal::new)?;
+        let before = notes.notes.clone();
+        let summary;
+        if let Some(restore) = &p.restore {
+            notes.notes = restore.clone();
+            summary = "took back a stop".to_owned();
+        } else {
+            let id = p.id.as_deref().ok_or_else(|| Refusal::new("note_stop names the note by `id`. Nothing was changed."))?;
+            // **A stop is the person's word about the agent, so an agent's door may not say it**
+            // (#707): the lease is the person's, and an operation is the same body whichever front end
+            // sends it, so the refusal lives here and not in a door's own check.
+            if ctx.source == crate::ops::Source::Agent {
+                return Err(Refusal::new(format!(
+                    "note_stop is the person's: it ends an agent's work on note {id}, so an agent cannot \
+                     stop itself. Hand the note back with note_release. Nothing was changed."
+                )));
+            }
+            let now = p.at.unwrap_or_else(now_secs);
+            // **The work done so far is the log's**, stamped with this note: the person stops what the
+            // agent actually did, and nothing it says it did.
+            let ops = ops_of_note(project, id, "which operations the note ran before the stop")?;
+            let done = ops.len();
+            // **The stop takes the claim with it**: `Notes::stop` makes the note `Resolved`, so it has
+            // no holder, and the agent that held it is named only by the `Claimed` line the stop
+            // followed — which is what `stopped_note` reads to refuse that agent's next write.
+            notes.stop(id, ops, now).map_err(Refusal::new)?;
+            summary = format!("stopped note {id}: its {done} change(s) so far are kept for review");
+        }
+        if !write {
+            return Ok(None);
+        }
+        notes.save(&path).map_err(|e| Refusal::new(format!("the notes file refused the change, so nothing was written: {e}")))?;
+        announce_written(ctx, &path);
+        Ok(Some(Outcome {
+            summary,
+            affected: 1,
+            saved: true,
+            inverse: Some(json!({"restore": before})),
+            after: state_with_rows(ctx),
+        }))
+    }
+}
+
+impl Operation for NoteStop {
+    fn name(&self) -> &'static str {
+        "note_stop"
+    }
+    fn shows(&self, _ctx: &Ctx, params: &serde_json::Value) -> Shown {
+        match params.get("id").and_then(serde_json::Value::as_str) {
+            Some(id) => Shown::Note { id: id.to_owned() },
+            None => Shown::Settings { section: "notes".to_owned() },
+        }
+    }
+    fn writes(&self) -> &'static [&'static str] {
+        &["notes"]
+    }
+    fn undo(&self) -> Undo {
+        Undo::Inverse
+    }
+    fn only_as_undo(&self, params: &serde_json::Value) -> bool {
+        params.get("restore").is_some()
+    }
+    fn schema(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+                "id": {"type": "string", "description": "The held note to stop. Its stamps so far are kept as the note's work, the note becomes done, and the agent's next write under it is refused."},
+                "at": {"type": "integer", "minimum": 0, "description": "The call's time in seconds since the Unix epoch. Omit it."}
+            }
+        })
+    }
+    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
+        state_with_rows(ctx)
+    }
+    fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
+        let mut scratch = Ctx { open: ctx.open.clone(), project: ctx.project.clone(), root: ctx.root.clone(), source: ctx.source, ..Ctx::default() };
         Self::apply(&mut scratch, params, false)?;
         Ok(params.clone())
     }
@@ -1215,27 +1484,124 @@ pub fn state_json<L: std::ops::Deref<Target = blueprint_model::library::Library>
     })
 }
 
-/// **The operations that change pieces on the open map**, which the fence measures (#92). Every one of
-/// them writes only the map file, so a trial of it can run against a copy of the map in a scratch
-/// directory and leave the project untouched.
-const FENCED: &[&str] = &[
-    "placement_add",
-    "placement_set_pin",
-    "placement_set_yaw",
-    "placement_set_tip",
-    "placement_set_pose",
-    "placement_set_lift",
-    "placement_move",
-    "placement_set_family",
-    "placement_remove",
-    "stamp_remove",
-    "stamp_add",
-    "fill",
-    "layout_accept",
-    "run_add",
-    "run_set",
-    "run_remove",
+/// **The operations a trial may not run, because running one is not reading** (#706).
+///
+/// **The fence tries every write against a copy of the project, and the copy is not a sandbox.**
+/// An operation that starts a process, opens a socket or speaks the debug protocol reaches the
+/// real machine whichever directory the copy points at, so it is refused a trial. A fenced write
+/// that is not tried is refused outright where an agent holds a note it cannot be checked against,
+/// rather than let through unchecked.
+const UNTRIALLED: &[&str] = &[
+    "play",
+    "play_stop",
+    "game_build",
+    "labels_suggest",
+    "labels_walk",
+    "labels_abandon",
 ];
+
+/// **The operations a trial refuses**, which
+/// `a_write_without_the_agent_argument_is_still_fenced::every_untrialled_name_is_a_registered_operation`
+/// holds to the registry so a name that no longer exists cannot rot in the list.
+pub fn untrialled() -> &'static [&'static str] {
+    UNTRIALLED
+}
+
+/// **Whether the fence may trial this operation**, given what the caller is doing with it.
+///
+/// **An undo is not trialled.** Its inverse was recorded from a change that was itself checked when
+/// it was made, and the trial would have to re-record a write; so the fence passes it, and its own
+/// inverse is what keeps the map where the log says. Everything else an agent writes is trialled
+/// unless it is one of [`UNTRIALLED`] or a note's own bookkeeping (a resolve, an ask), which changes
+/// no map data for the fence to measure.
+fn trialled(op: &str) -> bool {
+    !UNTRIALLED.contains(&op) && !op.starts_with("note_")
+}
+
+/// **The note an agent holds on the open map, and who holds it** (#703, #706).
+///
+/// **The lease is the identity.** With the `agent` field gone from apply, the door cannot be told who
+/// is asking and must not guess from a name the call carries: the note the agent claimed *is* the claim
+/// about who is writing. **The oldest claim wins** when one map has more than one — a note is a unit of
+/// work, a write is about one of them, and the first claimed is the one being worked.
+pub fn held_note(ctx: &Ctx) -> Option<(String, String)> {
+    let open = ctx.open.as_ref()?;
+    let mut notes = Notes::load(&notes::path_for_map(&open.map_path)).ok()?;
+    notes.expire(now_secs());
+    notes
+        .notes
+        .iter()
+        .find_map(|n| n.holder().map(|by| (n.id.clone(), by.to_owned())))
+}
+
+/// **The note the person stopped, if that stop is still the answer to the agent's next write** (#707):
+/// its sentence, naming the note, when the agent's next write must be refused.
+///
+/// **A stop is not a hand-back.** A release puts the note back in the queue and lifts the fence, so an
+/// agent that keeps writing writes unfenced. A stop ends the work: the note is done, keeping what was
+/// already stamped with it, and the agent that held it has no way to be told "enough" except here. The
+/// claim is gone with the note (it is done), so the agent is the one whose own claim the stop followed,
+/// and the refusal stands until it claims a note again.
+pub fn stopped_note(ctx: &Ctx) -> Option<String> {
+    let open = ctx.open.as_ref()?;
+    let notes = Notes::load(&notes::path_for_map(&open.map_path)).ok()?;
+    let note = notes.notes.iter().rev().find(|n| notes.stopped(&n.id))?;
+    let stopped_at = note.history.iter().rposition(|e| e.what == notes::What::Stopped)?;
+    // **Whose work it ended**: the claim the stop followed, over this note's own history.
+    let holder = note.history[..stopped_at]
+        .iter()
+        .rev()
+        .find_map(|e| match &e.what {
+            notes::What::Claimed { .. } => Some(e.by.as_str()),
+            _ => None,
+        })?;
+    // **A claim made after the stop is a different piece of work**, and it lifts this refusal as it
+    // lifts every other one: the agent has taken up something the person has not stopped.
+    let claimed_since = notes.notes.iter().any(|n| {
+        n.history.iter().any(|e| {
+            e.at > note.history[stopped_at].at && e.by == holder && matches!(e.what, notes::What::Claimed { .. })
+        })
+    });
+    if claimed_since {
+        return None;
+    }
+    // **A note the person has since undone is no longer stopped**: the walk sends it again, and
+    // `Notes::stopped` says so from the note's own history, so there is nothing to refuse.
+    //
+    // **The sentence names the note even when no lease stands**: the agent that was stopped holds no
+    // note any more (`Notes::stop` clears the claim), so the refusal cannot look for a held note to
+    // name — it reads the stopped note's id from the stop's own record.
+    Some(format!(
+        "the person stopped note {}, so its work is finished and kept for their review; write \
+         nothing more under it. Nothing was changed.",
+        note.id
+    ))
+}
+
+/// **The operations an agent ran under one note**, oldest first: its stamped lines in the log (#703).
+///
+/// **The editor's own record, not a list a caller typed.** A line the agent wrote under the note
+/// carries `note: Some(id)`; a line its undo wrote carries the same, because an undo inherits the note
+/// of the change it takes back. A line that was taken back is left out, so the record is the work that
+/// stands.
+pub fn ops_of_note(project: &crate::project::Project, id: &str, cannot_say: &str) -> Result<Vec<String>, crate::ops::Refusal> {
+    let entries = crate::ops::read_entries_strict(project, cannot_say)?;
+    let undone: std::collections::HashSet<&str> = entries
+        .iter()
+        .filter(|e| e.undoes.is_some())
+        .filter_map(|e| e.undoes.as_deref())
+        .collect();
+    Ok(entries
+        .iter()
+        .filter(|e| e.outcome == "applied" && e.note.as_deref() == Some(id) && e.undoes.is_none())
+        .filter(|e| !undone.contains(e.operation_id.as_str()))
+        .map(|e| e.operation_id.clone())
+        .collect())
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
 
 /// **What a trial of a fenced operation changed on the map**, for [`notes::Notes::fence`].
 ///
@@ -1312,6 +1678,10 @@ fn measure(before: &blueprint_model::map::Map, after: &blueprint_model::map::Map
 /// **The ids the operation log credits to an agent**: what its applied, not-undone changes added,
 /// read from each line's inverse (`delta.remove_placements`, `delta.remove_stamps`, `take_back`).
 ///
+/// **An agent's change is one the editor stamped** (#703), whatever front end wrote it: the stamp is
+/// the door's, so a line the person wrote under no note is a person's even if an agent is in the
+/// room. The inverse still names the ids, because the log records the rows and not the ids alone.
+///
 /// **A log that does not read refuses** (#207): an agent line that cannot be read would make its
 /// pieces a person's, and the fence exists to guard a person's work.
 fn agent_made_ids(ctx: &Ctx) -> Result<std::collections::HashSet<String>, crate::ops::Refusal> {
@@ -1334,38 +1704,96 @@ fn agent_made_ids(ctx: &Ctx) -> Result<std::collections::HashSet<String>, crate:
     Ok(ids)
 }
 
-/// **The fence on an agent's operation** (#92): `Some(why)` when `agent` holds a note and the
-/// operation would change something outside the note's area plus its margin, or something that
-/// needs a question answered first. Nothing has been changed when this answers.
+/// **The fence on an agent's operation** (#92, #706): `Some(why)` when a note is held and the operation
+/// an agent is applying would change something outside that note's area plus its margin, or something
+/// that needs a question answered first. Nothing has been changed when this answers.
 ///
-/// The trial runs the operation's own `commit` on a copy of the project whose `maps_dir` and the
-/// copy's `map_path` point into a scratch directory, so the real map file, the log and the editor's
-/// state are untouched; the two maps are then compared. An operation the trial itself refuses is
-/// left to the real dispatch, which gives its own reason.
+/// **The lease is what fences, not a field on the call.** Before #706 the fence ran only when the
+/// apply carried an `agent` name, so an agent that left the field out wrote anywhere: the fence was
+/// the caller's own claim about itself. The name is now found from the note the agent holds on this
+/// map ([`held_note`]), so a write cannot escape it by omission. A word that widens a pointer past
+/// the thing pointed at is the failure this guards (Chen et al. 2025,
+/// 10.1109/vr59515.2025.00045: "change book to purple, but the system changed all the books"), and an
+/// agent should defer to the person rather than act on ground it was not given (Horvitz 1999,
+/// 10.1145/302979.303030).
+///
+/// **How it measures.** The trial runs the operation's own `commit` on a copy of the project whose
+/// `root`, `blueprint_dir`, `maps_dir` and the copy's `map_path` all point into a scratch directory,
+/// so the real map file, the terrain, the log and the editor's state are untouched; the two maps are
+/// then compared (and, for a terrain stroke, the two terrain files). An operation the trial itself
+/// refuses is left to the real dispatch, which gives its own reason. An operation the trial cannot
+/// run safely ([`UNTRIALLED`]) is refused outright.
 pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Value) -> Option<String> {
-    if !FENCED.contains(&op) {
-        return None;
-    }
     let open = ctx.open.as_ref()?;
     let project = ctx.project.as_ref()?;
-    let mut notes = Notes::load(&notes::path_for_map(&open.map_path)).ok()?;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    notes.expire(now);
-    let held: Vec<String> = notes.notes.iter().filter(|n| n.holder() == Some(agent)).map(|n| n.id.clone()).collect();
-    if held.is_empty() {
+    // **The note this agent holds**, if any: a note held by someone else is not this call's fence.
+    let held = held_note(ctx).filter(|(_, by)| by == agent)?.0;
+    let operation = crate::ops::find(op)?;
+    // **A note's own bookkeeping is not ground** (#706): resolve, ask, keep and the note's undo are
+    // the agent talking about its work under the lease it already holds, so there is nothing on the
+    // map for the fence to measure, and refusing them would leave an agent holding a note unable to
+    // hand it back. The fence is about where the writing lands, not about the note's own file.
+    if op.starts_with("note_") {
         return None;
     }
-    let operation = crate::ops::find(op)?;
+    if !trialled(op) {
+        // **A write the fence cannot try is a write it will not wave through.** The note is held, so
+        // the agent is working within it; the only honest answer to a change no trial can measure is
+        // to say so and change nothing.
+        return Some(format!(
+            "`{op}` cannot be checked against note {held} (it does not write ground the fence measures), \
+             so it was not done while you hold the note; hand the note back with note_release first, \
+             and the person will take the change up. Nothing was changed."
+        ));
+    }
+    let now = now_secs();
+    let notes = Notes::load(&notes::path_for_map(&open.map_path)).ok()?;
     // A counter, not the clock: two fences in the same second in one process shared a directory, and the first to finish deleted the other's.
     static FENCES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = FENCES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let scratch_dir = std::env::temp_dir().join(format!("blueprint-fence-{}-{}-{}", std::process::id(), now, n));
-    std::fs::create_dir_all(&scratch_dir).ok()?;
+    let scratch_root = std::env::temp_dir().join(format!("blueprint-fence-{}-{}-{}", std::process::id(), now, n));
+    // **A whole project skeleton, because `root`, `blueprint_dir` and the log are all asked for.**
+    let blueprint_dir = scratch_root.join("assets/blueprint");
+    if std::fs::create_dir_all(blueprint_dir.join("maps")).is_err() {
+        return Some(format!("the fence could not try `{op}` against note {held} (no scratch directory), so nothing was changed."));
+    }
     let mut trial_project = project.clone();
-    trial_project.maps_dir = scratch_dir.clone();
+    trial_project.root = scratch_root.clone();
+    trial_project.blueprint_dir = blueprint_dir.clone();
+    trial_project.maps_dir = blueprint_dir.join("maps");
+    // **Every path the project carries, and not only the map's** (#706): `project_dir` is where
+    // `rules_set` reads and writes `rules.yaml`, and `library_path` is where a piece operation
+    // rewrites `library.yaml`. A trial that left either pointing at the real project wrote the real
+    // file with nothing to show for it — a preview that changed the project, which is the one thing a
+    // preview may not do.
+    trial_project.project_dir = blueprint_dir.clone();
+    trial_project.library_path = match project.library_path.file_name() {
+        Some(name) => blueprint_dir.join(name),
+        None => project.library_path.clone(),
+    };
     let mut trial_open = open.clone();
-    trial_open.map_path = scratch_dir.join(blueprint_model::naming::map_file_name(&trial_open.map.name));
-    let mut trial = Ctx { trust_file: None, decisions: None,
+    trial_open.map_path = trial_project.maps_dir.join(blueprint_model::naming::map_file_name(&trial_open.map.name));
+    // **The log the trial reads is the real one**, copied in: `agent_made_ids` and an operation that
+    // asks what the log credits must see the project's own lines, and a trial only ever appends a
+    // line it is about to lose.
+    copy_whole(&crate::ops::oplog_path(project), &crate::ops::oplog_path_at(&scratch_root));
+    // **The files read beside the map**, so an operation that reads what stands there (`rules_set`'s
+    // rewrite check, `volume_edit`'s carve, a stroke's ground) reads the same thing it would read for
+    // real. Copied, never linked: the trial's writes land in the copy. The scratch's `blueprint_dir`
+    // stands in for both the project's `assets/blueprint` (`rules.yaml` and its siblings) and the
+    // kit's own folder (`library.yaml`, `project.yaml`), because a trial needs both in one place.
+    let kit = project.blueprint_dir.clone();
+    let _ = std::fs::create_dir_all(&blueprint_dir);
+    mirror(&project.project_dir, &blueprint_dir);
+    mirror(&kit, &blueprint_dir);
+    for dir in ["terrain", "volume", "water"] {
+        let _ = std::fs::create_dir_all(blueprint_dir.join(dir));
+        mirror(&project.project_dir.join(dir), &blueprint_dir.join(dir));
+        mirror(&kit.join(dir), &blueprint_dir.join(dir));
+    }
+    let mut trial = Ctx {
+        trust_file: None,
+        decisions: None,
         project: Some(trial_project),
         root: None,
         open: Some(trial_open),
@@ -1375,24 +1803,100 @@ pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Valu
         view: ctx.view.clone(),
     };
     let ran = operation.commit(&mut trial, params);
-    let _ = std::fs::remove_dir_all(&scratch_dir);
-    ran.ok()?;
+    let after_open = trial.open.take();
     let agent_made = match agent_made_ids(ctx) {
         Ok(ids) => ids,
-        Err(refusal) => return Some(refusal.0),
+        Err(refusal) => {
+            let _ = std::fs::remove_dir_all(&scratch_root);
+            return Some(refusal.0);
+        }
     };
-    let change = measure(&open.map, &trial.open.as_ref()?.map, &agent_made);
+    let Some(after) = after_open.as_ref() else {
+        let _ = std::fs::remove_dir_all(&scratch_root);
+        return None;
+    };
+    let mut change = measure(&open.map, &after.map, &agent_made);
+    // **A terrain stroke changes no map row, so it is measured from the two fields** (#706's widened
+    // scope, kept to the fence's one meaning: ground, not rows).
+    if let Some(touched) = terrain_change(ctx, &blueprint_dir) {
+        change.cells = Some(change.cells.map_or(touched, |r| (r.0.min(touched.0), r.1.min(touched.1), r.2.max(touched.2), r.3.max(touched.3))));
+    }
+    let _ = std::fs::remove_dir_all(&scratch_root);
+    ran.ok()?;
     if change == notes::Change::default() {
         return None;
     }
-    let mut first = None;
-    for id in &held {
-        match notes.fence(id, agent, &change) {
-            Ok(()) => return None,
-            Err(why) => {
-                first.get_or_insert(why);
-            }
+    notes.fence(&held, agent, &change).err()
+}
+
+/// **A file at `from` copied to `to`, whole.** A trial that reads the project's log must read the
+/// same lines the real change will, not a stale copy. Written through
+/// [`blueprint_model::atomic_file::write`] like every other file the editor writes (H2, #199): the
+/// trial's own copy is not a project file, but a second route to a file is a second route to be
+/// wrong, and the scratch copy needs no exception.
+fn copy_whole(from: &std::path::Path, to: &std::path::Path) {
+    if let Ok(bytes) = std::fs::read(from) {
+        let _ = blueprint_model::atomic_file::write(to, bytes);
+    }
+}
+
+/// **The files of one project directory mirrored into the trial's**, so an operation that reads what
+/// stands there (the terrain it is about to stroke, the volume it is about to carve) reads the same
+/// thing it would read for real.
+fn mirror(from: &std::path::Path, to: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(from) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file()
+            && let Ok(bytes) = std::fs::read(&path)
+        {
+            let _ = blueprint_model::atomic_file::write(&to.join(entry.file_name()), bytes);
         }
     }
-    first
+}
+
+/// **The cells a terrain change touched**, from the real field and the trial's, or `None` when the
+/// trial wrote no terrain. A stroke's own inverse names the cells it replaced, but comparing the two
+/// fields is the one measure that also catches a `create` — and it cannot be fooled by a stroke that
+/// changed a cell back to its old height.
+fn terrain_change(ctx: &Ctx, trial_blueprint: &std::path::Path) -> Option<(i32, i32, i32, i32)> {
+    let open = ctx.open.as_ref()?;
+    let project = ctx.project.as_ref()?;
+    // **The map's name is the terrain file's stem**: `OpenMap::map.name` is the stem `map_open`
+    // refuses to let hold a path, and `ops_terrain::path_of` writes `<stem>.yaml` under `terrain/`.
+    let stem = blueprint_model::naming::map_file_name(&open.map.name);
+    let stem = stem.trim_end_matches(".map.yaml");
+    let file = format!("{stem}.yaml");
+    let real = std::fs::read_to_string(project.blueprint_dir.join("terrain").join(&file)).ok();
+    let trial = std::fs::read_to_string(trial_blueprint.join("terrain").join(&file)).ok();
+    if real == trial {
+        return None;
+    }
+    use blueprint_model::heightfield::Heightfield;
+    let trial_field = trial.as_deref().and_then(|text| Heightfield::parse(text).ok());
+    let real_field = real.as_deref().and_then(|text| Heightfield::parse(text).ok());
+    let field = trial_field.as_ref().or(real_field.as_ref())?;
+    // **The ground the stroke actually moved**, not the field it sits in (#706): a 16 m map is one
+    // note's worth of cells only where the brush went, and a stroke at its corner is a stroke in the
+    // corner. A created terrain with nothing before it is the whole field, because all of it is new.
+    let cell = blueprint_model::grid::TILE;
+    let to_cells = |x: f32, z: f32| ((x / cell).floor() as i32, (z / cell).floor() as i32);
+    let mut a: Option<(i32, i32, i32, i32)> = None;
+    for i in 0..field.heights.len() {
+        let moved = match &real_field {
+            Some(before) => before.heights.get(i) != field.heights.get(i),
+            None => true,
+        };
+        if !moved {
+            continue;
+        }
+        let (cx, cz) = ((i % field.width) as f32, (i / field.width) as f32);
+        let (cx0, cz0) = to_cells(field.origin.0 + cx * field.cell_m, field.origin.1 + cz * field.cell_m);
+        let (cx1, cz1) = to_cells(field.origin.0 + (cx + 1.0) * field.cell_m, field.origin.1 + (cz + 1.0) * field.cell_m);
+        a = Some(match a {
+            None => (cx0, cz0, cx1, cz1),
+            Some((x0, z0, x1, z1)) => (x0.min(cx0), z0.min(cz0), x1.max(cx1), z1.max(cz1)),
+        });
+    }
+    a
 }

@@ -2727,7 +2727,10 @@ pub fn send_notes(project: Option<&mut Project>, open: &mut OpenMap, state: &mut
 /// **Hold, keep or give back a note through the registry** (#91): `op` is `note_claim`, `note_renew` or
 /// `note_release`. The person holds as `person`.
 fn lease_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut EditorState, op: &str, id: &str) {
-    let params = if op == "note_release" {
+    // **Stop and Release name only the note** (#707): neither is the person taking the lease, and
+    // `note_stop`'s parameters refuse an `agent` field by name — a stop is the person's word, so there
+    // is nobody else to name, and a field that said otherwise would be a second way to say it.
+    let params = if matches!(op, "note_release" | "note_stop") {
         serde_json::json!({"id": id})
     } else {
         serde_json::json!({"id": id, "agent": "person"})
@@ -2747,7 +2750,19 @@ fn talk_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut Edit
     dispatch_note(project, open, state, op, params, "talk on a note");
 }
 
-/// **Undo a done note's work as one step through the registry** (#93).
+/// **Undo a done note's work through the registry** (#93, #704).
+///
+/// **The walk is the log's own undo, and the person's single Cmd+Z takes it back as one step.**
+/// `note_undo_work` dispatches each of the note's stamped lines through [`crate::ops::undo`] — the
+/// path Cmd+Z and the hand-back's Undo all take, so a terrain stroke and a placement come back by what
+/// they recorded rather than by a second implementation of "undo a piece" — and answers with the redo
+/// as its own recorded inverse. So the one entry this puts on the history is the whole walk: one press
+/// puts every line back however many operations the note ran, because one line of the log carries the
+/// inverse of all of them (Masson et al. 2023, 10.1145/3613904.3642462: a batch a person set going at
+/// once is one revertible operation).
+///
+/// **No group is built here.** `group_turn` collapses the entries an agent's own calls put on the
+/// stack; this walk puts exactly one entry on it, so a group of one would be the entry it already has.
 fn undo_note_work(project: Option<&mut Project>, open: &mut OpenMap, state: &mut EditorState, id: &str) {
     dispatch_note(project, open, state, "note_undo_work", serde_json::json!({"id": id}), "undo a note's work");
 }
@@ -7651,10 +7666,13 @@ fn refresh_notes_list(
                 }
                 let ops: &[(&'static str, &str, &'static str)] = match (*status, *waiting) {
                     ("sent", _) => &[("note_claim", "Claim", "")],
-                    ("claimed", true) => &[("note_answer", "Yes", "yes"), ("note_answer", "No", "no"), ("note_release", "Release", "")],
+                    ("claimed", true) => &[("note_answer", "Yes", "yes"), ("note_answer", "No", "no"), ("note_stop", "Stop", "")],
                     ("claimed", false) => &[
                         ("note_renew", "Renew", ""),
-                        ("note_release", "Release", ""),
+                        // **Stop, not Release** (#707): a release hands the note back and lifts the
+                        // fence, so an agent that keeps going writes unfenced; a stop ends its work
+                        // where it stands and keeps what was done for review.
+                        ("note_stop", "Stop", ""),
                         ("note_ask", "Ask", "Is this what you meant me to do?"),
                         ("note_resolve", "Done", "finished by hand"),
                     ],

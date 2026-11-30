@@ -4,6 +4,10 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-11-30
 
+- **NS-06** `8ebdb5b1` Stop a note's work at the person's word, keeping what was already done *No clip: visible, not yet recorded: fleet worker*
+- **NS-05** `8ebdb5b1` Fence every agent write by the note it holds, not by a name the call carries *No clip: an API; proved by a_write_without_the_agent_argument_is_still_fenced*
+- **NS-04** `8ebdb5b1` Undo a note's work in one step through the log's own walk, terrain included *No clip: visible, not yet recorded: fleet worker*
+- **NS-03** `8ebdb5b1` Every oplog line an agent writes names the note it was written under, and a note's record is read from those lines *No clip: an API and a log field; proved by an_agent_line_names_the_note_it_was_written_under*
 - **ns08-held-where-seen** `a4feec3f31` A held hand-back is asked in the block only while the block is on screen *No clip: no new surface: the same question, asked in the modal when the AGENT block is folded; proved by a_held_hand_back_is_asked_where_a_person_can_see_it*
 - **ns08-hand-back-waits** `d88790783c` A hand-back waits for your gesture to end before it asks *No clip: visible, not yet recorded: fleet worker*
 - **ns07-y-handback** `2ff631ebda` A hand-back's Undo is a button, not the Y key *No clip: visible, not yet recorded: fleet worker*
