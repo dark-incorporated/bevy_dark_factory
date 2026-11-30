@@ -324,7 +324,7 @@ const TAGGED: &[(&str, &str)] = &[
     ("policy", "a `Patch`'s `match`, a `Match`"),
     ("compositions", "a `Composition`'s `envelope`, an `Envelope`"),
     ("rigs", "a slot's `playback`, a `Playback`"),
-    ("notes", "a note's `targets`, a `Target`"),
+    ("notes", "a note's `anchors`, an `Anchor`'s `subject`, a `Subject`"),
     ("relations", "a relation's `kind`, a `Kind`"),
     ("volume", "an edit's `shape`, a `Shape`"),
 ];
@@ -481,13 +481,13 @@ fn a_field_that_names_a_piece_a_composition_or_a_rig_carries_its_kind() {
     assert_eq!(named(&map, &["$defs", "Placed", "properties", "descriptor"]).as_str(), Some("library"), "a placement's descriptor names a library piece");
     assert_eq!(named(&map, &["$defs", "Stamped", "properties", "of"]).as_str(), Some("compositions"), "a stamp names a composition");
 
-    // **A relation's `of` and a note's target hold a placement id**, which is an id inside this project's
-    // map files and not a value of another file's kind: neither carries a mark, because there is no one
-    // other file a reader could be sent to. The test says so, so a mark added back is caught.
+    // **A relation's `of` and a note's anchor subject hold a placement id**, which is an id inside this
+    // project's map files and not a value of another file's kind: neither carries a mark, because there is
+    // no one other file a reader could be sent to. The test says so, so a mark added back is caught.
     let relations = schema::for_kind("relations").unwrap();
     assert_eq!(named(&relations, &["$defs", "Relation", "properties", "of"]).as_str(), None, "a relation's `of` is a placement id, not another file's value");
     let notes = schema::for_kind("notes").unwrap();
-    assert_eq!(note_target_ref(&notes).as_str(), None, "a note's target is a placement id, not another file's value");
+    assert_eq!(note_subject_ref(&notes).as_str(), None, "a note's anchor subject is a placement id, not another file's value");
 
     // **A rigs file's `rigs` map is its own definitions**, keyed by rig name; it names nothing outside
     // this file, so it carries no mark. The manifest's own `note` is a string, not a reference either.
@@ -501,16 +501,18 @@ fn a_field_that_names_a_piece_a_composition_or_a_rig_carries_its_kind() {
     assert!(stray.is_empty(), "a rigs file names no other file's value, but {} carries a mark", stray.join(", "));
 }
 
-/// **The mark on a note's `Target::Placement`**, found inside the enum rather than by searching the
+/// **The mark on a note's `Subject::Placement`**, found inside the enum rather than by searching the
 /// serialized schema for the key: a key anywhere in a document says nothing about which field carries it.
-fn note_target_ref(schema: &Value) -> Value {
-    let target = &schema["$defs"]["Target"];
-    let cases = target["oneOf"].as_array().unwrap_or_else(|| panic!("a `Target` is one of its variants: {target}"));
+/// The variant's key is its serde name, `placement`, because `Subject` renames its variants to lowercase
+/// (#705).
+fn note_subject_ref(schema: &Value) -> Value {
+    let subject = &schema["$defs"]["Subject"];
+    let cases = subject["oneOf"].as_array().unwrap_or_else(|| panic!("a `Subject` is one of its variants: {subject}"));
     for case in cases {
-        if let Some(placement) = case["properties"].get("Placement") {
+        if let Some(placement) = case["properties"].get("placement") {
             return placement["x-dark-factory-ref"].clone();
         }
     }
-    panic!("`Target` has a `Placement` variant: {target}");
+    panic!("`Subject` has a `placement` variant: {subject}");
 }
 
