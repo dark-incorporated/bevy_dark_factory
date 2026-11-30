@@ -97,18 +97,37 @@ fn a_stopped_note_refuses_the_next_write_and_keeps_the_rest() {
     assert!(fourth["refusal"].as_str().is_some_and(|why| why.contains("stopped") && why.contains("n1")), "{fourth}");
     assert_eq!(map_bytes(&app), bytes, "the refused write changed nothing");
 
-    // **Undo this note restores the map byte for byte**, the three walls gone and the fixture's piece back.
-    let undone = apply(&mut app, "note_undo_work", json!({"id": "n1"}));
-    assert_eq!(undone["outcome"], "applied", "{undone}");
-    assert_eq!(map_bytes(&app), before, "byte for byte what the map was before the note");
+    // **An agent cannot walk a stopped note's work back either** (#707): the walk sends the note
+    // again, and `Notes::stopped` stops answering once its history says the work was undone — so an
+    // agent that could walk it would lift the stop the person set and go on writing.
+    let agent_walk = apply(&mut app, "note_undo_work", json!({"id": "n1"}));
+    assert_eq!(agent_walk["outcome"], "refused", "an agent cannot undo a stopped note's work: {agent_walk}");
+    assert!(agent_walk["refusal"].as_str().is_some_and(|why| why.contains("theirs")), "{agent_walk}");
+    assert_eq!(map_bytes(&app), bytes, "the refused walk changed nothing");
 
-    // **And the note is no longer offered for claiming.**
+    // **A stopped note is not in the queue and cannot be picked up again**: `sent` is what an agent
+    // may act on, and this note is done, so it is in neither. A second agent cannot take the stop over.
     let state = call(&mut app, "blueprint/state", json!({}));
     let sent = state.get("sent").and_then(Value::as_array).cloned().unwrap_or_default();
     assert!(!sent.iter().any(|n| n.get("id").and_then(Value::as_str) == Some("n1")), "a stopped note is not in the sent list: {state}");
     let mut reader = { let project = app.world().resource::<Project>().clone(); Ctx { project: Some(project), session: "person".to_owned(), source: Source::Human, ..Ctx::default() } };
     let claim = ops::dispatch(&mut reader, "note_claim", &json!({"id": "n1", "agent": "cursor"}));
-    assert!(matches!(claim, Err(_) | Ok(Applied::Refused(_))), "a stopped note cannot be claimed again");
+    assert!(matches!(claim, Err(_) | Ok(Applied::Refused(_))), "a stopped note cannot be claimed again: {claim:?}");
+
+    // **Undo this note is the person's press, and it restores the map byte for byte**, the three walls
+    // gone and the fixture's piece back. The `note_undo_work` line records the whole walk as its own
+    // redo, so one Cmd+Z afterwards puts all three back.
+    let mut person = {
+        let project = app.world().resource::<Project>().clone();
+        let open = app.world().resource::<OpenMap>().clone();
+        Ctx { project: Some(project), open: Some(open), session: "person".to_owned(), source: Source::Human, ..Ctx::default() }
+    };
+    let undone = ops::dispatch(&mut person, "note_undo_work", &json!({"id": "n1"}));
+    assert!(matches!(undone, Ok(Applied::Done { .. })), "the person's undo of the note applies: {undone:?}");
+    assert_eq!(map_bytes(&app), before, "byte for byte what the map was before the note");
+    // **The walk lifts the stop by design**: the work it stopped is gone, so the note is open to be
+    // worked again rather than staying done with nothing under it.
+    assert!(!notes_now(&app).stopped("n1"), "undoing the stopped work lifts the stop");
 }
 
 /// **The Stop button reaches the person's stop, not a call the registry refuses.** A button press goes
