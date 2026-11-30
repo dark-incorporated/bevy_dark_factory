@@ -14,14 +14,14 @@ use bevy_dark_factory::editor::{NoteDraft, note_add_params};
 use bevy_dark_factory::notes_view::NotesView;
 use bevy_dark_factory::ops;
 use bevy_dark_factory::project::OpenMap;
-use blueprint_model::notes::{self, Notes, Target};
+use blueprint_model::notes::{self, Anchor, Notes, Subject};
 
 use crate::index_view_support as support;
 
 fn some_notes(texts: &[&str]) -> String {
     let mut n = Notes::default();
     for (i, t) in texts.iter().enumerate() {
-        n.add(vec![Target::Cell(i as i32, 0)], t).unwrap_or_else(|e| panic!("{e}"));
+        n.add(vec![Anchor::change(Subject::Cell(i as i32, 0))], t).unwrap_or_else(|e| panic!("{e}"));
     }
     n.to_yaml().unwrap_or_else(|e| panic!("{e}"))
 }
@@ -66,7 +66,14 @@ fn a_note_the_editor_adds_shows_with_no_sweep_to_reveal_it() {
     support::settle_until_the_index_is_quiet(&mut app);
     // **A sweep ten minutes apart cannot reveal anything in this test**: only the operation's own word that it wrote can.
     support::sweep_every(&app, Duration::from_secs(600));
-    let draft = NoteDraft { area: [0, 0, 2, 2], editing: None, text: "added by the editor".into(), pieces: Vec::new(), auto: false };
+    // **A rectangle of ground is one Region anchor in map metres** (#705): the draft says what the note
+    // points at, and the operation records the ground it covers.
+    let draft = NoteDraft {
+        anchors: vec![Anchor::change(Subject::Region { rect: [0.0, 0.0, 2.0, 2.0] })],
+        editing: None,
+        text: "added by the editor".into(),
+        auto: false,
+    };
     ops::dispatch(&mut ctx, "note_add", &note_add_params(&draft, None)).unwrap_or_else(|e| panic!("{e:?}"));
     let took = support::until_seen(&mut app, "the note the operation wrote", |a| first_text(a).as_deref() == Some("added by the editor"));
     assert!(took < support::SEEN_WITHIN, "the note took {took:?} to show");
