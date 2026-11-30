@@ -36,8 +36,8 @@ fn run(ctx: &mut Ctx, op: &str, p: serde_json::Value) {
 #[test]
 fn history_is_stored_and_send_all_is_one_undo_back_to_drafts() {
     let mut ctx = ctx("notes_send");
-    run(&mut ctx, "note_add", json!({"cells": [0, 0, 1, 1], "text": "one"}));
-    run(&mut ctx, "note_add", json!({"cells": [4, 4, 5, 5], "text": "two"}));
+    run(&mut ctx, "note_add", json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 1.0, 1.0]}}, "role": "change"}], "text": "one"}));
+    run(&mut ctx, "note_add", json!({"anchors": [{"subject": {"region": {"rect": [4.0, 4.0, 5.0, 5.0]}}, "role": "change"}], "text": "two"}));
     run(&mut ctx, "note_edit", json!({"id": "n1", "text": "one, wider"}));
 
     let n = file(&ctx);
