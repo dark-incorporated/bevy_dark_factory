@@ -14,7 +14,7 @@ use bevy_dark_factory::ops;
 use bevy_dark_factory::project::{OpenMap, Project};
 use bevy_gooey::testing;
 use bevy_gooey::Role;
-use blueprint_model::notes::{self, Notes, Target};
+use blueprint_model::notes::{self, Anchor, Notes, Subject};
 
 use crate::fixtures;
 
@@ -48,7 +48,7 @@ fn ctrl_enter_in_the_panels_text_area_saves_the_note_on_two_lines_as_one_note_ed
     app.world().resource::<bevy_dark_factory::project_index::ProjectIndex>().set_sweep(bevy_dark_factory::project_index::MIN_SWEEP);
     let path = notes::path_for_map(&app.world().resource::<OpenMap>().map_path);
     let mut n = Notes::default();
-    n.add(vec![Target::Cell(0, 0)], "first draft").unwrap();
+    n.add(vec![Anchor::change(Subject::Cell(0, 0))], "first draft").unwrap();
     n.save(&path).unwrap();
     support::settle_until_the_index_is_quiet(&mut app);
 
