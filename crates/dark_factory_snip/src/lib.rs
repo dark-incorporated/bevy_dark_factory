@@ -45,6 +45,19 @@ pub fn crop_png(png: &[u8], rect: Rect) -> Result<Crop, String> {
     })
 }
 
+/// **Cut `rect` out of a window's picture, encoding the whole window as a PNG first.**
+///
+/// The editor's readback is a `DynamicImage`, and the crop's bytes should be the bytes
+/// [`crop_png`] would cut from the window's own PNG — so the encode is here, beside the cut, and the
+/// notes file's picture is written by the same code the snip crate's own tests cover.
+pub fn window_crop(whole: &image::DynamicImage, rect: Rect) -> Result<Crop, String> {
+    let mut png = Cursor::new(Vec::new());
+    whole
+        .write_to(&mut png, ImageFormat::Png)
+        .map_err(|e| format!("the window's picture did not encode as a PNG: {e}"))?;
+    crop_png(&png.into_inner(), rect)
+}
+
 /// **Cut a rectangle out of a decoded picture.** The bounds rule lives here and nowhere else, so a
 /// snip and an agent's crop refuse exactly the same rectangles.
 fn cut(picture: &RgbaImage, rect: Rect) -> Result<RgbaImage, String> {

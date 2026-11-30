@@ -705,10 +705,6 @@ enumerated! {
     /// Arm the move tool: click a piece to pick it up, click again to put it down.
     MoveMode,
     RenameMap,
-    /// **Arm the Note tool** (#89): drag a rectangle on the ground, type an instruction for an
-    /// agent about that place, Enter leaves it as a draft note. It names `note_add`, the operation
-    /// the Enter dispatches.
-    NoteTool,
     /// **Set the open map's rule seed**, the person's half of `rules_set` (E-081). `K` opens a
     /// one-number field; Enter dispatches the operation, so a person tuning a rule and an agent
     /// calling `rules_set` are one change with one undo.
@@ -1286,12 +1282,11 @@ impl Action {
             // **The define key** (E-002, #129 slice 38): `Cmd+Delete` on the Map sends a piece to the Meshes tab through `piece_edit`.
             Action::EditTile => Some("piece_edit"),
             // **The tool keys** (E-002, #129): `B`, `Shift+B` and the run chord arm a tool through `tool_arm`.
-            // **`Remove` and `NoteTool` arm a tool, so they name the arming operation** (E-002,
-            // #129). They named `placement_remove` and `note_add`: a write neither key makes — its
-            // handler calls `arm_tool`, and `Action::Remove`'s own command is titled "Remove mode".
-            Action::MoveMode | Action::CloneMode | Action::RunMode | Action::Remove | Action::NoteTool => {
-                Some("tool_arm")
-            }
+            // **`Remove` arms a tool, so it names the arming operation** (E-002, #129). It named
+            // `placement_remove`, a write the key does not make: its handler calls `arm_tool`, and
+            // its own command is titled "Remove mode". **`NoteTool` was the other, and is gone**:
+            // #709 gives the note gesture to the select tool, so there is no mode to arm.
+            Action::MoveMode | Action::CloneMode | Action::RunMode | Action::Remove => Some("tool_arm"),
             // **The bench's ghost is an overlay, which is view state** (E-002, #129): `G` and the chip toggle it
             // through `view_toggle_ghost`, the operation an agent calls.
             Action::ToggleGhost => Some("view_toggle_ghost"),
@@ -2140,16 +2135,6 @@ pub const BINDINGS: &[Binding] = &[
         Context::Map,
         "N",
         "rename map",
-    )
-    .at(Home::Control(ControlId::Title)),
-    bs(
-        Action::NoteTool,
-        KeyCode::KeyN,
-        false,
-        true,
-        Context::Map,
-        "Shift+N",
-        "leave a note for an agent",
     )
     .at(Home::Control(ControlId::Title)),
     b(
@@ -4332,7 +4317,6 @@ mod tests {
             Action::CloneMode,
             Action::RunMode,
             Action::RenameMap,
-            Action::NoteTool,
             Action::OwnToggle,
             Action::Generate,
             Action::GenerateDeclared,
@@ -5073,15 +5057,15 @@ mod tests {
             // collision ratchet is what found that `K` was already taken by a `Global` Shortcuts
             // row. `L` sits on the Control anchor beside `N` (rename) and `P` (frame), which are the
             // three verbs about the whole map rather than the piece under the cursor.
-            // 31 -> 32: `NoteTool` (#89, owner exception), on `Shift+N`. A person could not leave an
-            // agent an instruction about a place, which the parity test refuses by name once
-            // `note_add` exists. `N` alone stays rename (now "Shift must be up"); the note shares the
-            // Control anchor beside it, as the two verbs that name the map's own data.
+            // 31 -> 32: `NoteTool` (#89, owner exception), on `Shift+N`. **Retired by #709**: the key
+            // and the mode are deleted and the gesture is the select tool's modifier-click, so the
+            // count is back to 32 below. The history line is kept because the ratchet's own history
+            // is what a later pass reads.
             // 32 -> 33: `LookAtAgentChange`, on `Cmd+Shift+L` (AF-04, #360). The issue asks for a
             // command a person can bind, and a `Binding` is a key by construction, so it costs this
             // context one. Owner exception (2026-11-10): the count is re-pinned, and it is the only
             // assertion moved — the ratchet's direction and everything it guards are unchanged.
-            (Context::Map, 33),
+            (Context::Map, 32),
             // 31 -> 32: `ExcludePack`. The importer scans every `.glb` under `assets/`, which is
             // right for finding art and wrong for offering it — a labelling batch spent its tenth
             // call of 778 describing `characters/cipher_field`, a character rig that could not be

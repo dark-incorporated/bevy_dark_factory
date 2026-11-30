@@ -2311,7 +2311,7 @@ pub mod tool_arm {
 
     /// The tools a key can arm, as an agent names them. Kept beside the operation so the schema and the
     /// parse cannot disagree.
-    pub const TOOLS: &[&str] = &["clone", "run", "move", "remove", "note"];
+    pub const TOOLS: &[&str] = &["clone", "run", "move", "remove"];
 
     #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -8695,9 +8695,9 @@ pub const UI_ENTRY_POINTS: &[(&str, &str)] = &[
     ("volume_set", "edit_volume("),
     // `water run` in the same field dispatches `water_run` through `run_water`.
     ("water_run", "run_water("),
-    // **The Note tool (#89)** — a dragged rectangle and the note box's Enter dispatch `note_add`
-    // through `add_note`; a click on a standing note opens it for `note_edit` (`edit_note`), and an
-    // emptied note is `note_remove` (`remove_note`).
+    // **The note box (#89, #709)** — an Option-click or an Option-drag and the box's Enter dispatch
+    // `note_add` through `add_note`; a pick on a standing note opens it for `note_edit` (`edit_note`),
+    // and an emptied note is `note_remove` (`remove_note`).
     ("note_add", "add_note("),
     // **The board line (SG-03, #402)** — `ref <path> <caption>` and `ref <path> remove` in the terrain field, and a picture
     // dropped on the window, dispatch `board_set` through `set_board`.
@@ -8719,8 +8719,8 @@ pub const UI_ENTRY_POINTS: &[(&str, &str)] = &[
     ("placements_to_run", "rows_to_run_along("),
     ("note_edit", "edit_note("),
     ("note_remove", "remove_note("),
-    // **Enter on the Note tool with no box open** sends every draft through `send_notes`, which
-    // dispatches `note_send` (#90).
+    // **The NOTES panel's Send button** sends every draft through `send_notes`, which dispatches
+    // `note_send` (#90); the Note tool's `Enter` that did the same is gone with the tool (#709).
     ("note_send", "send_notes("),
     // **The lease buttons on a note row (#91)** — Claim on a sent note, Renew and Release on a claimed
     // one — dispatch through `lease_note`, as the person's side of an agent's lease: a person at the

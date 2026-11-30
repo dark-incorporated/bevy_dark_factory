@@ -5,7 +5,7 @@ This page lists the **authored** files in a bevy_blueprint project: the ones a p
 "Live reload" means the editor watches the file and reloads it when its content changes. A game reads the project when it starts, and reloads it when it changes only if it adds `BlueprintLivePlugin` ([your game](your-game.md)).
 
 <!-- data-files:delegated -->
-**Every other kind of file has no section here**, and each has a row in [the reload contract](reload-contract.md): the per-map, per-kit and shared files this page has no section for, and the generated ones — `checks`, `schema`, `data_registry`, `reference_images`, `notes`, `plan`, `relations`, `terrain`, `water_plan`, `water_field`, `volume`, `people`, `scripts`, `scripts_rhai`, `family_list`, `agent`, `guide`, `play`, `destructible_marks`, `destructible_bake` and `game_data` — **21 kinds in all**, and that page says for each one what a change to it costs a running program.
+**Every other kind of file has no section here**, and each has a row in [the reload contract](reload-contract.md): the per-map, per-kit and shared files this page has no section for, and the generated ones — `checks`, `schema`, `data_registry`, `reference_images`, `plan`, `relations`, `terrain`, `water_plan`, `water_field`, `volume`, `people`, `scripts`, `scripts_rhai`, `family_list`, `agent`, `guide`, `play`, `destructible_marks`, `destructible_bake` and `game_data` — **20 kinds in all**, and that page says for each one what a change to it costs a running program.
 
 ## kits.yaml
 
@@ -195,6 +195,17 @@ A `Fire` standing on a placement draws the crate's flame and the light the pool 
 | Limits | A file over 32 KiB is refused whole, and a topic whose chain of files is over 64 KiB is refused with the size of each file. A picture the text cites that is not there, two areas of one level that overlap, and a level with no map are listed as problems. Nothing is cut. |
 | Format version | 1 (`AREA_VERSION`) for `area.yaml`, 1 (`BOARD_VERSION`) for `board.yaml`; Markdown has none. |
 
+## maps/<name>.notes.yaml
+
+| | |
+|---|---|
+| Where | `assets/blueprint/maps/<name>.notes.yaml`, beside the map it is about. |
+| What it holds | The notes a person leaves for an agent. Each note has an `id` (`n1`, `n2`, …, never reused), its `anchors`, its `text`, its `state` and its `history`. **An anchor is a subject with a role**: `subject` is `{placement: <id>}`, `{cell: [x, z]}`, `{region: {rect: [x0, z0, x1, z1]}}` (map metres) or `{style_area: design/levels/<map>/areas/<area>}`, and `role` is `change` (the thing to work) or `like` (the model the person is matching, which an agent reads and never writes). |
+| Written by | The editor, through `note_add`, `note_edit`, `note_remove` and the rest of the note operations: one line in the log and one Cmd+Z each. A person's click on the map and an agent's call write it the same way. |
+| Live reload | Yes. The editor rereads it when the project index says its file moved, and keeps the last good notes when an edit does not read. The game has no reader. |
+| Read by | The editor's notes view, the Notes panel and the sign over a note; an agent through `blueprint_state`'s notes section and `note=<id>` bundle. A game does not read it. |
+| Format version | 2 (`NOTES_VERSION`). **Version 1 had untyped `targets`** (a placement id or a cell, with no role); the reader refuses another version rather than migrating it, so a version-1 file says the project came from an older release. |
+
 ## oplog.jsonl
 
 | | |
@@ -234,11 +245,12 @@ A `Fire` standing on a placement draws the crate's flame and the light the pool 
 
 | | |
 |---|---|
-| Where | `target/loop/captures/snips/`, under the project root. Each snip is a `snip-<ms>.png` with a `.json` beside it. |
-| What it holds | A cut-out of the editor's window, written by the editor and the MCP server. |
-| Written by | The editor and `dark_factory_snip`. Each file is created new, so an existing file is never replaced. |
+| Where | `assets/blueprint/maps/note-picture-<ms>.png`, beside the notes file of the map the snip was drawn over. **Nothing is written under `target/loop/captures/snips/`**: the snip is a note's picture now (#710). |
+| What it holds | A crop of the editor's window, inside the rectangle the person dragged. It is named on that note's `picture` in `<map>.notes.yaml`. |
+| Written by | The editor's snip (`Cmd+\`) and the MCP server's `blueprint_snip`, both through `dark_factory_snip`. Each file is created new, so an existing file is never replaced. |
 | Live reload | No. |
-| Read by | Nothing in the project. The game does not read it. |
+| Read by | An agent, through `blueprint_state note=<id>`; the editor's notes list names it. The game does not read it. |
+| Removed with the note? | **No.** A note removed by `note_remove` or by `Cmd+Z` of its own `note_add` leaves its picture where it is, so undoing a later edit that put the note back has the picture to put back with it. Nothing in the editor deletes these files; a person pruning the folder deletes only pictures no note names. |
 | Format version | None. |
 
 ## Feedback reports about the project

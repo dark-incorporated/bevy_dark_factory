@@ -50,7 +50,7 @@ None: this crate has no Bevy dependency, so every version works with any Bevy.
 ## Learn more
 
 - API reference: [docs.rs/dark_factory_snip](https://docs.rs/dark_factory_snip).
-- How a person makes a snip and an agent reads it: [working with an agent](https://github.com/dark-incorporated/bevy_dark_factory/blob/main/docs/guide/agents.md), and the MCP tools `blueprint_snip` and `blueprint_list_snips` in [the MCP tool reference](https://github.com/dark-incorporated/bevy_dark_factory/blob/main/docs/mcp-tools.md).
+- How a person makes a snip and an agent reads it: [working with an agent](https://github.com/dark-incorporated/bevy_dark_factory/blob/main/docs/guide/agents.md), and the MCP tool `blueprint_snip` in [the MCP tool reference](https://github.com/dark-incorporated/bevy_dark_factory/blob/main/docs/mcp-tools.md). A person's snip is a note's picture now, read from `blueprint_state note=<id>`.
 - [Changelog](https://github.com/dark-incorporated/bevy_dark_factory/blob/main/CHANGELOG.md) of the repository this crate lives in.
 - Part of Dark Inc.: the [family table](https://github.com/dark-incorporated) lists the other crates, and [the book page for this repository](https://dark-incorporated.github.io/crates/bevy_blueprint.html) says how they fit together.
 

@@ -33,6 +33,8 @@ pub const ICONS: &[&str] = &[
     "map.remove_mode",
     "map.move_mode",
     "map.clone_mode",
+    // **The piece's right-click Note still draws this icon** (#709): the Note *tool* is gone, but the
+    // menu entry that opens the same box is not, and the sheet's 24th cell is its art.
     "map.note",
     "map.run_mode",
     "map.generate",
@@ -63,7 +65,6 @@ pub const TOOLBAR: &[&str] = &[
     "map.remove_mode",
     "map.move_mode",
     "map.clone_mode",
-    "map.note",
     "map.run_mode",
     "map.generate",
     "view.frame",

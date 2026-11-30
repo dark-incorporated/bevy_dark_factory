@@ -10,7 +10,7 @@ The server speaks the Model Context Protocol over **stdio**, and reaches the run
 
 **Start with the state, not with a change.** `blueprint_state` is the whole picture: the open map and its bounds, how many pieces it has, what is armed, what is selected, which workspace and panel are open, the undo and redo stacks, and what has gone wrong. Read it first and often; it is cheap and it never changes anything.
 
-**Then read what the person already told you about this project.** `blueprint_project_feedback_list` returns the reports they filed about this project from the editor itself (Cmd+Shift+D): each one's note, the interface nodes and map points they pointed at, and a picture of the screen at that moment. If they filed a report saying the wall tool draws over the road, that is the ground truth of what bothers them — read `blueprint_feedback_list` for the reports about Dark Factory itself, and `blueprint_list_snips` for the pictures they cut out to show you something.
+**Then read what the person already told you about this project.** `blueprint_project_feedback_list` returns the reports they filed about this project from the editor itself (Cmd+Shift+D): each one's note, the interface nodes and map points they pointed at, and a picture of the screen at that moment. If they filed a report saying the wall tool draws over the road, that is the ground truth of what bothers them — read `blueprint_feedback_list` for the reports about Dark Factory itself. A rectangle the person snipped is a note on the map with a Region anchor and a `picture` path: read it with `blueprint_state note=<id>`.
 
 **Before you change a map, learn what it is made of.** `blueprint_list_pieces` is the library, a page at a time with each piece's labels; `blueprint_list_rules` is the grammar a generated layout comes from. `blueprint_read_oplog` says what has already been done to this project, by anyone, and whether it was taken back.
 
@@ -125,17 +125,17 @@ The server speaks the Model Context Protocol over **stdio**, and reaches the run
 
 ## Working a note
 
-A person leaves notes on the map (a rectangle or picked pieces, with an instruction) and presses Send. Any agent connected to this server can work a sent note; the editor holds no agent logic. If the project's `agent.yaml` names a command, Send also starts it once per Send (`version: 1`, `command: omp`, `model: claude-sonnet-5-5`, one field a line; `args` may use `{model}`, `{prompt}`, `{project}`; the default arguments are `-p --model {model} {prompt}`). With no `agent.yaml`, or no `command` in it, Send only queues the notes, and a hand-started agent works them the same way.
+A person leaves notes on the map (a rectangle, a picked piece, or a style area, with an instruction) and presses Send. **Each thing a note points at is an anchor with a role**: `change` is the thing to work, `like` is the model the person is matching. **A Like anchor is read, not written**: an operation of yours that touches one — moving a piece it names, writing on ground it covers — is refused, naming that anchor, and a question and its answer cannot lift that refusal. Any agent connected to this server can work a sent note; the editor holds no agent logic. If the project's `agent.yaml` names a command, Send also starts it once per Send (`version: 1`, `command: omp`, `model: claude-sonnet-5-5`, one field a line; `args` may use `{model}`, `{prompt}`, `{project}`; the default arguments are `-p --model {model} {prompt}`). With no `agent.yaml`, or no `command` in it, Send only queues the notes, and a hand-started agent works them the same way.
 
-1. **List.** `blueprint_state` has a notes section: the sent and claimed notes with `id`, `holder` and `lease_until`. Pass `note=<id>` for a note's bundle: text, area and margin, nearby pieces, the palette, the camera and earlier notes.
+1. **List.** `blueprint_state` has a notes section: the sent and claimed notes with `id`, `holder` and `lease_until`. Pass `note=<id>` for a note's bundle: text, its `anchors` with their roles, area and margin, nearby pieces, the palette, the camera and earlier notes.
 2. **Claim.** `note_claim` with your name as `agent` holds the note for a lease. `note_renew` keeps it while you work, `note_release` gives it back. A note another agent holds is refused.
-3. **Work inside the fence.** Every `blueprint_apply_operation` you make with `agent` set is checked against your note: an operation reaching outside the note's area plus one cell is refused before anything is written. Removing a piece a person placed is refused until you have asked with `note_ask` and the person has answered with `note_answer`. Capture a before and an after still with `blueprint_capture_still`.
+3. **Work inside the fence.** Every `blueprint_apply_operation` you make with `agent` set is checked against your note: an operation that touches a `like` anchor, or one reaching outside the note's area plus one cell, is refused before anything is written. Removing a piece a person placed is refused until you have asked with `note_ask` and the person has answered with `note_answer`. Capture a before and an after still with `blueprint_capture_still`.
 4. **Resolve.** `note_resolve` closes the note with a one-line `summary`, your `assumptions`, the `ops` (operation ids) you ran and `captures` `[before, after]`. The person then keeps the result or undoes the whole note in one step, which reopens it.
 
-Worked example: the person's note `n1` covers cells 0,0 to 2,2 ("tidy the wall"), and the agent `omp` works it. Operations, one per line:
+Worked example: the person's note `n1` covers the ground from 0,0 to 6,6 in map metres ("tidy the wall"), and the agent `omp` works it. A second anchor — `{"subject": {"placement": "site/door@3"}, "role": "like"}` — would make that door the model to match, and no operation of yours may move it. Operations, one per line:
 
 ```json
-{"operation": "note_add", "parameters": {"cells": [0, 0, 2, 2], "text": "tidy the wall"}}
+{"operation": "note_add", "parameters": {"anchors": [{"subject": {"region": {"rect": [0, 0, 6, 6]}}, "role": "change"}], "text": "tidy the wall"}}
 {"operation": "note_send", "parameters": {}}
 {"operation": "note_claim", "parameters": {"id": "n1", "agent": "omp"}}
 {"operation": "placement_add", "parameters": {"piece": "site/wall", "at": [0.5, 0.5]}, "agent": "omp"}
@@ -325,16 +325,6 @@ The fastest way to check how your work looks: one still and up to eight question
 | `readOnlyHint` | true |
 | `destructiveHint` | false |
 | `idempotentHint` | false |
-
-### `blueprint_list_snips`
-
-The snips the person took in the editor, newest first: each one's name, when it was taken, the map and the active tool, the note the person typed, the rectangle in window and picture pixels, the camera view, the cursor's world position and the placements inside the rectangle. Each entry names its picture file, and the newest picture comes back as an image. It reads files the editor wrote, so it needs no editor running and changes nothing. Returns how many snips there are, how many are shown, the snips still being saved (pending: confirmed in the editor, picture not yet written, so not yet in the snips list) and each .json file in the snips folder that is not a snip record or has no picture file, with the reason.
-
-| annotation | value |
-|---|---|
-| `readOnlyHint` | true |
-| `destructiveHint` | false |
-| `idempotentHint` | true |
 
 ### `blueprint_feedback_list`
 

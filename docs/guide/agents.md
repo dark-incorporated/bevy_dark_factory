@@ -69,7 +69,7 @@ The path carries its own single quotes because ssh hands the command to the remo
 
 What you see: `blueprint_state` answers on the Projects home, and `blueprint_open_project` with `root` opens a project folder on that Mac. `blueprint_read_log` reads the app's own log, `~/Library/Application Support/Blueprint/dark_factory.log`, and answers even when the app does not. `blueprint_capture_still` with `"source": "window"` shows what the window itself shows.
 
-If it goes wrong: read the log first. Its first line names the version and where the app runs from; a `window self-check` line says how many colours the window showed, and `the window is black` means the editor draws but nothing reaches the window. Without `--project`, `blueprint_decide`, `blueprint_list_rules` and `blueprint_list_snips` refuse, because they read project files from disk.
+If it goes wrong: read the log first. Its first line names the version and where the app runs from; a `window self-check` line says how many colours the window showed, and `the window is black` means the editor draws but nothing reaches the window. Without `--project`, `blueprint_decide` and `blueprint_list_rules` refuse, because they read project files from disk.
 
 ## A worked session
 
@@ -216,9 +216,7 @@ Goal: give the agent a picture of the editor, and read back what the person saw.
 
 `blueprint_relaunch_editor` is the editor development agent's (the `editor dev` tab `Option+Cmd+D` opens, which runs `.omp/commands/editor-dev.md`): after `cargo build -p bevy_dark_factory`, it saves as `Cmd+S` does, starts the new build on the same arguments and quits, and the new editor restores the agent's omp session in its terminal (`--restore-dev-agent`). It is refused, saying why, for any other agent, before the agent has said its session, and when there is no new build (`no new build: ...`).
 
-A snip is a region you mark for the agent. Press Cmd+\ in the editor, drag a rectangle, type a one-line note, and press Enter to save. Press Escape to cancel. The editor writes `snip-<ms>.png` and `snip-<ms>.json` under `target/loop/captures/snips/`. Those files stay out of `assets/blueprint/`, so a game never loads them.
-
-A snip that is confirmed but not yet written is pending. The editor clears pending snips once, when a project is first opened in the session. `blueprint_list_snips` reads the snips you took. It takes a `limit` from 1 to 20, default 5. It changes nothing. A snip is not logged and not undoable.
+A snip is a note with a picture of its region. Press Cmd+\ in the editor, drag a rectangle, type a line, and press Enter. Press Escape to cancel. The rectangle is one `Region` anchor on a `note_add` draft in the open map, and the crop of the window inside it is the note's `picture`, written beside the notes file as `note-picture-<ms>.png`. **Nothing is written under `target/loop/captures/snips/`**, and there is no `blueprint_list_snips`: an agent reads the rectangle and the picture's path from `blueprint_state note=<id>`. The note is logged and undoable like any other.
 
 `blueprint_snip` is a different tool. The agent gives it a `label` and a `rect` in window pixels, and it writes one crop of the editor's picture. The crop is not logged and not undoable.
 
@@ -287,7 +285,7 @@ Both tools take a `limit` from 1 to 20, default 5, and return the reports newest
 
 `blueprint_decide` can look at the running game as well as the editor. `play` starts the game, which carries `bevy_fairy`. Give `blueprint_decide` `game: {}` and it takes one frame through the game's own `bevy_fairy`, named `game`, on the port in the project's `play.yaml` (or `game: {port: 15990}`), and sends it with the question. `game: {state: {method: "world.query", params: {...}}}` also makes one BRP call to the game and puts its answer in the facts under `game`. A named check that asks for the image `game` takes the frame by itself, so `{check: "hud_readable"}` is enough. A game's checks are the game's own: write them in the project's `assets/blueprint/checks.yaml` with `images: ["game"]`, and the editor's built-in checks do not change. A game that is not running is refused naming the port, and a check is never answered from less.
 
-![The person presses Ctrl+\ and drags a snip box round the bed, writing the note "remove the bed"; the agent reads the snip and removes the bed with placement_remove; the person's Ctrl+Z takes the removal back.](../media/hero.gif)
+![The person presses Ctrl+\ and drags a snip box round the bed, writing "remove the bed"; the snip leaves a note on the map with that region and its picture; the agent reads the note and removes the bed with placement_remove; the person's Ctrl+Z takes the removal back.](../media/hero.gif)
 
 The state read has its own paging. `blueprint_state` takes `pinned_from` to page the list of pins, and returns `pinned_next` when more follow. It also reports `undo_next`, `undo_depth`, `redo_next`, `redo_depth`, `leaving`, and `door_waiting`.
 

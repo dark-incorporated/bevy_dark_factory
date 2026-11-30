@@ -71,9 +71,9 @@ Opens the repository's own project on the one-room `bedroom` map and its `furnit
 
   ![The Map workspace's 3D view of the bedroom map: a sofa is armed from the PLACE list, R turns it a quarter turn, a click places it, X and a click remove it, and Ctrl+Z puts it back](https://raw.githubusercontent.com/dark-incorporated/bevy_dark_factory/main/docs/media/build-a-map.gif)
 
-- **Work beside an agent**: it turns, removes, labels, frames and captures through the operations you use, shows its plan, hands each task back as a card you keep or undo in one click, and Cmd+\ cuts out a rectangle of the editor with a note it can read: [agents](https://github.com/dark-incorporated/bevy_dark_factory/blob/main/docs/guide/agents.md).
+- **Work beside an agent**: it turns, removes, labels, frames and captures through the operations you use, shows its plan, hands each task back as a card you keep or undo in one click, and Cmd+\ snipping a rectangle leaves a note on the map whose region it covers and whose picture the agent reads: [agents](https://github.com/dark-incorporated/bevy_dark_factory/blob/main/docs/guide/agents.md).
 
-  ![The person presses Ctrl+\ and drags a snip box round the bed, writing the note "remove the bed"; the agent reads the snip and removes the bed with placement_remove; the person's Ctrl+Z takes the removal back](https://raw.githubusercontent.com/dark-incorporated/bevy_dark_factory/main/docs/media/hero.gif)
+  ![The person presses Ctrl+\ and drags a snip box round the bed, writing "remove the bed"; the snip leaves a note on the map with that region and its picture; the agent reads the note and removes the bed with placement_remove; the person's Ctrl+Z takes the removal back](https://raw.githubusercontent.com/dark-incorporated/bevy_dark_factory/main/docs/media/hero.gif)
 
   ![The Agent workspace: the person switches on Answer hand-backs here, an agent turns the sofa 90 degrees and hands the turn back, the view goes to the Map and the question appears as the Keep or Undo card, and a click on Undo 1 operation takes the turn back](https://raw.githubusercontent.com/dark-incorporated/bevy_dark_factory/main/docs/media/agent-hands-back.gif)
 

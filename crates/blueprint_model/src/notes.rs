@@ -15,9 +15,16 @@
 //! # What a note keeps
 //!
 //! An id (`n1`, `n2`, … never reused: a resolved note stays on record, so its id is spoken for),
-//! its targets (placement ids and cells), its text, and its state. Resolving records the ids of the
-//! operations the agent ran and one line of what changed, so a resolved note answers "what was done
-//! about this".
+//! its anchors (each a subject — a placement id, a cell, a world rectangle or a style area — with a
+//! role, Change or Like), its text, and its state. Resolving records the ids of the operations the
+//! agent ran and one line of what changed, so a resolved note answers "what was done about this".
+//!
+//! # A Like anchor is read, not written
+//!
+//! A person pointing at two things ("make this match that") needs to say which is to change and which
+//! is the model. [`Role::Like`] is the model: an agent working the note may not write an anchor of
+//! that role, and [`Notes::fence`] refuses a change that would (10.1145/3706598.3713822, Code Shaping:
+//! arrows in sketches were read two ways, and a quarter of the sketches needed rework).
 
 use std::path::{Path, PathBuf};
 
@@ -25,16 +32,121 @@ use serde::{Deserialize, Serialize};
 use schemars::JsonSchema;
 
 /// The file format's version, written first so a later change can be migrated.
-pub const NOTES_VERSION: u32 = 1;
+///
+/// **2 since #705**: a note's targets became typed [`Anchor`]s, each with a [`Role`]. The reader is
+/// strict (it refuses another version rather than guessing), and the same pull request rewrote every
+/// `*.notes.yaml` the repository holds, so no read-time migration exists.
+pub const NOTES_VERSION: u32 = 2;
 
-/// What a note is about.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub enum Target {
-    /// A placed mesh, by [`crate::map::Placed::id`]. **An id inside this project's map files, not a value of
-    /// another file's kind**, so it carries no `x-dark-factory-ref`.
+/// **What an anchor points at.**
+///
+/// A person points at a placed piece, a tile, a rectangle of ground or a style area. The subject is
+/// *one* of these, because a note names each of them the way the map names it: a placement by its
+/// id, a cell by its coordinates, a region by its world rectangle, an area by the folder its design
+/// tree gives it.
+///
+/// **No anchor for a volume carve or an editor UI node**, deliberately (the issue's Critic): a carve
+/// has no id to name it by, and a UI role path does not resolve back to a node. Lights are
+/// placements already, so they need no variant of their own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Subject {
+    /// A placed mesh, by [`crate::map::Placed::id`]. **An id inside this project's map files, not a
+    /// value of another file's kind**, so it carries no `x-dark-factory-ref`.
     Placement(String),
     /// A tile, by grid cell.
     Cell(i32, i32),
+    /// **A rectangle of ground**, `[x0, z0, x1, z1]` in map metres: a drag on the ground, or a snip's
+    /// rectangle. Not the cells it covers — a drag is in metres, and the cells a rectangle covers
+    /// depend on the lattice it was drawn over.
+    Region { rect: [f32; 4] },
+    /// **A style area of the map's design tree**, by the area's folder path relative to the project
+    /// root (`design/levels/yard/areas/docks`), which is what `blueprint_model::design` names it by.
+    ///
+    /// **Named `style_area` in the file**, not the variant's own `stylearea`: `rename_all` lowercases a
+    /// variant's whole name, and a snake_case key is what the tool schema, the bundle and the docs say.
+    #[serde(rename = "style_area")]
+    StyleArea(String),
+}
+
+/// **What the person wants done with an anchor.**
+///
+/// One pointer used to be enough because a note named one thing; with two, an arrow between them
+/// says nothing about which end is the model and which is to change. Code Shaping measured the cost:
+/// arrows in people's sketches "were used inconsistently, sometimes indicating context and other
+/// times denoting targets of changes", and 23.2% of sketches needed rework (10.1145/3706598.3713822).
+///
+/// - [`Role::Change`] — the thing to act on, and the only ground an agent working the note may write.
+/// - [`Role::Like`] — the model the person is matching. It is read, never written: changing it changes
+///   the thing the person asked to match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Change,
+    Like,
+}
+
+/// **One thing a note points at, and what to do with it** (#705): the subject and its role.
+///
+/// The pair, not a subject with a flag on the note, because a note has *several* anchors and each may
+/// be either: "make this match that" is two anchors of the same note with different roles, and a
+/// role on the note could say only one of them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Anchor {
+    pub subject: Subject,
+    pub role: Role,
+}
+
+impl Anchor {
+    pub fn change(subject: Subject) -> Anchor {
+        Anchor { subject, role: Role::Change }
+    }
+
+    pub fn like(subject: Subject) -> Anchor {
+        Anchor { subject, role: Role::Like }
+    }
+
+    /// This anchor in words, for a status line or a refusal: the role first, so a reader hears whether
+    /// the thing is to be changed or matched before hearing which thing it is.
+    pub fn said(&self) -> String {
+        let what = match &self.subject {
+            Subject::Placement(p) => format!("placement {p}"),
+            Subject::Cell(x, z) => format!("cell ({x},{z})"),
+            Subject::Region { rect } => format!("region [{}, {}, {}, {}]", rect[0], rect[1], rect[2], rect[3]),
+            Subject::StyleArea(a) => format!("style area {a}"),
+        };
+        match self.role {
+            Role::Change => format!("change {what}"),
+            Role::Like => format!("like {what}"),
+        }
+    }
+}
+
+impl Subject {
+    /// The map-space rectangle `[x0, z0, x1, z1]` in metres this subject covers, in cells for a cell and
+    /// in its own metres for a region. A style area's rectangle is its `area.yaml`'s, which this crate
+    /// reads through [`crate::design::areas_of_level`], so it has none here; a placement has none
+    /// because the caller frames it by id.
+    pub fn rect(&self) -> Option<[f32; 4]> {
+        match self {
+            Subject::Cell(x, z) => {
+                let t = crate::grid::TILE;
+                let (x0, z0) = (*x as f32 * t, *z as f32 * t);
+                Some([x0, z0, x0 + t, z0 + t])
+            }
+            Subject::Region { rect } => Some(*rect),
+            Subject::StyleArea(_) | Subject::Placement(_) => None,
+        }
+    }
+
+    /// The placement id this subject names, when it names one.
+    pub fn placement(&self) -> Option<&str> {
+        match self {
+            Subject::Placement(p) => Some(p),
+            _ => None,
+        }
+    }
 }
 
 /// Where a note stands.
@@ -73,12 +185,17 @@ pub enum State {
 #[serde(deny_unknown_fields)]
 pub struct Note {
     pub id: String,
-    pub targets: Vec<Target>,
+    pub anchors: Vec<Anchor>,
     pub text: String,
     pub state: State,
     /// Where the person drew it and what stood there; `None` for a note made from targets alone.
     #[serde(default)]
     pub site: Option<Site>,
+    /// **The picture of the region the person snipped, relative to the map file** (#710): set when the
+    /// note was made by a snip, `None` for one made by a pick. The path is where the PNG went, so an
+    /// agent reads it from the note and needs no second tool to find it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// What happened to this note, oldest first. Append-only: an edit keeps the text it replaced.
     #[serde(default)]
     pub history: Vec<Event>,
@@ -106,6 +223,10 @@ pub enum What {
     Written,
     /// The text was changed; `old` is the text it replaced.
     Edited { old: String },
+    /// **The anchors were changed** (#705): what the note points at, or what role each thing has.
+    Anchored,
+    /// **A picture was attached to the note, or taken away** (#710).
+    Pictured,
     /// A draft was sent, so an agent may now claim it.
     Sent,
     /// An agent took the lease, to `until`.
@@ -175,6 +296,10 @@ pub const LARGE_CHANGE: usize = 10;
 pub struct Change {
     /// Inclusive cell rectangle the change touches; `None` for one that touches no ground.
     pub cells: Option<(i32, i32, i32, i32)>,
+    /// **Every placement id the change adds, removes or moves.** A [`Role::Like`] anchor naming one of
+    /// these is the model the person is matching, so the change is refused: moving the model breaks the
+    /// thing it was going to be matched against.
+    pub placements: Vec<String>,
     /// Pieces it adds, removes or moves.
     pub pieces: usize,
     /// Ids of pieces it removes that a person placed (the operation log's author says so).
@@ -248,9 +373,23 @@ impl Note {
         self.history.iter().rev().find(|e| e.what == What::Sent).map_or(0, |e| e.at)
     }
 
+    /// The anchors whose role is [`Role::Change`]: the only ones an agent working the note may write.
+    pub fn change_anchors(&self) -> impl Iterator<Item = &Anchor> {
+        self.anchors.iter().filter(|a| a.role == Role::Change)
+    }
+
+    /// The anchors whose role is [`Role::Like`]: the model the person is matching, which no agent
+    /// write may touch.
+    pub fn like_anchors(&self) -> impl Iterator<Item = &Anchor> {
+        self.anchors.iter().filter(|a| a.role == Role::Like)
+    }
+
     /// The map-space rectangle `[x0, z0, x1, z1]` in metres an agent may work: the drawn area grown
-    /// by its margin, else the cells named, grown by the default margin. `None` for a note on
-    /// placements only, which claims no ground.
+    /// by its margin, else the [`Role::Change`] anchors' own ground, grown by the default margin.
+    /// `None` for a note whose Change anchors are placements only, which claim no ground.
+    ///
+    /// **Only Change anchors**, because `reach_rect` is the work area: a Like anchor is the model, and
+    /// the ground it stands on is read, not written.
     pub fn reach_rect(&self) -> Option<[f32; 4]> {
         let t = crate::grid::TILE;
         if let Some(s) = &self.site {
@@ -258,7 +397,7 @@ impl Note {
             return Some([a as f32 * t, b as f32 * t, (c + 1) as f32 * t, (d + 1) as f32 * t]);
         }
         let m = DEFAULT_MARGIN as f32 * t;
-        self.frame_rect().map(|r| [r[0] - m, r[1] - m, r[2] + m, r[3] + m])
+        self.change_frame_rect().map(|r| [r[0] - m, r[1] - m, r[2] + m, r[3] + m])
     }
 
     fn require_holder(&self, id: &str, by: &str, did: &str) -> Result<(), String> {
@@ -288,17 +427,25 @@ impl Note {
         self.history[claim..].iter().any(|e| matches!(e.what, What::Answered { .. }))
     }
 
-    /// The inclusive cell rectangle the person marked: where it was drawn, else the cells named.
+    /// The inclusive cell rectangle the person marked: where it was drawn, else the ground the Change
+    /// anchors cover — a cell's tile, or a region's own rectangle in cells.
     pub fn area_cells(&self) -> Option<(i32, i32, i32, i32)> {
         if let Some(s) = &self.site {
             return Some(s.cells);
         }
-        self.targets.iter().filter_map(|t| if let Target::Cell(x, z) = t { Some((*x, *z)) } else { None }).fold(
-            None,
-            |r: Option<(i32, i32, i32, i32)>, (x, z)| {
-                Some(r.map_or((x, z, x, z), |r| (r.0.min(x), r.1.min(z), r.2.max(x), r.3.max(z))))
-            },
-        )
+        let t = crate::grid::TILE;
+        let cell = |v: f32| (v / t).floor() as i32;
+        self.change_anchors()
+            .filter_map(|a| match a.subject {
+                Subject::Cell(x, z) => Some((x, z, x, z)),
+                Subject::Region { rect } => {
+                    Some((cell(rect[0]), cell(rect[1]), cell(rect[2]).max(cell(rect[0])), cell(rect[3]).max(cell(rect[1]))))
+                }
+                _ => None,
+            })
+            .fold(None, |r: Option<(i32, i32, i32, i32)>, c| {
+                Some(r.map_or(c, |r| (r.0.min(c.0), r.1.min(c.1), r.2.max(c.2), r.3.max(c.3))))
+            })
     }
 
     /// [`Note::area_cells`] grown by the margin: the ground an agent may work.
@@ -324,20 +471,23 @@ impl Note {
     }
 
     /// The map-space rectangle `[x0, z0, x1, z1]` in metres a camera should frame to show this
-    /// note: where it was drawn, else the cells it names. `None` when it names placements only,
-    /// which the caller frames by id.
+    /// note: where it was drawn, else every anchor's own ground, Change and Like alike. `None` when
+    /// it names placements only, which the caller frames by id.
     pub fn frame_rect(&self) -> Option<[f32; 4]> {
         if let Some(s) = &self.site {
             return Some([s.world.0, s.world.1, s.world.2, s.world.3]);
         }
-        let t = crate::grid::TILE;
-        self.targets
-            .iter()
-            .filter_map(|t| if let Target::Cell(x, z) = t { Some((*x, *z)) } else { None })
-            .fold(None, |r: Option<[f32; 4]>, (x, z)| {
-                let (x0, z0, x1, z1) = (x as f32 * t, z as f32 * t, (x + 1) as f32 * t, (z + 1) as f32 * t);
-                Some(r.map_or([x0, z0, x1, z1], |r| [r[0].min(x0), r[1].min(z0), r[2].max(x1), r[3].max(z1)]))
-            })
+        self.anchors.iter().filter_map(|a| a.subject.rect()).fold(None, |r: Option<[f32; 4]>, r2| {
+            Some(r.map_or(r2, |r| [r[0].min(r2[0]), r[1].min(r2[1]), r[2].max(r2[2]), r[3].max(r2[3])]))
+        })
+    }
+
+    /// [`Note::frame_rect`] over the [`Role::Change`] anchors only: the ground the note asks an agent
+    /// to work.
+    fn change_frame_rect(&self) -> Option<[f32; 4]> {
+        self.change_anchors().filter_map(|a| a.subject.rect()).fold(None, |r: Option<[f32; 4]>, r2| {
+            Some(r.map_or(r2, |r| [r[0].min(r2[0]), r[1].min(r2[1]), r[2].max(r2[2]), r[3].max(r2[3])]))
+        })
     }
 
     /// A sign stands over it: a draft or an open note, not a resolved one.
@@ -457,18 +607,19 @@ impl Notes {
         self.notes.iter_mut().find(|n| n.id == id).ok_or_else(|| format!("notes: no note {id}"))
     }
 
-    /// Leaves a note. A note needs a target and some text.
-    pub fn add(&mut self, targets: Vec<Target>, text: &str) -> Result<String, String> {
-        if targets.is_empty() {
-            return Err("notes: a note needs at least one target".to_owned());
+    /// Leaves a note. A note needs an anchor and some text.
+    pub fn add(&mut self, anchors: Vec<Anchor>, text: &str) -> Result<String, String> {
+        if anchors.is_empty() {
+            return Err("notes: a note needs at least one anchor".to_owned());
         }
         if text.trim().is_empty() {
             return Err("notes: a note needs some text".to_owned());
         }
         let id = self.next_id();
-        self.notes.push(Note { id: id.clone(), targets, text: text.to_owned(),
+        self.notes.push(Note { id: id.clone(), anchors, text: text.to_owned(),
             state: State::Open,
             site: None,
+            picture: None,
             history: Vec::new(),
             auto: false,
         });
@@ -476,81 +627,61 @@ impl Notes {
         Ok(id)
     }
 
-    /// Leaves a draft note on a cell rectangle, recording what the map holds there. The targets
-    /// are the placements inside the area (as [`Site::pieces`]) or, when it holds none, its cells.
-    pub fn add_area(
+    /// **Leaves a draft note on anchors, recording the ground they cover** — the one way a note is made,
+    /// so a drag, a Shift-click, a menu item and an agent's call differ only in the anchors they name
+    /// (#705).
+    ///
+    /// `Site::pieces` is the placements inside the area the [`Role::Change`] anchors cover; when it holds
+    /// none they are the Change anchors' own placements. `Site::cells` and `Site::world` are
+    /// [`Note::area_cells`] and the `rect` around it, so the sign over the note and the ground an agent
+    /// may work are the same rectangle. **A note whose every anchor is [`Role::Like`] gets no `Site`**: it
+    /// is all model, and it asks for no work.
+    pub fn add_on(
         &mut self,
         map: &crate::map::Map,
-        cells: (i32, i32, i32, i32),
-        cell_size: f32,
+        anchors: Vec<Anchor>,
         camera: (f32, f32, f32, f32, f32),
         text: &str,
     ) -> Result<String, String> {
-        let (x0, z0) = (cells.0.min(cells.2), cells.1.min(cells.3));
-        let (x1, z1) = (cells.0.max(cells.2), cells.1.max(cells.3));
-        let world = (x0 as f32 * cell_size, z0 as f32 * cell_size, (x1 + 1) as f32 * cell_size, (z1 + 1) as f32 * cell_size);
-        let pieces: Vec<String> = map
-            .placements
-            .iter()
-            .filter(|p| {
-                let (x, z) = (p.at.0, p.at.1);
-                x >= world.0 && x < world.2 && z >= world.1 && z < world.3
-            })
-            .map(|p| p.id.clone())
-            .collect();
-        let targets = if pieces.is_empty() {
-            let mut t = Vec::new();
-            for x in x0..=x1 {
-                for z in z0..=z1 {
-                    t.push(Target::Cell(x, z));
-                }
+        let cell = |v: f32| (v / crate::grid::TILE).floor() as i32;
+        let id = self.add(anchors, text)?;
+        let note = self.get_mut(&id)?;
+        note.state = State::Draft;
+        // **Ground the change anchors name, else the ground their placements stand on.** A note on a
+        // piece claims that piece's tile, which is what the fence measures a change against; a note of
+        // Like anchors alone names no change and so claims nothing.
+        let cells = note.area_cells().or_else(|| {
+            let mut r: Option<(i32, i32, i32, i32)> = None;
+            for a in note.change_anchors().filter_map(|a| a.subject.placement()) {
+                let Some(p) = map.placements.iter().find(|p| p.id == a) else { continue };
+                let (x, z) = (cell(p.at.0), cell(p.at.1));
+                r = Some(r.map_or((x, z, x, z), |r| (r.0.min(x), r.1.min(z), r.2.max(x), r.3.max(z))));
             }
-            t
-        } else {
-            pieces.iter().cloned().map(Target::Placement).collect()
-        };
-        let site = Site { cells: (x0, z0, x1, z1), world, pieces, margin: DEFAULT_MARGIN, camera };
-        let id = self.add(targets, text)?;
-        let note = self.get_mut(&id)?;
-        note.state = State::Draft;
-        note.site = Some(site);
-        Ok(id)
-    }
-
-    /// Leaves a draft note on pieces a person Shift-clicked, recording the cells they cover.
-    pub fn add_pieces(
-        &mut self,
-        map: &crate::map::Map,
-        ids: &[String],
-        cell_size: f32,
-        camera: (f32, f32, f32, f32, f32),
-        text: &str,
-    ) -> Result<String, String> {
-        let mut found = Vec::new();
-        for id in ids {
-            let p = map
-                .placements
-                .iter()
-                .find(|p| &p.id == id)
-                .ok_or_else(|| format!("notes: no placement {id}"))?;
-            found.push(p);
+            r
+        });
+        if let Some((x0, z0, x1, z1)) = cells {
+            let world = [
+                x0 as f32 * crate::grid::TILE,
+                z0 as f32 * crate::grid::TILE,
+                (x1 + 1) as f32 * crate::grid::TILE,
+                (z1 + 1) as f32 * crate::grid::TILE,
+            ];
+            let inside = |p: &crate::map::Placed| {
+                let (x, z) = (p.at.0, p.at.1);
+                x >= world[0] && x < world[2] && z >= world[1] && z < world[3]
+            };
+            let mut pieces: Vec<String> = map.placements.iter().filter(|p| inside(p)).map(|p| p.id.clone()).collect();
+            if pieces.is_empty() {
+                pieces = note.change_anchors().filter_map(|a| a.subject.placement().map(str::to_owned)).collect();
+            }
+            note.site = Some(Site {
+                cells: (x0, z0, x1, z1),
+                world: (world[0], world[1], world[2], world[3]),
+                pieces,
+                margin: DEFAULT_MARGIN,
+                camera,
+            });
         }
-        if found.is_empty() {
-            return Err("notes: a note needs at least one target".to_owned());
-        }
-        let cell = |v: f32| (v / cell_size).floor() as i32;
-        let (mut x0, mut z0, mut x1, mut z1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-        for p in &found {
-            let (x, z) = (cell(p.at.0), cell(p.at.1));
-            (x0, z0, x1, z1) = (x0.min(x), z0.min(z), x1.max(x), z1.max(z));
-        }
-        let world = (x0 as f32 * cell_size, z0 as f32 * cell_size, (x1 + 1) as f32 * cell_size, (z1 + 1) as f32 * cell_size);
-        let pieces: Vec<String> = ids.to_vec();
-        let targets = pieces.iter().cloned().map(Target::Placement).collect();
-        let id = self.add(targets, text)?;
-        let note = self.get_mut(&id)?;
-        note.state = State::Draft;
-        note.site = Some(Site { cells: (x0, z0, x1, z1), world, pieces, margin: DEFAULT_MARGIN, camera });
         Ok(id)
     }
 
@@ -583,6 +714,53 @@ impl Notes {
             return Err(format!("notes: {id} is resolved; reopen it to change it"));
         }
         note.auto = auto;
+        Ok(())
+    }
+
+    /// **Attach a picture to a standing note**, by the path under the map's file. Only on a note that
+    /// still stands; a resolved note is a record, and its own `captures` are the pictures of its work.
+    pub fn set_picture(&mut self, id: &str, picture: Option<String>) -> Result<(), String> {
+        let note = self.get_mut(id)?;
+        if !note.stands() {
+            return Err(format!("notes: {id} is resolved; reopen it to change it"));
+        }
+        if picture.as_deref().is_some_and(|p| p.trim().is_empty()) {
+            return Err("notes: a picture path is not empty".to_owned());
+        }
+        note.picture = picture;
+        note.log(What::Pictured);
+        Ok(())
+    }
+
+    /// **Replaces a standing note's anchors**, keeping the ones it already had where the new list still
+    /// names them. Only on a note that still stands; a resolved note is a record.
+    ///
+    /// `by` is who asks: **an agent (a name) may not touch a [`Role::Like`] anchor**, and a note that
+    /// already holds one keeps it — the Like is the model the person is matching, and the agent working
+    /// the note only ever sees the note after the person sent it. `None` is the person, who may change
+    /// anything a standing note holds.
+    pub fn set_anchors(&mut self, id: &str, anchors: Vec<Anchor>, by: Option<&str>) -> Result<(), String> {
+        if anchors.is_empty() {
+            return Err("notes: a note needs at least one anchor".to_owned());
+        }
+        let note = self.get_mut(id)?;
+        if !note.stands() {
+            return Err(format!("notes: {id} is resolved; reopen it to change it"));
+        }
+        if let Some(agent) = by {
+            let dropped = note
+                .like_anchors()
+                .filter(|old| !anchors.iter().any(|new| new == *old))
+                .map(Anchor::said)
+                .collect::<Vec<_>>();
+            if let Some(first) = dropped.first() {
+                return Err(format!(
+                    "notes: {id}: {first} is a Like anchor, the model the person is matching, so {agent} may not change it; nothing was changed"
+                ));
+            }
+        }
+        note.anchors = anchors;
+        note.log(What::Anchored);
         Ok(())
     }
 
@@ -786,6 +964,9 @@ impl Notes {
     /// (#92). **The editor enforces this; it does not trust the agent.**
     ///
     /// - The agent must hold the note.
+    /// - **A write that touches a [`Role::Like`] anchor is refused, whatever was asked, and no answer
+    ///   to a question lifts it** (#705): the Like is the model, and changing it changes the thing the
+    ///   person asked to match. This is the one refusal a question cannot clear.
     /// - Ground outside the area plus its margin is refused, whatever was asked.
     /// - A change that must be asked about is refused until the person has answered a question the
     ///   holder asked since it claimed the note: more than [`LARGE_CHANGE`] pieces, any ground in
@@ -794,6 +975,11 @@ impl Notes {
     pub fn fence(&self, id: &str, by: &str, change: &Change) -> Result<(), String> {
         let note = self.get(id).ok_or_else(|| format!("notes: no note {id}"))?;
         note.require_holder(id, by, "changed")?;
+        if let Some(anchor) = touched_like(note, change) {
+            return Err(format!(
+                "notes: {id}: {anchor} is a Like anchor, the model the person is matching, so it is read and not written; nothing was changed"
+            ));
+        }
         let reach = note.reach_cells();
         if let (Some((x0, z0, x1, z1)), Some((rx0, rz0, rx1, rz1))) = (change.cells, reach)
             && (x0 < rx0 || z0 < rz0 || x1 > rx1 || z1 > rz1)
@@ -843,17 +1029,17 @@ impl Notes {
         Ok(())
     }
 
-    /// Placement targets that no longer exist in the map, as `(note id, placement id)`. A note
+    /// Placement anchors that no longer exist in the map, as `(note id, placement id)`. A note
     /// outlives the placement it marked (an agent may delete it while working the note), so this
     /// is a report, never a load error.
     pub fn dangling(&self, map: &crate::map::Map) -> Vec<(String, String)> {
         let mut out = Vec::new();
         for n in &self.notes {
-            for t in &n.targets {
-                if let Target::Placement(p) = t
-                    && !map.placements.iter().any(|x| &x.id == p)
+            for a in &n.anchors {
+                if let Some(p) = a.subject.placement()
+                    && !map.placements.iter().any(|x| x.id == p)
                 {
-                    out.push((n.id.clone(), p.clone()));
+                    out.push((n.id.clone(), p.to_owned()));
                 }
             }
         }
@@ -916,4 +1102,40 @@ impl Notes {
 /// Whether two map-space rectangles `[x0, z0, x1, z1]` share ground; touching edges do not.
 fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+/// **The [`Role::Like`] anchor a change would write, in words** (#705), or `None` when it touches none.
+///
+/// A Like anchor is touched three ways, and the first that matches is named:
+///
+/// - **A placement** it names, in `change.placements`.
+/// - **A region** it names, when the change's own cell rectangle reaches into it.
+///
+/// A Like on a bare cell is a subject a person does not point at with a role in practice, but the check
+/// covers it through the same region path: a cell is a one-cell rectangle.
+fn touched_like(note: &Note, change: &Change) -> Option<String> {
+    for anchor in note.like_anchors() {
+        match &anchor.subject {
+            Subject::Placement(p) if change.placements.iter().any(|q| q == p) => {
+                return Some(anchor.said());
+            }
+            Subject::Cell(x, z) if change.cells.is_some_and(|c| c.0 <= *x && *x <= c.2 && c.1 <= *z && *z <= c.3) => {
+                return Some(anchor.said());
+            }
+            Subject::Region { rect } => {
+                if let Some((x0, z0, x1, z1)) = change.cells {
+                    let r = [rect[0], rect[1], rect[2], rect[3]];
+                    if x0 as f32 <= r[2] && r[0] <= (x1 + 1) as f32 && z0 as f32 <= r[3] && r[1] <= (z1 + 1) as f32 {
+                        return Some(anchor.said());
+                    }
+                }
+            }
+            // **A style area is named but not yet measured**: its rectangle is its `area.yaml` in the
+            // design tree, and no operation that writes one is fenced here (the fence covers the map's
+            // own writes). #711 measures style pages; until then a note may name an area and an agent
+            // may not be held to it.
+            _ => {}
+        }
+    }
+    None
 }

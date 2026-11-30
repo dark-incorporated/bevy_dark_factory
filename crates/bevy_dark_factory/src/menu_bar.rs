@@ -278,8 +278,9 @@ pub const MAP_GROUPS: [&[Action]; 4] = [
     &[Action::TurnPieceLeft, Action::TurnPieceRight, Action::TipX, Action::TipZ, Action::Straighten, Action::LiftDown, Action::LiftUp],
     // Fill: what the solvers lay down, and keeping or leaving it.
     &[Action::Fill, Action::Generate, Action::GenerateDeclared, Action::GenerateComposed, Action::AcceptProposal],
-    // Map: the map's own settings and notes.
-    &[Action::GroupFromSet, Action::RenameMap, Action::NoteTool, Action::SetRule, Action::OwnToggle, Action::CycleGrid],
+    // Map: the map's own settings. A note is the select tool's modifier-click now (#709), not a mode
+    // the menus arm.
+    &[Action::GroupFromSet, Action::RenameMap, Action::SetRule, Action::OwnToggle, Action::CycleGrid],
 ];
 
 /// What `category`'s menu holds, in order. Every command of the category is in it exactly once: the ones the layout names where

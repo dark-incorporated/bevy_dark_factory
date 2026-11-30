@@ -698,9 +698,6 @@ pub enum Tool {
     /// names it, and the posts it would lay stand on the map as a ghost while the drag is in
     /// progress. A click leaves it, like every other tool.
     Run,
-    /// **Drag a rectangle on the ground and type a note for an agent about it** (#89); click a
-    /// standing note's area to read or edit it. See [`NoteBox`].
-    Note,
 }
 
 impl Tool {
@@ -712,7 +709,6 @@ impl Tool {
             Tool::Move => "move mode",
             Tool::Clone => "clone mode",
             Tool::Run => "run mode",
-            Tool::Note => "note mode",
         }
     }
 }
@@ -1937,7 +1933,7 @@ fn keep_note_box_on_screen(
     mut bodies: InspectorBodyQuery,
     mut follow: Local<crate::chrome::Follow<(usize, bool, usize)>>,
 ) {
-    let shown = note_box.draft.as_ref().map(|d| (d.text.len(), d.auto, d.pieces.len()));
+    let shown = note_box.draft.as_ref().map(|d| (d.text.len(), d.auto, d.anchors.len()));
     if !follow.should_scroll(shown) || shown.is_none() {
         return;
     }
@@ -2125,29 +2121,98 @@ impl Field {
     }
 }
 
-/// **What the note box holds while it is open** (#89): the area the note is about, the note being
-/// edited (none for a new one) and the text typed so far.
+/// **What the note box holds while it is open** (#89, #705): the anchors the note points at, the note
+/// being edited (none for a new one) and the text typed so far.
+///
+/// **The anchors are the draft**, and `area` and `pieces` are derived from them by
+/// [`NoteDraft::anchors`]: a note's ground and its pieces are what its [`Anchor`]s cover, so the box and
+/// `note_add` cannot disagree about what the person pointed at.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NoteDraft {
-    /// Inclusive cell rectangle `[min_x, min_z, max_x, max_z]`.
-    pub area: [i32; 4],
+    /// **What the note points at, in the order the person pointed**, each with a Change or Like role.
+    pub anchors: Vec<blueprint_model::notes::Anchor>,
     /// The id of the standing note being edited, or `None` for a new note.
     pub editing: Option<String>,
     pub text: String,
-    /// Placement ids Shift-clicked as the note's subject. When any, the note is about these pieces
-    /// and `area` is only the cells they span.
-    pub pieces: Vec<String>,
     /// Tab in the box: "decide these yourself". The note is saved with `auto` (E-070), so its holder
     /// states what it assumed instead of asking about an open choice.
     pub auto: bool,
 }
 
-/// **The Note tool's state**: the corner a drag started at, and the box once the button comes up.
-/// Its own resource for the reason [`RemovalDrag`] gives.
+impl NoteDraft {
+    /// The inclusive cell rectangle `[min_x, min_z, max_x, max_z]` the Change anchors cover, for the box's
+    /// own readout and for the sign drawn while it is open. `[0; 4]` for one covering no ground.
+    pub fn area(&self) -> [i32; 4] {
+        let mut area = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+        for a in self.anchors.iter().filter(|a| a.role == blueprint_model::notes::Role::Change) {
+            if let Some(r) = a.subject.rect() {
+                let (x0, z0) = (note_cell(r[0]), note_cell(r[1]));
+                let (x1, z1) = (note_cell(r[2]).max(x0), note_cell(r[3]).max(z0));
+                area = [area[0].min(x0), area[1].min(z0), area[2].max(x1), area[3].max(z1)];
+            }
+        }
+        if area == [i32::MAX, i32::MAX, i32::MIN, i32::MIN] { [0; 4] } else { area }
+    }
+
+    /// The placement ids the Change anchors name — what the box's readout counts and what a refusal's
+    /// `pieces` is about.
+    pub fn pieces(&self) -> Vec<String> {
+        self.anchors.iter().filter_map(|a| a.subject.placement().map(str::to_owned)).collect()
+    }
+
+    /// Adds an anchor unless the box already names that subject, so a second pick of the same thing is
+    /// one anchor rather than two saying the same.
+    pub fn add_anchor(&mut self, anchor: blueprint_model::notes::Anchor) {
+        if !self.anchors.iter().any(|a| a.subject == anchor.subject) {
+            self.anchors.push(anchor);
+        }
+    }
+
+    /// The anchor a click on a chip flips, by index, from Change to Like and back. **The only way a role
+    /// changes**: a person says "this one is the model" by pressing its chip, not by re-pointing.
+    pub fn flip_role(&mut self, at: usize) -> bool {
+        let Some(anchor) = self.anchors.get_mut(at) else { return false };
+        anchor.role = match anchor.role {
+            blueprint_model::notes::Role::Change => blueprint_model::notes::Role::Like,
+            blueprint_model::notes::Role::Like => blueprint_model::notes::Role::Change,
+        };
+        true
+    }
+}
+
+/// **The note gesture's state** (#709): where the modifier-press began and where the pointer was then,
+/// so a click is told from a drag, and the box once the button comes up. Its own resource for the reason
+/// [`RemovalDrag`] gives: `rebuild_palette` watches [`EditorState`] and this is written every frame of a
+/// drag.
 #[derive(Resource, Default)]
 pub struct NoteBox {
     from: Option<(f32, f32)>,
+    /// Where the pointer was on the press, in viewport pixels — the same [`DRAG_SLOP_PX`] rule every
+    /// other box uses, so a hand that did not move draws no rectangle.
+    from_px: Option<Vec2>,
     pub draft: Option<NoteDraft>,
+}
+
+impl NoteBox {
+    /// **Does the open box take another pick?** A box of picked pieces stays open for more, so a second
+    /// Shift-click adds rather than replacing what the person wrote; a box being edited or typed in
+    /// holds its keys instead.
+    pub fn collecting(&self) -> bool {
+        self.draft.as_ref().is_some_and(|d| d.editing.is_none() && !d.pieces().is_empty())
+    }
+
+    /// Adds an anchor to the open box, or opens one on it. The one door a pick and a drag share, so the
+    /// box and `note_add` cannot disagree about what the person pointed at.
+    pub fn add_anchor(&mut self, anchor: blueprint_model::notes::Anchor) {
+        let mut draft = self.draft.take().unwrap_or(NoteDraft {
+            anchors: Vec::new(),
+            editing: None,
+            text: String::new(),
+            auto: false,
+        });
+        draft.add_anchor(anchor);
+        self.draft = Some(draft);
+    }
 }
 
 /// The cell a map-space coordinate is in.
@@ -2155,75 +2220,92 @@ fn note_cell(v: f32) -> i32 {
     (v / grid::TILE).floor() as i32
 }
 
-/// **A piece becomes (part of) a note's subject**, the one way both the Note tool's Shift-click and a
-/// piece menu's Note item say "this piece is what the note is about" (UI-36, #230). The box opens, or
-/// stays open, on the pieces picked, and `area` is the cells they span. `toggle` is the Shift-click:
+/// **A piece becomes (part of) a note's Change anchor**, the one way both the select tool's
+/// Shift-click and a piece menu's Note item say "this piece is what the note is about" (UI-36, #230).
+/// The box opens, or stays open, on the pieces picked. `toggle` is the Shift-click:
 /// picking a piece already in the box takes it out; the menu's item only ever adds it.
 ///
 /// A box holding a note being typed or edited is left as it is and says so: a second pick must not
 /// throw away what the person has written.
 pub(crate) fn note_pick_piece(
-    open: &OpenMap,
     state: &mut EditorState,
     note_box: &mut NoteBox,
     id: String,
     toggle: bool,
 ) {
-    if note_box.draft.as_ref().is_some_and(|d| d.editing.is_some() || d.pieces.is_empty()) {
+    if note_box.draft.as_ref().is_some_and(|d| d.editing.is_some() || d.pieces().is_empty()) {
         state.status.note("finish or cancel the open note first (Enter saves, Esc cancels)");
         return;
     }
     let mut draft = note_box.draft.take().unwrap_or(NoteDraft {
-        area: [0; 4],
+        anchors: Vec::new(),
         editing: None,
         text: String::new(),
-        pieces: Vec::new(),
         auto: false,
     });
-    match draft.pieces.iter().position(|p| *p == id) {
-        Some(k) if toggle => {
-            draft.pieces.remove(k);
+    // **A piece is a placement anchor**, and a Shift-click on one already in the box takes it out.
+    let at = draft.anchors.iter().position(|a| a.subject.placement() == Some(id.as_str()));
+    match (at, toggle) {
+        (Some(k), true) => {
+            draft.anchors.remove(k);
         }
-        Some(_) => {}
-        None => draft.pieces.push(id),
+        (Some(_), false) => {}
+        (None, _) => draft.anchors.push(blueprint_model::notes::Anchor::change(
+            blueprint_model::notes::Subject::Placement(id),
+        )),
     }
-    if draft.pieces.is_empty() {
+    if draft.anchors.is_empty() {
         state.status.note("note: no pieces picked");
         return;
     }
-    let mut area = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
-    for p in open.map.placements.iter().filter(|p| draft.pieces.contains(&p.id)) {
-        let (x, z) = (note_cell(p.at.0), note_cell(p.at.1));
-        area = [area[0].min(x), area[1].min(z), area[2].max(x), area[3].max(z)];
-    }
-    draft.area = area;
     state.status.note(format!(
-        "note on {} piece(s): Shift-click more, type it, Enter saves, Esc cancels",
-        draft.pieces.len()
+        "note on {} piece(s): Shift+{} another, a chip click flips Change/Like, type it, Enter saves, Esc cancels",
+        draft.anchors.len(),
+        keys::ALT_NAME,
     ));
     note_box.draft = Some(draft);
-    state.tool = Tool::Note;
 }
 
-/// **The Note tool**: press, drag, release over the ground. A drag is the note's area; a click on a
-/// standing note's area opens that note, and a click on bare ground is a one-cell area.
+/// **A note from the select tool** (#709): a modifier press drags a rectangle on the ground, or clicks a
+/// piece (Shift-click a second to add it), and the release opens the note box at the pick.
+///
+/// **There is no Note tool.** Pointing for an agent used to be a mode the person armed with `Shift+N`
+/// and left, and it could pick only pieces and cells. Here the gesture *is* the pick: the person's hands
+/// are already on the thing, and the modifier turns "this one" into "a note about this one". The rule
+/// the research states is the one implemented — pointing names the referent and generates nothing
+/// (10.1145/3613904.3642462; 10.1145/3772318.3790505), so no operation runs until Enter.
+///
+/// - **A modifier-click on a piece** opens the box with that piece as a [`Role::Change`] anchor.
+/// - **Shift and the modifier, on another piece**, adds it as a second Change anchor; clicking an
+///   anchor's chip flips its role to [`Role::Like`] (`NoteDraft::flip_role`).
+/// - **A modifier-drag on open ground** is one [`Subject::Region`] anchor in map metres, because a drag
+///   is a rectangle drawn over the ground and not the cells a lattice happens to cut it into.
+/// - **A modifier-click on a standing note's ground** opens that note, the same door a click on its
+///   sign always used.
+///
+/// The modifier is `Option` (Alt elsewhere). In the Map workspace it means free placement, which is the
+/// Place tool's own, and this runs with the select tool; nothing else in Map holds it.
 #[allow(clippy::too_many_arguments)]
-fn drive_note(
+fn drive_note_gesture(
     mouse: Res<ButtonInput<MouseButton>>,
-    // **The shared answer**, from `sense_over_ui` — see [`crate::view::OverUi`].
-    over_ui: Res<crate::view::OverUi>,
-    pointer: Res<crate::view::Pointer>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    claim: PointerClaim,
     camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
     open: Res<OpenMap>,
     project: Option<Res<Project>>,
-    keyboard: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<EditorState>,
     mut note_box: ResMut<NoteBox>,
     lock: Option<Res<TargetLock>>,
+    // **A pick on a row that shows a project thing resolves to that thing** (the issue's Proposal): the
+    // Outliner's own rows carry the placement's id as their key, so a modifier-press on a row notes the
+    // piece the row stands for, exactly as a modifier-click on the piece on the map does.
+    outliners: Query<&crate::outliner::Outliner>,
+    rows: Query<&bevy_gooey::TableRow>,
+    hovered: Query<&bevy::picking::hover::Hovered>,
 ) {
-    // A box of Shift-clicked pieces stays open to take more pieces; any other box holds the keys.
-    let collecting = note_box.draft.as_ref().is_some_and(|d| d.editing.is_none() && !d.pieces.is_empty());
-    if state.tool != Tool::Note || (note_box.draft.is_some() && !collecting) {
+    // **The note box owns the pointer until it is shut**: while it is open the modifier does nothing,
+    // so a mistimed press cannot throw away what the person has written.
+    if note_box.draft.is_some() && !note_box.collecting() {
         if note_box.from.is_some() {
             note_box.from = None;
         }
@@ -2232,54 +2314,66 @@ fn drive_note(
     let Some(camera) = camera else {
         return;
     };
+    let PointerClaim { over_ui, pointer, snip, report } = claim;
+    if snip.claims_pointer() || report.claims_pointer() {
+        return;
+    }
     let (cam, cam_tf) = *camera;
     let blocked = ui_blocks_gesture(over_ui.0, note_box.from.is_some());
-    let hit = cursor_ground(pointer.0, cam, cam_tf).filter(|_| !blocked);
-    let Some(hit) = hit else {
+    let Some(hit) = cursor_ground(pointer.0, cam, cam_tf).filter(|_| !blocked) else {
         if mouse.just_released(MouseButton::Left) {
             note_box.from = None;
         }
         return;
     };
     let at = open.map.to_map_space((hit.x, hit.z));
-    let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-    if shift && mouse.just_pressed(MouseButton::Left) {
-        // Shift-click: a piece joins (or leaves) the note's subject; the box opens at the selection.
-        match project.as_deref().and_then(|project| pick_at_seen(project, &open, at, &|p| lock.as_deref().is_some_and(|l| l.is_unseen(&p.id)))) {
-            Some(i) => {
-                let id = open.map.placements[i].id.clone();
-                note_pick_piece(&open, &mut state, &mut note_box, id, true);
-            }
-            // **An empty pick is guidance, not silence.** It was a bare `return` inside the `if let`,
-            // so a Shift-click on ground between the pieces did nothing at all — no box, no line —
-            // and the words typed after it went to the status line while the next `Enter` took the
-            // no-box branch and sent drafts (#269, measured while recording the note clip: the
-            // receipt saying `Enter saves` had already gone). `build.rs` states the rule this
-            // follows: *"an arrow that answers nothing at all is the defect"*. A note rather than a
-            // problem, because nothing went wrong — a click beside a piece is a near miss, not a
-            // refusal — and it names the gesture that does work, which is the rectangle.
-            None => state.status.note(format!(
-                "no piece there — Shift-click a piece, or drag a rectangle for {}",
-                crate::keys::chord(Action::NoteTool)
-            )),
+    let held = keys::alt_held(&keyboard);
+
+    // **A Shift modifier-click adds a piece; a modifier-click starts the box on one.**
+    if held && mouse.just_pressed(MouseButton::Left) {
+        // **A row under the pointer first.** A pick on a row that shows a project thing is a pick of that
+        // thing; only when the pointer is over no such row does the map answer.
+        if over_ui.0
+            && let Some(id) = row_piece_under(&rows, &hovered, outliners.iter().next())
+        {
+            note_pick_piece(&mut state, &mut note_box, id, keys::shift_held(&keyboard));
+            return;
         }
-        return;
-    }
-    if collecting {
-        return;
-    }
-    if mouse.just_pressed(MouseButton::Left) {
+        let picked = project.as_deref().and_then(|project| {
+            pick_at_seen(project, &open, at, &|p| lock.as_deref().is_some_and(|l| l.is_unseen(&p.id)))
+        });
+        if let Some(i) = picked {
+            let id = open.map.placements[i].id.clone();
+            // **Shift adds; without it the box is the note's one pick**, unless a piece is already in
+            // the box, where a second modifier-click without Shift keeps adding — the person's hands
+            // are on the note and the next piece joins it.
+            let toggle = keys::shift_held(&keyboard);
+            if note_box.draft.is_some() && !toggle {
+                note_box.add_anchor(blueprint_model::notes::Anchor::change(blueprint_model::notes::Subject::Placement(id.clone())));
+            } else {
+                note_pick_piece(&mut state, &mut note_box, id, toggle);
+            }
+            return;
+        }
+        // **A modifier-press on open ground starts a rectangle**, which the release decides: a click
+        // opens a standing note there, a drag makes a Region anchor.
         note_box.from = Some(at);
+        note_box.from_px = pointer.0;
+        return;
+    }
+    if !held || note_box.from.is_none() {
+        return;
     }
     if !mouse.just_released(MouseButton::Left) {
         return;
     }
-    let Some(from) = note_box.from.take() else {
-        return;
-    };
+    let from = note_box.from.take().expect("checked above");
+    let travelled = note_box.from_px.take().zip(pointer.0).is_some_and(|(a, b)| a.distance(b) > DRAG_SLOP_PX);
     let (a, b) = ((note_cell(from.0), note_cell(from.1)), (note_cell(at.0), note_cell(at.1)));
-    let clicked = (from.0 - at.0).abs() <= CLICK_EPS && (from.1 - at.1).abs() <= CLICK_EPS;
-    if clicked {
+    let same_cell = a == b;
+
+    // **A press that did not move over a standing note's ground opens that note.**
+    if !travelled && same_cell {
         let notes = blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(&open.map_path))
             .unwrap_or_default();
         let standing = notes.notes.iter().find(|n| {
@@ -2290,25 +2384,125 @@ fn drive_note(
                 })
         });
         if let Some(n) = standing {
-            let cells = n.site.as_ref().map(|s| s.cells).unwrap_or((a.0, a.1, a.0, a.1));
             note_box.draft = Some(NoteDraft {
-                area: [cells.0, cells.1, cells.2, cells.3],
+                anchors: n.anchors.clone(),
                 editing: Some(n.id.clone()),
                 text: n.text.clone(),
-                pieces: Vec::new(),
                 auto: n.auto,
             });
             state.status.note(format!("note {}: edit, Enter saves, an emptied note is removed, Esc leaves it", n.id));
             return;
         }
     }
-    let area = [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)];
-    note_box.draft = Some(NoteDraft { area, editing: None, text: String::new(), pieces: Vec::new(), auto: false });
+
+    // **A drag is one Region anchor in map metres.**
+    let rect = [from.0.min(at.0), from.1.min(at.1), from.0.max(at.0), from.1.max(at.1)];
+    let existing = note_box.draft.take().map(|d| d.anchors).unwrap_or_default();
+    let mut draft = NoteDraft {
+        anchors: existing,
+        editing: None,
+        text: String::new(),
+        auto: false,
+    };
+    draft.add_anchor(blueprint_model::notes::Anchor::change(blueprint_model::notes::Subject::Region { rect }));
     state.status.note(format!(
-        "note on {}x{} cells: type it, Enter saves, Shift+Enter is a new line, Esc cancels",
-        area[2] - area[0] + 1,
-        area[3] - area[1] + 1
+        "note on {:.1} x {:.1} m: Shift+{} clicks add a piece, a chip click flips Change/Like, type it, Enter saves, Esc cancels",
+        rect[2] - rect[0],
+        rect[3] - rect[1],
+        keys::ALT_NAME,
     ));
+    note_box.draft = Some(draft);
+}
+
+/// **One chip per anchor in the open note box** (#709): it shows the anchor's role, and a click flips it
+/// between Change and Like. The chip is the only way a role changes, so a person says "this one is the
+/// model" by pressing the word, not by re-pointing.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct AnchorChip(pub usize);
+
+/// The chips' row, and **what it drew**: the note's id and the anchors, so a keystroke rebuilds nothing
+/// and a flipped role redraws at once.
+#[derive(Component)]
+pub struct AnchorChipRow {
+    drawn: (Option<String>, Vec<blueprint_model::notes::Anchor>),
+}
+
+/// **Draws the anchor chips** under the note box's receipt: one per anchor, showing its role. The row
+/// holds the anchors it drew, so a frame that changed nothing costs one comparison.
+fn draw_anchor_chips(
+    mut commands: Commands,
+    note_box: Res<NoteBox>,
+    mut rows: Query<(Entity, &mut AnchorChipRow)>,
+) {
+    let shown = note_box
+        .draft
+        .as_ref()
+        .map(|d| (d.editing.clone(), d.anchors.clone()))
+        .filter(|(_, anchors)| !anchors.is_empty());
+    if let Some((entity, drawn)) = rows.iter_mut().next() {
+        if shown.as_ref() == Some(&drawn.drawn) {
+            return;
+        }
+        commands.entity(entity).despawn();
+    } else if shown.is_none() {
+        return;
+    }
+    let Some((editing, anchors)) = shown else { return };
+    commands.spawn(AnchorChipRow { drawn: (editing, anchors.clone()) }).with_children(|outer| {
+        crate::chrome::wrapping_row(outer, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center)
+            .with_children(|row| {
+                for (at, anchor) in anchors.iter().enumerate() {
+                    let word = match anchor.role {
+                        blueprint_model::notes::Role::Change => "Change",
+                        blueprint_model::notes::Role::Like => "Like",
+                    };
+                    let label = anchor.said();
+                    crate::chrome::chip(
+                        row,
+                        AnchorChip(at),
+                        &format!("{word}: {label}"),
+                        crate::chrome::text::LABEL,
+                        crate::chrome::ink().text,
+                        crate::chrome::ink().row_bg,
+                        crate::chrome::ink().edge_strong,
+                    )
+                    .observe(on_anchor_chip);
+                }
+            });
+    });
+}
+
+/// **The piece a row under the pointer stands for**, or `None` when the pointer is over no such row.
+///
+/// A gooey table row carries its `TableRow`, and the Outliner's rows name a placement by key
+/// ([`crate::outliner::Outliner::piece_of`]). A row for a composition, a person, a trigger or a note
+/// names no piece and answers `None`, so the map's own pick decides those presses.
+fn row_piece_under(
+    rows: &Query<&bevy_gooey::TableRow>,
+    hovered: &Query<&bevy::picking::hover::Hovered>,
+    outliner: Option<&crate::outliner::Outliner>,
+) -> Option<String> {
+    let outliner = outliner?;
+    rows.iter()
+        .filter(|row| hovered.get(row.table).is_ok())
+        .find_map(|row| outliner.piece_of(row.key).map(str::to_owned))
+}
+
+/// **An anchor's chip was pressed**: flip its role, and say so. A chip whose index no longer names an
+/// anchor (the box changed under the click) does nothing rather than flipping its neighbour.
+fn on_anchor_chip(
+    activate: On<bevy::ui_widgets::Activate>,
+    chips: Query<&AnchorChip>,
+    mut note_box: ResMut<NoteBox>,
+    mut state: ResMut<EditorState>,
+) {
+    let Ok(chip) = chips.get(activate.entity) else { return };
+    let Some(draft) = note_box.draft.as_mut() else { return };
+    if !draft.flip_role(chip.0) {
+        return;
+    }
+    let said = draft.anchors.get(chip.0).map(blueprint_model::notes::Anchor::said).unwrap_or_default();
+    state.status.note(format!("{said}: Enter saves, Esc cancels"));
 }
 
 /// **The sign over every standing note, and the rectangle being dragged for a new one** (#89).
@@ -2320,7 +2514,6 @@ fn drive_note(
 #[allow(clippy::too_many_arguments)]
 fn draw_notes(
     open: Res<OpenMap>,
-    state: Res<EditorState>,
     note_box: Res<NoteBox>,
     pointer: Res<crate::view::Pointer>,
     camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
@@ -2344,9 +2537,6 @@ fn draw_notes(
             let (x0, z0, x1, z1) = site.world;
             rect(x0, z0, x1, z1, color);
         }
-    }
-    if state.tool != Tool::Note {
-        return;
     }
     let (Some(from), Some(camera)) = (note_box.from, camera) else {
         return;
@@ -2378,14 +2568,10 @@ fn type_note(
     mut note_box: ResMut<NoteBox>,
 ) {
     if note_box.draft.is_none() {
-        // Enter with the tool armed and no box open sends every draft; anything else is drained,
-        // so the key that armed the tool is not read as the box's first character.
-        let enter = state.tool == Tool::Note
-            && events.read().any(|e| e.state.is_pressed() && matches!(e.logical_key, Key::Enter));
+        // **With no box open the keyboard is the editor's**, so every key is drained here and no
+        // press is read as the box's first character. Send is the Notes panel's own button and
+        // `note_send`; the note tool it used to share `Enter` with is gone (#709).
         events.clear();
-        if enter {
-            send_notes(project.as_deref_mut(), &mut open, &mut state);
-        }
         return;
     }
     let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
@@ -2434,11 +2620,7 @@ fn type_note(
 
 /// **The `note_add` arguments a note box's draft stands for.** `auto` is sent only when Tab turned it on.
 pub fn note_add_params(draft: &NoteDraft, pose: Option<[f32; 5]>) -> serde_json::Value {
-    let mut params = if draft.pieces.is_empty() {
-        serde_json::json!({"cells": draft.area, "text": draft.text, "camera": pose})
-    } else {
-        serde_json::json!({"pieces": draft.pieces, "text": draft.text, "camera": pose})
-    };
+    let mut params = serde_json::json!({"anchors": draft.anchors, "text": draft.text, "camera": pose});
     if draft.auto {
         params["auto"] = serde_json::json!(true);
     }
@@ -2530,7 +2712,7 @@ fn remove_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut Ed
 
 /// The one dispatch the three note verbs share: build the context, dispatch, put the map back, and
 /// put the change on the undo stack so Cmd+Z takes it back.
-fn dispatch_note(
+pub(crate) fn dispatch_note(
     project: Option<&mut Project>,
     open: &mut OpenMap,
     state: &mut EditorState,
@@ -3001,13 +3183,14 @@ impl Plugin for EditorPlugin {
                         drive_marquee.run_if(not_typing),
                         // **Not behind `not_typing`** (#173): its own box would shut it off, and a box
                         // of Shift-clicked pieces takes more Shift-clicks.
-                        drive_note.run_if(note_takes_clicks),
+                        drive_note_gesture.run_if(note_takes_clicks),
                     )
                         .run_if(in_map_mode),
                     // **Not behind `not_typing`**: it is the system that types, so it reads the keys
                     // exactly while the note box holds them.
                     type_note.run_if(in_map_mode),
-                    draw_notes.run_if(in_map_mode),
+                    // **One chip per anchor in the open note box** (#709), beside the sign it belongs to.
+                    (draw_notes, draw_anchor_chips).run_if(in_map_mode),
                     // Nested for the same reason the pair below is: the tuple is at 20.
                     // `sense_under_cursor` is gated on the mode for `drive_target_marker`'s reason —
                     // it reads the MOUSE, which the census does not model, so context is not its
@@ -7050,15 +7233,7 @@ fn on_notes_click(
         };
         let target = match note.frame_rect() {
             Some(r) => FrameTarget::Rect(r),
-            None => FrameTarget::Placements(
-                note.targets
-                    .iter()
-                    .filter_map(|t| match t {
-                        blueprint_model::notes::Target::Placement(p) => Some(p.clone()),
-                        _ => None,
-                    })
-                    .collect(),
-            ),
+            None => FrameTarget::Placements(note.anchors.iter().filter_map(|a| a.subject.placement().map(str::to_owned)).collect()),
         };
         let Some(aspect) = cameras.single().ok().and_then(aspect_of) else {
             state.status.problem("the Map camera has no viewport yet, so there is nothing to frame against".to_owned());
@@ -9343,7 +9518,7 @@ impl Fields<'_> {
     }
 
     /// **Every field but the note box** (#173). The box holds the keys like any field, but a box of
-    /// Shift-clicked pieces also takes more Shift-clicks, so the Note tool's mouse guard
+    /// picked pieces also takes more picks, so the note gesture's mouse guard
     /// ([`note_takes_clicks`]) must not count it.
     fn typing_beside_the_note_box(&self) -> bool {
         self.state.renaming.is_some()
@@ -9398,10 +9573,10 @@ pub fn not_typing(
     !fields.typing() && !filters.typing() && !palette_is_open(&palette)
 }
 
-/// **The Note tool's mouse guard** (#173): [`not_typing`], except that the note box does not count.
-/// `drive_note` decides which open box takes a click (a box of Shift-clicked pieces takes more; any
-/// other holds the keys and ignores the mouse). Behind `not_typing`, the first Shift-click opened the
-/// box and the box then shut `drive_note` off, so every later Shift-click was dropped.
+/// **The note gesture's mouse guard** (#173): [`not_typing`], except that the note box does not count.
+/// [`drive_note_gesture`] decides which open box takes a click (a box of picked pieces takes more; any
+/// other holds the keys and ignores the mouse). Behind `not_typing`, the first Option+Shift-click opened
+/// the box and the box then shut the gesture off, so every later pick was dropped.
 pub fn note_takes_clicks(fields: Fields, filters: Res<crate::filter::Filters>) -> bool {
     !fields.typing_beside_the_note_box() && !filters.typing()
 }
@@ -12044,6 +12219,14 @@ fn drive_place(
     if keys::shift_held(&keyboard) && drag.from.is_none() {
         return;
     }
+    // **An Option press is the note gesture's** (#709), and only one system may answer one press. The
+    // note box opens at the pick on the same Option-click that would otherwise place a piece, so the
+    // placing tool yields the press — the rule `drive_marquee` and the Shift-click path already
+    // follow. Free placement lives on the same modifier while placing, so this is the one place the
+    // two meanings meet, and a press that is about to be a note is not also a placement.
+    if keys::alt_held(&keyboard) && drag.from.is_none() {
+        return;
+    }
     let Some(camera) = camera else {
         return;
     };
@@ -13346,22 +13529,6 @@ fn keys(
         state.status.note(said);
         // Arming one tool puts down whatever the other was holding, rather than leaving a piece in
         // hand that no click can now drop.
-        move_drag.held = None;
-        return;
-    }
-
-    // **The Note tool (#89).** Shift+N arms it; a dragged rectangle opens the note box.
-    if keys::just_pressed(&keyboard, *live, Action::NoteTool) {
-        state.tool = if state.tool == Tool::Note { Tool::Place } else { Tool::Note };
-        let said = if state.tool == Tool::Note {
-            format!(
-                "note mode: drag a rectangle, or click a note. {} or Esc to stop.",
-                keys::binding(Action::NoteTool).chord
-            )
-        } else {
-            "note mode off".to_owned()
-        };
-        state.status.note(said);
         move_drag.held = None;
         return;
     }
@@ -16423,7 +16590,6 @@ pub(crate) fn brush_ghost_subject(
         // **The run tool draws its own line**, and a brush ghost beside it would be a second
         // preview for a drag that repeats the piece rather than placing one.
         (None, Tool::Run) => None,
-        (None, Tool::Note) => None,
         // **A composition outranks the brush**, because `drive_place` stamps it and returns: the
         // click puts the group down, so previewing the palette piece would be a promise about a
         // placement that is not going to happen. `drive_stamp_ghost` draws what will land.

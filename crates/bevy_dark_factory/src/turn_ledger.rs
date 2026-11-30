@@ -883,20 +883,23 @@ impl TurnLedger {
         }
     }
 
-    /// **A snip was saved**: its note and region, on the turns whose pieces it covers.
-    pub fn snip_taken(&mut self, record: &dark_factory_snip::SnipRecord, root: &Path) {
+    /// **A note was left with the picture of its region** (#710): its words, its rectangle on the map and
+    /// the picture's path, on the turns whose pieces stand on that rectangle.
+    ///
+    /// This replaces `snip_taken`, because a snip is a note now: the label comes from the note's own
+    /// picture rather than from a second record beside it. `covered` is what the editor recorded standing
+    /// in the rectangle — the placements and the stamped rows, a stamp's row under the stamp's own id
+    /// (B-031) — so a note over a stamped house labels the turn that touched its rows.
+    pub fn note_pictured(&mut self, text: &str, picture: &str, covered: &[dark_factory_snip::PlacedIn], rect: [f32; 4], root: &Path) {
+        let pieces: Vec<String> = covered.iter().map(|placed| placed.id.clone()).collect();
         self.item_noted(
             root,
             Item {
-                source: "snip".to_owned(),
-                name: record.stem.clone(),
-                note: record.note.clone(),
-                region: json!({
-                    "window_px": record.rect_window_px,
-                    "picture_px": serde_json::to_value(record.rect_picture_px).unwrap_or(Value::Null),
-                    "picture": record.picture,
-                }),
-                pieces: record.placements.iter().map(|placed| placed.id.clone()).collect(),
+                source: "note".to_owned(),
+                name: picture.to_owned(),
+                note: text.to_owned(),
+                region: json!({"map_m": rect, "picture": picture}),
+                pieces,
             },
         );
     }

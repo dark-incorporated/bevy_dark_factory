@@ -52,7 +52,7 @@ These keys work in every workspace.
 | `K` (held) | Any time | Show every key and what it does. Release to hide it. |
 | `Cmd+S` | Any time | Save. |
 | `Cmd+Q` | Any time | Quit Dark Factory. A second press finishes a quit that is waiting for a tab to close. |
-| `Cmd+\` | Any time | Snip an area. |
+| `Cmd+\` | Any time | Snip a region for an agent: drag a rectangle, type a line, Enter. It leaves one note on that map with a Region anchor and the picture of the crop. |
 | `Cmd+O` | Any time | Go back to the project page (it asks first when the map has unsaved changes). |
 | `Cmd+=` / `Cmd+-` | Any time | Step the whole interface's size — buttons, spacing and type together — up or down the ladder 100%, 110%, 125%, 150%, 175%, 200%. The Settings screen's **Interface size** row (`Cmd+,`) shows and sets the same value, so a chord and a slider are two hands on one number. **A short window limits the size it draws at**: when the window has no room left for a panel's list at the size you chose (a 1280 x 802 window above 200% at the default text size, sooner at larger text), the editor draws at the largest size it can hold and the row says *Limited to N% by this window.* Your choice stays as you set it, and a taller window gives the full size back. `Cmd+=` is also `Cmd++` on a keyboard where `+` needs Shift. |
 | `Shift+Cmd+0` | Any time | Put the interface size back to 100% (`Shift+Ctrl+0` elsewhere). `Cmd+0` is the Design workspace, so the reset takes Shift. |
@@ -102,6 +102,7 @@ These keys work in the Map workspace.
 | `[` / `]` | Any time | Lower / lift this piece. |
 | `X` | Any time | Enter removal mode. |
 | `Shift` and drag | Any time | Select every piece the box covers, primary first, in one act — no operation and no undo step, because a selection is where you are looking. `Shift` and a click adds one piece beside the primary, as before. |
+| `Option`-click (`Alt`-click elsewhere) | Nothing in hand | **Leave a note for an agent** at the pick: the note box opens with that piece as a Change anchor. `Option+Shift`-click adds a second piece; a click on an anchor's chip flips it to Like (the model you are matching). `Option`-drag on open ground makes one Region anchor, and a pick on an Outliner, Inspector or Kit row notes the piece the row stands for. There is no Note tool: the pick is the note. |
 | `Home` | Any time | Frame the view: the locked placement when there is one, otherwise the whole map. |
 | `B` | Any time | Move. |
 | `Shift+B` | Any time | Clone. |

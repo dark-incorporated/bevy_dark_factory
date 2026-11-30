@@ -445,22 +445,6 @@ pub const TOOLS: &[ToolDoc] = &[
         idempotent: false,
     },
     ToolDoc {
-        name: "blueprint_list_snips",
-        description: "The snips the person took in the editor, newest first: each one's name, when \
-                      it was taken, the map and the active tool, the note the person typed, the \
-                      rectangle in window and picture pixels, the camera view, the cursor's world \
-                      position and the placements inside the rectangle. Each entry names its \
-                      picture file, and the newest picture comes back as an image. It reads files \
-                      the editor wrote, so it needs no editor running and changes nothing. Returns \
-                      how many snips there are, how many are shown, the snips still being saved \
-                      (pending: confirmed in the editor, picture not yet written, so not yet in \
-                      the snips list) and each .json file in the snips folder that is not a snip \
-                      record or has no picture file, with the reason.",
-        read_only: true,
-        destructive: false,
-        idempotent: true,
-    },
-    ToolDoc {
         name: "blueprint_feedback_list",
         description: "The reports the person filed about Dark Factory itself, newest first: each \
                       one's name, when it was taken, which screen and which project were up, \
@@ -981,13 +965,6 @@ pub fn schemas() -> Value {
                     "port": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "The port the game's bevy_fairy answers on. Default: play.yaml's port."},
                     "state": {"type": "object", "additionalProperties": false, "required": ["method"], "properties": {"method": {"type": "string", "description": "The BRP method, such as world.query."}, "params": {"description": "Its parameters, if it takes any."}}, "description": "One BRP call to the game, whose answer becomes facts.game."}
                 }}
-            }
-        },
-        "blueprint_list_snips": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "How many snips to list, newest first. The default is 5."}
             }
         },
         "blueprint_feedback_list": {
