@@ -2,11 +2,13 @@
 //! depends on it.
 
 use blueprint_model::map::Map;
-use blueprint_model::notes::{Footprint, Notes, Resolution, State, What};
+use blueprint_model::notes::{Anchor, Footprint, Notes, Resolution, State, Subject, What};
 
 fn done() -> (Notes, String) {
     let mut n = Notes::default();
-    let id = n.add_area(&Map::default(), (4, 4, 5, 5), 1.0, (0.0, 0.0, 0.0, 0.0, 0.0), "three lamps").unwrap();
+    let anchors: Vec<Anchor> =
+        [(4, 4), (4, 5), (5, 4), (5, 5)].into_iter().map(|(x, z)| Anchor::change(Subject::Cell(x, z))).collect();
+    let id = n.add_on(&Map::default(), anchors, (0.0, 0.0, 0.0, 0.0, 0.0), "three lamps").unwrap();
     n.send(&id).unwrap();
     n.claim(&id, "omp", 1000).unwrap();
     let r = Resolution {
