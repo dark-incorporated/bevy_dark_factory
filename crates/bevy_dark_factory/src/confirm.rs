@@ -20,6 +20,10 @@
 //! `Esc` means in every other layer of this editor and a modal that ignored it would be the one
 //! place it did not work — but `Esc` is a synonym for `N`, never a third outcome.
 //!
+//! **One question is the exception, and it is a hand-back** (NS-07, #719): its affirmative takes a
+//! turn of work back, and on the Map `Y` is *tip about x*, so `Y` answers nothing there and the
+//! destructive answer is the button alone. Everything else keeps the rule above.
+//!
 //! # It is modal, and centred
 //!
 //! The old prompts were a line of text in the status bar at the bottom-left, which is where this
@@ -393,7 +397,7 @@ impl Plugin for ConfirmPlugin {
     }
 }
 
-/// **`Y` proceeds, `N` stops, `Esc` is a synonym for `N`.**
+/// **`Y` proceeds, `N` stops, `Esc` is a synonym for `N` — except on a hand-back, where `Y` answers nothing** (#719).
 ///
 /// Read raw rather than through `keys::just_pressed`: this is not a tab's verb and it must answer
 /// identically on the menu, where the editor's key census does not exist at all. gooey's navigation

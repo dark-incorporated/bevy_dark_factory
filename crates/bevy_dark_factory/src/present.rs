@@ -8,8 +8,12 @@
 //!
 //! `docs/loop/borrowing-from-mixar.md`'s catalogue row for this beat maps Mixar's Keep / Undo all to
 //! a yes/no the person already knows how to answer: this editor has one confirm modal, and a second
-//! surface for one decision would be a second dialect. **`Y` undoes, `N` or `Esc` keeps**, which is
-//! the safe default — a key pressed by reflex must not throw away a turn's work.
+//! surface for one decision would be a second dialect. **`N` or `Esc` keeps, which is the safe
+//! default** — a key pressed by reflex must not throw away a turn's work — and since #719 the
+//! destructive answer is **not on a key at all**: `Y` answers nothing on a hand-back, and Undo all is
+//! the red button, because on the Map `Y` is *tip about x*.
+//!
+//! **And the question waits for the person's gesture to end** (NS-08, #720): see [`HeldHandBack`].
 //!
 //! # The two halves
 //!
@@ -1031,10 +1035,13 @@ pub(crate) fn undo_logged(
 fn ask_again_when_the_block_closes(
     mut confirm: ResMut<crate::confirm::Confirm>,
     mut presenting: ResMut<Presenting>,
-    block: Query<(), With<crate::night_shift::NightShift>>,
+    // **Laid out, not merely spawned** (review of #720): with the block folded to a 0 x 0 node — Zen mode, a collapsed
+    // dock — the card is drawn where nobody sees it, so the fallback must fire on the same test `blueprint/present`
+    // and the release use.
+    block: Query<Option<&bevy::ui::ComputedNode>, With<crate::night_shift::NightShift>>,
 ) {
     let Some(presented) = presenting.0.as_mut() else { return };
-    if !presented.inline || presented.answer.is_some() || !block.is_empty() || confirm.is_open() {
+    if !presented.inline || presented.answer.is_some() || block_is_laid_out(&block) || confirm.is_open() {
         return;
     }
     confirm.ask(Asked::Presentation, presented.title.clone(), presented.body.clone(), undo_label(presented.operation_ids.len()), "Keep");
@@ -1065,15 +1072,34 @@ pub struct HeldHandBack(pub Option<HeldAsk>);
 /// **One hand-back's own words**, as `Confirm::ask` would have been given them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeldAsk {
+    /// **Which `Presenting` this is the question for.** A door change, or a later hand-back, can replace the
+    /// record before the hold is released; an ask whose id no longer matches is dropped rather than asked over
+    /// somebody else's record.
+    pub id: String,
     /// The title the question stands under, and `Presented::title` beside it.
     pub title: String,
     /// The body the person reads, built at the call so it cannot go stale behind a changed log.
     pub body: String,
     /// **`Undo N operations`**: named at the call, from the operations the turn listed.
     pub undo: String,
-    /// **Ask it in the AGENT block**, which is where the person asked for hand-backs — and only while that
-    /// block is laid out at a size a person can read.
+    /// **Ask it in the AGENT block**, which is where the person asked for hand-backs — re-measured at the ask,
+    /// because the block can be folded between the call and the release.
     pub inline: bool,
+}
+
+/// **Is the AGENT block laid out at a size a person can read?**
+///
+/// A node under a folded ancestor — Zen mode, a collapsed dock — is laid out at nought by nought, and a question in
+/// it is a question nobody sees. `ComputedNode` is in physical pixels, so the test is against zero and no
+/// threshold: a block with any room at all is drawn, and a block with none is not.
+///
+/// **A block with no `ComputedNode` yet has not been laid out at all**, which is the ordinary state of a block spawned
+/// in the frame a question is asked; it is not a folded one, so it counts as room. Only a measured nought is a fold.
+///
+/// **One name for the rule, read at both ends of a hold** (NS-08, #720): `blueprint/present` decides whether to ask in
+/// the block, and [`ask_a_held_hand_back`] decides again when it asks, because the block can be folded in between.
+pub fn block_is_laid_out(blocks: &Query<Option<&bevy::ui::ComputedNode>, With<crate::night_shift::NightShift>>) -> bool {
+    blocks.iter().any(|node| node.is_none_or(|node| node.size().min_element() > 0.0))
 }
 
 /// **Ask a held hand-back on the first frame the person is not working the view and no question is
@@ -1088,18 +1114,26 @@ fn ask_a_held_hand_back(
     mut confirm: ResMut<crate::confirm::Confirm>,
     mut presenting: ResMut<Presenting>,
     following: Option<Res<crate::follow::Following>>,
+    blocks: Query<Option<&bevy::ui::ComputedNode>, With<crate::night_shift::NightShift>>,
+    here: Option<Res<crate::night_shift::HandBackHere>>,
 ) {
     let Some(ask) = held.0.as_ref() else { return };
     if following.is_some_and(|following| following.busy()) || confirm.is_open() {
         return;
     }
-    let inline = ask.inline;
+    // **The record it was asked for, or nothing.** A door change or a later hand-back replaces `Presenting`; asking
+    // this one over another's record would set a flag on a question nobody asked and leave the agent waiting.
+    let Some(presented) = presenting.0.as_mut().filter(|presented| presented.id == ask.id) else {
+        held.0 = None;
+        return;
+    };
+    // **The block is measured again here** (review of #720): it can be folded between the call and the release, and a
+    // question in a 0 x 0 node is a question nobody sees.
+    let inline = here.is_some_and(|here| here.0) && block_is_laid_out(&blocks);
     // **The block's card is drawn from `Presented::inline`, so that is what a released question turns on**;
     // while it waits, nothing on screen asks, which is the whole point of the hold.
-    if let Some(presented) = presenting.0.as_mut() {
-        presented.inline = inline;
-        presented.held = false;
-    }
+    presented.inline = inline;
+    presented.held = false;
     if !inline {
         confirm.ask(Asked::Presentation, ask.title.clone(), ask.body.clone(), ask.undo.clone(), "Keep");
     }

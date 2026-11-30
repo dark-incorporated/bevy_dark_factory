@@ -4245,7 +4245,7 @@ fn editor_present(
     here: Option<Res<crate::night_shift::HandBackHere>>,
     // **A question held for the person's gesture to end** (NS-08, #720): the one slot a second `blueprint/present`
     // is refused against while it waits.
-    mut held_back: Option<ResMut<crate::present::HeldHandBack>>,
+    held_back: Option<ResMut<crate::present::HeldHandBack>>,
     // **The hand-back's first place to check is a follow** (AF-02, #358): one camera, one ease, one
     // switching. A presentation that framed through a mechanism of its own would fight the follow for
     // the camera the moment an agent placed something and then handed back.
@@ -4261,6 +4261,11 @@ fn editor_present(
     let Some(confirm) = confirm.as_mut() else {
         return Err("this editor has no confirm modal, so nothing can be asked".to_owned());
     };
+    // **One slot for a question the person has not been asked yet**, and an editor without it could not hold one:
+    // refused here rather than asking mid-gesture or dropping the hand-back (NS-08, #720).
+    let Some(mut held_back) = held_back else {
+        return Err("this editor holds no hand-back, so a question cannot wait for the person".to_owned());
+    };
     if confirm.is_open() {
         return Err("another question is on screen — answer it first".to_owned());
     }
@@ -4270,7 +4275,7 @@ fn editor_present(
     // **One at a time** (NS-08, #720): a held question is a question asked, one the agent will find in
     // `blueprint_state` as `held: true`, so a second `blueprint/present` is refused with the sentence the
     // inline-wait refusal uses rather than replacing it.
-    if held_back.as_ref().is_some_and(|held| held.0.is_some()) {
+    if held_back.0.is_some() {
         return Err("another hand-back is waiting in the AGENT block — answer it first".to_owned());
     }
     if p.title.trim().is_empty() {
@@ -4326,7 +4331,7 @@ fn editor_present(
     // **And only when that block is laid out at a size a person can read** (NS-08, #720): a folded ancestor — Zen mode, a
     // collapsed dock — leaves it 0 x 0, and a question in an unlaid-out block is a question nobody sees. That case takes the
     // modal, with the hold below.
-    let inline = here.is_some_and(|here| here.0) && laid_out(&block);
+    let inline = here.is_some_and(|here| here.0) && crate::present::block_is_laid_out(&block);
     // **The question waits for the person's gesture to end** (NS-08, #720). Iqbal and Bailey (2006,
     // 10.1145/1124772.1124882) measured an interruption at a random moment as up to 30% longer to resume with up to twice the
     // errors; Horvitz (1999, 10.1145/302979.303030) names the rule taken here. `Following::busy` is this editor's one answer to
@@ -4403,14 +4408,13 @@ fn editor_present(
     // **The question is asked now, or held for the person's gesture to end** (NS-08, #720). Held, nothing on
     // screen asks and `blueprint_state` says `held: true`; [`crate::present::ask_a_held_hand_back`] asks it on the
     // first frame the person is not working the view.
-    if let Some(held_slot) = held_back.as_mut() {
-        held_slot.0 = held.then(|| crate::present::HeldAsk {
-            title: p.title.clone(),
-            body: body.clone(),
-            undo: crate::present::undo_label(p.operation_ids.len()),
-            inline,
-        });
-    }
+    held_back.0 = held.then(|| crate::present::HeldAsk {
+        id: id.clone(),
+        title: p.title.clone(),
+        body: body.clone(),
+        undo: crate::present::undo_label(p.operation_ids.len()),
+        inline,
+    });
     if !held && !inline {
         confirm.ask(
             crate::confirm::Asked::Presentation,
@@ -4441,18 +4445,6 @@ fn editor_present(
         // claiming a single step it did not make.
         "grouped": grouped,
     }))
-}
-
-/// **Is the AGENT block laid out at a size a person can read?**
-///
-/// A node under a folded ancestor — Zen mode, a collapsed dock — is laid out at nought by nought, and a question in
-/// it is a question nobody sees. `ComputedNode` is in physical pixels, so the test is against zero and no
-/// threshold: a block with any room at all is drawn, and a block with none is not.
-///
-/// **A block with no `ComputedNode` yet has not been laid out at all**, which is the ordinary state of a block spawned
-/// in the frame a question is asked; it is not a folded one, so it counts as room. Only a measured nought is a fold.
-fn laid_out(blocks: &Query<Option<&bevy::ui::ComputedNode>, With<crate::night_shift::NightShift>>) -> bool {
-    blocks.iter().any(|node| node.is_none_or(|node| node.size().min_element() > 0.0))
 }
 
 /// **`blueprint/decide_report` — an MCP server tells the editor about a `blueprint_decide` call** (DL-01, #460).
