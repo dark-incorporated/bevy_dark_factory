@@ -1,13 +1,13 @@
 //! **The Notes panel's list** (#90): every note, newest first, filterable by status, and a resolved
 //! note is never dropped from it.
 
-use blueprint_model::notes::{Notes, Target};
+use blueprint_model::notes::{Anchor, Notes, Subject};
 
 fn three() -> Notes {
     let mut n = Notes::default();
-    n.add(vec![Target::Cell(0, 0)], "first").unwrap();
-    n.add(vec![Target::Cell(1, 1)], "second").unwrap();
-    n.add(vec![Target::Cell(2, 2)], "third").unwrap();
+    n.add(vec![Anchor::change(Subject::Cell(0, 0))], "first").unwrap();
+    n.add(vec![Anchor::change(Subject::Cell(1, 1))], "second").unwrap();
+    n.add(vec![Anchor::change(Subject::Cell(2, 2))], "third").unwrap();
     // `add` writes sent notes; the third is put back to a draft the way a person's note starts.
     n.notes[2].state = blueprint_model::notes::State::Draft;
     n.resolve("n2", vec!["op1".to_owned()], "done it").unwrap();
@@ -38,8 +38,8 @@ fn a_status_filter_keeps_only_that_status() {
 #[test]
 fn a_note_on_cells_frames_their_rectangle_and_one_on_pieces_frames_by_id() {
     let mut n = Notes::default();
-    n.add(vec![Target::Cell(0, 0), Target::Cell(2, 1)], "cells").unwrap();
-    n.add(vec![Target::Placement("p1".to_owned())], "piece").unwrap();
+    n.add(vec![Anchor::change(Subject::Cell(0, 0)), Anchor::change(Subject::Cell(2, 1))], "cells").unwrap();
+    n.add(vec![Anchor::change(Subject::Placement("p1".to_owned()))], "piece").unwrap();
     let t = blueprint_model::grid::TILE;
     assert_eq!(n.get("n1").unwrap().frame_rect(), Some([0.0, 0.0, 3.0 * t, 2.0 * t]));
     assert_eq!(n.get("n2").unwrap().frame_rect(), None);
