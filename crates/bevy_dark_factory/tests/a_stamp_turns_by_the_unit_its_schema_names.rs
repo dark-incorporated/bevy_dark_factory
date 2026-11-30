@@ -57,15 +57,18 @@ fn with_group(name: &str) -> App {
 }
 
 /// A quarter turn in the unit `stamp_add`'s published schema names for `yaw`.
+///
+/// **From `operation=`'s help**, which since #722 is the one place an operation's parameters are answered;
+/// the index's rows name each operation and say in a sentence what it does, and nothing more.
 fn quarter_turn_by_the_schema(app: &mut App) -> f32 {
-    let listed = call(app, "blueprint/operation_list", serde_json::json!({}));
-    let op = listed["operations"]
+    let help = call(app, "blueprint/operation_list", serde_json::json!({"operation": "stamp_add"}));
+    let parameter = help["parameters"]
         .as_array()
-        .and_then(|a| a.iter().find(|o| o["operation"] == "stamp_add"))
-        .unwrap_or_else(|| panic!("stamp_add is listed: {listed}"));
-    let said = op["parameters"]["properties"]["yaw"]["description"]
+        .and_then(|a| a.iter().find(|p| p["name"] == "yaw"))
+        .unwrap_or_else(|| panic!("stamp_add's help names yaw: {help}"));
+    let said = parameter["description"]
         .as_str()
-        .unwrap_or_else(|| panic!("yaw is described: {op}"))
+        .unwrap_or_else(|| panic!("yaw is described: {parameter}"))
         .to_lowercase();
     match (said.contains("degree"), said.contains("radian")) {
         (true, false) => 90.0,
