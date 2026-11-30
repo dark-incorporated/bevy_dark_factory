@@ -75,11 +75,18 @@ pub struct ActivityBarItem;
 #[derive(Component)]
 pub struct EditorMenuBar;
 
-/// **The settings' chords the bar's rows were drawn with.** A row's shortcut is written where it is spawned
-/// ([`Command::shortcut_in`]), and a switch keeps the bar (#678), so a rebinding is drawn by a new bar rather than by the
-/// next door.
+/// **What the bar's rows were drawn from**: the settings' chords a row's shortcut is written with
+/// ([`Command::shortcut_in`]), and the arrangement names `View ▸ Arrangements` lists.
+///
+/// A switch keeps the bar (#678), so either can change under a standing bar and the rows cannot follow it:
+/// a rebinding is drawn by a new bar rather than by the next door, and so is a **newly kept arrangement**
+/// (NS-27, #729) — without this the menu read "No arrangements yet" until the next door, which is the one
+/// way the issue gives a person to choose one.
 #[derive(Component)]
-struct DrawnWith(crate::keys::Rebound);
+struct DrawnWith {
+    rebound: crate::keys::Rebound,
+    arrangements: Vec<String>,
+}
 
 pub struct MenuBarPlugin;
 
@@ -156,9 +163,13 @@ fn keep_the_menu_bar(
     let Some(frame) = frame else { return };
     let live = live.as_deref().copied();
     let rebound = live.unwrap_or_default().3;
+    // **The rows the bar must show now**, compared against what it drew: a kept arrangement, a switch to a
+    // workspace with its own, or a rebound key each draws a new bar.
+    let arrangements = arrangements_shown(settings.as_deref(), workspaces.as_deref());
     let mut standing = false;
     for (bar, parent, drawn) in &bars {
-        if drawn.is_none_or(|drawn| drawn.0 != rebound) {
+        let stale = drawn.is_none_or(|drawn| drawn.rebound != rebound || drawn.arrangements != arrangements);
+        if stale {
             commands.entity(bar).despawn();
             continue;
         }
@@ -177,7 +188,7 @@ fn keep_the_menu_bar(
         settings.as_deref().is_some_and(|s| s.show_statistics),
         settings.as_deref().is_none_or(|s| s.show_activity_bar),
         recent_projects(recents.as_deref()),
-        arrangements_shown(settings.as_deref(), workspaces.as_deref()),
+        arrangements,
     );
 }
 
@@ -402,6 +413,9 @@ fn spawn_menu_bar(
     arrangements: Vec<String>,
 ) {
     let live = live.unwrap_or_default();
+    // **What the bar is about to draw, put on it** so the next frame's comparison is against the same list
+    // the rows came from. Taken before `arrangements` is moved into the menus.
+    let arrangements_drawn = arrangements.clone();
     // One `Vec` per menu, built here rather than inside the spawner: the spawners are closures the
     // relationship machinery calls later, and a registry read inside one would be the second place
     // that decides what a menu holds.
@@ -410,7 +424,7 @@ fn spawn_menu_bar(
         MENUS.iter().map(|(category, title)| (*title, layout(category, &registry, recent.clone(), arrangements.clone()))).collect();
     let bar = commands
         .spawn((
-            (EditorMenuBar, DrawnWith(live.3)),
+            (EditorMenuBar, DrawnWith { rebound: live.3, arrangements: arrangements_drawn.clone() }),
             bevy_gooey::menu_bar(Children::spawn(SpawnWith(move |parent: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
                 for (title, slots) in menus {
                     parent.spawn(bevy_gooey::menu_title(

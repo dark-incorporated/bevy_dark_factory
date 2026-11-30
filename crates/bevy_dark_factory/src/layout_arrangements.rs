@@ -241,11 +241,30 @@ pub fn swap_back(world: &mut World) {
 /// **The two fixed chords, read here**: `layout.save_arrangement` opens the name box and
 /// `layout.swap_back` trades with the slot. Both go through [`crate::chords::chord`], so a person who
 /// rebinds them gets the key they chose.
-fn arrangement_keys(keyboard: Res<ButtonInput<KeyCode>>, mut commands: Commands) {
+///
+/// **Guarded the way every other fixed-chord reader is** (`shell_view`'s left panel and Zen, the palette,
+/// the console): a field taking the keys owns `Enter` and `Esc`, so `Option+Cmd+A` while a filter box, the
+/// journal or the terminal has them would open the name box and eat the next keypress that was meant for
+/// the thing the person was typing in.
+#[allow(clippy::too_many_arguments)]
+fn arrangement_keys(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    live: Res<keys::Live>,
+    naming: Res<ArrangementName>,
+    confirm: Option<Res<crate::confirm::Confirm>>,
+    mut commands: Commands,
+) {
+    // **The terminal's own hold is not a refusal** (#667); a field's is, and `Context::Typing` is both.
+    // The difference is the holder, so the gate asks the holder, as `shell_view` does.
+    let field_has_the_keys = live.0 == keys::Context::Typing && live.2 != keys::Holder::Terminal;
+    let asked = crate::chords::chord(crate::chords::Fixed::SaveArrangement).just_pressed(&keyboard)
+        || crate::chords::chord(crate::chords::Fixed::SwapBackArrangement).just_pressed(&keyboard);
+    if !asked || field_has_the_keys || naming.is_open() || confirm.is_some_and(|confirm| confirm.is_open()) {
+        return;
+    }
     if crate::chords::chord(crate::chords::Fixed::SaveArrangement).just_pressed(&keyboard) {
         commands.queue(|world: &mut World| app_verbs::run(world, AppVerb::SaveArrangement));
-    }
-    if crate::chords::chord(crate::chords::Fixed::SwapBackArrangement).just_pressed(&keyboard) {
+    } else {
         commands.queue(|world: &mut World| app_verbs::run(world, AppVerb::SwapBackArrangement));
     }
 }

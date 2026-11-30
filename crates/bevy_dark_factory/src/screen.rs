@@ -402,6 +402,9 @@ door_state![
     crate::editor::RemovalDrag,
     crate::editor::MarqueeDrag,
     crate::editor::NoteBox,
+    // **A half-typed arrangement name** (NS-27, #729): it is the workspace's question, and a door change
+    // puts the box down rather than carrying `Map 1` into the next workspace's menu.
+    crate::layout_arrangements::ArrangementName,
     // **The note a reveal selected** (AF-03, #359): it names a row of *this map's* `.notes.yaml`, so a
     // selection carried across a door would name a note the next map does not have.
     crate::editor::SelectedNote,
