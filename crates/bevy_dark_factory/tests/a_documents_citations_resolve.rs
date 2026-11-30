@@ -243,6 +243,7 @@ fn section_kinds() -> BTreeMap<&'static str, Vec<&'static str>> {
         ("repetition.yaml", vec!["repetition"]),
         ("rigs.yaml", vec!["rigs"]),
         ("maps/<name>.map.yaml", vec!["map"]),
+        ("maps/<name>.notes.yaml", vec!["notes"]),
         ("forest/<map>.yaml", vec!["forest"]),
         ("trees/<name>.tree.yaml", vec!["trees"]),
         ("family/bevy_elements.yaml", vec!["family"]),
