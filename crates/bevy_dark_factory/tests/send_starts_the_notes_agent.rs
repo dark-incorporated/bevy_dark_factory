@@ -35,7 +35,9 @@ impl Rig {
             session: "test".to_owned(),
             ..Ctx::default()
         };
-        match ops::dispatch(&mut ctx, "note_add", &json!({"cells": [0, 0, 1, 1], "text": text})).unwrap() {
+        // **A draft is a Change anchor over one cell of ground** (#705).
+        let draft = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 1.0, 1.0]}}, "role": "change"}], "text": text});
+        match ops::dispatch(&mut ctx, "note_add", &draft).unwrap() {
             Applied::Done { .. } => {}
             Applied::Refused(e) => panic!("refused: {}", e.0),
         }
