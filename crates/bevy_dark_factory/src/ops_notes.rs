@@ -1821,6 +1821,10 @@ pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Valu
     if let Some(touched) = terrain_change(ctx, &blueprint_dir) {
         change.cells = Some(change.cells.map_or(touched, |r| (r.0.min(touched.0), r.1.min(touched.1), r.2.max(touched.2), r.3.max(touched.3))));
     }
+    // **A carve changes neither a row nor a cell** (#711): it writes `<blueprint_dir>/volume/<map>.yaml`,
+    // and its ground is the box of each entry the trial added to that file. The scratch directory is the
+    // map's, so the trial's own copy is the one read; the real file is untouched whichever way this ends.
+    change.carves = carves_written(&open.map.name, &project.blueprint_dir, &blueprint_dir);
     let _ = std::fs::remove_dir_all(&scratch_root);
     ran.ok()?;
     if change == notes::Change::default() {
@@ -1899,4 +1903,52 @@ fn terrain_change(ctx: &Ctx, trial_blueprint: &std::path::Path) -> Option<(i32, 
         });
     }
     a
+}
+
+/// **The world box of every carve the trial wrote to a map's volume file** (#711), or empty when it
+/// wrote none.
+///
+/// **A carve's ground has no other measure.** `volume_edit` changes no map row and no terrain cell: it
+/// rewrites `<blueprint_dir>/volume/<map>.yaml`, a list of primitives, and the ground comes from
+/// meshing that list. The fence cannot mesh it — that is the isomesh feature and a whole field — so it
+/// reads the boxes of the entries the change put in the file and holds each to the note's own
+/// rectangle.
+///
+/// **What the change wrote, not what the file holds.** A map's volume may already carry a gallery dug
+/// by somebody else before the note was made, and a fence that named it would refuse every carve on
+/// that map. So the two lists are compared entry by entry, the real file's against the trial's, and an
+/// entry that differs or stands only in the trial is one this call wrote.
+///
+/// **Carves only.** An `Add` makes ground rather than taking it, so a box it writes is not a carve's
+/// bite. A `remove` or a `clear` also writes, and the boxes of what it took are the real file's, which
+/// are already somebody else's ground and so are not this change's to answer for.
+///
+/// **The map's name is the volume file's stem**: `OpenMap::map.name` is the stem `map_open` refuses to
+/// let hold a path, and `ops_volume::path_of` writes `<stem>.yaml` under `volume/`.
+fn carves_written(map: &str, real_blueprint: &std::path::Path, trial_blueprint: &std::path::Path) -> Vec<[f32; 6]> {
+    use blueprint_model::volume::{Mode, Volume};
+    let file = format!("{}.yaml", map);
+    let read = |dir: &std::path::Path| {
+        std::fs::read_to_string(dir.join("volume").join(&file))
+            .ok()
+            .and_then(|text| Volume::parse(&text).ok())
+            .map(|v| v.edits)
+            .unwrap_or_default()
+    };
+    let before = read(real_blueprint);
+    let after = read(trial_blueprint);
+    let mut out = Vec::new();
+    for (i, edit) in after.iter().enumerate() {
+        if edit.mode != Mode::Carve {
+            continue;
+        }
+        if before.get(i) == Some(edit) {
+            continue;
+        }
+        out.push({
+            let b = edit.bounds();
+            [b.min_m[0], b.min_m[1], b.min_m[2], b.max_m[0], b.max_m[1], b.max_m[2]]
+        });
+    }
+    out
 }

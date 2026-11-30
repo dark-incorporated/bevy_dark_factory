@@ -300,7 +300,11 @@ pub const LARGE_CHANGE: usize = 10;
 pub const STOPPED_BY_THE_PERSON: &str = "stopped by the person";
 
 /// What an agent's change would do, for [`Notes::fence`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// **`PartialEq` and not `Eq`** (#711): a carve's box is a float rectangle, and it is compared whole
+/// on purpose — the fence asks "did this call write that entry", and the answer is the file's own
+/// numbers, not a rounded restatement of them.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Change {
     /// Inclusive cell rectangle the change touches; `None` for one that touches no ground.
     pub cells: Option<(i32, i32, i32, i32)>,
@@ -314,6 +318,15 @@ pub struct Change {
     pub person_placed: Vec<String>,
     /// What the note asks for that the kit cannot supply, when the agent found something.
     pub needs_unmapped: Option<String>,
+    /// **The world box of every carve the change wrote**, `[x0, y0, z0, x1, y1, z1]` in map metres
+    /// (#711). A carve changes no map row and no terrain cell, so its ground is measured from the
+    /// volume file the trial wrote. A carve that reaches outside the note's area plus its margin is one
+    /// the person did not give the agent.
+    pub carves: Vec<[f32; 6]>,
+    /// **The project files the change wrote**, relative to the project root, sorted and deduplicated
+    /// (#711): what a fence reports as the change's footprint and what an object's history shows as
+    /// the files a line touched.
+    pub files: Vec<String>,
 }
 
 /// What the holder records when it resolves a note.
@@ -1008,6 +1021,14 @@ impl Notes {
                 "notes: the change reaches cells ({x0},{z0})..({x1},{z1}), outside note {id}'s area plus its margin ({rx0},{rz0})..({rx1},{rz1}); nothing was changed"
             ));
         }
+        // **A carve is ground the same way a cell is** (#711). It changes no map row and no terrain
+        // cell, so the cell rectangle above never sees it; its own world box is where it bites, and a
+        // box that leaves the note's reach is a bite the person did not give the agent
+        // (10.1145/3613904.3642462: one change is one revertible thing, and ground outside it is not
+        // part of the change).
+        if let Some(why) = carves_outside(id, note, &change.carves) {
+            return Err(why);
+        }
         let mut why = Vec::new();
         if change.pieces > LARGE_CHANGE {
             why.push(format!("it changes {} pieces, more than {LARGE_CHANGE}", change.pieces));
@@ -1160,6 +1181,34 @@ impl Notes {
 /// Whether two map-space rectangles `[x0, z0, x1, z1]` share ground; touching edges do not.
 fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+/// **The refusal, in one sentence, when a carve of `change` bites ground outside note `id`'s area plus
+/// its margin** (#711), or `None` when every carve stays inside it — or when the note claims no ground,
+/// a note of placements only, where there is no rectangle a carve could leave.
+///
+/// **The floor-plan box only.** A carve is a box in three dimensions and a note is a rectangle on the
+/// ground, so the reach the fence holds it to is the note's cells in x and z: a vault dug above or a
+/// cellar dug below the gallery is still a carve under the gallery, and a note that said how high it
+/// reached would be a second thing to keep in step with the person's rectangle. The vertical extent
+/// is what the carve's own box carries and what a history row shows.
+fn carves_outside(id: &str, note: &Note, carves: &[[f32; 6]]) -> Option<String> {
+    let (rx0, rz0, rx1, rz1) = note.reach_cells()?;
+    let t = crate::grid::TILE;
+    // The reach's own world rectangle, in metres, with the far edges one more cell out: a carve that
+    // stops on the boundary of the last cell the note reaches did not leave it.
+    let reach = [rx0 as f32 * t, rz0 as f32 * t, (rx1 + 1) as f32 * t, (rz1 + 1) as f32 * t];
+    for box_m in carves {
+        let ground = [box_m[0], box_m[2], box_m[3], box_m[5]];
+        let inside = ground[0] >= reach[0] && ground[2] <= reach[2] && ground[1] >= reach[1] && ground[3] <= reach[3];
+        if !inside {
+            return Some(format!(
+                "notes: a carve reaches x {}..{} and z {}..{}, outside note {id}'s area plus its margin ({}..{} and {}..{}); nothing was changed",
+                ground[0], ground[2], ground[1], ground[3], reach[0], reach[2], reach[1], reach[3]
+            ));
+        }
+    }
+    None
 }
 
 /// **The [`Role::Like`] anchor a change would write, in words** (#705), or `None` when it touches none.
