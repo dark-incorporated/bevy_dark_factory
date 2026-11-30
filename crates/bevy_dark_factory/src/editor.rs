@@ -2300,7 +2300,7 @@ fn drive_note_gesture(
     // Outliner's own rows carry the placement's id as their key, so a modifier-press on a row notes the
     // piece the row stands for, exactly as a modifier-click on the piece on the map does.
     outliners: Query<&crate::outliner::Outliner>,
-    rows: Query<&bevy_gooey::TableRow>,
+    rows: Query<(Entity, &bevy_gooey::TableRow)>,
     hovered: Query<&bevy::picking::hover::Hovered>,
 ) {
     // **The note box owns the pointer until it is shut**: while it is open the modifier does nothing,
@@ -2329,6 +2329,17 @@ fn drive_note_gesture(
     let at = open.map.to_map_space((hit.x, hit.z));
     let held = keys::alt_held(&keyboard);
 
+    // **The gesture is "Nothing in hand"**, which is the row `docs/guide/keys.md` gives it: with a
+    // piece armed, Option is free placement (the Place tool's own, `keys::alt_held`), and a press there
+    // places rather than notes. The two meanings of one modifier meet here, and the piece in hand is
+    // what says whose press it is.
+    if state.brush.is_some() {
+        if note_box.from.is_some() {
+            note_box.from = None;
+        }
+        return;
+    }
+
     // **A Shift modifier-click adds a piece; a modifier-click starts the box on one.**
     if held && mouse.just_pressed(MouseButton::Left) {
         // **A row under the pointer first.** A pick on a row that shows a project thing is a pick of that
@@ -2336,6 +2347,20 @@ fn drive_note_gesture(
         if over_ui.0
             && let Some(id) = row_piece_under(&rows, &hovered, outliners.iter().next())
         {
+            note_pick_piece(&mut state, &mut note_box, id, keys::shift_held(&keyboard));
+            return;
+        }
+        // **The locked target first**: `H` (`cycle_target`) steps the pieces covering the pointer and
+        // locks the one it stepped to, and a note's pick must anchor what the person has already chosen
+        // under the cursor — a second pick that disagreed with the lock would note a different piece
+        // from the one `H` stepped to. A lock on another cell, or on nothing, falls back to the pick.
+        let locked = lock.as_deref().and_then(|lock| {
+            let id = lock.placement_id()?;
+            let placed = open.map.placements.iter().find(|p| p.id == id)?;
+            let descriptor = project.as_deref().and_then(|project| descriptor_of(&project.library, placed))?;
+            blueprint_model::stack::covers(&descriptor, placed.at, placed.yaw, at).then_some(id.to_owned())
+        });
+        if let Some(id) = locked {
             note_pick_piece(&mut state, &mut note_box, id, keys::shift_held(&keyboard));
             return;
         }
@@ -2405,8 +2430,13 @@ fn drive_note_gesture(
         auto: false,
     };
     draft.add_anchor(blueprint_model::notes::Anchor::change(blueprint_model::notes::Subject::Region { rect }));
+    // **The ground the box claims, in cells**, which is what the receipt names and what an agent's
+    // fence measures: `NoteDraft::area` is the one reading of the Change anchors' ground.
+    let cells = draft.area();
     state.status.note(format!(
-        "note on {:.1} x {:.1} m: Shift+{} clicks add a piece, a chip click flips Change/Like, type it, Enter saves, Esc cancels",
+        "note on {}x{} cells ({:.1} x {:.1} m): Shift+{} clicks add a piece, a chip click flips Change/Like, type it, Enter saves, Esc cancels",
+        cells[2] - cells[0] + 1,
+        cells[3] - cells[1] + 1,
         rect[2] - rect[0],
         rect[3] - rect[1],
         keys::ALT_NAME,
@@ -2420,8 +2450,15 @@ fn drive_note_gesture(
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct AnchorChip(pub usize);
 
+/// **Where the chips are spawned**: a column in the INSPECTOR's body, under the receipt. It is there
+/// whether or not a note box is open, so the row has a parent to join and the panel's layout places it;
+/// an empty slot draws nothing and takes no height.
+#[derive(Component)]
+pub struct AnchorChipSlot;
+
 /// The chips' row, and **what it drew**: the note's id and the anchors, so a keystroke rebuilds nothing
-/// and a flipped role redraws at once.
+/// and a flipped role redraws at once. It is a child of [`AnchorChipSlot`], so it lays out under the
+/// receipt rather than as a root at the window's origin.
 #[derive(Component)]
 pub struct AnchorChipRow {
     drawn: (Option<String>, Vec<blueprint_model::notes::Anchor>),
@@ -2432,6 +2469,7 @@ pub struct AnchorChipRow {
 fn draw_anchor_chips(
     mut commands: Commands,
     note_box: Res<NoteBox>,
+    slots: Query<Entity, With<AnchorChipSlot>>,
     mut rows: Query<(Entity, &mut AnchorChipRow)>,
 ) {
     let shown = note_box
@@ -2448,7 +2486,11 @@ fn draw_anchor_chips(
         return;
     }
     let Some((editing, anchors)) = shown else { return };
-    commands.spawn(AnchorChipRow { drawn: (editing, anchors.clone()) }).with_children(|outer| {
+    // **Into the slot the panel built**, never as a root: a root row lays out at the window's origin,
+    // over the viewport, instead of under the receipt it belongs to.
+    let Ok(slot) = slots.single() else { return };
+    commands.entity(slot).with_children(|parent| {
+        parent.spawn(AnchorChipRow { drawn: (editing, anchors.clone()) }).with_children(|outer| {
         crate::chrome::wrapping_row(outer, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center)
             .with_children(|row| {
                 for (at, anchor) in anchors.iter().enumerate() {
@@ -2469,6 +2511,7 @@ fn draw_anchor_chips(
                     .observe(on_anchor_chip);
                 }
             });
+        });
     });
 }
 
@@ -2478,14 +2521,18 @@ fn draw_anchor_chips(
 /// ([`crate::outliner::Outliner::piece_of`]). A row for a composition, a person, a trigger or a note
 /// names no piece and answers `None`, so the map's own pick decides those presses.
 fn row_piece_under(
-    rows: &Query<&bevy_gooey::TableRow>,
+    rows: &Query<(Entity, &bevy_gooey::TableRow)>,
     hovered: &Query<&bevy::picking::hover::Hovered>,
     outliner: Option<&crate::outliner::Outliner>,
 ) -> Option<String> {
     let outliner = outliner?;
+    // **The row itself carries `Hovered`**, not the table it belongs to: gooey's `table_bundle` puts it
+    // on every row entity and on the header cells and the edges, never on the table root
+    // (`bevy_gooey/src/table.rs`, the `Role::TableRow` spawn). Asking the root answered "no row" for
+    // every row a person pointed at.
     rows.iter()
-        .filter(|row| hovered.get(row.table).is_ok())
-        .find_map(|row| outliner.piece_of(row.key).map(str::to_owned))
+        .filter(|(entity, _)| hovered.get(*entity).is_ok())
+        .find_map(|(_, row)| outliner.piece_of(row.key).map(str::to_owned))
 }
 
 /// **An anchor's chip was pressed**: flip its role, and say so. A chip whose index no longer names an
@@ -4127,6 +4174,12 @@ fn spawn_panel(mut commands: Commands, frame: Res<crate::chrome::Frame>) {
                     });
                 }
             });
+
+            // **The open note's anchor chips** (#709): one chip per anchor, under the receipt that says
+            // what the box holds and inside the same body, so the chips scroll with it and the panel's
+            // own layout places them. `draw_anchor_chips` fills this slot and empties it when the box
+            // closes; an empty slot draws nothing and takes no height.
+            p.spawn((bevy_gooey::column(0.0), AnchorChipSlot));
 
             // **Map size.** Stated, adjustable, and drawn in the world — an edge nothing shows is an
             // edge nobody believes. It is also what gives the flood fill somewhere to stop.
@@ -12217,14 +12270,6 @@ fn drive_place(
     // selects, and `drive_marquee` is the one system that reads it. Only the press is deferred, so a
     // fill box already under way finishes normally.
     if keys::shift_held(&keyboard) && drag.from.is_none() {
-        return;
-    }
-    // **An Option press is the note gesture's** (#709), and only one system may answer one press. The
-    // note box opens at the pick on the same Option-click that would otherwise place a piece, so the
-    // placing tool yields the press — the rule `drive_marquee` and the Shift-click path already
-    // follow. Free placement lives on the same modifier while placing, so this is the one place the
-    // two meanings meet, and a press that is about to be a note is not also a placement.
-    if keys::alt_held(&keyboard) && drag.from.is_none() {
         return;
     }
     let Some(camera) = camera else {

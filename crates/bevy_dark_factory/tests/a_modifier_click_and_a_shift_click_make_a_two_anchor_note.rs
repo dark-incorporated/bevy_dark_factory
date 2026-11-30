@@ -126,6 +126,27 @@ fn click_chip(app: &mut App, at: usize) {
     app.update();
 }
 
+/// **The chip row is a descendant of the note box's slot**, not a root at the window's origin: a headless
+/// `Activate` cannot see the layout, so this walks the parent chain from the row to the slot the INSPECTOR
+/// built, which is what makes the row lay out under the receipt.
+fn assert_chips_are_in_the_slot(app: &mut App) {
+    let mut rows = app.world_mut().query_filtered::<Entity, With<bevy_dark_factory::editor::AnchorChipRow>>();
+    let row = rows.single(app.world()).expect("a chip row is drawn");
+    let mut parents = app.world_mut().query::<(Entity, Option<&ChildOf>, Has<bevy_dark_factory::editor::AnchorChipSlot>)>();
+    let mut at = Some(row);
+    let mut found = false;
+    for _ in 0..8 {
+        let Some(entity) = at else { break };
+        let (_, parent, is_slot) = parents.get(app.world(), entity).expect("every entity on the chain is in the query");
+        if is_slot {
+            found = true;
+            break;
+        }
+        at = parent.map(ChildOf::parent);
+    }
+    assert!(found, "the chip row is a descendant of the note box's slot in the INSPECTOR");
+}
+
 /// **Send every draft**, the operation the NOTES panel's Send button dispatches.
 fn send_drafts(app: &mut App) {
     let open = app.world().resource::<OpenMap>().clone();
@@ -172,9 +193,13 @@ fn a_modifier_click_and_a_shift_click_make_a_two_anchor_note() {
     for _ in 0..8 {
         app.update();
     }
-    // **The select tool is what is in hand**: the Note tool is gone from `Tool` altogether (#709), so
-    // nothing arms and the gesture is the pointer's own.
-    app.world_mut().resource_mut::<EditorState>().tool = Tool::Place;
+    // **Nothing in hand** is the row the gesture is on (`docs/guide/keys.md`): the editor arms the first
+    // piece at startup, so the test disarms it — with a piece armed, Option is free placement.
+    {
+        let mut state = app.world_mut().resource_mut::<EditorState>();
+        state.tool = Tool::Place;
+        state.brush = None;
+    }
 
     let p1 = app.world().resource::<OpenMap>().map.placements[0].id.clone();
     let p2 = app.world().resource::<OpenMap>().map.placements[1].id.clone();
@@ -202,6 +227,9 @@ fn a_modifier_click_and_a_shift_click_make_a_two_anchor_note() {
     click_with(&mut app, &[KeyCode::ShiftLeft], second);
     let two = draft(&app).expect("a Shift modifier-click keeps the box open");
     assert_eq!(two.anchors.len(), 2, "the second pick is added, not replacing the first");
+
+    // **The chips are laid out in the note box's slot**, under the receipt, not as roots.
+    assert_chips_are_in_the_slot(&mut app);
 
     // **Clicking p2's chip flips it to Like**: the second thing is the model to match. The chip is a
     // real node in the note box, so the click goes through the same `Activate` a person's does.
@@ -241,7 +269,11 @@ fn a_modifier_drag_on_open_ground_makes_a_region_anchor() {
     for _ in 0..8 {
         app.update();
     }
-    app.world_mut().resource_mut::<EditorState>().tool = Tool::Place;
+    {
+        let mut state = app.world_mut().resource_mut::<EditorState>();
+        state.tool = Tool::Place;
+        state.brush = None;
+    }
 
     let from = pixel_over(&mut app, (2.0, 3.0));
     let to = pixel_over(&mut app, (6.0, 7.0));
@@ -264,5 +296,101 @@ fn a_modifier_drag_on_open_ground_makes_a_region_anchor() {
     assert!(
         (rect[0] - 2.0).abs() < 1.0 && (rect[1] - 3.0).abs() < 1.0 && (rect[2] - 6.0).abs() < 1.0 && (rect[3] - 7.0).abs() < 1.0,
         "the rectangle is the one drawn, in map metres: {rect:?}"
+    );
+}
+
+/// **Option means two things, and what is in hand says which.** With nothing in hand it opens a note and
+/// places nothing; with a piece in hand it is free placement and opens no note — the row
+/// `docs/guide/keys.md` gives it ("Nothing in hand").
+#[test]
+fn option_places_free_with_a_piece_in_hand_and_notes_with_nothing_in_hand() {
+    let root = fixtures::Fixture::new("option_two_meanings")
+        .descriptor("site/wall", "alpha")
+        .build("m");
+    let mut app = harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
+    app.init_resource::<Script>();
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    app.add_systems(PreUpdate, drive.after(InputSystems));
+    for _ in 0..8 {
+        app.update();
+    }
+
+    // **A piece in hand**: the palette armed, the tool placing, and an Option-click on the ground.
+    {
+        let mut state = app.world_mut().resource_mut::<EditorState>();
+        state.tool = Tool::Place;
+        state.brush = Some(0);
+    }
+    let at = pixel_over(&mut app, (2.0, 2.0));
+    click_with(&mut app, &[], at);
+    assert!(
+        app.world().resource::<NoteBox>().draft.is_none(),
+        "a modifier-click with a piece in hand opens no note"
+    );
+    assert_eq!(
+        app.world().resource::<OpenMap>().map.placements.len(),
+        1,
+        "a modifier-click with a piece in hand places it free"
+    );
+
+    // **Nothing in hand**: the same press opens the note on the ground and places nothing more.
+    let placed = app.world().resource::<OpenMap>().map.placements.len();
+    app.world_mut().resource_mut::<EditorState>().brush = None;
+    let elsewhere = pixel_over(&mut app, (6.0, 6.0));
+    click_with(&mut app, &[], elsewhere);
+    assert!(app.world().resource::<NoteBox>().draft.is_some(), "a modifier-click with nothing in hand opens a note");
+    assert_eq!(
+        app.world().resource::<OpenMap>().map.placements.len(),
+        placed,
+        "a modifier-click that opens a note places nothing"
+    );
+}
+
+/// **A note's pick anchors what `H` stepped to**, not the topmost piece under the pointer: a note made
+/// after stepping the stack must name the piece the person chose.
+#[test]
+fn a_notes_pick_is_the_locked_target_h_steps_to() {
+    let root = fixtures::Fixture::new("note_pick_honours_the_lock")
+        // **Two pieces over one point**: the smaller one is what a bare pick takes, and `H` steps from
+        // it to the other.
+        .sized_descriptor("site/wall", "alpha", 1.0, 1.0)
+        .sized_descriptor("site/slab", "beta", 4.0, 4.0)
+        .place_as("site/slab@0", "site/slab", (0.0, 0.0))
+        .place_as("site/wall@1", "site/wall", (0.0, 0.0))
+        .build("m");
+    let mut app = harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
+    app.init_resource::<Script>();
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    app.add_systems(PreUpdate, drive.after(InputSystems));
+    for _ in 0..8 {
+        app.update();
+    }
+    {
+        let mut state = app.world_mut().resource_mut::<EditorState>();
+        state.tool = Tool::Place;
+        state.brush = None;
+    }
+
+    let over = pixel_over(&mut app, (0.0, 0.0));
+    // **`H` twice** steps the stack and locks the next piece each press.
+    for _ in 0..2 {
+        step(&mut app, Frame { keys: vec![KeyCode::KeyH], pointer: Some(over), ..default() });
+        step(&mut app, Frame { pointer: Some(over), ..default() });
+    }
+    let locked = app
+        .world()
+        .resource::<bevy_dark_factory::editor::TargetLock>()
+        .placement_id()
+        .map(str::to_owned)
+        .expect("H locks a piece under the pointer");
+
+    // **The note's pick is the locked piece.**
+    click_with(&mut app, &[], over);
+    let draft = draft(&app).expect("a modifier-click on the locked piece opens a note");
+    assert_eq!(draft.anchors.len(), 1, "one anchor");
+    assert_eq!(
+        draft.anchors[0].subject,
+        Subject::Placement(locked.clone()),
+        "the note names the piece H stepped to, not the topmost one"
     );
 }
