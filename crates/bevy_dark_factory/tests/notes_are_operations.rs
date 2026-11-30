@@ -40,8 +40,9 @@ fn done(r: Result<Applied, ops::Refusal>) -> String {
 #[test]
 fn a_note_is_added_edited_removed_and_each_is_one_undo() {
     let mut ctx = ctx("notes_ops");
-    // A 4x3-cell rectangle holding the one placed piece.
-    done(ops::dispatch(&mut ctx, "note_add", &json!({"cells": [0, 0, 3, 2], "text": "widen this"})));
+    // A 4x3-cell rectangle holding the one placed piece, said as one Change anchor over its ground (#705).
+    let widen = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 3.0, 2.0]}}, "role": "change"}], "text": "widen this"});
+    done(ops::dispatch(&mut ctx, "note_add", &widen));
     let saved = file(&ctx);
     assert_eq!(saved.notes.len(), 1, "the note is in the notes file beside the map");
     let note = &saved.notes[0];
@@ -68,6 +69,7 @@ fn a_note_is_added_edited_removed_and_each_is_one_undo() {
 fn an_undo_only_parameter_is_refused_and_a_note_needs_text() {
     let mut ctx = ctx("notes_refusals");
     assert!(ops::dispatch(&mut ctx, "note_add", &json!({"take_back": "n1", "text": "x"})).is_err());
-    assert!(ops::dispatch(&mut ctx, "note_add", &json!({"cells": [0, 0, 1, 1], "text": "  "})).is_err());
+    let no_text = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 1.0, 1.0]}}, "role": "change"}], "text": "  "});
+    assert!(ops::dispatch(&mut ctx, "note_add", &no_text).is_err());
     assert!(file(&ctx).notes.is_empty());
 }
