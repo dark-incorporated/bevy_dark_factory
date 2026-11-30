@@ -36,8 +36,11 @@ fn run(ctx: &mut Ctx, op: &str, p: Value) -> Result<String, String> {
 }
 
 fn two_sent(ctx: &mut Ctx) {
-    run(ctx, "note_add", json!({"cells": [0, 0, 2, 2], "text": "tidy the wall"})).unwrap();
-    run(ctx, "note_add", json!({"cells": [8, 8, 9, 9], "text": "far away"})).unwrap();
+    // **A rectangle of ground is one Change anchor in map metres** (#705).
+    let near = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 2.0, 2.0]}}, "role": "change"}], "text": "tidy the wall"});
+    run(ctx, "note_add", near).unwrap();
+    let far = json!({"anchors": [{"subject": {"region": {"rect": [8.0, 8.0, 9.0, 9.0]}}, "role": "change"}], "text": "far away"});
+    run(ctx, "note_add", far).unwrap();
     run(ctx, "note_send", json!({})).unwrap();
 }
 
@@ -104,7 +107,8 @@ fn state_lists_sent_notes_and_the_bundle_has_what_an_agent_needs() {
 #[test]
 fn the_holder_asks_the_person_answers_and_the_resolve_record_is_kept() {
     let mut c = ctx("note_talk");
-    run(&mut c, "note_add", json!({"cells": [0, 0, 2, 2], "text": "tidy the wall"})).unwrap();
+    let note = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 2.0, 2.0]}}, "role": "change"}], "text": "tidy the wall"});
+    run(&mut c, "note_add", note).unwrap();
     run(&mut c, "note_send", json!({})).unwrap();
     let id = file(&c).notes[0].id.clone();
     run(&mut c, "note_claim", json!({"id": id, "agent": "omp", "at": 1000})).unwrap();
