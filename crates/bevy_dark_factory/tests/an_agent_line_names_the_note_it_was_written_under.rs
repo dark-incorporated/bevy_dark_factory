@@ -119,7 +119,7 @@ fn an_agent_line_names_the_note_it_was_written_under() {
     assert_eq!(ops.len(), 1, "exactly the one line the agent wrote under n1: {ops:?}");
     assert_eq!(ops[0], newest.operation_id, "the id of the agent's own line");
     assert!(
-        !ops.iter().any(|o| *o == person_line.operation_id),
+        !ops.contains(&person_line.operation_id),
         "the person's line is not part of the note's work: {ops:?}"
     );
 

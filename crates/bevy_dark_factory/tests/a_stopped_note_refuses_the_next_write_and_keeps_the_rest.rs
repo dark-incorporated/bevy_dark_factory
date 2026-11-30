@@ -110,3 +110,29 @@ fn a_stopped_note_refuses_the_next_write_and_keeps_the_rest() {
     let claim = ops::dispatch(&mut reader, "note_claim", &json!({"id": "n1", "agent": "cursor"}));
     assert!(matches!(claim, Err(_) | Ok(Applied::Refused(_))), "a stopped note cannot be claimed again");
 }
+
+/// **The Stop button reaches the person's stop, not a call the registry refuses.** A button press goes
+/// through `editor::lease_note`, which builds the parameters itself; a stop that sent an `agent` field
+/// would be refused by `NoteStop`'s own `deny_unknown_fields`, so the press has to name only the note.
+/// This drives the same body the button does, through the registry, as the person.
+#[test]
+fn the_stops_parameters_are_the_persons_own_word() {
+    let mut app = editor("stopped_note_button");
+    assert_eq!(apply(&mut app, "note_add", json!({"cells": [0, 0, 2, 2], "text": "a wall"})).get("outcome"), Some(&json!("applied")));
+    assert_eq!(apply(&mut app, "note_send", json!({})).get("outcome"), Some(&json!("applied")));
+    assert_eq!(apply(&mut app, "note_claim", json!({"id": "n1", "agent": "omp"})).get("outcome"), Some(&json!("applied")));
+    assert_eq!(apply(&mut app, "placement_add", json!({"piece": "site/wall", "at": [0.5, 0.5]})).get("outcome"), Some(&json!("applied")));
+
+    let mut person = {
+        let project = app.world().resource::<Project>().clone();
+        let open = app.world().resource::<OpenMap>().clone();
+        Ctx { project: Some(project), open: Some(open), session: "person".to_owned(), source: Source::Human, ..Ctx::default() }
+    };
+    // **What `lease_note` builds for a stop**: the note's id and nothing else. An `agent` here — the
+    // shape every other lease button sends — is refused, which is what pins the button's branch.
+    let with_agent = ops::dispatch(&mut person, "note_stop", &json!({"id": "n1", "agent": "person"}));
+    assert!(matches!(with_agent, Err(_) | Ok(Applied::Refused(_))), "a stop names no agent: {with_agent:?}");
+    let stopped = ops::dispatch(&mut person, "note_stop", &json!({"id": "n1"}));
+    assert!(matches!(stopped, Ok(Applied::Done { .. })), "the button's own parameters stop the note: {stopped:?}");
+    assert!(notes_now(&app).stopped("n1"), "the note is stopped");
+}

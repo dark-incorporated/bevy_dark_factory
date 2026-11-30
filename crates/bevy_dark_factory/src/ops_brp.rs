@@ -2521,11 +2521,12 @@ fn operation_apply(
     //
     // **A stopped note outranks a held one**: the person said stop, and the agent's next write under
     // that note is refused until it claims again (#707).
-    // **A stop ends the note's *work*, not the agent's ability to talk about the note** (#707): the
-    // person's review is what undoes the partial work, and that is `note_undo_work`, the person's verb
-    // like the stop itself. Every other word here is the agent's, so the stop is checked first.
-    let bookkeeping = p.operation.starts_with("note_") || p.operation == "note_undo_work";
-    let refusal = if bookkeeping {
+    //
+    // **The one write a stop does not refuse is the one that lifts it**: `note_undo_work` puts the
+    // note back — it is sent again — and the person's review of the stopped work is exactly that
+    // undo, so the door lets the walk through and the operation itself decides who may make it. Every
+    // other word is the agent's, and a stop refuses it.
+    let refusal = if p.operation == "note_undo_work" {
         None
     } else {
         crate::ops_notes::stopped_note(&read).or_else(|| {
@@ -2656,6 +2657,9 @@ fn operation_apply(
     // **The stamp names the note a line's *work* belongs to** (#703), so a note's own bookkeeping —
     // its resolve, its ask, its undo of itself — carries none: undoing a `note_resolve` would put the
     // note back to `Claimed`, and a walk that began with that would never reach the map at all.
+    // **A stopped note stamps nothing but its own review**: the claim the stop followed is named by
+    // the note's history, not by a lease the agent still holds, and handing the note back or undoing
+    // its work does not become the work.
     let stamped = (!p.operation.starts_with("note_"))
         .then(|| crate::ops_notes::held_note(&ctx).map(|(id, _)| id))
         .flatten();

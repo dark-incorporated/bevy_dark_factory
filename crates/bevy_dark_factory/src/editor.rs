@@ -2498,7 +2498,10 @@ pub fn send_notes(project: Option<&mut Project>, open: &mut OpenMap, state: &mut
 /// **Hold, keep or give back a note through the registry** (#91): `op` is `note_claim`, `note_renew` or
 /// `note_release`. The person holds as `person`.
 fn lease_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut EditorState, op: &str, id: &str) {
-    let params = if op == "note_release" {
+    // **Stop and Release name only the note** (#707): neither is the person taking the lease, and
+    // `note_stop`'s parameters refuse an `agent` field by name — a stop is the person's word, so there
+    // is nobody else to name, and a field that said otherwise would be a second way to say it.
+    let params = if matches!(op, "note_release" | "note_stop") {
         serde_json::json!({"id": id})
     } else {
         serde_json::json!({"id": id, "agent": "person"})
@@ -2518,31 +2521,21 @@ fn talk_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut Edit
     dispatch_note(project, open, state, op, params, "talk on a note");
 }
 
-/// **Undo a done note's work as one step through the registry** (#93, #704).
+/// **Undo a done note's work through the registry** (#93, #704).
 ///
-/// **The walk is the log's own undo, and it lands on the history as one step.**
+/// **The walk is the log's own undo, and the person's single Cmd+Z takes it back as one step.**
 /// `note_undo_work` dispatches each of the note's stamped lines through [`crate::ops::undo`] — the
 /// path Cmd+Z and the hand-back's Undo all take, so a terrain stroke and a placement come back by what
-/// they recorded rather than by a second implementation of "undo a piece" — and then groups the lines
-/// it wrote, so one Cmd+Z puts back exactly what the walk took away. The group is the same collapse the
-/// hand-back's Undo all makes (`EditorState::group_turn`), and it is why a note's work is one operation
-/// to the person even when it was ten to the agent (Masson et al. 2023, 10.1145/3613904.3642462: a
-/// batch a person set going at once is one revertible operation).
+/// they recorded rather than by a second implementation of "undo a piece" — and answers with the redo
+/// as its own recorded inverse. So the one entry this puts on the history is the whole walk: one press
+/// puts every line back however many operations the note ran, because one line of the log carries the
+/// inverse of all of them (Masson et al. 2023, 10.1145/3613904.3642462: a batch a person set going at
+/// once is one revertible operation).
+///
+/// **No group is built here.** `group_turn` collapses the entries an agent's own calls put on the
+/// stack; this walk puts exactly one entry on it, so a group of one would be the entry it already has.
 fn undo_note_work(project: Option<&mut Project>, open: &mut OpenMap, state: &mut EditorState, id: &str) {
-    let Some(mine) = project.as_deref() else { return };
-    let log = crate::ops::oplog_path(mine);
-    let walked = dispatch_note(project, open, state, "note_undo_work", serde_json::json!({"id": id}), "undo a note's work");
-    if !walked {
-        return;
-    }
-    // **The note's undo lines are its own stamp** (#703): an undo carries the note of the line it took
-    // back, so the group is every line of `id`'s that has taken something back.
-    let lines: Vec<String> = crate::ops::read_entries(&log)
-        .into_iter()
-        .filter(|e| e.undoes.is_some() && e.note.as_deref() == Some(id))
-        .map(|e| e.operation_id)
-        .collect();
-    state.group_turn(&lines);
+    dispatch_note(project, open, state, "note_undo_work", serde_json::json!({"id": id}), "undo a note's work");
 }
 
 /// **Take a note off the map through the registry.**
