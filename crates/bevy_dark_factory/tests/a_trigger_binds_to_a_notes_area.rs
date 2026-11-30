@@ -44,7 +44,10 @@ mod society {
     #[test]
     fn a_trigger_bound_to_a_note_is_for_the_people_standing_in_its_area() {
         let (mut ctx, project) = village("trigger_note_area");
-        ops::dispatch(&mut ctx, "note_add", &json!({"cells": [0, 0, 2, 2], "text": "the smith's yard"})).unwrap();
+        // **The ground the person drew is one Region anchor** (#705); the note's own rectangle is what
+        // the trigger binds to.
+        let yard = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 2.0, 2.0]}}, "role": "change"}], "text": "the smith's yard"});
+        ops::dispatch(&mut ctx, "note_add", &yard).unwrap();
         let rect = blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(&ctx.open.as_ref().unwrap().map_path))
             .unwrap()
             .get("n1")
