@@ -112,13 +112,11 @@ strip = "symbols"
 [profile.dev.package.bevy_oracle]
 strip = "symbols"
 
-# One isomesh for the whole build (#101). Two crates must agree, and they come from two places:
-#   `isomesh`      — this workspace takes the git rev,
-#   `bevy_isomesh` — `bevy_elements`' `isomesh` feature takes the registry, which resolves to 0.0.15.
-# A registry `isomesh 0.0.15` and a git one at the same rev are still two different crates to cargo, and a second
-# copy makes our `Sdf` impls a different trait from the one `SnowyField` wants. So both are patched, to one rev.
-# (Until 2026-11-29 this pinned 0.0.11, because `bevy_isomesh` 0.0.11 depended on `isomesh = "=0.0.11"` exactly;
-# `bevy_elements` `feat/isomesh-0.0.15` moved both to 0.0.15.)
+# **One isomesh for the whole build (#101), and now at one version.** Every crate in the family is on 0.0.15 —
+# `bevy_elements` since #59, `bevy_carnage` since its own bump on 2026-11-30 — so nothing here has to reconcile
+# 0.0.10 against 0.0.11 any more. What the patch still does is narrower: this workspace takes `isomesh` from
+# git, `bevy_elements` asks the registry, and a registry 0.0.15 and a git 0.0.15 are two different crates to
+# cargo, which would make our `Sdf` impls a different trait from the one `SnowyField` wants. One entry, same
+# version on both sides.
 [patch.crates-io]
 isomesh = { git = "https://github.com/dark-incorporated/isomesh", rev = "e145d17738438ae9677df60cf013e7bde74655e3" }
-bevy_isomesh = { git = "https://github.com/dark-incorporated/isomesh", rev = "e145d17738438ae9677df60cf013e7bde74655e3" }

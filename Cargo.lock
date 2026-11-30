@@ -756,10 +756,10 @@ dependencies = [
 [[package]]
 name = "bevy_carnage"
 version = "0.9.0"
-source = "git+https://github.com/dark-incorporated/bevy_carnage?rev=aae7dd5bee3077aabc15cfc0d8345e7b2aeb8268#aae7dd5bee3077aabc15cfc0d8345e7b2aeb8268"
+source = "git+https://github.com/dark-incorporated/bevy_carnage?branch=feat%2Fisomesh-0.0.15#89d8b2bd592323d0188714adc8229303906582d0"
 dependencies = [
  "bevy",
- "isomesh 0.0.10",
+ "isomesh",
  "libm",
  "serde",
 ]
@@ -872,7 +872,7 @@ dependencies = [
  "dark_factory_snip",
  "dirs",
  "image",
- "isomesh 0.0.15",
+ "isomesh",
  "lsp-types",
  "rfd",
  "rustix 1.1.5",
@@ -1044,7 +1044,7 @@ dependencies = [
  "bevy",
  "bevy_isomesh",
  "bytemuck",
- "isomesh 0.0.15",
+ "isomesh",
  "serde",
 ]
 
@@ -1412,7 +1412,8 @@ dependencies = [
 [[package]]
 name = "bevy_isomesh"
 version = "0.0.15"
-source = "git+https://github.com/dark-incorporated/isomesh?rev=e145d17738438ae9677df60cf013e7bde74655e3#e145d17738438ae9677df60cf013e7bde74655e3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6faa39997af4a04fe2aaa30a3f5cc0e91b859ce16e91450267eec1dc41776a17"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1420,7 +1421,7 @@ dependencies = [
  "bevy_mesh",
  "bevy_platform",
  "bevy_tasks",
- "isomesh 0.0.15",
+ "isomesh",
  "tracing",
 ]
 
@@ -4232,15 +4233,6 @@ name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
-
-[[package]]
-name = "isomesh"
-version = "0.0.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7306d524f42aab4d398c77050d3dd9c71b2d96b56f017042e0e7fdda9ab455a0"
-dependencies = [
- "libm",
-]
 
 [[package]]
 name = "isomesh"
