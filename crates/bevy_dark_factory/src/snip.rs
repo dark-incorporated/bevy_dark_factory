@@ -1,16 +1,18 @@
 //! **A snip is a note's region with its picture** (#710): `Cmd+\`, drag a rectangle, type a line, Enter.
 //!
 //! A snip used to be a second way to point at an agent — a rectangle and a one-line note under
-//! `target/loop/captures/snips/`, read with `blueprint_list_snips`, not logged and not undoable, and
-//! apart from notes. Two paths for one act meant two places an agent had to look and two records of
+//! `target/loop/captures/snips/`, in a record of its own, not logged and not undoable, and apart from
+//! notes. Two paths for one act meant two places an agent had to look and two records of
 //! what the person asked, so the snip is now the note's own gesture: the rectangle is one
 //! [`blueprint_model::notes::Subject::Region`] anchor, and the crop of the window inside it is the
 //! note's [`blueprint_model::notes::Note::picture`].
 //!
 //! **What is written.** The picture, `<root>/assets/blueprint/maps/note-picture-<ms>.png`, beside the
-//! notes file it belongs to, through [`dark_factory_snip::write_snip`] — the same code `blueprint_snip`
-//! uses, and `create_new` means an earlier picture is never replaced. Nothing is written under
-//! `target/loop/captures/snips/`, which holds no new file from this release on.
+//! notes file it belongs to, and nothing else — no record beside it. It is cut by
+//! [`dark_factory_snip::window_crop`], the same code `blueprint_snip` crops with, and written through
+//! [`blueprint_model::atomic_file::write_new`], so a reader sees the old bytes or the new and an earlier
+//! picture is refused rather than replaced. Nothing is written under `target/loop/captures/snips/`, which
+//! holds no new file from this release on.
 //!
 //! **A headless app cannot write the picture.** It has no render world, so no screenshot is ever read
 //! back. A confirmed snip there is refused in `Status::problem`, with the reason, and no note is made.
@@ -95,8 +97,8 @@ fn picture_px(rect: [f32; 4]) -> [i64; 4] {
 ///
 /// **The note writes no window rectangle**, because a note has no record of its own; this stays because the
 /// snip crate's coordinate rule is the editor's answer for a rectangle in logical pixels, and the unit test
-/// below pins it. `#[allow(dead_code)]` for the one build the test is not in.
-#[allow(dead_code)]
+/// below pins it — so it is compiled only for that test.
+#[cfg(test)]
 fn logical_px(surface: [f32; 4], scale: f32) -> [f32; 4] {
     surface.map(|v| v / scale)
 }
@@ -401,14 +403,18 @@ pub fn snip_commit(
                     return;
                 }
             };
-            // **One file, and never a second record**: `create_new` refuses to replace an earlier picture.
+            // **One file, written the one way a project file reaches the disk**
+            // ([`blueprint_model::atomic_file::write_new`]): a reader sees the old bytes or the new,
+            // never half, and the name is taken through `link(2)` so an earlier picture is refused
+            // rather than replaced — the check and the write are one call, not two.
             let at = dir.join(format!("{stem}.png"));
-            if at.exists() {
-                state.status.problem(format!("{} already exists, so nothing was saved.", at.display()));
-                return;
-            }
-            if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&at, &crop.png)) {
-                state.status.problem(format!("could not write {}: {e}; nothing was saved.", at.display()));
+            if let Err(e) = blueprint_model::atomic_file::write_new(&at, &crop.png) {
+                let why = if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    format!("{} already exists, so nothing was saved.", at.display())
+                } else {
+                    format!("could not write {}: {e}; nothing was saved.", at.display())
+                };
+                state.status.problem(why);
                 return;
             }
             let picture = at.strip_prefix(&root).unwrap_or(&at).display().to_string().replace('\\', "/");

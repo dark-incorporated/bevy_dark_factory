@@ -168,11 +168,13 @@ pub struct Item {
     /// `note` or `report`: what the person's words came with — a note carrying the picture of its region
     /// (#710), or a filed report.
     pub source: String,
-    /// The note's id (`n1`) or the report's own name (`feedback-<ms>`), which finds its files.
+    /// What finds the thing's files: the note's picture path (`assets/blueprint/maps/note-picture-<ms>.png`)
+    /// for a note, or the report's own name (`feedback-<ms>`) for a report.
     pub name: String,
     /// What the person typed. May be empty.
     pub note: String,
-    /// Where they pointed, as the snip or the report states it: rectangles in window and picture pixels.
+    /// Where they pointed: a note states its rectangle on the map (`{"map_m": [x0, z0, x1, z1], "picture":
+    /// <path>}`), a report a rectangle in window or picture pixels.
     pub region: serde_json::Value,
     /// The turn's pieces the region or the picked nodes overlap, by placement id.
     pub pieces: Vec<String>,

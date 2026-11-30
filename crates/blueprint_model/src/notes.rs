@@ -34,8 +34,9 @@ use schemars::JsonSchema;
 /// The file format's version, written first so a later change can be migrated.
 ///
 /// **2 since #705**: a note's targets became typed [`Anchor`]s, each with a [`Role`]. The reader is
-/// strict (it refuses another version rather than guessing), and the same pull request rewrote every
-/// `*.notes.yaml` the repository holds, so no read-time migration exists.
+/// strict (it refuses another version rather than guessing). A version-1 file is migrated, not read
+/// here: `bevy_blueprint_migrate`'s `convert_notes` gives each old `target` a [`Role::Change`] and writes
+/// the current shape, so a project written by an older release still opens.
 pub const NOTES_VERSION: u32 = 2;
 
 /// **What an anchor points at.**
@@ -101,10 +102,6 @@ pub struct Anchor {
 impl Anchor {
     pub fn change(subject: Subject) -> Anchor {
         Anchor { subject, role: Role::Change }
-    }
-
-    pub fn like(subject: Subject) -> Anchor {
-        Anchor { subject, role: Role::Like }
     }
 
     /// This anchor in words, for a status line or a refusal: the role first, so a reader hears whether
@@ -643,6 +640,16 @@ impl Notes {
         camera: (f32, f32, f32, f32, f32),
         text: &str,
     ) -> Result<String, String> {
+        // **A placement anchor must name a piece the map holds**, refused before anything is written:
+        // a note left on an id the map does not have would be a note nobody can work, and the old
+        // `add_pieces` refused it. [`Notes::dangling`] is the later question — a note that outlived the
+        // piece it marked — and is a report, not a load error.
+        for anchor in &anchors {
+            let Some(piece) = anchor.subject.placement() else { continue };
+            if !map.placements.iter().any(|p| p.id == piece) {
+                return Err(format!("notes: the map has no placement {piece}, so the note was not left"));
+            }
+        }
         let cell = |v: f32| (v / crate::grid::TILE).floor() as i32;
         let id = self.add(anchors, text)?;
         let note = self.get_mut(&id)?;
@@ -653,6 +660,8 @@ impl Notes {
         let cells = note.area_cells().or_else(|| {
             let mut r: Option<(i32, i32, i32, i32)> = None;
             for a in note.change_anchors().filter_map(|a| a.subject.placement()) {
+                // Unreachable: every placement anchor was checked against `map` above. A `filter_map`
+                // rather than a panic, because this crate panics nowhere.
                 let Some(p) = map.placements.iter().find(|p| p.id == a) else { continue };
                 let (x, z) = (cell(p.at.0), cell(p.at.1));
                 r = Some(r.map_or((x, z, x, z), |r| (r.0.min(x), r.1.min(z), r.2.max(x), r.3.max(z))));

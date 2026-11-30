@@ -1,8 +1,8 @@
 //! **A snip becomes a note with a Region anchor and its picture** (#710, NS-14).
 //!
 //! A Cmd+\ snip used to be a second way to point at an agent: a rectangle and a one-line note written
-//! under `target/loop/captures/snips/`, read with `blueprint_list_snips`, not logged and not undoable,
-//! and apart from notes. Two paths for one act meant two places an agent had to look.
+//! under `target/loop/captures/snips/`, in a record of its own, not logged and not undoable, and apart
+//! from notes. Two paths for one act meant two places an agent had to look.
 //!
 //! Now Cmd+\ and a drag is the Region-anchor gesture of #709 with the picture of the region attached to
 //! the note: one note, one anchor (`Region`), one picture, and nothing under `snips/`.

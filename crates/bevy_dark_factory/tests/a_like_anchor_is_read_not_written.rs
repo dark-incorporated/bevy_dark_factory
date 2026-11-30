@@ -145,3 +145,23 @@ fn a_region_anchor_survives_a_save_and_a_reload_with_its_role() {
         Anchor { subject: Subject::Region { rect: [1.0, 2.0, 5.0, 6.0] }, role: Role::Change }
     );
 }
+
+/// **A note on a piece the map does not hold is refused**, naming the id: the map is the truth about
+/// what exists, and a note left on an id it does not have is one nobody can work. `dangling` is the
+/// later question — a note that outlived its piece — and is a report, not a load error.
+#[test]
+fn a_note_on_a_piece_the_map_lacks_is_refused_naming_it() {
+    let mut ctx = ctx("like_anchor_unknown_piece");
+    let why = run(
+        &mut ctx,
+        "note_add",
+        json!({"anchors": [{"subject": {"placement": "nope@9"}, "role": "change"}], "text": "move this"}),
+    )
+    .err()
+    .expect("the map has no `nope@9`, so the note is refused");
+    assert!(why.contains("nope@9"), "the refusal names the id: {why}");
+    assert!(why.contains("not left"), "the refusal says nothing was written: {why}");
+    let notes = Notes::load(&notes::path_for_map(&ctx.open.as_ref().expect("a map").map_path))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(notes.notes.is_empty(), "a refused note leaves no note: {:?}", notes.notes);
+}
