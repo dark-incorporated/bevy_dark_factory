@@ -67,7 +67,8 @@ fn project(tag: &str) -> std::path::PathBuf {
         version: blueprint_model::notes::NOTES_VERSION,
         notes: vec![blueprint_model::notes::Note {
             id: "note-1".to_owned(),
-            targets: vec![blueprint_model::notes::Target::Placement("bed@0".to_owned())],
+            anchors: vec![blueprint_model::notes::Anchor::change(blueprint_model::notes::Subject::Placement("bed@0".to_owned()))],
+            picture: None,
             text: "the bed is in the corner".to_owned(),
             state: blueprint_model::notes::State::Draft,
             site: None,
