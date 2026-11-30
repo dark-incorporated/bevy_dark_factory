@@ -97,7 +97,7 @@ fn rig(tag: &str) -> App {
     std::fs::write(
         &notes,
         format!(
-            "{{version: 1, notes: [{{id: note_one, targets: [!Cell [1, 1]], text: \"{}\", state: Open}}]}}",
+            "{{version: 2, notes: [{{id: note_one, anchors: [{{subject: !cell [1, 1], role: change}}], text: \"{}\", state: Open}}]}}",
             "a sentence that runs well past what one row of the tree can draw, so the row has to cut it somewhere"
         ),
     )
