@@ -2,6 +2,10 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-11-30
+
+- **718** `a6548e4cf4` The design vision says the shortcut badges show while K is held, credits ExposeHK to its real authors, and its research-gap paragraph names the papers the corpus now holds *No clip: a docs-only correction of docs/ui/vision.md; proved by rg finding no 'holding a modifier' in it and 'Harrison' in P4*
+
 ## 2026-11-28
 
 - **dev-debug0** Dev builds carry no debuginfo: a cold build is about a quarter faster and its target directory less than half the size *No clip: a build-profile change nobody sees; proved by the rust-speed-audit 2026-11-28 measurement (100 -> 77 s, 3.7 -> 1.5 GB) and a passing gate*
