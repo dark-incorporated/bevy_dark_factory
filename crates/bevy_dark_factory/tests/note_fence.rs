@@ -37,9 +37,12 @@ fn map(ctx: &Ctx) -> Map {
     ctx.open.as_ref().unwrap().map.clone()
 }
 
-/// A note over cells (0,0)..(2,2), sent and claimed by `omp` at the real clock.
+/// A note over the ground cells (0,0)..(2,2) cover, sent and claimed by `omp` at the real clock.
 fn claimed(ctx: &mut Ctx) {
-    run(ctx, "note_add", json!({"cells": [0, 0, 2, 2], "text": "tidy the wall"})).unwrap();
+    // **The ground the person drew is one Region anchor in map metres** (#705); the note's own cell
+    // rectangle is derived from it, which is what the fence measures a change against.
+    let note = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 2.0, 2.0]}}, "role": "change"}], "text": "tidy the wall"});
+    run(ctx, "note_add", note).unwrap();
     run(ctx, "note_send", json!({})).unwrap();
     run(ctx, "note_claim", json!({"id": "n1", "agent": "omp"})).unwrap();
 }
