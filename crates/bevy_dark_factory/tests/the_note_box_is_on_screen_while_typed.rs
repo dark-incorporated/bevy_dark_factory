@@ -12,7 +12,7 @@
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ScrollPosition, UiGlobalTransform};
-use bevy_dark_factory::editor::{EditorState, NoteBox, NoteDraft, Tool};
+use bevy_dark_factory::editor::{NoteBox, NoteDraft};
 
 use crate::fixtures;
 use crate::settle_support;
@@ -100,9 +100,16 @@ fn typed_text_is_inside_the_inspector_scrolled_to_its_bottom() {
     );
 
     // --- Open the note box the way a drag's release does, and type into it.
-    app.world_mut().resource_mut::<EditorState>().tool = Tool::Note;
-    app.world_mut().resource_mut::<NoteBox>().draft =
-        Some(NoteDraft { area: [0, 0, 2, 2], editing: None, text: String::new(), pieces: Vec::new(), auto: false });
+    // **A draft open on a rectangle of ground** (#705): one Region anchor in map metres, as the select
+    // tool's modifier-drag leaves it. No tool is armed: the Note tool is gone (#709).
+    app.world_mut().resource_mut::<NoteBox>().draft = Some(NoteDraft {
+        anchors: vec![blueprint_model::notes::Anchor::change(blueprint_model::notes::Subject::Region {
+            rect: [0.0, 0.0, 2.0, 2.0],
+        })],
+        editing: None,
+        text: String::new(),
+        auto: false,
+    });
     app.update();
     for c in ['a', 'b', 'c'] {
         tap(&mut app, c);
