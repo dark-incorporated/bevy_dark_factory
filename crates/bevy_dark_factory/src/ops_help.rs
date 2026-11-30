@@ -285,4 +285,23 @@ mod tests {
         let next = folded[kept.len()..].chars().next();
         assert!(next == Some(' '), "the cut ends mid-word at {next:?}: {cut}");
     }
+
+    /// **Every operation the build registers says what it does** (NS-10, #722): a top-level `description` on its
+    /// schema, so the index has a sentence for every row and `summary` never has to refuse.
+    ///
+    /// **Walks the compiled registry, not the source**, so an operation behind a feature this build turns on is
+    /// covered — `crowd_preview` (bevy_orca + bevy_stigmergy) slipped past a source scan that never compiled it,
+    /// and only this caught it. A new operation with no sentence fails here, naming itself.
+    #[test]
+    fn every_registered_operation_says_what_it_does() {
+        let missing: Vec<String> = crate::ops::registry()
+            .iter()
+            .filter(|op| super::summary(op.as_ref()).is_err())
+            .map(|op| op.name().to_owned())
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "these operations carry no top-level `description`, so the operation index cannot say what they do: {missing:?}"
+        );
+    }
 }
