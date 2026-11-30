@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-11-30
 
+- **ns08-held-where-seen** `a4feec3f31` A held hand-back is asked in the block only while the block is on screen *No clip: no new surface: the same question, asked in the modal when the AGENT block is folded; proved by a_held_hand_back_is_asked_where_a_person_can_see_it*
 - **ns08-hand-back-waits** `d88790783c` A hand-back waits for your gesture to end before it asks *No clip: visible, not yet recorded: fleet worker*
 - **ns07-y-handback** `2ff631ebda` A hand-back's Undo is a button, not the Y key *No clip: visible, not yet recorded: fleet worker*
 
