@@ -2,12 +2,14 @@
 //! ask-first thresholds and the resolve record; it does not trust the agent to.
 
 use blueprint_model::map::Map;
-use blueprint_model::notes::{Change, LARGE_CHANGE, Notes, Resolution, State, What};
+use blueprint_model::notes::{Anchor, Change, LARGE_CHANGE, Notes, Resolution, State, Subject, What};
 
-/// A claimed area note over cells (4,4)..(5,5), margin 1, so the reach is (3,3)..(6,6).
+/// A claimed note over cells (4,4)..(5,5), margin 1, so the reach is (3,3)..(6,6). Each cell is one
+/// `Change` anchor (#705), so the ground the note claims is exactly the four tiles it names.
 fn claimed() -> (Notes, String) {
     let mut n = Notes::default();
-    let id = n.add_area(&Map::default(), (4, 4, 5, 5), 1.0, (0.0, 0.0, 0.0, 0.0, 0.0), "tidy").unwrap();
+    let anchors: Vec<Anchor> = [(4, 4), (4, 5), (5, 4), (5, 5)].into_iter().map(|(x, z)| Anchor::change(Subject::Cell(x, z))).collect();
+    let id = n.add_on(&Map::default(), anchors, (0.0, 0.0, 0.0, 0.0, 0.0), "tidy").unwrap();
     n.send(&id).unwrap();
     n.claim(&id, "omp", 1000).unwrap();
     (n, id)
