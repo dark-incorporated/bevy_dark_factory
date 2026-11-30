@@ -61,9 +61,19 @@ pub const TARGET_PX: f32 = 24.0;
 const WIDE: (u32, u32) = (1600, 1000);
 const NARROW: (u32, u32) = (1024, 640);
 
-/// The interface sizes swept: the shipped one, and the largest the settings allow
-/// (`crate::settings::SCALE_RANGE`'s top).
-const SIZES: [f32; 2] = [1.0, 2.0];
+/// **How far apart in logical px two edges may be and still count as touching**, the slack a float layout
+/// leaves: a node's size and its parent's are two roundings of one number, so a rectangle "inside" another is
+/// inside by a hair less than the arithmetic says.
+const EDGE_SLACK_PX: f32 = 0.5;
+
+/// **How deep `subtree_text` walks before giving up**, nodes. The editor's deepest drawn text is a chip label
+/// three or four nodes down; this only bounds a malformed tree, so a cycle cannot hang the suite.
+const SUBTREE_BUDGET: usize = 512;
+
+/// **How far `ancestor_class` climbs before giving up**, links. The frame is root > bar > panel > row >
+/// button, five, and the bound keeps a corrupt `ChildOf` chain from walking forever.
+const ANCESTOR_DEPTH: usize = 24;
+
 
 /// One target the audit measured: what it is, and the rect it occupies in logical px.
 #[derive(Clone, Debug, PartialEq)]
@@ -132,7 +142,7 @@ fn subtree_text(at: Entity, children_of: &BTreeMap<Entity, Vec<Entity>>, texts: 
     let mut seen = 0usize;
     while let Some(node) = stack.pop() {
         seen += 1;
-        if seen > 512 {
+        if seen > SUBTREE_BUDGET {
             break;
         }
         if let Some(text) = texts.get(&node) {
@@ -147,7 +157,7 @@ fn subtree_text(at: Entity, children_of: &BTreeMap<Entity, Vec<Entity>>, texts: 
 fn ancestor_class(at: Entity, classes: &BTreeMap<Entity, String>, parents: &BTreeMap<Entity, Entity>) -> Option<String> {
     let mut cur = at;
     // A depth bound rather than a visited set: the tree is a forest and a cycle would be a bug elsewhere.
-    for _ in 0..24 {
+    for _ in 0..ANCESTOR_DEPTH {
         let parent = *parents.get(&cur)?;
         if let Some(class) = classes.get(&parent) {
             return Some(class.clone());
@@ -159,7 +169,7 @@ fn ancestor_class(at: Entity, classes: &BTreeMap<Entity, String>, parents: &BTre
 
 /// Is `inner` wholly inside `outer`? Used to fold a label into the button it is drawn in.
 fn contains(outer: &Target, inner: &Target) -> bool {
-    let eps = 0.5;
+    let eps = EDGE_SLACK_PX;
     inner.x >= outer.x - eps
         && inner.y >= outer.y - eps
         && inner.x + inner.w <= outer.x + outer.w + eps
@@ -190,7 +200,12 @@ fn the_targets(app: &mut App) -> Vec<Target> {
         type Named = (Entity, Option<String>, Option<String>, Option<String>);
         let mut rows: Vec<Named> = Vec::new();
         for (e, control, class, role, _, text) in q.iter(world) {
-            if let Some(text) = text {
+            // **A keycap is not the label**: gooey's `ChordText` draws the short chord beside a word, and picking
+            // it named the activity bar's tabs `Cmd+5` rather than `Sound`. The name a person reads is the words,
+            // not the key.
+            if let Some(text) = text
+                && world.get::<bevy_gooey::ChordText>(e).is_none()
+            {
                 texts.insert(e, text.0.clone());
             }
             rows.push((
@@ -367,7 +382,6 @@ fn sweep() -> Vec<String> {
     for name in failures(&the_targets(&mut large)) {
         found.push(format!("{name} (Map, interface size 2.0)"));
     }
-    let _ = SIZES;
     found
 }
 
@@ -414,7 +428,82 @@ fn a_small_target_beside_another_fails_until_it_is_moved_clear() {
 fn the_allow_list_says_why_and_who_decided() {
     let path = allow_list_path();
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    for heading in ["# How a target is named", "# What a target fails on", "reason:", "decided:"] {
+    for heading in ["# How a target is named", "# What a target fails on"] {
         assert!(text.contains(heading), "`{}` does not say `{heading}`", path.display());
     }
+    // **Parsed, not merely searched for**: a file that contained one `reason:` somewhere passed the old check
+    // even with every entry's own missing. Each entry is `- name: ...` followed by its keys, and every entry
+    // must carry all three.
+    let entries = allow_list_entries(&text);
+    assert!(!entries.is_empty(), "the allow-list has no entries, so this check is enforcing nothing");
+    for entry in &entries {
+        assert!(!entry.name.is_empty(), "an entry has no `name`: {entry:?}");
+        assert!(!entry.reason.is_empty(), "`{}` is allowed with no `reason`: it does not say what the small target is", entry.name);
+        let dated = entry.decided.strip_prefix("owner ").or_else(|| entry.decided.strip_prefix("first audit "));
+        assert!(
+            dated.is_some_and(looks_like_a_date),
+            "`{}`'s `decided` is {:?}: it must be `owner <YYYY-MM-DD>` or `first audit <YYYY-MM-DD>`",
+            entry.name,
+            entry.decided
+        );
+    }
+}
+
+/// One row of `docs/ui/target-allow.yaml`.
+#[derive(Debug, Default)]
+struct Entry {
+    name: String,
+    reason: String,
+    decided: String,
+}
+
+/// **The entries**, each `- name:` and the keys under it. A continued `reason:` (an indented second line) is
+/// folded in, which is how the file wraps a long one.
+fn allow_list_entries(text: &str) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut key: Option<&'static str> = None;
+    for line in text.lines() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.trim_start().strip_prefix("- name:") {
+            entries.push(Entry { name: rest.trim().trim_matches('"').to_owned(), ..Entry::default() });
+            key = None;
+            continue;
+        }
+        let Some(entry) = entries.last_mut() else { continue };
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("reason:") {
+            entry.reason = rest.trim().trim_matches('"').to_owned();
+            key = Some("reason");
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("decided:") {
+            entry.decided = rest.trim().trim_matches('"').to_owned();
+            key = Some("decided");
+            continue;
+        }
+        // An indented continuation of the key above.
+        let indented = line.starts_with(' ') && !line.trim_start().starts_with('-') && !trimmed.is_empty();
+        if indented {
+            match key {
+                Some("reason") => {
+                    entry.reason.push(' ');
+                    entry.reason.push_str(trimmed);
+                }
+                Some("decided") => {
+                    entry.decided.push(' ');
+                    entry.decided.push_str(trimmed);
+                }
+                _ => {}
+            }
+        }
+    }
+    entries
+}
+
+/// `YYYY-MM-DD`, digits and dashes only, 10 characters: enough to catch `decided: yes` without a date parser.
+fn looks_like_a_date(text: &str) -> bool {
+    let text = text.trim();
+    text.len() == 10 && text.as_bytes().iter().enumerate().all(|(at, b)| if at == 4 || at == 7 { *b == b'-' } else { b.is_ascii_digit() })
 }
