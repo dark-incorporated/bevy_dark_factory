@@ -184,9 +184,15 @@ fn noting_from_the_menu_opens_the_note_box_on_that_piece_and_enter_saves_a_note_
     app.world_mut().commands().trigger(Activate { entity: note });
     app.update();
     app.update();
-    assert_eq!(app.world().resource::<EditorState>().tool, Tool::Note, "Note arms the Note tool");
+    // **Note opens the box on this piece and arms nothing** (#709): the Note tool is gone, so the row
+    // is the pick rather than a mode. The piece is the note's one Change anchor.
     let draft = app.world().resource::<NoteBox>().draft.clone().expect("the note box is open");
-    assert_eq!(draft.pieces, ["site/wall@1"], "the note is about the piece the menu was for");
+    assert_eq!(draft.pieces(), ["site/wall@1"], "the note is about the piece the menu was for");
+    assert_eq!(
+        draft.anchors,
+        [blueprint_model::notes::Anchor::change(blueprint_model::notes::Subject::Placement("site/wall@1".to_owned()))],
+        "the note's one anchor is that piece, a Change"
+    );
 
     for (ch, code) in [('d', KeyCode::KeyD), ('o', KeyCode::KeyO)] {
         tap(&mut app, Key::Character(ch.to_string().into()), code);
