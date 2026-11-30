@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-11-30
 
+- **729** `70a076d2a1` The shell's layout can be kept under a name, brought back from View ▸ Arrangements, and swapped with the one you had; and your layout now wins over a project's *For you: You can keep the shapes you like the docks in, under a name, bring one back in a click, and swap back to the one you had; and opening a project no longer rearranges a workspace you have already shaped.* *No clip: visible, not yet recorded: fleet worker*
 - **722** `69d55911` blueprint_list_operations answers a compact index, and only operation= returns parameters *For you: The agent's operation list is now a short index of names and one-line descriptions; asking for one operation by name still returns its parameters.* *No clip: visible, not yet recorded: fleet worker*
 - **721** `d1ce7e55` The editor's state says when a person has paused the agent's writes and how many that pause refused *For you: An agent can now read that its writes are paused, and how many it has had turned away, instead of learning it one refusal at a time.* *No clip: visible, not yet recorded: fleet worker*
 - **718** `a6548e4cf4` The design vision says the shortcut badges show while K is held, credits ExposeHK to its real authors, and its research-gap paragraph names the papers the corpus now holds *No clip: a docs-only correction of docs/ui/vision.md; proved by rg finding no 'holding a modifier' in it and 'Harrison' in P4*
