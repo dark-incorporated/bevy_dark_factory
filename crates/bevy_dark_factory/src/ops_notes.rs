@@ -983,7 +983,7 @@ pub struct NoteUndoWork;
 impl NoteUndoWork {
     /// **Every line the note wrote, newest first, and the overlap check that says whether taking them
     /// back would overwrite someone else's later work** (#93, #704).
-    fn plan_walk(ctx: &Ctx, id: &str) -> Result<(Vec<crate::ops::Entry>, Vec<String>), Refusal> {
+    fn plan_walk(ctx: &Ctx, id: &str) -> Result<(Vec<crate::ops::Entry>, Vec<String>, Vec<notes::Footprint>, Vec<notes::Footprint>), Refusal> {
         let Some(project) = ctx.project.as_ref() else {
             return Err(Refusal::new("no project is open, so there is no operation log to undo from."));
         };
@@ -1024,7 +1024,9 @@ impl NoteUndoWork {
             )));
         }
         let ids: Vec<String> = mine.iter().rev().map(|e| e.operation_id.clone()).collect();
-        Ok((mine, ids))
+        // **Both sets go back to the model**, which enforces the same rule at the commit (#704): the
+        // preview and the apply refuse a walk for one reason, found in one place.
+        Ok((mine, ids, note_fps, later_fps))
     }
 
     fn apply(ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
@@ -1051,7 +1053,7 @@ impl NoteUndoWork {
             inverse = json!({});
         } else {
             let id = p.id.as_deref().ok_or_else(|| Refusal::new("note_undo_work names the note by `id`. Nothing was changed."))?;
-            let (mine, ids) = Self::plan_walk(ctx, id)?;
+            let (mine, ids, note_fps, later_fps) = Self::plan_walk(ctx, id)?;
             if !write {
                 // **The plan is the overlap check and changes nothing.** The plan runs before a
                 // dispatch commits anything, so the walk itself cannot run here: it would take the
@@ -1073,7 +1075,10 @@ impl NoteUndoWork {
                 .collect();
             let now = p.at.unwrap_or_else(now_secs);
             notes = Notes::load(&path).map_err(Refusal::new)?;
-            notes.undo_work(id, now).map_err(Refusal::new)?;
+            // **The overlap check is the model's** (#704): the walk hands in the note's footprints
+            // and the later ones, so a note reopened after a hand edit is refused before a single
+            // line is taken back, however many operations the note ran.
+            notes.undo_work(id, &note_fps, &later_fps, now).map_err(Refusal::new)?;
             notes.save(&path).map_err(|e| Refusal::new(format!("the notes file refused the change, so nothing was written: {e}")))?;
             announce_written(ctx, &path);
             summary = format!("undid note {id}'s work ({} operation(s)); the note is sent again", ids.len());

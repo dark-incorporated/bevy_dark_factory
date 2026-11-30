@@ -943,14 +943,18 @@ impl Notes {
     /// **The person undoes a done note's work**: the note is `sent` again (its sign back), with its
     /// whole history and a `WorkUndone` event.
     ///
-    /// **The overlap check lives with the log** (#704): only the editor can say which later operation
-    /// touched what the note's work made, because that is read from the log's own lines. It refuses
-    /// with [`undo_blocker`] before anything is walked, and this is called once the walk is known to
-    /// be safe.
-    pub fn undo_work(&mut self, id: &str, now: u64) -> Result<(), String> {
+    /// **The overlap check is the model's own** (#704), because it is a rule about the note, not about
+    /// the editor that reads the log: the caller hands in the note's footprints and the later ones it
+    /// found, and this refuses with [`undo_blocker`] before anything is walked.
+    pub fn undo_work(&mut self, id: &str, note_ops: &[Footprint], later: &[Footprint], now: u64) -> Result<(), String> {
         let note = self.get_mut(id)?;
         if !matches!(note.state, State::Resolved { .. }) {
             return Err(format!("notes: {id} is not done, so there is no work to undo"));
+        }
+        if let Some((op, what)) = undo_blocker(note_ops, later) {
+            return Err(format!(
+                "notes: {id}'s work was not undone: later operation {op} touched {what}, which the note's work made, so undoing would overwrite it. Undo {op} first"
+            ));
         }
         note.state = State::Open;
         note.log_at(now, "person", What::WorkUndone);
