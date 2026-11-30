@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use bevy::prelude::*;
-use blueprint_model::notes::{self, Notes, Target};
+use blueprint_model::notes::{self, Anchor, Notes, Subject};
 use bevy_dark_factory::editor::EditorState;
 use bevy_dark_factory::project::OpenMap;
 use serde_json::{Value, json};
@@ -32,9 +32,9 @@ const PUMPED: Frames = Frames::covering(Duration::from_millis(1600), PAUSE);
 /// The three ways to break it, and the field the verdict must name (`None`: the file is cut off, so
 /// where reading stopped is all the position says).
 const BAD: [(&str, &str, Option<&str>); 3] = [
-    ("corrupt", "{version: 1, notes: [", None),
-    ("wrong type", "{version: \"one\", notes: [], lease_secs: 300}", Some("version")),
-    ("missing field", "{version: 1, lease_secs: 300}", Some("notes")),
+    ("corrupt", "{version: 2, notes: [", None),
+    ("wrong type", "{version: \"two\", notes: [], lease_secs: 300}", Some("version")),
+    ("missing field", "{version: 2, lease_secs: 300}", Some("notes")),
 ];
 
 fn editor(tag: &str) -> App {
@@ -61,7 +61,7 @@ fn write(app: &App, text: &str) {
 fn some_notes(texts: &[&str]) -> String {
     let mut n = Notes::default();
     for (i, t) in texts.iter().enumerate() {
-        n.add(vec![Target::Cell(i as i32, 0)], t).unwrap();
+        n.add(vec![Anchor::change(Subject::Cell(i as i32, 0))], t).unwrap();
     }
     n.to_yaml().unwrap()
 }
@@ -163,7 +163,7 @@ fn a_fixed_file_replaces_the_notes_and_a_removed_one_empties_them() {
     let mut app = editor("notes_view_fixed");
     write(&app, &some_notes(&["only"]));
     until_rows(&mut app, &["n1 [sent] only"]);
-    write(&app, "{version: 1, notes: 7}");
+    write(&app, "{version: 2, notes: 7}");
     pump(&mut app, PUMPED);
     assert_eq!(rows(&mut app), ["n1 [sent] only"], "a refused edit leaves the one note shown");
     assert_eq!(verdict(&mut app)["outcome"], json!("refused"));
