@@ -1,5 +1,5 @@
-//! **A note left on Shift-clicked pieces names those pieces, not a rectangle** (#89): the Note tool
-//! sends `{"pieces": [...]}` when pieces were picked, and the saved note keeps exactly them.
+//! **A note left on Shift-clicked pieces names those pieces, not a rectangle** (#89): the note box
+//! sends each picked piece as its own `Change` anchor (#705), and the saved note keeps exactly them.
 
 use blueprint_model::notes::{self, Notes};
 use bevy_dark_factory::ops::{self, Applied, Ctx};
@@ -28,7 +28,11 @@ fn a_note_on_two_pieces_keeps_those_two_and_one_undo_takes_it_off() {
         ..Ctx::default()
     };
     let ids: Vec<String> = open.map.placements.iter().take(2).map(|p| p.id.clone()).collect();
-    let r = ops::dispatch(&mut ctx, "note_add", &json!({"pieces": ids, "text": "swap these"})).unwrap();
+    // **One `Change` anchor per picked piece** (#705): the note names the pieces themselves, not the
+    // rectangle their tiles happen to cover.
+    let anchors: Vec<serde_json::Value> =
+        ids.iter().map(|id| json!({"subject": {"placement": id}, "role": "change"})).collect();
+    let r = ops::dispatch(&mut ctx, "note_add", &json!({"anchors": anchors, "text": "swap these"})).unwrap();
     assert!(matches!(r, Applied::Done { .. }));
     let path = notes::path_for_map(&open.map_path);
     let file = || Notes::load(&path).unwrap();
