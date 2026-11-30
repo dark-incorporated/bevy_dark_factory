@@ -5,8 +5,10 @@
 //! while nothing was typing, so every later Shift-click was dropped and the note was saved on the
 //! first piece alone. Measured walking #95 on a scratch copy of Sanctuary's town.
 //!
-//! The person route, headless: Shift+N, a Shift-click on each of two pieces, a word, Enter. The
-//! pointer and keys are injected the way `a_person_removes_a_box_and_undoes_it.rs` does it.
+//! The person route, headless: a modifier-click on each of two pieces, a word, Enter. **The Note tool is
+//! gone (#709)**: a note starts from the select tool's pick, so nothing is armed and the second pick is
+//! Shift with the same modifier. The pointer and keys are injected the way
+//! `a_person_removes_a_box_and_undoes_it.rs` does it.
 
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::{ButtonInput, ButtonState, InputSystems};
@@ -81,10 +83,20 @@ fn pixel_over(app: &mut App, at: (f32, f32)) -> Vec2 {
         .unwrap_or_else(|e| panic!("the spot is not on screen: {e:?}"))
 }
 
-/// A Shift-click: Shift held with the press, and still held with the release.
-fn shift_click(app: &mut App, at: Vec2) {
+/// **The modifier the note gesture is on**, from the one place the crate names it (#709).
+fn modifier() -> KeyCode {
+    bevy_dark_factory::keys::ALT_KEYS[0]
+}
+
+/// A modifier-click, and a Shift modifier-click when `shift` is set: the keys held with the press and
+/// still held with the release.
+fn click_with(app: &mut App, shift: bool, at: Vec2) {
+    let mut keys = vec![modifier()];
+    if shift {
+        keys.push(KeyCode::ShiftLeft);
+    }
     for mouse in [true, false] {
-        step(app, Frame { keys: vec![KeyCode::ShiftLeft], pointer: Some(at), mouse: Some(mouse) });
+        step(app, Frame { keys: keys.clone(), pointer: Some(at), mouse: Some(mouse) });
     }
 }
 
@@ -104,7 +116,7 @@ fn tap(app: &mut App, logical: Key, code: KeyCode) {
 }
 
 fn picked(app: &App) -> Vec<String> {
-    app.world().resource::<NoteBox>().draft.as_ref().map(|d| d.pieces.clone()).unwrap_or_default()
+    app.world().resource::<NoteBox>().draft.as_ref().map(|d| d.pieces()).unwrap_or_default()
 }
 
 #[test]
@@ -125,15 +137,18 @@ fn two_shift_clicks_leave_one_note_on_both_pieces_and_not_the_third() {
     let first = pixel_over(&mut app, (0.0, 0.0));
     let second = pixel_over(&mut app, (6.0, 0.0));
 
-    // **Shift+N arms the Note tool.**
-    step(&mut app, Frame { keys: vec![KeyCode::ShiftLeft, KeyCode::KeyN], ..default() });
-    step(&mut app, Frame::default());
-    assert!(matches!(app.world().resource::<EditorState>().tool, Tool::Note), "Shift+N must arm the Note tool");
+    // **The select tool is what is in hand, and nothing is armed** (#709): the note gesture is the
+    // pointer's own, and a piece in hand would make the same modifier mean free placement.
+    {
+        let mut state = app.world_mut().resource_mut::<EditorState>();
+        state.tool = Tool::Place;
+        state.brush = None;
+    }
 
-    shift_click(&mut app, first);
-    assert_eq!(picked(&app), ["site/wall@0"], "the first Shift-click opens the box on that piece");
+    click_with(&mut app, false, first);
+    assert_eq!(picked(&app), ["site/wall@0"], "the first modifier-click opens the box on that piece");
 
-    shift_click(&mut app, second);
+    click_with(&mut app, true, second);
     assert_eq!(
         picked(&app),
         ["site/wall@0", "site/wall@2"],
