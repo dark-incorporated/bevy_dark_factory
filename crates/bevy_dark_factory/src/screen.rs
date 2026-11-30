@@ -442,6 +442,9 @@ door_state![
     crate::present::Presenting,
     // **The answer to that question goes with it**: a button pressed on one door and not yet taken must not answer the next door's question.
     crate::present::PresentationReply,
+    // **A held hand-back is the door's too, and for `Presenting`'s exact reason** (NS-08, #720): its operations name the open map, so carried
+    // across a door change the question would be asked about a map the person never saw.
+    crate::present::HeldHandBack,
     crate::tiles::MapView,
     crate::tiles::NoteEdit,
     crate::tiles::ScaleEdit,
@@ -1026,6 +1029,8 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::tiles::HeightEdit", Ownership::Workspace),
     ("bevy_dark_factory::tiles::LatticePick", Ownership::Workspace),
     ("bevy_dark_factory::present::Presenting", Ownership::Workspace),
+    // **A held hand-back is the door's, for `Presenting`'s reason** (NS-08, #720): the operations it names are the open map's.
+    ("bevy_dark_factory::present::HeldHandBack", Ownership::Workspace),
     ("bevy_dark_factory::present::PresentationReply", Ownership::Workspace),
     ("bevy_dark_factory::tiles::MapView", Ownership::Workspace),
     ("bevy_dark_factory::tiles::NoteEdit", Ownership::Workspace),

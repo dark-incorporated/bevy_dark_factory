@@ -1385,11 +1385,18 @@ fn editor_state(
     // **The agent's presentation, and the person's answer to it** (S1.7). `None` until an agent
     // presents something; then an object whose `answer` is `null` while the question is up. This is
     // the only channel an agent has for what a person did after its call returned.
+    //
+    // **`held` is whether the question waits for the person's gesture to end** (NS-08, #720): the agent reads
+    // it and does not present again; `false` is the ordinary, asked state. It is the record's own field, set at
+    // the call and cleared by [`crate::present::ask_a_held_hand_back`], so this answer needs no second resource
+    // on a system already at its parameter limit.
     let presentation = presenting.as_ref().and_then(|p| p.0.as_ref()).map(|p| {
         json!({
             "id": p.id,
             "title": p.title,
             "answer": p.answer,
+            // **Whether the question is still waiting on the person to finish what they were doing** (NS-08, #720).
+            "held": p.held,
             // **What the agent wrote** (#434): the summary and the three lists, as `blueprint_present` was given them. The
             // benchmark runner reads them when a transcript cannot show a call's arguments (omp's `eval` tool); they
             // are the agent's own words, back to it.
@@ -4234,8 +4241,11 @@ fn editor_present(
     activity: Option<ResMut<crate::night_shift::AgentActivity>>,
     time: Option<Res<Time<Real>>>,
     // **The AGENT block, when it is open and the person has asked for it, is where the hand-back is answered.**
-    block: Query<(), With<crate::night_shift::NightShift>>,
+    block: Query<Option<&bevy::ui::ComputedNode>, With<crate::night_shift::NightShift>>,
     here: Option<Res<crate::night_shift::HandBackHere>>,
+    // **A question held for the person's gesture to end** (NS-08, #720): the one slot a second `blueprint/present`
+    // is refused against while it waits.
+    mut held_back: Option<ResMut<crate::present::HeldHandBack>>,
     // **The hand-back's first place to check is a follow** (AF-02, #358): one camera, one ease, one
     // switching. A presentation that framed through a mechanism of its own would fight the follow for
     // the camera the moment an agent placed something and then handed back.
@@ -4255,6 +4265,12 @@ fn editor_present(
         return Err("another question is on screen — answer it first".to_owned());
     }
     if presenting.as_ref().and_then(|slot| slot.0.as_ref()).is_some_and(|prev| prev.inline && prev.answer.is_none()) {
+        return Err("another hand-back is waiting in the AGENT block — answer it first".to_owned());
+    }
+    // **One at a time** (NS-08, #720): a held question is a question asked, one the agent will find in
+    // `blueprint_state` as `held: true`, so a second `blueprint/present` is refused with the sentence the
+    // inline-wait refusal uses rather than replacing it.
+    if held_back.as_ref().is_some_and(|held| held.0.is_some()) {
         return Err("another hand-back is waiting in the AGENT block — answer it first".to_owned());
     }
     if p.title.trim().is_empty() {
@@ -4306,18 +4322,16 @@ fn editor_present(
     let body = crate::present::body_with_followed(&p, &steps, &replaced, &followed);
     // **With the AGENT block open and "Answer hand-backs here" on, the question is asked there**, beside the rest of what the
     // agent did; otherwise in the modal, as it always was. A block closed on a waiting question hands it to the modal.
-    let inline = here.is_some_and(|here| here.0) && !block.is_empty();
-    if !inline {
-        confirm.ask(
-            crate::confirm::Asked::Presentation,
-            p.title.clone(),
-            body.clone(),
-            // **Yes is the destructive answer**, so `Enter` answers nothing and the button says how much
-            // it takes back: a turn's worth of changes must not be discarded by a label that reads "Yes".
-            crate::present::undo_label(p.operation_ids.len()),
-            "Keep",
-        );
-    }
+    //
+    // **And only when that block is laid out at a size a person can read** (NS-08, #720): a folded ancestor — Zen mode, a
+    // collapsed dock — leaves it 0 x 0, and a question in an unlaid-out block is a question nobody sees. That case takes the
+    // modal, with the hold below.
+    let inline = here.is_some_and(|here| here.0) && laid_out(&block);
+    // **The question waits for the person's gesture to end** (NS-08, #720). Iqbal and Bailey (2006,
+    // 10.1145/1124772.1124882) measured an interruption at a random moment as up to 30% longer to resume with up to twice the
+    // errors; Horvitz (1999, 10.1145/302979.303030) names the rule taken here. `Following::busy` is this editor's one answer to
+    // "is the person using the view", so the release is [`crate::present::ask_a_held_hand_back`], on the first frame it is false.
+    let held = following.as_ref().is_some_and(|following| following.busy());
     // **The first place to check is framed before the question goes up**, as a follow (AF-02, #358):
     // one camera, one ease, one switching, so a hand-back and a follow cannot fight over it. The ids
     // are the ones the person will read under the camera, so the ring lasts as it does for a change.
@@ -4378,11 +4392,36 @@ fn editor_present(
         specified: p.specified.clone(),
         inferred: p.inferred.clone(),
         check: p.check.iter().map(|item| item.what.clone()).collect(),
-        body,
-        inline,
+        body: body.clone(),
+        // **Not asked yet, so nowhere shows it** (NS-08, #720): the block's card is drawn from this flag, and a
+        // held question is a question nobody has been asked. [`crate::present::ask_a_held_hand_back`] turns it on.
+        inline: inline && !held,
+        held,
         followed,
         replaced,
     });
+    // **The question is asked now, or held for the person's gesture to end** (NS-08, #720). Held, nothing on
+    // screen asks and `blueprint_state` says `held: true`; [`crate::present::ask_a_held_hand_back`] asks it on the
+    // first frame the person is not working the view.
+    if let Some(held_slot) = held_back.as_mut() {
+        held_slot.0 = held.then(|| crate::present::HeldAsk {
+            title: p.title.clone(),
+            body: body.clone(),
+            undo: crate::present::undo_label(p.operation_ids.len()),
+            inline,
+        });
+    }
+    if !held && !inline {
+        confirm.ask(
+            crate::confirm::Asked::Presentation,
+            p.title.clone(),
+            // **Yes is the destructive answer**, so `Enter` answers nothing and the button says how much
+            // it takes back: a turn's worth of changes must not be discarded by a label that reads "Yes".
+            body.clone(),
+            crate::present::undo_label(p.operation_ids.len()),
+            "Keep",
+        );
+    }
     // **The turn is one undo step from here on (E-071).** Done at presentation rather than at the
     // answer, so Cmd+Z during the conversation takes the turn back — a person who does not want the
     // result does not have to find the confirmation first, and `Undo all` and Cmd+Z then take back
@@ -4394,11 +4433,26 @@ fn editor_present(
     Ok(json!({
         "presentation": id,
         "steps": steps.len(),
+        // **Whether the question waits for the person's gesture to end** (NS-08, #720): `true` means nobody has
+        // been asked yet, so the agent waits rather than presenting again.
+        "held": held,
         // **How many of the turn's entries became one.** `0` means nothing was grouped — a turn of
         // one operation, or ids the stack no longer holds — and the answer says so rather than
         // claiming a single step it did not make.
         "grouped": grouped,
     }))
+}
+
+/// **Is the AGENT block laid out at a size a person can read?**
+///
+/// A node under a folded ancestor — Zen mode, a collapsed dock — is laid out at nought by nought, and a question in
+/// it is a question nobody sees. `ComputedNode` is in physical pixels, so the test is against zero and no
+/// threshold: a block with any room at all is drawn, and a block with none is not.
+///
+/// **A block with no `ComputedNode` yet has not been laid out at all**, which is the ordinary state of a block spawned
+/// in the frame a question is asked; it is not a folded one, so it counts as room. Only a measured nought is a fold.
+fn laid_out(blocks: &Query<Option<&bevy::ui::ComputedNode>, With<crate::night_shift::NightShift>>) -> bool {
+    blocks.iter().any(|node| node.is_none_or(|node| node.size().min_element() > 0.0))
 }
 
 /// **`blueprint/decide_report` — an MCP server tells the editor about a `blueprint_decide` call** (DL-01, #460).

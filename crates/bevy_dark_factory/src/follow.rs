@@ -680,6 +680,15 @@ fn look_on_the_key(
 /// and the ring drawn round the changed pieces.
 pub struct FollowPlugin;
 
+/// **The moment the follow's own idle clock has been read for this frame** (NS-08, #720).
+///
+/// [`take_the_follow_request`] is the one system that clears [`Following::busy`] when the person's
+/// [`FOLLOW_IDLE_S`] has run out, so anything else that must wait for the person to finish what they
+/// are doing orders itself `.after` this set rather than reading the clock a frame early. The held
+/// hand-back is the first such reader.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TheIdleClockHasBeenRead;
+
 impl Plugin for FollowPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Following>()
@@ -714,7 +723,8 @@ impl Plugin for FollowPlugin {
                 a_persons_input_takes_the_camera_back.before(take_the_follow_request),
                 take_the_follow_request
                     .before(crate::view::drive)
-                    .before(crate::editor::frame_map_on_open),
+                    .before(crate::editor::frame_map_on_open)
+                    .in_set(TheIdleClockHasBeenRead),
                 // **The chip is read off the queue after the frame's request was taken**, so it says
                 // what is still waiting rather than what has just been shown.
                 follow_the_chip
