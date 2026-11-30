@@ -3,8 +3,8 @@
 //! The old `note_undo_work` replayed only placement and stamp rows, so a note that sculpted the ground
 //! could not be undone at all — it refused, and the person had to unwind a stroke cell by cell with no
 //! way to say where the note began. The walk is now the log's own undo, one stamped line at a time, the
-//! same path Cmd+Z and the hand-back's Undo all take, and the lines it writes are grouped on the history
-//! so one Cmd+Z puts them all back.
+//! same path Cmd+Z and the hand-back's Undo all take, and the one `note_undo_work` line it writes records
+//! its redo as the whole walk's inverse, so one Cmd+Z puts every line back.
 //!
 //! Research, each passage quoted in the series' tracking issue (#730):
 //! - 10.1145/3613904.3642462 (Masson et al. 2023), p7 l175: "if the user selects five elements and applies

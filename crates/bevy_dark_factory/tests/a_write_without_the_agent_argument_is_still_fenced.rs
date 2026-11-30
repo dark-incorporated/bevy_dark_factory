@@ -65,3 +65,17 @@ fn a_write_without_the_agent_argument_is_still_fenced() {
     let inside = apply(&mut app, "placement_add", json!({"piece": "site/wall", "at": [0.5, 0.5]}));
     assert_eq!(inside["outcome"], "applied", "inside the note's reach the write goes ahead: {inside}");
 }
+
+/// **Every name the fence refuses to try is an operation this editor registers.** `UNTRIALLED` says a
+/// write the trial cannot measure is refused rather than waved through, so a name that no longer
+/// exists silently stops protecting anything: the list has to keep step with the registry.
+#[test]
+fn every_untrialled_name_is_a_registered_operation() {
+    let known: Vec<&str> = bevy_dark_factory::ops::registry().iter().map(|op| op.name()).collect();
+    let stale: Vec<&str> = bevy_dark_factory::ops_notes::untrialled()
+        .iter()
+        .copied()
+        .filter(|name| !known.contains(name))
+        .collect();
+    assert!(stale.is_empty(), "UNTRIALLED names operations this build does not register: {stale:?}");
+}
