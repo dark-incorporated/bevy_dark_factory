@@ -1,7 +1,7 @@
 //! **The Notes panel draws every note of the open map, newest first** (#90), resolved ones included.
 
 use bevy::prelude::*;
-use blueprint_model::notes::{self, Notes, Target};
+use blueprint_model::notes::{self, Anchor, Notes, Subject};
 use bevy_dark_factory::project::OpenMap;
 
 use crate::fixtures;
@@ -18,8 +18,8 @@ fn the_panel_lists_every_note_newest_first() {
     app.world().resource::<bevy_dark_factory::project_index::ProjectIndex>().set_sweep(bevy_dark_factory::project_index::MIN_SWEEP);
     let path = notes::path_for_map(&app.world().resource::<OpenMap>().map_path);
     let mut n = Notes::default();
-    n.add(vec![Target::Cell(0, 0)], "first").unwrap();
-    n.add(vec![Target::Cell(1, 1)], "second").unwrap();
+    n.add(vec![Anchor::change(Subject::Cell(0, 0))], "first").unwrap();
+    n.add(vec![Anchor::change(Subject::Cell(1, 1))], "second").unwrap();
     n.resolve("n1", vec![], "did it").unwrap();
     n.save(&path).unwrap();
     // **A wait on the panel, not on the clock**: the view follows the index, so what is waited for is the row it draws.
