@@ -1937,7 +1937,7 @@ fn keep_note_box_on_screen(
     mut bodies: InspectorBodyQuery,
     mut follow: Local<crate::chrome::Follow<(usize, bool, usize)>>,
 ) {
-    let shown = note_box.draft.as_ref().map(|d| (d.text.len(), d.auto, d.pieces.len()));
+    let shown = note_box.draft.as_ref().map(|d| (d.text.len(), d.auto, d.anchors.len()));
     if !follow.should_scroll(shown) || shown.is_none() {
         return;
     }
@@ -2125,21 +2125,55 @@ impl Field {
     }
 }
 
-/// **What the note box holds while it is open** (#89): the area the note is about, the note being
-/// edited (none for a new one) and the text typed so far.
+/// **What the note box holds while it is open** (#89, #705): the anchors the note points at, the note
+/// being edited (none for a new one) and the text typed so far.
+///
+/// **The anchors are the draft**, and `area` and `pieces` are derived from them by
+/// [`NoteDraft::anchors`]: a note's ground and its pieces are what its [`Anchor`]s cover, so the box and
+/// `note_add` cannot disagree about what the person pointed at.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NoteDraft {
-    /// Inclusive cell rectangle `[min_x, min_z, max_x, max_z]`.
-    pub area: [i32; 4],
+    /// **What the note points at, in the order the person pointed**, each with a Change or Like role.
+    pub anchors: Vec<blueprint_model::notes::Anchor>,
     /// The id of the standing note being edited, or `None` for a new note.
     pub editing: Option<String>,
     pub text: String,
-    /// Placement ids Shift-clicked as the note's subject. When any, the note is about these pieces
-    /// and `area` is only the cells they span.
-    pub pieces: Vec<String>,
     /// Tab in the box: "decide these yourself". The note is saved with `auto` (E-070), so its holder
     /// states what it assumed instead of asking about an open choice.
     pub auto: bool,
+}
+
+impl NoteDraft {
+    /// The inclusive cell rectangle `[min_x, min_z, max_x, max_z]` the Change anchors cover, for the box's
+    /// own readout and for the sign drawn while it is open. `[0; 4]` for one covering no ground.
+    pub fn area(&self) -> [i32; 4] {
+        let mut area = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+        for a in self.anchors.iter().filter(|a| a.role == blueprint_model::notes::Role::Change) {
+            if let Some(r) = a.subject.rect() {
+                let (x0, z0) = (note_cell(r[0]), note_cell(r[1]));
+                let (x1, z1) = (note_cell(r[2]).max(x0), note_cell(r[3]).max(z0));
+                area = [area[0].min(x0), area[1].min(z0), area[2].max(x1), area[3].max(z1)];
+            }
+        }
+        if area == [i32::MAX, i32::MAX, i32::MIN, i32::MIN] { [0; 4] } else { area }
+    }
+
+    /// The placement ids the Change anchors name — what the box's readout counts and what a refusal's
+    /// `pieces` is about.
+    pub fn pieces(&self) -> Vec<String> {
+        self.anchors.iter().filter_map(|a| a.subject.placement().map(str::to_owned)).collect()
+    }
+
+    /// The anchor a click on a chip flips, by index, from Change to Like and back. **The only way a role
+    /// changes**: a person says "this one is the model" by pressing its chip, not by re-pointing.
+    pub fn flip_role(&mut self, at: usize) -> bool {
+        let Some(anchor) = self.anchors.get_mut(at) else { return false };
+        anchor.role = match anchor.role {
+            blueprint_model::notes::Role::Change => blueprint_model::notes::Role::Like,
+            blueprint_model::notes::Role::Like => blueprint_model::notes::Role::Change,
+        };
+        true
+    }
 }
 
 /// **The Note tool's state**: the corner a drag started at, and the box once the button comes up.
@@ -2155,51 +2189,47 @@ fn note_cell(v: f32) -> i32 {
     (v / grid::TILE).floor() as i32
 }
 
-/// **A piece becomes (part of) a note's subject**, the one way both the Note tool's Shift-click and a
-/// piece menu's Note item say "this piece is what the note is about" (UI-36, #230). The box opens, or
-/// stays open, on the pieces picked, and `area` is the cells they span. `toggle` is the Shift-click:
+/// **A piece becomes (part of) a note's Change anchor**, the one way both the select tool's
+/// Shift-click and a piece menu's Note item say "this piece is what the note is about" (UI-36, #230).
+/// The box opens, or stays open, on the pieces picked. `toggle` is the Shift-click:
 /// picking a piece already in the box takes it out; the menu's item only ever adds it.
 ///
 /// A box holding a note being typed or edited is left as it is and says so: a second pick must not
 /// throw away what the person has written.
 pub(crate) fn note_pick_piece(
-    open: &OpenMap,
     state: &mut EditorState,
     note_box: &mut NoteBox,
     id: String,
     toggle: bool,
 ) {
-    if note_box.draft.as_ref().is_some_and(|d| d.editing.is_some() || d.pieces.is_empty()) {
+    if note_box.draft.as_ref().is_some_and(|d| d.editing.is_some() || d.pieces().is_empty()) {
         state.status.note("finish or cancel the open note first (Enter saves, Esc cancels)");
         return;
     }
     let mut draft = note_box.draft.take().unwrap_or(NoteDraft {
-        area: [0; 4],
+        anchors: Vec::new(),
         editing: None,
         text: String::new(),
-        pieces: Vec::new(),
         auto: false,
     });
-    match draft.pieces.iter().position(|p| *p == id) {
-        Some(k) if toggle => {
-            draft.pieces.remove(k);
+    // **A piece is a placement anchor**, and a Shift-click on one already in the box takes it out.
+    let at = draft.anchors.iter().position(|a| a.subject.placement() == Some(id.as_str()));
+    match (at, toggle) {
+        (Some(k), true) => {
+            draft.anchors.remove(k);
         }
-        Some(_) => {}
-        None => draft.pieces.push(id),
+        (Some(_), false) => {}
+        (None, _) => draft.anchors.push(blueprint_model::notes::Anchor::change(
+            blueprint_model::notes::Subject::Placement(id),
+        )),
     }
-    if draft.pieces.is_empty() {
+    if draft.anchors.is_empty() {
         state.status.note("note: no pieces picked");
         return;
     }
-    let mut area = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
-    for p in open.map.placements.iter().filter(|p| draft.pieces.contains(&p.id)) {
-        let (x, z) = (note_cell(p.at.0), note_cell(p.at.1));
-        area = [area[0].min(x), area[1].min(z), area[2].max(x), area[3].max(z)];
-    }
-    draft.area = area;
     state.status.note(format!(
         "note on {} piece(s): Shift-click more, type it, Enter saves, Esc cancels",
-        draft.pieces.len()
+        draft.anchors.len()
     ));
     note_box.draft = Some(draft);
     state.tool = Tool::Note;
@@ -2222,7 +2252,7 @@ fn drive_note(
     lock: Option<Res<TargetLock>>,
 ) {
     // A box of Shift-clicked pieces stays open to take more pieces; any other box holds the keys.
-    let collecting = note_box.draft.as_ref().is_some_and(|d| d.editing.is_none() && !d.pieces.is_empty());
+    let collecting = note_box.draft.as_ref().is_some_and(|d| d.editing.is_none() && !d.pieces().is_empty());
     if state.tool != Tool::Note || (note_box.draft.is_some() && !collecting) {
         if note_box.from.is_some() {
             note_box.from = None;
@@ -2248,7 +2278,7 @@ fn drive_note(
         match project.as_deref().and_then(|project| pick_at_seen(project, &open, at, &|p| lock.as_deref().is_some_and(|l| l.is_unseen(&p.id)))) {
             Some(i) => {
                 let id = open.map.placements[i].id.clone();
-                note_pick_piece(&open, &mut state, &mut note_box, id, true);
+                note_pick_piece(&mut state, &mut note_box, id, true);
             }
             // **An empty pick is guidance, not silence.** It was a bare `return` inside the `if let`,
             // so a Shift-click on ground between the pieces did nothing at all — no box, no line —
@@ -2290,20 +2320,26 @@ fn drive_note(
                 })
         });
         if let Some(n) = standing {
-            let cells = n.site.as_ref().map(|s| s.cells).unwrap_or((a.0, a.1, a.0, a.1));
             note_box.draft = Some(NoteDraft {
-                area: [cells.0, cells.1, cells.2, cells.3],
+                anchors: n.anchors.clone(),
                 editing: Some(n.id.clone()),
                 text: n.text.clone(),
-                pieces: Vec::new(),
                 auto: n.auto,
             });
             state.status.note(format!("note {}: edit, Enter saves, an emptied note is removed, Esc leaves it", n.id));
             return;
         }
     }
+    // **A drag is one Region anchor in map metres**, not the cells it happens to cover: the rectangle the
+    // person drew is the rectangle the note is about (10.1145/3613904.3642462: pointing names the thing).
+    let rect = [from.0.min(at.0), from.1.min(at.1), from.0.max(at.0), from.1.max(at.1)];
     let area = [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)];
-    note_box.draft = Some(NoteDraft { area, editing: None, text: String::new(), pieces: Vec::new(), auto: false });
+    note_box.draft = Some(NoteDraft {
+        anchors: vec![blueprint_model::notes::Anchor::change(blueprint_model::notes::Subject::Region { rect })],
+        editing: None,
+        text: String::new(),
+        auto: false,
+    });
     state.status.note(format!(
         "note on {}x{} cells: type it, Enter saves, Shift+Enter is a new line, Esc cancels",
         area[2] - area[0] + 1,
@@ -2434,11 +2470,7 @@ fn type_note(
 
 /// **The `note_add` arguments a note box's draft stands for.** `auto` is sent only when Tab turned it on.
 pub fn note_add_params(draft: &NoteDraft, pose: Option<[f32; 5]>) -> serde_json::Value {
-    let mut params = if draft.pieces.is_empty() {
-        serde_json::json!({"cells": draft.area, "text": draft.text, "camera": pose})
-    } else {
-        serde_json::json!({"pieces": draft.pieces, "text": draft.text, "camera": pose})
-    };
+    let mut params = serde_json::json!({"anchors": draft.anchors, "text": draft.text, "camera": pose});
     if draft.auto {
         params["auto"] = serde_json::json!(true);
     }
@@ -7050,15 +7082,7 @@ fn on_notes_click(
         };
         let target = match note.frame_rect() {
             Some(r) => FrameTarget::Rect(r),
-            None => FrameTarget::Placements(
-                note.targets
-                    .iter()
-                    .filter_map(|t| match t {
-                        blueprint_model::notes::Target::Placement(p) => Some(p.clone()),
-                        _ => None,
-                    })
-                    .collect(),
-            ),
+            None => FrameTarget::Placements(note.anchors.iter().filter_map(|a| a.subject.placement().map(str::to_owned)).collect()),
         };
         let Some(aspect) = cameras.single().ok().and_then(aspect_of) else {
             state.status.problem("the Map camera has no viewport yet, so there is nothing to frame against".to_owned());

@@ -131,7 +131,7 @@ fn spawn_menu(mut commands: Commands) {
                                 snap_level(&keyboard, rung.0),
                             ),
                             Act::Move => carry_piece(&open, &mut state, &mut move_drag, &mut clone_drag, id),
-                            Act::Note => note_pick_piece(&open, &mut state, &mut note_box, id.clone(), false),
+                            Act::Note => note_pick_piece(&mut state, &mut note_box, id.clone(), false),
                         }
                     });
             }

@@ -110,12 +110,10 @@ fn bad_params(what: &str, fields: &str, e: serde_json::Error) -> Refusal {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AddParams {
-    /// Inclusive cell rectangle `[min_x, min_z, max_x, max_z]` the note is about.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cells: Option<[i32; 4]>,
-    /// Placement ids the note is about, instead of a rectangle.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pieces: Option<Vec<String>>,
+    /// **What the note points at, each with a Change or Like role** (#705). The one way a note is about
+    /// anything: a drag, a Shift-click, a right-click menu item and an agent's call all say it here.
+    #[serde(default)]
+    pub anchors: Vec<blueprint_model::notes::Anchor>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
     /// The camera pose when written: `[x, y, z, yaw, pitch]`. Zeros when the writer has none.
@@ -137,17 +135,28 @@ impl AddParams {
         json!({
             "type": "object",
             "additionalProperties": false,
-            "required": ["text"],
+            "required": ["text", "anchors"],
             "properties": {
-                "cells": {
-                    "type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4,
-                    "description": "The cell rectangle the note is about, inclusive: min_x, min_z, max_x, max_z. Give this or `pieces`."
+                "anchors": {
+                    "type": "array", "minItems": 1,
+                    "description": "What the note points at, in order, each `{subject, role}`. A `change` anchor is the thing to work; a `like` anchor is the model the person is matching and no agent write may touch it.",
+                    "items": {
+                        "type": "object", "additionalProperties": false, "required": ["subject", "role"],
+                        "properties": {
+                            "subject": {
+                                "description": "One of `{placement: id}`, `{cell: [x, z]}`, `{region: {rect: [x0, z0, x1, z1]}}` in map metres, or `{style_area: path}`.",
+                                "oneOf": [
+                                    {"type": "object", "additionalProperties": false, "required": ["placement"], "properties": {"placement": {"type": "string"}}},
+                                    {"type": "object", "additionalProperties": false, "required": ["cell"], "properties": {"cell": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}}},
+                                    {"type": "object", "additionalProperties": false, "required": ["region"], "properties": {"region": {"type": "object", "additionalProperties": false, "required": ["rect"], "properties": {"rect": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}}}}},
+                                    {"type": "object", "additionalProperties": false, "required": ["style_area"], "properties": {"style_area": {"type": "string"}}}
+                                ]
+                            },
+                            "role": {"type": "string", "enum": ["change", "like"], "description": "`change` is the thing to act on; `like` is the model the person is matching, read and never written."}
+                        }
+                    }
                 },
-                "pieces": {
-                    "type": "array", "items": {"type": "string"},
-                    "description": "Ids of the placements the note is about. Give this or `cells`."
-                },
-                "text": {"type": "string", "description": "The instruction, for an agent, about that place."},
+                "text": {"type": "string", "description": "The instruction, for an agent, about those things."},
                 "camera": {
                     "type": "array", "items": {"type": "number"}, "minItems": 5, "maxItems": 5,
                     "description": "The camera pose when written: x, y, z, yaw, pitch. Optional."
@@ -162,7 +171,7 @@ impl AddParams {
 
     pub fn parse(raw: &serde_json::Value) -> Result<AddParams, Refusal> {
         serde_json::from_value(raw.clone())
-            .map_err(|e| bad_params("a note", "`cells` or `pieces`, `text` and `camera`", e))
+            .map_err(|e| bad_params("a note", "`anchors`, `text` and `camera`", e))
     }
 
     fn undo_only(&self) -> bool {
@@ -170,7 +179,20 @@ impl AddParams {
     }
 }
 
-/// **Leave a draft note on a cell rectangle or on pieces.**
+/// **Leave a note through the one model call that records its ground** ([`Notes::add_on`]), so a note made
+/// by an agent and a note made by a gesture are written the same way (#705).
+fn leave_note(
+    notes: &mut Notes,
+    map: &blueprint_model::map::Map,
+    anchors: Vec<blueprint_model::notes::Anchor>,
+    text: &str,
+    camera: Option<[f32; 5]>,
+) -> Result<String, String> {
+    let c = camera.unwrap_or([0.0; 5]);
+    notes.add_on(map, anchors, (c[0], c[1], c[2], c[3], c[4]), text)
+}
+
+/// **Leave a draft note on the anchors it is given**, each with a Change or Like role (#705).
 pub struct NoteAdd;
 
 impl NoteAdd {
@@ -183,14 +205,7 @@ impl NoteAdd {
             if let Some(pb) = &p.put_back {
                 return put_back(notes, pb, true);
             }
-            let camera = p.camera.map_or((0.0, 0.0, 0.0, 0.0, 0.0), |c| (c[0], c[1], c[2], c[3], c[4]));
-            let cell = blueprint_model::grid::TILE;
-            let id = match (&p.cells, &p.pieces) {
-                (Some(c), None) => notes.add_area(map, (c[0], c[1], c[2], c[3]), cell, camera, &p.text),
-                (None, Some(ids)) => notes.add_pieces(map, ids, cell, camera, &p.text),
-                _ => return Err(Refusal::new("a note is about `cells` or about `pieces`, and not both. Nothing was added.")),
-            }
-            .map_err(Refusal::new)?;
+            let id = leave_note(notes, map, p.anchors.clone(), &p.text, p.camera).map_err(Refusal::new)?;
             if p.auto {
                 notes.set_auto(&id, true).map_err(Refusal::new)?;
             }
@@ -204,23 +219,22 @@ impl Operation for NoteAdd {
         "note_add"
     }
     fn shows(&self, ctx: &Ctx, params: &serde_json::Value) -> Shown {
-        // **The id is minted at commit**; the parameters name the cells the note is drawn over.
-        let cells = params.get("cells").and_then(|v| serde_json::from_value::<[i32; 4]>(v.clone()).ok());
-        let pieces: Option<Vec<String>> = params
-            .get("pieces")
-            .and_then(|v| serde_json::from_value(v.clone()).ok());
-        match (cells, pieces) {
-            (Some(c), _) => {
-                let tile = blueprint_model::grid::TILE;
-                let (x0, z0) = (c[0].min(c[2]) as f32 * tile, c[1].min(c[3]) as f32 * tile);
-                let (x1, z1) = ((c[0].max(c[2]) + 1) as f32 * tile, (c[1].max(c[3]) + 1) as f32 * tile);
-                Shown::Map { rect: [x0, z0, x1, z1], placements: Vec::new() }
-            }
-            (None, Some(ids)) => shown_placements(ctx, &ids),
-            (None, None) => match params.get("take_back").and_then(serde_json::Value::as_str) {
-                Some(id) => Shown::Note { id: id.to_owned() },
-                None => Shown::MapWhole,
-            },
+        // **The id is minted at commit**; the parameters name the anchors the note is drawn over.
+        let Ok(p) = AddParams::parse(params) else { return Shown::MapWhole };
+        let placements: Vec<String> = p.anchors.iter().filter_map(|a| a.subject.placement().map(str::to_owned)).collect();
+        if let Some(rect) = p.anchors.iter().filter_map(|a| a.subject.rect()).fold(None, |r: Option<[f32; 4]>, r2| {
+            Some(r.map_or(r2, |r| [r[0].min(r2[0]), r[1].min(r2[1]), r[2].max(r2[2]), r[3].max(r2[3])]))
+        }) {
+            return Shown::Map { rect, placements };
+        }
+        if !placements.is_empty() {
+            return shown_placements(ctx, &placements);
+        }
+        match params.get("take_back").and_then(serde_json::Value::as_str) {
+            Some(id) => Shown::Note { id: id.to_owned() },
+            // A Like anchor on a style area alone names no ground this operation can show; the notes
+            // file's own change is the whole map's answer.
+            None => Shown::MapWhole,
         }
     }
     fn writes(&self) -> &'static [&'static str] {
@@ -257,6 +271,15 @@ pub struct EditParams {
     pub id: String,
     #[serde(default)]
     pub text: String,
+    /// **The anchors the note is to hold**, each with a Change or Like role. Omitted leaves the note's
+    /// anchors as they are, so an edit of the text alone — the Notes panel's text area — says nothing
+    /// about what the note points at (#705).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchors: Option<Vec<blueprint_model::notes::Anchor>>,
+    /// **Who is editing**, when an agent does: an agent may not drop or change a Like anchor, and the
+    /// refusal names it. A person leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// Undo only: the note as it stood before the edit, put back whole so its history is not
     /// lengthened by the undo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -271,7 +294,9 @@ impl EditParams {
             "required": ["id", "text"],
             "properties": {
                 "id": {"type": "string", "description": "The note's id."},
-                "text": {"type": "string", "description": "The new text. A resolved note is a record and is not edited."}
+                "text": {"type": "string", "description": "The new text. A resolved note is a record and is not edited."},
+                "anchors": {"type": "array", "minItems": 1, "description": "The anchors the note is to hold, each `{subject, role}` as `note_add` takes them. Omit it to leave the note's anchors as they are."},
+                "agent": {"type": "string", "description": "Your name, when you are an agent: a Like anchor is the person's model and you may not change or drop it."}
             }
         })
     }
@@ -291,6 +316,8 @@ pub struct NoteEdit;
 impl NoteEdit {
     fn apply(ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
         let p = EditParams::parse(params)?;
+        let source = ctx.source;
+        let agent = p.agent.clone().unwrap_or_else(|| "an agent".to_owned());
         run(ctx, write, |notes, _| {
             if let Some(old) = &p.restore {
                 let at = notes
@@ -303,6 +330,10 @@ impl NoteEdit {
             }
             let before = notes.get(&p.id).ok_or_else(|| Refusal::new(format!("no note {} on this map, so nothing was edited.", p.id)))?.clone();
             notes.edit(&p.id, &p.text).map_err(Refusal::new)?;
+            if let Some(anchors) = &p.anchors {
+                let by = if source == crate::ops::Source::Agent { Some(agent.as_str()) } else { None };
+                notes.set_anchors(&p.id, anchors.clone(), by).map_err(Refusal::new)?;
+            }
             Ok(Change { summary: format!("edited note {}", p.id), inverse: json!({"restore": before}) })
         })
     }
@@ -1105,11 +1136,31 @@ pub fn bundle(notes: &Notes, id: &str, map: &blueprint_model::map::Map, library:
             _ => serde_json::Value::Null,
         }}))
         .collect();
+    // **The anchors, with their roles** (#705): a `like` anchor is the model the person is matching,
+    // and an agent reads it rather than working it.
+    let anchors: Vec<serde_json::Value> = note
+        .anchors
+        .iter()
+        .map(|a| {
+            let subject = match &a.subject {
+                notes::Subject::Placement(p) => json!({"placement": p}),
+                notes::Subject::Cell(x, z) => json!({"cell": [x, z]}),
+                notes::Subject::Region { rect } => json!({"region": {"rect": rect}}),
+                notes::Subject::StyleArea(path) => json!({"style_area": path}),
+            };
+            let role = match a.role {
+                notes::Role::Change => "change",
+                notes::Role::Like => "like",
+            };
+            json!({"subject": subject, "role": role})
+        })
+        .collect();
     Some(json!({
         "id": note.id,
         "text": note.text,
         "status": note.status(),
         "holder": note.holder(),
+        "anchors": anchors,
         "area_cells": note.site.as_ref().map(|s| [s.cells.0, s.cells.1, s.cells.2, s.cells.3]),
         "reach_cells": note.site.as_ref().map(|s| { let r = s.reach(); [r.0, r.1, r.2, r.3] }),
         "reach_world": reach,
@@ -1204,6 +1255,8 @@ fn measure(before: &blueprint_model::map::Map, after: &blueprint_model::map::Map
         touch(r.at, &mut change);
     }
     change.pieces += gone.len().max(came.len());
+    change.placements.extend(gone.iter().map(|r| r.id.clone()));
+    change.placements.extend(came.iter().map(|r| r.id.clone()));
     let (gone, came) = diff(&before.stamps, &after.stamps, |r| r.id.as_str());
     let still: std::collections::HashSet<&str> = after.stamps.iter().map(|r| r.id.as_str()).collect();
     for r in &gone {
@@ -1231,6 +1284,9 @@ fn measure(before: &blueprint_model::map::Map, after: &blueprint_model::map::Map
         }
     }
     change.pieces += gone.len().max(came.len());
+    change.placements.extend(gone.iter().map(|r| r.id.clone()));
+    let mut seen = std::collections::HashSet::new();
+    change.placements.retain(|p| seen.insert(p.clone()));
     change.person_placed = removed_ids.into_iter().filter(|id| !agent_made.contains(*id)).map(str::to_owned).collect();
     change
 }
@@ -1307,7 +1363,27 @@ pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Valu
         Ok(ids) => ids,
         Err(refusal) => return Some(refusal.0),
     };
-    let change = measure(&open.map, &trial.open.as_ref()?.map, &agent_made);
+    let mut change = measure(&open.map, &trial.open.as_ref()?.map, &agent_made);
+    // **A Like style area is resolved here**, because its rectangle is its `area.yaml` in the design tree
+    // and the fence is the one place with the project root (10.1145/3706598.3713822: the model a person
+    // names must not move while they match against it).
+    let wanted: Vec<String> =
+        held.iter().filter_map(|id| notes.get(id)).flat_map(|n| n.like_anchors()).filter_map(|a| match &a.subject {
+            notes::Subject::StyleArea(path) => Some(path.clone()),
+            _ => None,
+        }).collect();
+    if !wanted.is_empty() {
+        let areas = crate::ops_design::areas_by_folder(&ctx.root_or_project()?);
+        let t = blueprint_model::grid::TILE;
+        let cell = |v: f32| (v / t).floor() as i32;
+        change.like_cells = wanted
+            .into_iter()
+            .filter_map(|path| {
+                let r = areas.get(&path)?;
+                Some((path, (cell(r[0]), cell(r[1]), cell(r[2]), cell(r[3]))))
+            })
+            .collect();
+    }
     if change == notes::Change::default() {
         return None;
     }

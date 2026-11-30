@@ -5,7 +5,7 @@ This page lists the **authored** files in a bevy_blueprint project: the ones a p
 "Live reload" means the editor watches the file and reloads it when its content changes. A game reads the project when it starts, and reloads it when it changes only if it adds `BlueprintLivePlugin` ([your game](your-game.md)).
 
 <!-- data-files:delegated -->
-**Every other kind of file has no section here**, and each has a row in [the reload contract](reload-contract.md): the per-map, per-kit and shared files this page has no section for, and the generated ones — `checks`, `schema`, `data_registry`, `reference_images`, `notes`, `plan`, `relations`, `terrain`, `water_plan`, `water_field`, `volume`, `people`, `scripts`, `scripts_rhai`, `family_list`, `agent`, `guide`, `play`, `destructible_marks`, `destructible_bake` and `game_data` — **21 kinds in all**, and that page says for each one what a change to it costs a running program.
+**Every other kind of file has no section here**, and each has a row in [the reload contract](reload-contract.md): the per-map, per-kit and shared files this page has no section for, and the generated ones — `checks`, `schema`, `data_registry`, `reference_images`, `plan`, `relations`, `terrain`, `water_plan`, `water_field`, `volume`, `people`, `scripts`, `scripts_rhai`, `family_list`, `agent`, `guide`, `play`, `destructible_marks`, `destructible_bake` and `game_data` — **20 kinds in all**, and that page says for each one what a change to it costs a running program.
 
 ## kits.yaml
 
@@ -194,6 +194,17 @@ A `Fire` standing on a placement draws the crate's flame and the light the pool 
 | Reload kinds | `design` (the pages) and `board` (each place's `board/board.yaml`) |
 | Limits | A file over 32 KiB is refused whole, and a topic whose chain of files is over 64 KiB is refused with the size of each file. A picture the text cites that is not there, two areas of one level that overlap, and a level with no map are listed as problems. Nothing is cut. |
 | Format version | 1 (`AREA_VERSION`) for `area.yaml`, 1 (`BOARD_VERSION`) for `board.yaml`; Markdown has none. |
+
+## maps/<name>.notes.yaml
+
+| | |
+|---|---|
+| Where | `assets/blueprint/maps/<name>.notes.yaml`, beside the map it is about. |
+| What it holds | The notes a person leaves for an agent. Each note has an `id` (`n1`, `n2`, …, never reused), its `anchors`, its `text`, its `state` and its `history`. **An anchor is a subject with a role**: `subject` is `{placement: <id>}`, `{cell: [x, z]}`, `{region: {rect: [x0, z0, x1, z1]}}` (map metres) or `{style_area: design/levels/<map>/areas/<area>}`, and `role` is `change` (the thing to work) or `like` (the model the person is matching, which an agent reads and never writes). |
+| Written by | The editor, through `note_add`, `note_edit`, `note_remove` and the rest of the note operations: one line in the log and one Cmd+Z each. A person's click on the map and an agent's call write it the same way. |
+| Live reload | Yes. The editor rereads it when the project index says its file moved, and keeps the last good notes when an edit does not read. The game has no reader. |
+| Read by | The editor's notes view, the Notes panel and the sign over a note; an agent through `blueprint_state`'s notes section and `note=<id>` bundle. A game does not read it. |
+| Format version | 2 (`NOTES_VERSION`). **Version 1 had untyped `targets`** (a placement id or a cell, with no role); the reader refuses another version rather than migrating it, so a version-1 file says the project came from an older release. |
 
 ## oplog.jsonl
 
