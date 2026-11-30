@@ -15,11 +15,13 @@
 
 use bevy::prelude::*;
 
+use bevy_dark_factory::follow::{Following, FOLLOW_IDLE_S};
 use bevy_dark_factory::ops;
 use bevy_dark_factory::present::{PresentationReply, Reply};
 use bevy_dark_factory::project::{OpenMap, Project};
 use bevy_dark_factory::turn_ledger::{REVISION_LOOK_FRAMES, TurnLedger};
 use bevy_dark_factory::turn_store::{Body, Label, Read};
+use bevy_gooey::{Activate, Role};
 
 use crate::a_turn_is_recorded_for_learning::{FRAMES_AT_MOST, call, editor, ledger_of, place, present, render_what_is_asked, until_written};
 
@@ -98,6 +100,58 @@ fn a_turn(app: &mut App, at: ([f32; 2], [f32; 2])) -> Vec<String> {
     ids
 }
 
+/// **The dialog's own button with these words**, found the way a pointer's press finds it: a gooey
+/// button's text carries `Role::ButtonText`, and the answer's name is what the person reads on it.
+fn button_saying(app: &mut App, words: &str) -> Entity {
+    let world = app.world_mut();
+    let mut children = world.query::<(Entity, &Children)>();
+    let mut texts = world.query::<(&Role, &Text)>();
+    let found: Vec<Entity> = children
+        .iter(world)
+        .filter_map(|(entity, kids)| {
+            kids.iter()
+                .find_map(|kid| texts.get(world, kid).ok().filter(|(role, text)| **role == Role::ButtonText && text.0 == words).map(|_| entity))
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "no button says `{words}` — the dialog's answers read {:?}", {
+        let mut all = world.query::<(&Role, &Text)>();
+        all.iter(world).filter(|(role, _)| **role == Role::ButtonText).map(|(_, text)| text.0.clone()).collect::<Vec<_>>()
+    });
+    found[0]
+}
+
+/// **The person takes the turn back through the modal's red button** (#719): Undo has no key on a
+/// hand-back, because on the Map `Y` is *tip about x* and a reflex press there took a whole turn back.
+/// It is the button, by pointer (`Activate`, which is what a click sends) — the same answer the key
+/// used to give.
+fn undo_all(app: &mut App, operations: usize) {
+    // **The dialog is built the frame after the question is asked.**
+    app.update();
+    app.update();
+    let undo = button_saying(app, &bevy_dark_factory::present::undo_label(operations));
+    app.world_mut().commands().trigger(Activate { entity: undo });
+    app.update();
+    app.update();
+}
+
+/// **One frame of the test clock**, seconds: the same 60 Hz `a_turn_is_recorded_for_learning::FRAME`
+/// steps, read here for the follow's idle window.
+const FRAME_S: f32 = 1.0 / 60.0;
+
+/// **Let the follow's idle window run out** (#720), so the hand-back the agent presents next is asked
+/// here rather than held for a gesture that has already ended. A held hand-back is a question the
+/// agent has not had answered yet, and asking a second one over it is refused.
+fn wait_out_the_idle_window(app: &mut App) {
+    let frames = (FOLLOW_IDLE_S / FRAME_S).ceil() as usize + 8;
+    for _ in 0..frames {
+        app.update();
+    }
+    assert!(
+        !app.world().resource::<Following>().busy(),
+        "the idle window did not run out, so this case would be testing the hold again"
+    );
+}
+
 fn labels_of(read: &Read) -> Vec<&Label> {
     read.labels().collect()
 }
@@ -143,7 +197,9 @@ fn keep_is_a_gold_label_that_waits_for_its_turn() {
 fn undo_all_is_a_gold_label() {
     let (mut app, labels) = editor("verdict_undone");
     a_turn(&mut app, ([20.0, 18.0], [10.0, 12.0]));
-    press(&mut app, KeyCode::KeyY);
+    // **Undo all is the modal's red button, not `Y`** (#719): on the Map `Y` is *tip about x*, and a
+    // person tipping a piece as the question opened used to take the Night Shift's whole turn back.
+    undo_all(&mut app, 2);
     until_written(&mut app);
     let read = ledger_of(&labels);
     let label = labels_of(&read)[0];
@@ -337,6 +393,10 @@ fn a_persons_edit_labels_only_the_newest_turn_that_covers_it() {
     );
     render_what_is_asked(&mut app);
     let id = lifted["operation_id"].as_str().expect("an id").to_owned();
+    // **The `N` that kept the first turn was a gesture**, and a hand-back waits for the person's
+    // gesture to end (#720): presenting inside `FOLLOW_IDLE_S` would hold the second question, and the
+    // `N` below would answer nothing. The window is let to run out first, as the lane's own tests do.
+    wait_out_the_idle_window(&mut app);
     present(&mut app, &[id], &["the bed a little higher"]);
     press(&mut app, KeyCode::KeyN);
     let mut waited = 0;
@@ -363,7 +423,8 @@ fn an_undo_all_that_stops_part_way_is_still_a_verdict() {
     let piece = made(&app).remove(0);
     // The person changes the first bed by hand, so taking the agent's placement of it back is no longer safe.
     person_edit(&mut app, "placement_set_lift", serde_json::json!({"id": piece, "lift": 0.25}));
-    press(&mut app, KeyCode::KeyY);
+    // **The person's Undo all is the modal's red button, not `Y`** (#719).
+    undo_all(&mut app, 2);
     until_written(&mut app);
     let read = ledger_of(&labels);
     let undone: Vec<&Label> = labels_of(&read).into_iter().filter(|l| l.label == "undone").collect();
