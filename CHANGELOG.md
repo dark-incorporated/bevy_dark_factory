@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-11-30
 
+- **ns08-hand-back-waits** `d88790783c` A hand-back waits for your gesture to end before it asks *No clip: visible, not yet recorded: fleet worker*
 - **ns07-y-handback** `2ff631ebda` A hand-back's Undo is a button, not the Y key *No clip: visible, not yet recorded: fleet worker*
 
 ## 2026-11-28
