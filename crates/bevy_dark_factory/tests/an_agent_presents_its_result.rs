@@ -19,6 +19,7 @@ use bevy::prelude::*;
 use bevy_dark_factory::harness;
 use bevy_dark_factory::present::Presenting;
 use bevy_dark_factory::project::OpenMap;
+use bevy_gooey::{Activate, Role};
 
 use crate::fixtures;
 
@@ -100,6 +101,26 @@ fn press(app: &mut App, code: KeyCode) {
         });
     }
     app.update();
+}
+
+/// **The dialog's own button with these words**, found the way a pointer's press finds it: a gooey
+/// button's text carries `Role::ButtonText`, and the answer's name is what the person reads on it.
+fn button_saying(app: &mut App, words: &str) -> Entity {
+    let world = app.world_mut();
+    let mut children = world.query::<(Entity, &Children)>();
+    let mut texts = world.query::<(&Role, &Text)>();
+    let found: Vec<Entity> = children
+        .iter(world)
+        .filter_map(|(entity, kids)| {
+            kids.iter()
+                .find_map(|kid| texts.get(world, kid).ok().filter(|(role, text)| **role == Role::ButtonText && text.0 == words).map(|_| entity))
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "no button says `{words}` — the dialog's answers read {:?}", {
+        let mut all = world.query::<(&Role, &Text)>();
+        all.iter(world).filter(|(role, _)| **role == Role::ButtonText).map(|(_, text)| text.0.clone()).collect::<Vec<_>>()
+    });
+    found[0]
 }
 
 /// **The presentation as an agent reads it** — from `blueprint/state`, which is the only channel it has
@@ -198,10 +219,17 @@ fn undo_all_takes_back_every_listed_change() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
 
-    // **Y undoes**, which is the destructive answer and therefore the one `Enter` refuses.
-    press(&mut app, KeyCode::KeyY);
+    // **The red Undo button takes the turn back** (#719): `Y` answers nothing on a hand-back, so the
+    // destructive answer is the button — found by its words, which is what a pointer's press finds.
+    // The dialog is built the frame after the question is asked.
+    app.update();
+    app.update();
+    let undo = button_saying(&mut app, &bevy_dark_factory::present::undo_label(2));
+    app.world_mut().commands().trigger(Activate { entity: undo });
+    app.update();
+    app.update();
     let state = presentation(&mut app);
-    assert_eq!(state["answer"], "undone", "Y did not undo: {state}");
+    assert_eq!(state["answer"], "undone", "the Undo button did not undo: {state}");
     assert_ne!(
         app.world().resource::<OpenMap>().map.bounds,
         (30.0, 8.0, 30.0),
