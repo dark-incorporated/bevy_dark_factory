@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ns26-legible-chips** `d354b10408` Every chip drawn over the map stays legible over bright and dark art: a sheet-stated opaque backing, and a contrast test that names the cue when the backing thins *No clip: visible, not yet recorded: fleet worker*
 - **ns25-art-share-net** `c009e3b6b4` blueprint/state reports the art's share net of the chips drawn over it, and a sweep holds the shell's floors at five window sizes *No clip: visible, not yet recorded: fleet worker*
 - **ns15-cue-in-look** `93cb68e1` One Night Shift cue in Look: asks, refusals and changes, one state at a time, with Answer, Resume writes and Hide *For you: In Look, the corner mark now tells you when the agent is waiting on your answer or has been stopped from writing, not just what it changed.* *No clip: visible, not yet recorded: fleet worker*
 
