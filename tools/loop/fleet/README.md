@@ -12,8 +12,10 @@ python3 tools/loop/fleet/deploy.py up <lanes.json> [--dry-run]        # place an
 python3 tools/loop/fleet/deploy.py mark <lanes.json> <name> finished|merged|stopped
 python3 tools/loop/fleet/deploy.py reap <lanes.json>                  # remove finished entries' worktrees, branches, target dirs, files and Herdr presence
 tools/loop/fleet/status.sh            # FLEET_MACHINES="big bmb big_mac" by default
-tools/loop/fleet/watch.sh             # blocks for the next FLEET-ISSUE / FLEET-RESULT / STALL line of /tmp/fleet-mgr/roster.txt
+tools/loop/fleet/watch.sh             # blocks for the next FLEET-ISSUE / FLEET-RESULT / STALL / DEAD line of /tmp/fleet-mgr/roster.txt
 ```
+
+`watch.sh` prints `DEAD <host> <cluster>` and exits 0 when a worker with no `FLEET-RESULT` has had `agent_not_found` from `herdr agent get` for three polls: the herdr session restarted, the agent is gone, and whatever it never committed is still in its worktree. An answer that is not JSON at all (ssh or herdr unreachable, a timeout) says nothing about the agent, moves no counter and prints nothing, so a network outage never marks a lane dead. `STALL`, for a live agent whose revision has not moved for six polls, is unchanged.
 
 **The lanes file** is JSON: `{"integ": {"<owner/repo>": "<ref>"}, "entries": [...]}`. An entry has a `name` (lower-case letters only; the herdr agent is `w<name>`), a `kind`, the `repo` it works in, its `issues`, the entries it `needs` (it waits until each is `merged` or `reaped`; a task or a job it needs is `finished`), a `base` ref (`integ[repo]`, else `origin/main`), an `extra` file appended to its brief, a `light` flag, and its `state` (`queued`, `launched`, `finished`, `merged`, `stopped`, `reaped`) with the `host` and time it was launched. `deploy.py` refuses a file with a duplicate name, a `needs` naming no entry, or an unknown state, naming the entry (exit 2).
 
