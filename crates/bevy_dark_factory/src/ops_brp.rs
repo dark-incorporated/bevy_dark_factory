@@ -1628,7 +1628,19 @@ fn editor_state(
             project.as_ref().map(|p| &p.library),
             params.note.as_deref(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
-            turns.as_deref().and_then(crate::turn_ledger::TurnLedger::open_turn_before).map(|shot| serde_json::to_value(shot).unwrap_or(Value::Null)),
+            // **The picture, with the file an agent can open** (review of #715, item 2): the ledger names a
+            // picture by its digest, and the folder it sits in is the ledger's own, so the door adds the path.
+            turns.as_deref().and_then(|ledger| {
+                let shot = ledger.open_turn_before()?;
+                let mut value = serde_json::to_value(shot).ok()?;
+                if let Some(sha) = shot.image.as_ref().map(|i| i.sha256.as_str())
+                    && let Some(path) = ledger.picture_path(sha)
+                    && let Some(object) = value.as_object_mut()
+                {
+                    object.insert("path".to_owned(), json!(path.to_string_lossy()));
+                }
+                Some(value)
+            }),
         )),
         // **The dream boards** (SG-03, #402): the open map's level, and every place that has one, each picture with its
         // caption and whether its file is on this machine. It took the place of `references`.
@@ -2370,19 +2382,9 @@ fn operation_list(In(p): In<serde_json::Value>) -> Result<Value, String> {
         };
         return Ok(crate::ops_help::help(op.as_ref()));
     }
-    // **A compact row: the name, one sentence of what it does, and how it is undone** (NS-10, #722).
-    // **No schema**, which is the whole point of the index; `operation=` above is where parameters are.
-    let row = |op: &dyn ops::Operation| -> Result<Value, String> {
-        Ok(json!({
-            "operation": op.name(),
-            "summary": crate::ops_help::summary(op)?,
-            "undo": match op.undo() {
-                ops::Undo::None => "none",
-                ops::Undo::Inverse => "inverse",
-                ops::Undo::Snapshot => "snapshot",
-            },
-        }))
-    };
+    // **A compact row** (NS-10, #722): `crate::ops_help::row`, the one builder, so a note's brief and this index
+    // name an operation the same way and a row without a sentence is an error in both (#725 review, item 5).
+    let row = crate::ops_help::row;
     // **A kind filters, a query ranks, and the two compose** (#725, NS-21): `kind` alone is the family in
     // registry order; `kind` with `query` is that family best match first. The family is the filter, never a
     // second ranking, so a query cannot lift an operation the point does not fit.

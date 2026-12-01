@@ -207,6 +207,8 @@ mod a_meshes_undo_takes_back_the_agents_newest_label;
 mod a_modifier_click_and_a_shift_click_make_a_two_anchor_note;
 mod a_modifier_is_not_note_text;
 mod a_new_project_that_names_an_existing_folder_is_refused_beside_the_field;
+mod a_note_brief_carries_the_claim_frame;
+mod a_note_brief_counts_every_piece;
 mod a_note_brief_on_a_big_map_stays_small;
 mod a_note_box_can_say_auto;
 mod an_agent_line_names_the_note_it_was_written_under;

@@ -58,9 +58,10 @@ use serde_json::{Value, json};
 use crate::ops::Entry;
 use crate::project::OpenMap;
 
-/// **How many pieces `near` names.** The work area of a note is a handful of cells plus one of margin, so
-/// a note that needs to be read piece by piece is a note over a room; past this, `far` says the rest by kind
-/// and an agent that needs more asks for a box (`blueprint_list_pieces`).
+/// **How many pieces `near` names.** The work area of a note is a handful of cells plus one of margin, so a
+/// note that needs to be read piece by piece is a note over a room; past this, `far` counts the rest by kind and
+/// says how many of them stood inside the note's own reach, so an agent can tell "a room I can read" from "a
+/// whole quarter with more in it than the brief names".
 pub const NEAR_CAP: usize = 24;
 
 /// **How many operation rows a brief names** (#725, NS-21). Eight is the number the issue gives: enough for
@@ -89,7 +90,17 @@ pub fn of(open: &OpenMap, notes: &Notes, id: &str, library: Option<&blueprint_mo
     let reach = note.reach_rect();
     let focus: Vec<Value> = note.anchors.iter().map(|a| focused(a, map, library, &log)).collect();
     let (near, far, kinds) = around(note, map, library, reach);
-    let sentence = sentence(note, map, &focus, near.len(), far["far_total"].as_u64().unwrap_or(0));
+    // **The reach's own size, and how many of it `near` could name**: the sentence states both rather than
+    // printing the cap as if it were the count (review of #715, item 1).
+    // **The reach's own count**, which is the same rule `within` states (the rectangle in metres, so a piece at
+    // the far edge is inside it), so the sentence and `near` cannot disagree about what "within reach" means.
+    let in_reach = map
+        .placements
+        .iter()
+        .filter(|p| reach.is_some_and(|r| p.at.0 >= r[0] && p.at.0 < r[2] && p.at.1 >= r[1] && p.at.1 < r[3]))
+        .count();
+    let sentence = sentence(note, map, &focus, near.len(), in_reach, far["far_total"].as_u64().unwrap_or(0));
+    let (ops, ops_error) = operations(note);
     Some(json!({
         "id": note.id,
         "text": note.text,
@@ -108,8 +119,10 @@ pub fn of(open: &OpenMap, notes: &Notes, id: &str, library: Option<&blueprint_mo
         "kinds": kinds,
         // **The operations that fit what the note points at** (#725, NS-21), ranked by the note's own text: at
         // most `OPERATIONS_CAP` of #722's compact rows, and only for the kinds of the note's Change anchors,
-        // because a Like anchor is the model and no agent writes it.
-        "operations": operations(note),
+        // because a Like anchor is the model and no agent writes it. `operations_error` names the operation whose
+        // row could not be built, which the index refuses too — never a row quietly fewer.
+        "operations": ops,
+        "operations_error": ops_error,
         // **The note's own picture**, when a snip made it (#710): the file the person's drag wrote.
         "picture_path": note.picture,
         // **The frame before the agent's first write**, from the turn ledger (this module's header says why a
@@ -240,19 +253,24 @@ fn around(note: &notes::Note, map: &Map, library: Option<&blueprint_model::libra
     let within = |at: (f32, f32)| reach.is_some_and(|r| at.0 >= r[0] && at.0 < r[2] && at.1 >= r[1] && at.1 < r[3]);
     // **What `near` names**: the pieces inside the note's reach, nearest first. A piece the note points at is
     // in `focus`, not here, unless it also stands in the reach.
-    let mut near: Vec<(&blueprint_model::map::Placed, f32)> = map
+    let mut inside: Vec<(&blueprint_model::map::Placed, f32)> = map
         .placements
         .iter()
         .filter(|p| within(p.at))
         .map(|p| (p, distance(p.at)))
         .collect();
-    near.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.id.cmp(&b.0.id)));
-    let near_ids: std::collections::HashSet<&str> = near.iter().map(|(p, _)| p.id.as_str()).collect();
-    let near: Vec<Value> = near
+    inside.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.id.cmp(&b.0.id)));
+    // **The cap is applied before the ids are read**, so a piece the reach cut is still counted in `far`: read
+    // from the uncapped list, this set held every piece inside the reach and the counts loop skipped them all
+    // (review of #715, item 1).
+    let near: Vec<Value> = inside
         .iter()
         .take(NEAR_CAP)
         .map(|(p, d)| json!({"id": p.id, "piece": p.descriptor, "distance": round(*d)}))
         .collect();
+    let near_ids: std::collections::HashSet<&str> = inside.iter().take(NEAR_CAP).map(|(p, _)| p.id.as_str()).collect();
+    // **How many of the reach `near` could not name**, inside the reach and past the cap.
+    let in_reach_after_near = inside.len().saturating_sub(NEAR_CAP) as u64;
     // **Everything else, by kind**: one count per piece, the largest `KINDS_CAP` by name and the rest under
     // `other`. A map of twenty thousand pieces costs a dozen numbers here.
     let mut counts: std::collections::BTreeMap<&str, u64> = std::collections::BTreeMap::new();
@@ -277,6 +295,9 @@ fn around(note: &notes::Note, map: &Map, library: Option<&blueprint_model::libra
             ("by_kind".to_owned(), Value::Object(by_kind)),
             ("other".to_owned(), json!(total - named)),
             ("far_total".to_owned(), json!(total)),
+            // **The piece of `far_total` that stands inside the note's own reach**, which is the number an agent
+            // needs to know it is looking at a quarter and not a room.
+            ("in_reach_after_near".to_owned(), json!(in_reach_after_near)),
         ]
         .into_iter()
         .collect(),
@@ -313,40 +334,32 @@ fn around(note: &notes::Note, map: &Map, library: Option<&blueprint_model::libra
 /// **The ranking is the note's words and the family is the point**, in that order: a query word that scores
 /// nothing leaves an operation out, and a tie keeps the registry's order — so an operation the point does not
 /// fit can never be lifted in by a lucky word.
-fn operations(note: &notes::Note) -> Vec<Value> {
+///
+/// **`Err` when a row cannot be built**, which is an operation with no `description`. The index refuses the same
+/// operation, so a brief that dropped it in silence would be the one place an agent is never told about it: the
+/// brief then carries `operations_error` and an empty list rather than quietly fewer rows (#725 review, item 5).
+fn operations(note: &notes::Note) -> (Vec<Value>, Option<String>) {
     use blueprint_model::notes::AnchorKind;
     let kinds: Vec<AnchorKind> = note.change_anchors().map(|a| AnchorKind::of(&a.subject)).collect();
     if kinds.is_empty() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
-    let family: Vec<&str> = kinds
-        .iter()
-        .flat_map(|k| crate::ops::families(*k).iter().copied())
-        .collect();
+    // **The family is asked of the one function**, so a `kind` here and a `kind` at the index cannot disagree:
+    // `ops::fits_any` is that rule.
     let text = note.text.trim();
-    // **The note's own words are the query.** An empty text is no query: the family in registry order is then
-    // the whole answer, and the first eight of it are what an agent reads.
     let ranked: Vec<Box<dyn crate::ops::Operation>> = if text.is_empty() {
-        crate::ops::registry().into_iter().filter(|op| family.iter().any(|p| op.name().starts_with(p))).collect()
+        crate::ops::registry()
     } else {
-        crate::ops::search(text).into_iter().filter(|op| family.iter().any(|p| op.name().starts_with(p))).collect()
+        crate::ops::search(text)
     };
-    ranked
-        .iter()
-        .take(OPERATIONS_CAP)
-        .filter_map(|op| {
-            let summary = crate::ops_help::summary(op.as_ref()).ok()?;
-            Some(json!({
-                "operation": op.name(),
-                "summary": summary,
-                "undo": match op.undo() {
-                    crate::ops::Undo::None => "none",
-                    crate::ops::Undo::Inverse => "inverse",
-                    crate::ops::Undo::Snapshot => "snapshot",
-                },
-            }))
-        })
-        .collect()
+    let mut rows = Vec::new();
+    for op in ranked.into_iter().filter(|op| crate::ops::fits_any(op.name(), &kinds)).take(OPERATIONS_CAP) {
+        match crate::ops_help::row(op.as_ref()) {
+            Ok(row) => rows.push(row),
+            Err(why) => return (Vec::new(), Some(why)),
+        }
+    }
+    (rows, None)
 }
 
 /// **Add `kind` to `kinds` unless it is already there**, which is the order a person reads: the anchors' kinds
@@ -363,8 +376,9 @@ fn round(metres: f32) -> f32 {
     (metres * 100.0).round() / 100.0
 }
 
-/// **The note restated in one sentence**: each anchor with its role, then what was left out of `near`.
-fn sentence(note: &notes::Note, map: &Map, focus: &[Value], near: usize, far: u64) -> String {
+/// **The note restated in one sentence**: each anchor with its role, then the reach's own count, how many of it
+/// `near` could name, and the rest of the map counted by kind.
+fn sentence(note: &notes::Note, map: &Map, focus: &[Value], near: usize, in_reach: usize, far: u64) -> String {
     let anchors: Vec<String> = focus
         .iter()
         .map(|a| {
@@ -388,10 +402,16 @@ fn sentence(note: &notes::Note, map: &Map, focus: &[Value], near: usize, far: u6
         })
         .collect();
     let head = format!("note {} on {}: {}", note.id, map.name, anchors.join("; "));
-    if near == 0 && far == 0 {
+    if in_reach == 0 && far == 0 {
         return format!("{head}.");
     }
-    format!("{head}; {near} piece(s) within reach and {far} elsewhere on the map, listed by kind.")
+    // **The reach's own count first**, then how many `near` could name, so "24" is never printed as if it were
+    // the size of the reach.
+    match (in_reach, near) {
+        (0, _) => format!("{head}; nothing stands within reach, and {far} elsewhere on the map, listed by kind."),
+        (all, named) if all == named => format!("{head}; {all} piece(s) within reach, all named, and {far} elsewhere on the map, listed by kind."),
+        (all, named) => format!("{head}; {all} piece(s) within reach, of which {named} named and {} past the cap, and {far} elsewhere on the map, listed by kind.", all - named),
+    }
 }
 
 /// **How to get a picture of the area**: the same advice the bundle gave, framed on the note's ground when it
