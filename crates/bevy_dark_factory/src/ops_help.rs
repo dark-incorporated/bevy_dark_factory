@@ -52,6 +52,24 @@ pub fn summary(op: &dyn Operation) -> Result<String, String> {
     Ok(summarized(description))
 }
 
+/// **One compact row of the operation index** (NS-10, #722; #725 review, item 5): the name, one sentence of
+/// what it does and how it is undone, and **no parameters**, which is the whole point of an index. `Err` when the
+/// operation has no `description` to summarise, which [`summary`] states and which every registered operation
+/// passes; a caller decides whether to carry the error or stop — the editor's `blueprint/operation_list` stops,
+/// and a note's brief stops too, because a row that quietly vanished is an operation an agent was never told
+/// about.
+pub fn row(op: &dyn Operation) -> Result<Value, String> {
+    Ok(json!({
+        "operation": op.name(),
+        "summary": summary(op)?,
+        "undo": match op.undo() {
+            crate::ops::Undo::None => "none",
+            crate::ops::Undo::Inverse => "inverse",
+            crate::ops::Undo::Snapshot => "snapshot",
+        },
+    }))
+}
+
 /// **The first sentence of `description`, at most [`SUMMARY_CHARS`] characters.** Public so the rule can be
 /// read and tested without a schema around it.
 pub fn summarized(description: &str) -> String {

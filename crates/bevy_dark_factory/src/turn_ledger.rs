@@ -355,6 +355,27 @@ impl TurnLedger {
         self.open.is_some()
     }
 
+    /// **The before picture of the turn that is open**, as the ledger holds it: the picture taken when the
+    /// agent's first write arrived, so it is the frame the person was looking at (#460). `None` with no turn
+    /// open, `Some` with the reason when the picture did not land — exactly one of the two is set, as
+    /// [`crate::turn_store::Shot`] states.
+    ///
+    /// **Why the note brief reads it.** A claim is the agent's first act on a note and a write of the ledger's
+    /// (`note_claim` writes the notes file), so the turn it opens asks for the before picture then. Asking for a
+    /// second readback for the note would be the same frame taken twice and the after picture's settle
+    /// counter reset for nothing (NS-20, #715).
+    pub fn open_turn_before(&self) -> Option<&crate::turn_store::Shot> {
+        // **A landed picture waits here, keyed by its ticket**, until a finishing draft takes it
+        // (`settle_slot`). An open turn's slot stays `Asked` for its whole life — the only `settle_slot` over a
+        // draft runs in `advance_turns`, after `hand_back` has taken `self.open` — so reading the slot alone
+        // answered `None` on every note (review of #715, item 2).
+        let open = self.open.as_ref()?;
+        match &open.before {
+            Slot::Settled(shot) => Some(shot),
+            Slot::Asked(ticket) => self.landed.get(ticket),
+        }
+    }
+
     /// Whether hand-backs are waiting for a settled view or a picture.
     pub fn waiting_to_finish(&self) -> usize {
         self.finishing.len()
@@ -363,6 +384,15 @@ impl TurnLedger {
     /// The folder the ledger is written to, while it is on.
     pub fn folder(&self) -> Option<&Path> {
         self.on.then_some(self.dir.as_deref()).flatten()
+    }
+
+    /// **The file a picture landed in, by its digest**: `<folder>/images/<ab>/<sha256>.png`, which is the
+    /// store's own layout, so a brief can name a file an agent can open rather than only a digest. `None` with
+    /// no folder named, or with collection off.
+    pub fn picture_path(&self, sha256: &str) -> Option<std::path::PathBuf> {
+        let dir = self.folder()?;
+        let short = &sha256[..2.min(sha256.len())];
+        Some(dir.join(crate::turn_store::IMAGES_DIR).join(short).join(format!("{sha256}.png")))
     }
 
     /// **The folder the ledger is pointed at, whether or not it is on**: what the Settings readout follows, so that turning collection on again

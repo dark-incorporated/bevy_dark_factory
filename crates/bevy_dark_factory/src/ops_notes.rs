@@ -1398,78 +1398,38 @@ impl Operation for NoteStop {
     }
 }
 
-/// **What an agent reads to work a note** (#91): the text, the area plus its margin, the pieces in and
-/// around it, the kit's palette, the camera the person had, how to get a picture of the area, and the
-/// earlier notes on this map with how they turned out. `None` when no such note stands.
-pub fn bundle(notes: &Notes, id: &str, map: &blueprint_model::map::Map, library: Option<&blueprint_model::library::Library>) -> Option<serde_json::Value> {
-    let note = notes.get(id)?;
-    let reach = note.reach_rect();
-    let near = |at: (f32, f32)| reach.is_some_and(|r| at.0 >= r[0] && at.0 < r[2] && at.1 >= r[1] && at.1 < r[3]);
-    let pieces: Vec<_> = map
-        .placements
-        .iter()
-        .filter(|p| near(p.at))
-        .map(|p| json!({"id": p.id, "kind": p.descriptor, "at": [p.at.0, p.at.1], "yaw": p.yaw, "lift": p.lift}))
-        .collect();
-    let palette: Vec<_> = library.map_or_else(Vec::new, |l| {
-        l.descriptors.iter().map(|d| json!({"id": d.id, "extent": d.extent})).collect()
-    });
-    let earlier: Vec<_> = notes
-        .notes
-        .iter()
-        .filter(|n| n.id != id)
-        .map(|n| json!({"id": n.id, "text": n.text, "status": n.status(), "result": match &n.state {
-            notes::State::Resolved { ops, summary, assumptions, captures }
-            | notes::State::Kept { ops, summary, assumptions, captures } => {
-                json!({"ops": ops, "summary": summary, "assumptions": assumptions, "captures": captures})
-            }
-            _ => serde_json::Value::Null,
-        }}))
-        .collect();
-    // **The anchors, with their roles** (#705): a `like` anchor is the model the person is matching,
-    // and an agent reads it rather than working it.
-    let anchors: Vec<serde_json::Value> = note
-        .anchors
-        .iter()
-        .map(|a| {
-            let subject = match &a.subject {
-                notes::Subject::Placement(p) => json!({"placement": p}),
-                notes::Subject::Cell(x, z) => json!({"cell": [x, z]}),
-                notes::Subject::Region { rect } => json!({"region": {"rect": rect}}),
-                notes::Subject::StyleArea(path) => json!({"style_area": path}),
-            };
-            let role = match a.role {
-                notes::Role::Change => "change",
-                notes::Role::Like => "like",
-            };
-            json!({"subject": subject, "role": role})
-        })
-        .collect();
-    Some(json!({
-        "id": note.id,
-        "text": note.text,
-        "status": note.status(),
-        "holder": note.holder(),
-        "anchors": anchors,
-        // **The note's own picture**, named apart from the `picture` above, which is the advice for
-        // taking one (#710): this is the file the snip wrote.
-        "picture_path": note.picture,
-        "area_cells": note.site.as_ref().map(|s| [s.cells.0, s.cells.1, s.cells.2, s.cells.3]),
-        "reach_cells": note.site.as_ref().map(|s| { let r = s.reach(); [r.0, r.1, r.2, r.3] }),
-        "reach_world": reach,
-        "margin": note.site.as_ref().map_or(notes::DEFAULT_MARGIN, |s| s.margin),
-        "pieces": pieces,
-        "palette": palette,
-        "camera": note.site.as_ref().map(|s| json!({"x": s.camera.0, "y": s.camera.1, "z": s.camera.2, "yaw": s.camera.3, "pitch": s.camera.4})),
-        "picture": reach.map(|r| json!({"tool": "blueprint_frame_view", "rect": r, "then": "blueprint_capture_still"})),
-        "earlier_notes": earlier,
-    }))
+/// **What an agent reads to work a note** (#715, NS-20): a bounded brief, built at the reading and never
+/// stored. [`crate::note_brief::of`] states what it holds and why — `focus`, `sentence`, `near`, `far` and
+/// the kinds in place of the kit's whole palette — and every list in it is capped by a constant, so the
+/// answer does not grow with the map. `None` when no such note stands.
+///
+/// `before` is the turn ledger's picture of the frame before the agent's first write ([`crate::note_brief`]
+/// says why a claim is where it is taken); a caller with no ledger in hand passes `None`, and the brief then
+/// carries no picture rather than a guessed one.
+pub fn brief(open: &crate::project::OpenMap, notes: &Notes, id: &str, library: Option<&blueprint_model::library::Library>, before: Option<&serde_json::Value>) -> Option<serde_json::Value> {
+    crate::note_brief::of(open, notes, id, library, before)
 }
 
+
 /// **The notes an agent can act on, for `blueprint/state`**: sent and claimed notes with their holder
-/// and lease, oldest first, with `note` naming one to get its [`bundle`]. Leases that ran out by
+/// and lease, oldest first, with `note` naming one to get its [`brief`]. Leases that ran out by
 /// `now` show as sent again, as a claim would find them.
 pub fn state_json<L: std::ops::Deref<Target = blueprint_model::library::Library>>(open: &crate::project::OpenMap, library: Option<&L>, want: Option<&str>, now: u64) -> serde_json::Value {
+    // **The reading with no ledger in hand**, which is the model's own: a test that drives `ops::dispatch`
+    // has no turn ledger to read, and the brief then carries no before picture. The editor's door passes the
+    // ledger's, through [`state_json_with_before`].
+    state_json_with_before(open, library, want, now, None)
+}
+
+/// **The same answer with the turn ledger's before picture in the brief** (#715, NS-20), for
+/// `blueprint/state`: a claim opens a turn, and the picture the ledger asked for then is the note's before.
+pub fn state_json_with_before<L: std::ops::Deref<Target = blueprint_model::library::Library>>(
+    open: &crate::project::OpenMap,
+    library: Option<&L>,
+    want: Option<&str>,
+    now: u64,
+    before: Option<serde_json::Value>,
+) -> serde_json::Value {
     let Ok(mut notes) = Notes::load(&notes::path_for_map(&open.map_path)) else {
         return json!({"error": "the notes file could not be read"});
     };
@@ -1486,7 +1446,9 @@ pub fn state_json<L: std::ops::Deref<Target = blueprint_model::library::Library>
     json!({
         "lease_secs": notes.lease_secs,
         "sent": list,
-        "bundle": want.map(|id| bundle(&notes, id, &open.map, library.map(|l| &**l)).unwrap_or_else(|| json!({"error": format!("no note {id}")}))),
+        // **The brief, not the bundle** (#715, NS-20): bounded by its own constants, and built each time
+        // because a stored one would describe a map that has since moved.
+        "brief": want.map(|id| brief(open, &notes, id, library.map(|l| &**l), before.as_ref()).unwrap_or_else(|| json!({"error": format!("no note {id}")}))),
     })
 }
 
