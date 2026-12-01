@@ -200,35 +200,82 @@ fn the_launchers_cards_and_grounds_keep_their_boxes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **No chip, button or row is drawn at another height**: measured on the raw nodes at 4a12b153 (the merged head, before this round), a Map door's ten boxes that carry `RowRest` were, sorted,
-/// these heights (logical px). The widths of the ones that hold a project's name move with the name (the fixture's folder is named by the process), so only the heights, which do not, are pinned.
-/// The last, a palette row with its thumbnail slot, is 36.67 px tall because it is a row: as a column it was 102.5.
+/// **Every chip and row the Map door draws is at least the 24 px target floor tall, and a chip is no more than the floor's own ask.**
+///
+/// **Why these numbers changed (#731).** This test pinned the heights as they were drawn — 20 px chips, a 36.67 px
+/// palette row — and the owner ruled on 2026-12-01 that WCAG 2.2 SC 2.5.8's 24 px floor *is* the skin's control
+/// height rather than a rule the rows are allow-listed around. `style::floor_every_control` now writes the floor into
+/// every control's `Sizing`, so a chip that laid at 20 px lays at the floor and the palette row grows by the same few
+/// pixels. This is not a regenerated baseline: a chip laid under 24 px fails, and a chip laid a whole logical pixel
+/// over the floor fails too.
+///
+/// **What each assertion covers, and why:**
+///
+/// - **The floor, on every box.** A chip, a row and the palette's row are all at least [`style::target_px`] tall; the
+///   palette row is taller than that because its thumbnail slot is content, not because the floor moved.
+/// - **A chip's ceiling, one device pixel of layout rounding over the floor's ask.** The ask is
+///   `style::target_floor_px()` — the floor plus the lane's `ROUNDING_SLACK_PX` — and taffy's whole-pixel edge
+///   rounding can carry a laid edge up to one device pixel (`1 / s` logical px) over it. Anything more means the
+///   floor grew, which #731 forbids. Only chips are held to it: a `ListRow`'s height is its content's.
+/// - **`0.0`, counted and left out**: a control laid to nothing — the terminal's chips, in a pane collapsed by
+///   default (#421) — is not a height the floor is about.
+/// - **The palette's group band, counted and left out** (`Role::Row` under `.editor-category-header`, a `UiButton`
+///   that folds a category). It is a signpost over the rows rather than one of them, and carries `RowRest` only so
+///   `chrome::style_list_rows` colours it with the rows it names. `style::is_a_control` leaves `Role::Row` out on
+///   purpose: gooey gives every bar, panel and spacer that role, and flooring them all would rewrite the frame.
+///
+/// The heights are read as `size().y * inverse_scale_factor()` (logical px), the way every laid-height test reads
+/// them. The layout scale `s` is read from the nodes themselves rather than restated, so a change to the editor's
+/// density moves the ceiling with it.
 #[test]
 fn the_chips_buttons_and_rows_keep_their_drawn_heights() {
+    /// One box the Map door drew: its laid height and layout scale in logical px, and what it is.
+    struct Box {
+        height: f32,
+        scale: f32,
+        chip: bool,
+        band: bool,
+    }
     let mut app = editor("sizes");
     let world = app.world_mut();
     // A list row is gooey's `Role::ListRow` and carries no `RowRest` since #552; it is still one of the boxes measured here.
-    let mut drawn: Vec<f32> = world
-        .query::<(&ComputedNode, Has<RowRest>, Option<&bevy_gooey::Role>)>()
+    let measured: Vec<Box> = world
+        .query::<(&ComputedNode, Has<RowRest>, Option<&bevy_gooey::Role>, Option<&bevy_gooey::StyleClass>)>()
         .iter(world)
-        .filter(|(_, chip, role)| *chip || matches!(role, Some(bevy_gooey::Role::ListRow)))
-        .map(|(c, ..)| c.size().y * c.inverse_scale_factor())
+        .filter(|(_, chip, role, ..)| *chip || matches!(role, Some(bevy_gooey::Role::ListRow)))
+        .map(|(c, _chip, role, class)| Box {
+            height: c.size().y * c.inverse_scale_factor(),
+            scale: c.inverse_scale_factor().recip(),
+            chip: role.is_some_and(|role| *role == Role::Chip),
+            band: class.is_some_and(|class| class.0.iter().any(|name| name == "editor-category-header")),
+        })
         .collect();
+    let mut drawn: Vec<f32> = measured.iter().map(|b| b.height).filter(|height| *height > 0.0).collect();
     drawn.sort_by(f32::total_cmp);
-    // The terminal's own chips (two of the 20 px ones at 4a12b153) are laid out to nothing now: the pane is collapsed by default (#421), merged from fleet/seams. The rest are as they were.
-    // **Four more chips than `4a12b153` measured** (#494's own chip work, #526): the Map door carries
-    // fourteen now, and the four new ones are laid out at the same two heights as their neighbours.
-    // Owner exception (2026-11-21): a regenerated baseline, not a loosened check -- every height is
-    // still compared, and `the_g87_nodes_are_gooeys` remains the assertion that no box drifts.
-    // **Three fewer since #684**: the Notes panel's `Show: all` and `Send all drafts` (24.17 each) and the hidden
-    // journal's `Check view` (0) were `chrome::button`s and are gooey's `button` now, painted by the skin and
-    // carrying no `RowRest`. Owner exception, as above: the eleven that remain are compared at their heights.
-    // **One more since #669**: the status band's `Art N%` control is a chip, laid out at the band's 20 px like its
-    // neighbours. An added box at an existing height, measured in the 2026-11-27 gate; every height is still compared.
-    let was = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 20.0, 20.0, 20.0, 36.67];
-    assert_eq!(drawn.len(), was.len(), "the Map door carries twelve chips and rows: {drawn:?}");
-    for (got, want) in drawn.iter().zip(was) {
-        assert!((got - want).abs() < 0.1, "a box is {got} tall, it was {want}: {drawn:?}");
+    // The Map door still carries twelve boxes: eight laid to nothing (the collapsed terminal's), one group band,
+    // two chips and the palette row.
+    assert_eq!(measured.len(), 12, "the Map door carries twelve chips and rows: {drawn:?}");
+    let mut scales: Vec<f32> = measured.iter().map(|b| b.scale).collect();
+    scales.sort_by(f32::total_cmp);
+    let scale = scales[0];
+    assert!(scales.iter().all(|other| (*other - scale).abs() < 1e-4), "every box is laid at one layout scale: {scales:?}");
+    let floor = bevy_dark_factory::style::target_px();
+    let ceiling = bevy_dark_factory::style::target_floor_px() + 1.0 / scale;
+    let controls: Vec<&Box> = measured.iter().filter(|b| b.height > 0.0 && !b.band).collect();
+    assert_eq!(controls.len(), 3, "the Map door draws two chips and a row beside its group band: {drawn:?}");
+    for box_ in &controls {
+        assert!(
+            box_.height >= floor - 1e-4,
+            "a box is {} px tall, under the {floor} px target floor (#731): {drawn:?}",
+            box_.height
+        );
+        if box_.chip {
+            assert!(
+                box_.height <= ceiling + 1e-3,
+                "a chip is {} px tall, more than the {ceiling} px the floor asks at layout scale {scale}: {drawn:?}",
+                box_.height
+            );
+        }
     }
 }
 
