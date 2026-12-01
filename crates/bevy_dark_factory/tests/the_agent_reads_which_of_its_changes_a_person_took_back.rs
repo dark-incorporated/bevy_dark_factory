@@ -12,8 +12,9 @@
 //!
 //! - **`blueprint_state.standing.undone_by_person`** names the ids a person took back, among the ids the
 //!   agent wrote in its open turn and the last turn it presented;
-//! - **the card leaves an undone id off its steps**, and the agent's answer says who took it back and
-//!   through which route;
+//! - **the card keeps an undone id in its step, marked `, taken back`** (#739 made the card's Steps the plan's
+//!   level, so an operation sits under its step rather than standing as one), and the agent's answer says who
+//!   took it back and through which route;
 //! - **an id the agent itself undid is not the person's**, so the agent is not told its own undo was
 //!   done to it.
 
@@ -112,7 +113,12 @@ fn a_person_undoing_one_agent_change_is_reported_by_the_state() {
     );
 }
 
-/// **Presenting all three ids after the person's Cmd+Z** shows two on the card and names the third as taken back.
+/// **Presenting all three ids after the person's Cmd+Z** lists all three operations under the card's steps, the
+/// third marked `, taken back`, and names it under Taken back too.
+///
+/// Since #739 the card's Steps are the plan's level, so an operation a person took back stays in its step and says
+/// so on its own line — the shape #738 drew (an undone change left off the steps entirely) is gone — and the
+/// answer's `steps` count is the standing changes, which is still two of three.
 #[test]
 fn the_card_leaves_out_what_a_person_took_back_and_says_so() {
     let root = fixtures::Fixture::new(&format!("standing_card_{}", std::process::id()))
@@ -132,11 +138,66 @@ fn the_card_leaves_out_what_a_person_took_back_and_says_so() {
         "the answer names the third as taken back by a person through Cmd+Z: {made}"
     );
     let presented = app.world().resource::<bevy_dark_factory::present::Presenting>().0.clone().expect("a presentation");
-    // **The steps hold two lines and not the third**, and the card names the third under Taken back: the block a
-    // person checks must not say a change is there when it is gone, and must say why it is not.
+    // **Every operation of the turn is a line under its step, and the one a person took back says so on its own
+    // line** (#739): the card's Steps are the plan's level, so the operations are one level down, each in the log's
+    // own sentence; the third keeps its place there carrying `, taken back`, and no change that still stands
+    // carries the mark — the block a person checks must not say a change is there when it is gone, nor say it is
+    // gone when it is there.
     let steps = presented.body.split("Taken back:").next().unwrap_or_default();
-    assert_eq!(steps.matches("placed crate@").count(), 2, "two steps on the card: {}", presented.body);
-    assert!(!steps.contains(&third), "the steps do not list the undone id: {}", presented.body);
+    let operations: Vec<&str> = steps
+        .lines()
+        .filter(|line| {
+            line.starts_with(bevy_dark_factory::present::STEP_LINE_PREFIX)
+                && line.contains("placed crate@")
+        })
+        .collect();
+    assert_eq!(
+        operations.len(),
+        3,
+        "all three operations are lines under a step: {}",
+        presented.body
+    );
+    // The card's line is the log's own sentence, which names the placed piece and its cell rather than the operation
+    // id, so the third's line is found by the sentence the log wrote for it, read past the line's mark and the
+    // taken-back mark when it carries one.
+    let third_sentence = log(&app)
+        .into_iter()
+        .find(|entry| entry.operation_id == third)
+        .and_then(|entry| entry.result)
+        .unwrap_or_else(|| panic!("the log holds a result sentence for `{third}`"));
+    let sentence_of = |line: &str| {
+        let under_mark = line
+            .strip_prefix(bevy_dark_factory::present::STEP_LINE_PREFIX)
+            .unwrap_or_default();
+        under_mark
+            .strip_suffix(", taken back")
+            .unwrap_or(under_mark)
+            .to_owned()
+    };
+    let third_line = operations
+        .iter()
+        .copied()
+        .find(|line| sentence_of(line) == third_sentence)
+        .unwrap_or_else(|| {
+            panic!(
+                "the third placement is a line under its step: {}",
+                presented.body
+            )
+        });
+    assert!(
+        third_line.ends_with(", taken back"),
+        "the change a person took back says so on its own line: {third_line}"
+    );
+    for line in operations
+        .iter()
+        .copied()
+        .filter(|line| *line != third_line)
+    {
+        assert!(
+            !line.contains("taken back"),
+            "a change that still stands carries no taken-back mark: {line}"
+        );
+    }
     let taken = presented.body.split("Taken back:").nth(1).unwrap_or_default();
     assert!(taken.contains(&third), "the card names the undone id as taken back: {}", presented.body);
     assert!(taken.contains("taken back by a person, Cmd+Z"), "the card says who took it back, and how: {}", presented.body);
