@@ -269,8 +269,11 @@ pub const TOOLS: &[ToolDoc] = &[
                        clock: frame_ms (wall time between frames), busy_ms (work done inside one \
                        frame) and fps; a high frame_ms with a low busy_ms is the machine, not the \
                        editor. The notes section lists the sent and claimed notes (id, \
-                       holder, lease_until); pass note=<id> for that note's bundle: text, area and \
-                       margin, nearby pieces, the palette, the camera, a picture recipe and earlier notes. \
+                       holder, lease_until); pass note=<id> for that note's brief, bounded so a big map costs the same \
+                       as a small one: focus (each anchor in full — the piece, its transform, its look and \
+                       who last touched it), sentence (the note and its roles in one line), near (the \
+                       pieces within reach, capped), far (the rest of the map counted per kind) and the \
+                       kinds they hold, where the kit's whole palette used to be. \
                        repetition names up to 10 visible repeats (the same piece at one yaw and tip \
                        within 6 m; any yaw for a round kind), the one a player notices first first: \
                        descriptor, patched, role (clutter or structure), pieces, pairs, score; total \
@@ -888,7 +891,7 @@ pub fn schemas() -> Value {
             "additionalProperties": false,
             "properties": {
                 "pinned_from": {"type": "integer", "minimum": 0, "default": 0, "description": "Where the pinned list starts, in map order. 0 is the first pin."},
-                "note": {"type": "string", "description": "A sent note's id; the answer's notes.bundle is everything needed to work it."}
+                "note": {"type": "string", "description": "A sent note's id; the answer's notes.brief is the bounded brief to work it: focus, sentence, near, far, kinds and operations."}
             }
         },
         "blueprint_list_pieces": {

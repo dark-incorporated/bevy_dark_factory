@@ -525,10 +525,12 @@ pub struct StateParams {
     /// more than 50 pins, the answer's `pinned_next` names the value to pass for the next page.
     #[serde(default)]
     pub pinned_from: usize,
-    /// **A sent note's id, to read everything needed to work it** (the answer's `notes.bundle`): its
-    /// text, its area and margin, the pieces near it, the kit's palette, the camera the person had,
-    /// how to get a picture of the area, and the earlier notes and how they turned out. Claim the note
-    /// first with `note_claim`; `notes.sent` lists what can be claimed.
+    /// **A sent note's id, to read the bounded brief to work it** (the answer's `notes.brief`, #715): its
+    /// `focus` (each anchor in full — the piece, its transform, its look, and who last touched it), its
+    /// `sentence`, the pieces `near` and the rest of the map `far`, and the kinds of things the anchors hold.
+    /// Bounded by its own caps, so a map of twenty thousand pieces costs the same as a map of ten, and built
+    /// when you read it rather than stored. Claim the note first with
+    /// `note_claim`; `notes.sent` lists what can be claimed, and `before` carries the frame you were shown.
     #[serde(default)]
     pub note: Option<String>,
 }
@@ -1163,8 +1165,11 @@ impl Blueprint {
                        clock: frame_ms (wall time between frames), busy_ms (work done inside one \
                        frame) and fps; a high frame_ms with a low busy_ms is the machine, not the \
                        editor. The notes section lists the sent and claimed notes (id, \
-                       holder, lease_until); pass note=<id> for that note's bundle: text, area and \
-                       margin, nearby pieces, the palette, the camera, a picture recipe and earlier notes. \
+                       holder, lease_until); pass note=<id> for that note's brief, bounded so a big map costs the same \
+                       as a small one: focus (each anchor in full — the piece, its transform, its look and \
+                       who last touched it), sentence (the note and its roles in one line), near (the \
+                       pieces within reach, capped), far (the rest of the map counted per kind) and the \
+                       kinds they hold, where the kit's whole palette used to be. \
                        repetition names up to 10 visible repeats (the same piece at one yaw and tip \
                        within 6 m; any yaw for a round kind), the one a player notices first first: \
                        descriptor, patched, role (clutter or structure), pieces, pairs, score; total \

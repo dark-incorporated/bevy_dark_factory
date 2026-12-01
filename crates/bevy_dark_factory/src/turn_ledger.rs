@@ -355,6 +355,25 @@ impl TurnLedger {
         self.open.is_some()
     }
 
+    /// **The before picture of the turn that is open**, as the ledger holds it: the picture taken when the
+    /// agent's first write arrived, so it is the frame the person was looking at (#460). `None` with no turn
+    /// open, `Some` with the reason when the picture did not land — exactly one of the two is set, as
+    /// [`crate::turn_store::Shot`] states.
+    ///
+    /// **Why the note brief reads it.** A claim is the agent's first act on a note and a write of the ledger's
+    /// (`note_claim` writes the notes file), so the turn it opens asks for the before picture then. Asking for a
+    /// second readback for the note would be the same frame taken twice and the after picture's settle
+    /// counter reset for nothing (NS-20, #715).
+    pub fn open_turn_before(&self) -> Option<&crate::turn_store::Shot> {
+        let open = self.open.as_ref()?;
+        match &open.before {
+            Slot::Settled(shot) => Some(shot),
+            // **Asked and not yet landed** is not a picture: the brief says so rather than guessing at what
+            // the readback will hold.
+            Slot::Asked(_) => None,
+        }
+    }
+
     /// Whether hand-backs are waiting for a settled view or a picture.
     pub fn waiting_to_finish(&self) -> usize {
         self.finishing.len()

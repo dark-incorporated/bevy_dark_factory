@@ -1313,6 +1313,10 @@ struct Loaded<'w> {
     /// so a seventeenth is not one.
     pause: Option<Res<'w, crate::night_shift::AgentPause>>,
     pause_refusals: Option<Res<'w, crate::night_shift::PauseRefusals>>,
+    /// **The turn ledger**, for the before picture a note's brief carries (NS-20, #715): a claim opens a turn
+    /// and the ledger asks for that picture then, so the note reads it here rather than asking for a second
+    /// readback of the same frame. A read, so it belongs in this bundle and not in the seventeenth parameter.
+    turns: Option<Res<'w, crate::turn_ledger::TurnLedger>>,
 }
 
 /// **The parameters of `blueprint/state`.** Only the pin page is a parameter; the rest of the summary is
@@ -1324,8 +1328,9 @@ pub struct StateParams {
     pub pinned_from: usize,
     /// The first library id to name, counted in library order. `0` is the start of the list.
     pub descriptors_from: usize,
-    /// A sent or claimed note's id, to get everything needed to work it (#91): its text, area and
-    /// margin, the pieces near it, the kit's palette, the camera, how to get a picture, earlier notes.
+    /// A sent or claimed note's id, to get the bounded brief to work it (#91, #715): its `focus` (each anchor
+    /// in full), `sentence`, `near`, `far`, `kinds` and the ledger's `before` picture. Every list in it is
+    /// capped, so the answer does not grow with the map.
     pub note: Option<String>,
 }
 
@@ -1391,7 +1396,7 @@ fn editor_state(
     #[cfg(feature = "bevy_elements")] clock: Option<Res<bevy_elements::WorldClock>>,
     #[cfg(feature = "bevy_elements")] scrub: Option<Res<crate::environment::ClockScrub>>,
 ) -> Result<Value, String> {
-    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals } = loaded;
+    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns } = loaded;
     // **Is the workbench the screen?** Read once, because two fields ask it: `screen` names the screen and
     // `mode` only means anything while this holds (#601).
     // **The viewport is the marked node; the window is the widest unmarked one** ([`measure_rects`], the
@@ -1617,12 +1622,13 @@ fn editor_state(
         "ui": ui,
         "terminal": terminal_state,
         "jobs": working,
-        // **The notes an agent can claim, and with `note` the bundle to work one** (#91).
-        "notes": open.as_ref().map(|o| crate::ops_notes::state_json(
+        // **The notes an agent can claim, and with `note` the bounded brief to work one** (#91, #715).
+        "notes": open.as_ref().map(|o| crate::ops_notes::state_json_with_before(
             o,
             project.as_ref().map(|p| &p.library),
             params.note.as_deref(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+            turns.as_deref().and_then(crate::turn_ledger::TurnLedger::open_turn_before).map(|shot| serde_json::to_value(shot).unwrap_or(Value::Null)),
         )),
         // **The dream boards** (SG-03, #402): the open map's level, and every place that has one, each picture with its
         // caption and whether its file is on this machine. It took the place of `references`.
