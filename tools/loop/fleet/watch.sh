@@ -1,24 +1,74 @@
 #!/bin/bash
 # watch.sh: blocks until a fleet worker reports, then prints one report line and exits 0.
-# Reads /tmp/fleet-mgr/roster.txt, one "<host|local> <cluster>" per line (agent w<cluster>, result /tmp/fleet/result-<cluster>.md).
-# Every 30 s it reads each worker's FLEET-ISSUE and FLEET-RESULT lines; the first one not yet in /tmp/fleet-mgr/seen.txt is
-# printed as "<host> <cluster> <line>", appended to seen.txt, and the script exits. A worker with no FLEET-RESULT whose herdr
-# revision has not moved for 6 polls prints "STALL <host> <cluster>" and exits. herdr's agent_status reads idle mid-turn,
-# so the revision counter (it moves with omp's spinner) is the liveness signal.
-MGR=/tmp/fleet-mgr
-ROSTER=$MGR/roster.txt SEEN=$MGR/seen.txt
-STALL_POLLS=6 POLL_S=30
+# Reads $MGR/roster.txt, one "<host|local> <cluster>" per line (agent w<cluster>, result $RESULTS/result-<cluster>.md).
+# Every POLL_S seconds it reads each worker's FLEET-ISSUE and FLEET-RESULT lines; the first one not yet in $MGR/seen.txt
+# is printed as "<host> <cluster> <line>", appended to seen.txt, and the script exits.
+# A worker with no FLEET-RESULT whose `herdr agent get` answers result.agent.revision unchanged for STALL_POLLS polls
+# prints "STALL <host> <cluster>" and exits. One whose `agent get` answers error.code "agent_not_found" for GONE_POLLS
+# polls (3 polls of POLL_S seconds) prints "DEAD <host> <cluster>" and exits: the herdr session restarted, the agent is
+# gone, and whatever it never committed is still in its worktree. An answer with no JSON object in it at all (ssh or
+# herdr unreachable, a timeout, empty output) says nothing about the agent: no counter moves and nothing prints, so a
+# network outage never marks a lane dead. herdr's agent_status reads idle mid-turn, so the revision counter (it moves
+# with omp's spinner) is the liveness signal.
+MGR=${MGR:-/tmp/fleet-mgr}
+RESULTS=${RESULTS:-/tmp/fleet}                 # a worker's result file: $RESULTS/result-<cluster>.md
+REMOTE_RESULTS=${REMOTE_RESULTS:-$RESULTS}     # the same path as the host sees it
+ROSTER=${ROSTER:-$MGR/roster.txt} SEEN=${SEEN:-$MGR/seen.txt} REVS=${REVS:-$MGR/revs}
+POLL_S=${POLL_S:-30}                           # seconds between polls
+STALL_POLLS=${STALL_POLLS:-6}                  # polls of POLL_S seconds an unchanged revision may sit before STALL
+GONE_POLLS=${GONE_POLLS:-3}                    # polls of POLL_S seconds an agent_not_found answer may sit before DEAD
+
+# verdict <answer>: what one `herdr agent get` answer says about the agent, on stdout.
+#   "rev <revision>"  result.agent.revision -- the agent is there and this is its revision;
+#   "gone"            error.code "agent_not_found" -- the agent no longer exists;
+#   "unreachable"     anything else, or nothing at all -- the host could not be asked, which says nothing about it.
+verdict() {
+  case "$1" in
+  *'{'*) ;;
+  *)
+    echo unreachable
+    return
+    ;;
+  esac
+  printf '%s' "$1" | python3 -c '
+import json, sys
+
+
+def get(node, *keys):
+    for key in keys:
+        if not isinstance(node, dict):
+            return None
+        node = node.get(key)
+    return node
+
+
+try:
+    payload = json.loads(sys.stdin.read())
+except ValueError:
+    print("unreachable")
+else:
+    revision = get(payload, "result", "agent", "revision")
+    if revision is not None and revision != "":
+        print("rev %s" % revision)
+    elif get(payload, "error", "code") == "agent_not_found":
+        print("gone")
+    else:
+        print("unreachable")
+'
+}
+
 touch "$SEEN"
-REVS=$MGR/revs  # one file per worker holding "<revision> <unchanged polls>"; macOS bash 3.2 has no associative arrays
+# One file per worker holding "<revision> <unchanged polls>", and one beside it with the agent_not_found polls;
+# macOS bash 3.2 has no associative arrays.
 mkdir -p "$REVS"
 while :; do
   while read -r host cluster; do
     [ -n "$cluster" ] || continue
     if [ "$host" = local ]; then
-      lines=$(grep -hE '^(FLEET-ISSUE|FLEET-RESULT)' "/tmp/fleet/result-$cluster.md" 2>/dev/null)
+      lines=$(grep -hE '^(FLEET-ISSUE|FLEET-RESULT)' "$RESULTS/result-$cluster.md" 2>/dev/null)
       H=(herdr)
     else
-      lines=$(ssh -n "$host" "grep -hE '^(FLEET-ISSUE|FLEET-RESULT)' /tmp/fleet/result-$cluster.md 2>/dev/null" 2>/dev/null)
+      lines=$(ssh -n "$host" "grep -hE '^(FLEET-ISSUE|FLEET-RESULT)' $REMOTE_RESULTS/result-$cluster.md 2>/dev/null" 2>/dev/null)
       H=(herdr --machine "$host")
     fi
     while IFS= read -r line; do
@@ -29,16 +79,39 @@ while :; do
         exit 0
       fi
     done <<<"$lines"
-    printf '%s\n' "$lines" | grep -q '^FLEET-RESULT' && continue
-    rev=$("${H[@]}" agent get "w$cluster" </dev/null 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin)["result"]["agent"]["revision"])' 2>/dev/null)
+    # A bash pattern rather than a grep: the loop polls every worker every POLL_S seconds, and a process start per
+    # poll per worker is the loop's own cost, not a check.
+    case "$lines" in
+    FLEET-RESULT* | *$'\n'FLEET-RESULT*) continue ;;
+    esac
     key="$REVS/$host-$cluster"
-    prev="" count=0; [ -f "$key" ] && read -r prev count <"$key"
-    if [ -n "$rev" ] && [ "$rev" = "$prev" ]; then count=$(( ${count:-0} + 1 )); else count=0; fi
-    printf '%s %s\n' "$rev" "$count" >"$key"
-    if [ "$count" -ge "$STALL_POLLS" ]; then
-      echo "STALL $host $cluster"
-      exit 0
-    fi
+    v=$(verdict "$("${H[@]}" agent get "w$cluster" </dev/null 2>/dev/null)")
+    case "$v" in
+    gone)
+      # A herdr restart can hand the new agent the revision the old one had, so the run recorded before this poll is
+      # ended here: the revision file is cleared, and case (a)'s own rule -- a revision that differs resets the count
+      # -- starts over when the agent is seen again. The rev arm below is otherwise exactly as it was.
+      printf -- '- 0\n' >"$key"
+      gone=0; [ -f "$key.gone" ] && read -r gone <"$key.gone"
+      gone=$(( ${gone:-0} + 1 ))
+      printf '%s\n' "$gone" >"$key.gone"
+      if [ "$gone" -ge "$GONE_POLLS" ]; then
+        echo "DEAD $host $cluster"
+        exit 0
+      fi
+      ;;
+    rev*)
+      rev=${v#rev }
+      printf '0\n' >"$key.gone"
+      prev="" count=0; [ -f "$key" ] && read -r prev count <"$key"
+      if [ -n "$rev" ] && [ "$rev" = "$prev" ]; then count=$(( ${count:-0} + 1 )); else count=0; fi
+      printf '%s %s\n' "$rev" "$count" >"$key"
+      if [ "$count" -ge "$STALL_POLLS" ]; then
+        echo "STALL $host $cluster"
+        exit 0
+      fi
+      ;;
+    esac
   done <"$ROSTER"
   sleep "$POLL_S"
 done
