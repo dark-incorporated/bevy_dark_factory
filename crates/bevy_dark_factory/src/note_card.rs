@@ -294,12 +294,13 @@ fn sync_note_cards(
                 // **Over the art, and counted against it** (NS-25, #727): a pill stands on the map at its
                 // note's anchor, so `rects.art_share_net` subtracts it from the art's share.
                 crate::chrome::Floats,
-                // **The floating backing** (NS-26, #728): `placed` already makes this a `Role::Chip`; these classes are
-                // the sheet's inset and its opaque fill. **The glyph inside is a `bevy_gooey::button`**, which the skin
-                // paints with its own `surface_raised`, so what the class buys the glyph is a plate behind that button:
-                // the button's own words are judged against the button's fill, and the chip the person sees them
-                // through is this pill's.
-                bevy_gooey::StyleClass::of("chrome-chip chrome-float"),
+                // **The floating backing and nothing else** (NS-26, #728): `placed` already makes this a `Role::Chip`
+                // and `.chrome-float` gives it the sheet's opaque fill. **Not `.chrome-chip`**, which is a text chip's
+                // inset: the pill is a 24 px square that must stay exactly the button's size, and the padding that class
+                // adds grew the box enough to fail `a_note_in_the_docks_band_keeps_its_pill` at a note 14 px inside the
+                // slot's edge. The glyph inside is a `bevy_gooey::button` the skin paints with its own
+                // `surface_raised`, so its words are judged against that button's fill.
+                bevy_gooey::StyleClass::of("chrome-float"),
                 NotePill { id: id.clone() },
                 bevy::prelude::AccessibleLabel::new(name),
             ));

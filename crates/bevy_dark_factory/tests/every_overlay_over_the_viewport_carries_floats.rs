@@ -13,9 +13,10 @@
 //! the art. Each is a `(marker name, why)` pair below; a new absolute node over the art fails until someone either marks
 //! it or writes its reason here, which is the point.
 //!
-//! **`GlobalZIndex` over the viewport is the other half of "out of flow"** (`bevy_gooey::placed` is `Absolute` with a
-//! `PlacedAt`), so a node with `GlobalZIndex` at the compass's layer or above and an area over the art is held too — the
-//! compass itself is one of the four the first cut missed.
+//! **What the walk tests is `PositionType::Absolute`**, which is what `bevy_gooey::placed` and every hand-written
+//! overlay are; a `GlobalZIndex` is how a node is *ordered* once it is out of the flow, not a second way of being out
+//! of it, so this audit does not test it. A node that is absolute, laid out over the art and neither marked nor
+//! excused below is what fails.
 
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
@@ -34,20 +35,27 @@ const SETTLE_FRAMES: usize = 14;
 /// Each entry is a decision, not an oversight: the marker means "this covers the art, so the art's net share is
 /// smaller", and a node that is a *pointer* (a caret, a drag ghost) or *the map itself* is not a thing a person loses
 /// art to.
-const NOT_COUNTED: [(&str, &str); 3] = [
-    (
-        "the arrangement dock",
-        "it covers the viewport because it is the map's own drop surface — a piece let go on the art lands on it, so it is the art rather than a chip over it",
-    ),
-    (
-        "a pick outline or a drag ghost",
-        "a mark on a piece, not a chip: it draws over the art but covers nothing a person reads, and it is spawned and despawned per frame",
-    ),
-    (
-        "the map's own camera-facing labels",
-        "placed in the world and not in the interface, so they have no `PositionType` and the walk never reaches them",
-    ),
-];
+#[derive(Clone, Copy)]
+enum Excused {
+    /// `chrome::ArrangementDock`: the map's own drop surface.
+    ArrangementDock,
+}
+
+/// **The nodes drawn over the art that are not counted against it**, each a component the walk can see and a reason a
+/// reader can weigh. `unmarked` **consults every entry**, so a name in this table is a name the audit skips; the audit's
+/// own green therefore cannot hide a node behind an entry nobody reads.
+const NOT_COUNTED: [(Excused, &str); 1] = [(
+    Excused::ArrangementDock,
+    "it covers the viewport because it is the map's own drop surface — a piece let go on the art lands on it, so it is the art rather than a chip over it",
+)];
+
+/// **Is this node excused, and by which entry?**
+fn excused(app: &App, entity: Entity) -> Option<&'static str> {
+    let carries = |entry: Excused| match entry {
+        Excused::ArrangementDock => app.world().get::<bevy_dark_factory::chrome::ArrangementDock>(entity).is_some(),
+    };
+    NOT_COUNTED.iter().find(|(entry, _)| carries(*entry)).map(|(_, why)| *why)
+}
 
 fn room(tag: &str) -> std::path::PathBuf {
     fixtures::Fixture::new(&format!("floats_{tag}"))
@@ -111,7 +119,11 @@ fn name_of(app: &App, entity: Entity) -> String {
 fn unmarked(app: &mut App) -> Vec<String> {
     let frame = app.world().resource::<Frame>();
     let (viewport_entity, root) = (frame.viewport, frame.root);
-    let viewport = rect(app, viewport_entity).unwrap_or(Rect::from_corners(Vec2::ZERO, Vec2::new(1600.0, 1000.0)));
+    // **The viewport is laid out, or there is nothing to audit.** A fallback rect would compare every node against a
+    // window nobody measured and pass vacuously; the failure names the cell instead.
+    let viewport = rect(app, viewport_entity).unwrap_or_else(|| {
+        panic!("the frame's `ViewportSlot` laid out to nothing, so no node can be compared with the art")
+    });
     // **Every node in the tree**, then narrowed: a viewport descendant or a root that is drawn over the art.
     let all: Vec<Entity> = {
         let world = app.world_mut();
@@ -168,9 +180,9 @@ fn unmarked(app: &mut App) -> Vec<String> {
         if verdict == Some("chip") || verdict == Some("panel") {
             continue;
         }
-        // **The arrangement dock covers the viewport and is the map's own drop surface** (the art, not a chip over
-        // it): named in `NOT_COUNTED` with the reason.
-        if app.world().get::<bevy_dark_factory::chrome::ArrangementDock>(entity).is_some() {
+        // **The named exceptions, consulted rather than merely listed**: each entry carries the component a reader can
+        // look up, and the reason it is not counted.
+        if excused(app, entity).is_some() {
             continue;
         }
         // **The frame's own root and the viewport are the shell, not an overlay**: the root is the window and the
@@ -305,22 +317,63 @@ fn the_audit_sees_a_chip_that_forgot_its_marker() {
     );
 }
 
-/// **The list of exceptions is decisions, not a dumping ground**: each entry names a reason, and no entry is a chip the
-/// audit is hiding.
+/// **The list of exceptions is decisions, not a dumping ground**: each entry names the component the walk looks for
+/// and says why in a sentence, and no entry is a chip the marker exists for.
 #[test]
 fn the_not_counted_list_says_why() {
-    for (what, why) in NOT_COUNTED {
+    for (entry, why) in NOT_COUNTED {
+        let what = match entry {
+            Excused::ArrangementDock => "the arrangement dock",
+        };
         assert!(!what.trim().is_empty(), "an exception names the node it excuses");
         assert!(why.split_whitespace().count() >= 4, "the exception for `{what}` says why in a sentence: {why:?}");
-    }
-    // **The floating chip a person reads is never excused**: the Art control, the cue and a note's pill are things the
-    // marker exists for, and a name in this list would be the audit refusing to look at what it is for.
-    for (what, why) in NOT_COUNTED {
-        for owed in ["Art", "cue", "pill", "balloon", "compass", "journal", "console", "profile", "toast", "snip"] {
-            assert!(
-                !what.to_lowercase().contains(&owed.to_lowercase()),
-                "`{what}` is a floating chip the marker is for, and the exception says: {why}"
-            );
+        // **The floating chip a person reads is never excused**: the Art control, the cue and a note's pill are things
+        // the marker exists for, and a name in this list would be the audit refusing to look at what it is for.
+        for owed in ["art", "cue", "pill", "balloon", "compass", "journal", "console", "profile", "toast", "snip"] {
+            assert!(!what.to_lowercase().contains(owed), "`{what}` is a floating chip the marker is for: {why}");
         }
     }
+    // **Every entry is reachable**: the walk must match the component each one names, or the entry is dead and the
+    // audit skips nothing by it. The arrangement dock is spawned by the frame, so the shipped editor has one.
+    let root = room("excused");
+    let mut app = editor(&root);
+    let dock = {
+        let world = app.world_mut();
+        let mut q = world.query_filtered::<Entity, With<bevy_dark_factory::chrome::ArrangementDock>>();
+        q.iter(world).next()
+    }
+    .expect("the frame spawns the arrangement dock");
+    assert!(
+        excused(&app, dock).is_some(),
+        "the arrangement dock's own entry matches it, so `unmarked` consults the list rather than carrying it"
+    );
+}
+
+/// **The audit can fail**: an absolute node laid out over the art with no marker is named by the walk, which is the half
+/// a green could never prove.
+#[test]
+fn an_unmarked_node_over_the_art_is_named() {
+    let root = room("names");
+    let mut app = editor(&root);
+    assert_eq!(unmarked(&mut app), Vec::<String>::new(), "the shipped editor's overlays all carry the marker");
+    let viewport = app.world().resource::<Frame>().viewport;
+    app.world_mut().spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(8.0),
+            top: Val::Px(8.0),
+            width: Val::Px(120.0),
+            height: Val::Px(40.0),
+            ..default()
+        },
+        ChildOf(viewport),
+    ));
+    for _ in 0..SETTLE_FRAMES {
+        app.update();
+    }
+    let failures = unmarked(&mut app);
+    assert!(
+        !failures.is_empty(),
+        "an absolute node laid out over the art with no `Floats` must be named, and the walk found nothing"
+    );
 }

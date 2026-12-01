@@ -1287,8 +1287,9 @@ fn fit_docks_to_the_window(
     // window.** With the left panel preferring 380 and the right 264 the fraction is 0.6 for both, so the left dock
     // keeps 228 px where its own floor is 158 and the map is left 381.7 px of `viewport_min_w`'s 420 at 1024 x 640
     // (853 design px). Changing it to a per-side floor moves the map to 415 px and still misses, because the panels'
-    // margins are also in the row; the arithmetic is the docks' to own and out of this issue's scope, so the shortfall
-    // is named in `tests/the_shell_keeps_its_floors_at_every_window.rs`'s `NOT_PAID` with these numbers for the owner.
+    // margins are also in the row. **Fixing it is #733's**, which owns this arithmetic: the four cells it affects are
+    // named in `tests/the_shell_keeps_its_floors_at_every_window.rs`'s `NOT_PAID` with these numbers, and that list's
+    // entries are deleted when #733 lands.
     let floor_fraction = layout.dock_min_w() / sides.iter().copied().fold(f32::INFINITY, f32::min);
     let squeeze = squeeze.max(floor_fraction.min(1.0));
 
