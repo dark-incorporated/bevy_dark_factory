@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ux733-path-breaks** `270a99dd` A rig's mesh path breaks at a letter, so a populated ANIMATION panel stays inside its box at large text *No clip: a fix inside a dock's text; proved by a_panel_census_at_five_scales_over_populated_content*
 - **ux12-reveal-budget** `fdd5e393d1` Every transient overlay is bounded to the first render after its cause *No clip: visible, not yet recorded: fleet worker*
 - **ux-deploy-reaped-need** `2f36737be65ca6e9657bc17c707d7ded2683a488` deploy.py up treats an entry whose need was reaped as satisfied *No clip: tooling only; proved by tools/loop/fleet/test_deploy.py*
 - **ux13-view-lease** `d206ce93` A view the Night Shift changed is a lease, and one press gives it back *No clip: visible, not yet recorded: fleet worker*
