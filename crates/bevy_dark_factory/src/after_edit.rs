@@ -20,6 +20,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use bevy::prelude::*;
 use bevy_oracle::{Checks, Error as DecideError, Evidence, Finding, Transport};
 
+use crate::declared_turns::{self, DeclaredForTurns};
 use crate::ops::{Entry, Source};
 
 /// One agent operation whose after-edit checks are owed.
@@ -44,7 +45,7 @@ pub struct AfterEditQueue {
     pub pending: Vec<AgentEdit>,
     /// The last log sequence looked at. `None` until the first read, which takes the log as it stands
     /// as already seen: history is not re-checked each time the editor opens.
-    seen: Option<u64>,
+    pub seen: Option<u64>,
 }
 
 /// The operation name a person's **Check view** run carries, which a finding's line names.
@@ -110,32 +111,6 @@ fn last_seq(text: &str) -> Option<u64> {
         .max()
 }
 
-/// **Queue the checks owed for agent operations that landed since the last look.**
-fn queue_after_edit(
-    project: Option<Res<crate::project::Project>>,
-    mut queue: ResMut<AfterEditQueue>,
-) {
-    let Some(project) = project else {
-        return;
-    };
-    let Ok(text) = std::fs::read_to_string(crate::ops::oplog_path(project.as_ref())) else {
-        return;
-    };
-    let Some(newest) = last_seq(&text) else {
-        return;
-    };
-    match queue.seen {
-        // First look: what is there already was checked, or was not asked about, in its own session.
-        None => queue.seen = Some(newest),
-        Some(seen) if newest > seen => {
-            let fresh = agent_edits(&text, Some(seen));
-            queue.seen = Some(newest);
-            queue.pending.extend(fresh);
-        }
-        Some(_) => {}
-    }
-}
-
 /// **What the after-edit checks made of one agent operation.**
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditReport {
@@ -183,9 +158,10 @@ fn facts_of(edit: &AgentEdit) -> serde_json::Value {
     })
 }
 
-/// **Run every after-edit check on each operation.** `capture` supplies the pictures by name; today the
-/// editor supplies none, so any check that needs one is reported as skipped. Blocking: call it off the
-/// main thread.
+/// **Run every after-edit check on each operation.** `capture` supplies the pictures by name; the editor
+/// supplies the view and a close-up, and a check that needs one it was not given is reported as skipped.
+/// Blocking: call it off the main thread. A note's declared statements are in `checks`
+/// ([`crate::declared_turns`], #714), merged before the run, so one runner asks them all.
 pub fn run_due(
     edits: &[AgentEdit],
     checks: &Checks,
@@ -238,6 +214,7 @@ impl Default for Reports {
 #[derive(Resource, Default, Debug)]
 pub struct ShotWait {
     next: u64,
+    /// The edits a ticket is for, and how long they have waited (no declaration: the runner reads it).
     waiting: BTreeMap<u64, (Vec<AgentEdit>, u32)>,
 }
 
@@ -397,7 +374,9 @@ fn spawn_checks(
     pictures: Pictures,
     tx: Sender<Vec<EditReport>>,
     asks: (crate::decision_model::Source, std::path::PathBuf),
+    declared: Vec<String>,
 ) {
+    let checks = declared_turns::checks_with_the_turn(checks, &declared);
     std::thread::spawn(move || {
         // **The person's `decision_model`, read when the checks run** (DM-03, #454): one endpoint, and a choice that cannot be asked
         // (Remote with no key) fails each check with that sentence instead of asking the other model.
@@ -437,6 +416,7 @@ fn start_checks(
     mut journal: ResMut<crate::chrome::Journal>,
     view: Option<Res<crate::checks_view::ChecksView>>,
     decisions: crate::decision_model::Decisions,
+    declared_turns: Option<Res<DeclaredForTurns>>,
 ) {
     // A headless app has no window and so no picture of the editor to ask about: the owed checks stay
     // queued for whoever drains them, rather than every image check being reported as skipped.
@@ -447,6 +427,7 @@ fn start_checks(
         return;
     };
     let edits = std::mem::take(&mut queue.pending);
+    let declared = DeclaredForTurns::for_edits(declared_turns.as_deref(), &edits);
     let checks = match crate::checks_view::checks_for(view.as_deref(), &project.root) {
         Ok(c) => c,
         Err(e) => {
@@ -458,7 +439,7 @@ fn start_checks(
         return;
     };
     if !wants_picture(&checks) {
-        spawn_checks(edits, checks, Pictures::default(), tx, (decisions.source(), project.root.clone()));
+        spawn_checks(edits, checks, Pictures::default(), tx, (decisions.source(), project.root.clone()), declared);
         return;
     }
     let Ok(shot_tx) = shots.tx.lock().map(|t| t.clone()) else {
@@ -486,8 +467,10 @@ fn start_checks(
 }
 
 /// **Start the checks for operations whose picture landed, or whose wait ran out.**
+#[allow(clippy::too_many_arguments)] // a Bevy system's parameters are its queries and resources, one each
 fn launch_shot_checks(
     project: Option<Res<crate::project::Project>>,
+    declared_turns: Option<Res<DeclaredForTurns>>,
     reports: Res<Reports>,
     shots: Res<Shots>,
     mut wait: ResMut<ShotWait>,
@@ -512,7 +495,8 @@ fn launch_shot_checks(
         let (Ok(checks), Ok(tx)) = (crate::checks_view::checks_for(view.as_deref(), &project.root), reports.tx.lock().map(|t| t.clone())) else {
             continue;
         };
-        spawn_checks(edits, checks, pictures, tx, (decisions.source(), project.root.clone()));
+        let declared = DeclaredForTurns::for_edits(declared_turns.as_deref(), &edits);
+        spawn_checks(edits, checks, pictures, tx, (decisions.source(), project.root.clone()), declared);
     }
 }
 
@@ -530,6 +514,21 @@ fn collect_reports(reports: Res<Reports>, mut journal: ResMut<crate::chrome::Jou
     }
 }
 
+/// **This module's plugin**: the resources the checks need, and the chain that owes, starts and reports
+/// them.
+///
+/// # The chain, and why its order is the contract
+///
+/// 1. **The views follow their files**: each decides once per change whether the file it reads still
+///    reads, and the checks, log, data and reference views are registered in that step.
+/// 2. **`queue_after_edit`** reads the operation log, takes what has landed since its last look, and
+///    records what each line's own note declared ([`crate::declared_turns`], #714).
+/// 3. **`start_checks`** starts the run with those declarations merged in as questions of their own.
+/// 4. **`launch_shot_checks`** starts a run whose picture landed, or whose wait ran out, reading the
+///    same declarations through the same function, so the two paths ask one set of sentences.
+/// 5. **`collect_reports`** writes the findings into the journal, where Cmd+E shows them to the person
+///    whose edit it was.
+///
 pub struct AfterEditPlugin;
 
 impl Plugin for AfterEditPlugin {
@@ -538,6 +537,7 @@ impl Plugin for AfterEditPlugin {
         // **The two settings files are followed, not polled** (#501 item 18): the project's by its index, the person's by a folder outside the project.
         crate::project_index::ensure(app);
         crate::project_index::ensure_outside(app);
+        install_declared(app);
         app.add_observer(on_check_view)
             .init_resource::<AfterEditQueue>()
             .init_resource::<Reports>()
@@ -557,4 +557,69 @@ impl Plugin for AfterEditPlugin {
                 (crate::checks_view::sync_checks_view, crate::oplog_view::sync_oplog_view, crate::data_view::sync_data_view, crate::reference_view::sync_reference_view, crate::settings::follow_the_user_file, crate::settings::sync_settings, crate::agent_guide::sync_guide_reload, queue_after_edit, start_checks, launch_shot_checks, collect_reports).chain(),
             );
     }
+}
+
+/// **Queue the checks owed for agent operations that landed since the last look**, on any workspace: a
+/// project is what a queue needs, and the map only refines what it records.
+fn queue_after_edit(
+    project: Option<Res<crate::project::Project>>,
+    open: Option<Res<crate::project::OpenMap>>,
+    mut queue: ResMut<AfterEditQueue>,
+    mut declared_record: Option<ResMut<DeclaredForTurns>>,
+) {
+    // **A project is enough** (#714 review, round four): `OpenMap` exists only on the Map door, so
+    // requiring one left an agent's write on any other workspace unqueued and never checked. The map is
+    // optional and is used only to read a note's declaration, which is a refinement of the queue, not a
+    // condition of it.
+    let Some(project) = project.as_deref() else {
+        return;
+    };
+    let open = open.as_deref();
+    let Ok(text) = std::fs::read_to_string(crate::ops::oplog_path(project)) else {
+        return;
+    };
+    let Some(newest) = last_seq(&text) else {
+        return;
+    };
+    match queue.seen {
+        // First look: what is there already was checked, or was not asked about, in its own session.
+        None => queue.seen = Some(newest),
+        Some(seen) if newest > seen => {
+            let fresh = agent_edits(&text, Some(seen));
+            queue.seen = Some(newest);
+            note_what_the_lines_declared(declared_record.as_deref_mut(), open, &text, &fresh);
+            queue.pending.extend(fresh);
+        }
+        Some(_) => {}
+    }
+}
+
+/// **Record what each line's own note declared** (#714, NS-19), from the log in hand: the per-line promise
+/// the runner asks, read at the frame the line is queued. A claim's history changes only between frames, so
+/// this is the note as it stood when the write landed.
+fn note_what_the_lines_declared(
+    declared: Option<&mut DeclaredForTurns>,
+    open: Option<&crate::project::OpenMap>,
+    text: &str,
+    fresh: &[AgentEdit],
+) {
+    let (Some(declared), Some(open)) = (declared, open) else {
+        return;
+    };
+    let Ok(notes) = blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(&open.map_path)) else {
+        return;
+    };
+    let lines: Vec<Entry> = text.lines().filter_map(|l| serde_json::from_str::<Entry>(l).ok()).collect();
+    for edit in fresh {
+        if let Some(note) = lines.iter().find(|e| e.seq == edit.seq).and_then(|e| e.note.as_deref()) {
+            declared.record(edit.seq, DeclaredForTurns::of(&notes, note));
+        }
+    }
+}
+
+/// **The systems and resources this module owns**, one list, so the plugin's body above stays the shape it
+/// has always had and the declarations a claim makes are registered beside the code that reads them
+/// (#714).
+fn install_declared(app: &mut App) {
+    app.init_resource::<DeclaredForTurns>();
 }

@@ -128,6 +128,10 @@ pub fn of(open: &OpenMap, notes: &Notes, id: &str, library: Option<&blueprint_mo
         // **The frame before the agent's first write**, from the turn ledger (this module's header says why a
         // claim is where it is taken). `null` when the caller had no ledger — never a guessed picture.
         "before": before,
+        // **What the claim said this turn would touch, and what it touched once measured** (#714, NS-19):
+        // `writes`, `statements`, `touched` and `undeclared`. `null` for a note whose claim declared nothing,
+        // which is the ordinary claim — the agent reads its own promise rather than a guess at one.
+        "declaration": note.declaration(),
         // **The area and its margin**, which is the fence an agent's writes are held to.
         "reach_cells": note.site.as_ref().map(|s| { let r = s.reach(); [r.0, r.1, r.2, r.3] }),
         "margin": note.site.as_ref().map_or(notes::DEFAULT_MARGIN, |s| s.margin),

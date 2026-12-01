@@ -176,7 +176,44 @@ type PillKey = (String, &'static str);
 ///
 /// The last row is **what the note does not reach yet** (#713): the pieces a fence refusal named
 /// outside it, which the Widen button adds as change anchors. Empty when nothing stands outside.
-type CardKey = (&'static str, String, Option<String>, Vec<String>, Vec<String>, Vec<String>);
+///
+/// The tuple's last item is **what the claim said it would touch, and what the resolve measured**
+/// (#714, NS-19): the declared write set, the statements, and — once the work is done — the pieces the
+/// turn touched that were not declared. Empty for a note nobody declared anything on.
+type CardKey = (&'static str, String, Option<String>, Vec<String>, Vec<String>, Vec<String>, DeclarationKey);
+
+/// A note's declaration as the card draws it: the claim's own line, the measurement's line, and each
+/// statement on a row of its own.
+type DeclarationKey = (Option<String>, Option<String>, Vec<String>);
+
+/// **The two lines a declaration puts on the card** (#714, NS-19), or none for a note that declared
+/// nothing.
+///
+/// **Before the first write** the card says what the turn means to touch, which is the feedforward Yen
+/// et al. measured: *"After viewing the interpretation, participants pressed the 'Commit' button 32.4%
+/// more frequently in the third stage compared to that in the second."*
+/// (10.1145/3706598.3713822). **After the resolve** it says what it actually touched that it had not
+/// said, which is the same account closed. A declaration with no write set and no statement draws
+/// nothing: an empty promise would read as a promise kept.
+fn declaration_lines(note: &blueprint_model::notes::Note) -> DeclarationKey {
+    let Some(declaration) = note.declaration() else {
+        return (None, None, Vec::new());
+    };
+    if declaration.is_empty() {
+        return (None, None, Vec::new());
+    }
+    // **The line is the write set and the count**; each statement is drawn on its own row below it, in
+    // the agent's words and unwrapped by a count (#714 review, item 3).
+    let said = format!("to {}", declaration.said());
+    // **The measurement is only there once the turn is over**, and only says something when there is
+    // something to say: a turn that touched exactly what it declared draws no second line, because that
+    // is the ordinary case and a line saying "nothing" on every note is noise a person learns to skip.
+    let measured = (!declaration.touched.is_empty()).then(|| match declaration.undeclared.len() {
+        0 => format!("touched {} as declared", declaration.touched.len()),
+        n => format!("touched {} not declared: {}", n, declaration.undeclared.join(", ")),
+    });
+    (Some(said), measured, declaration.statements)
+}
 
 fn glyph(note: &blueprint_model::notes::Note) -> &'static str {
     match &note.state {
@@ -260,7 +297,7 @@ fn sync_note_cards(
                 _ => (Vec::new(), Vec::new()),
             };
             let outside = state.as_deref().map_or_else(Vec::new, |s| outside_pieces(n, &s.widening));
-            (n.id.clone(), (n.status(), n.text.clone(), n.pending_question().map(str::to_owned), assumptions, captures, outside))
+            (n.id.clone(), (n.status(), n.text.clone(), n.pending_question().map(str::to_owned), assumptions, captures, outside, declaration_lines(n)))
         }),
         frame.viewport,
     );
@@ -321,7 +358,7 @@ fn sync_note_cards(
 
 /// **The card's body**, as a child of gooey's popover.
 fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, images: &mut Assets<Image>) {
-    let (status, text, question, assumptions, captures, outside) = key;
+    let (status, text, question, assumptions, captures, outside, (declared, measured, statements)) = key;
     // **`popover` brings its own `GlobalZIndex`** (#708): adding a second one is a duplicate
     // component and Bevy refuses the whole bundle, so the card's layer is gooey's.
     let mut card = commands.spawn((
@@ -334,6 +371,35 @@ fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, im
             TextColor(crate::chrome::ink().text),
             crate::chrome::typed(crate::chrome::text::BODY),
         ));
+        // **What it said it would touch, before it touches anything** (#714, NS-19): the claim's own
+        // write set and statements, drawn where the person already looks, because feedforward of the
+        // inferred action is what raised commits by 32.4% in Code Shaping
+        // (10.1145/3706598.3713822). **And what it touched that it had not said**, once the work is
+        // done: DirectGPT's "one revertible operation" (10.1145/3613904.3642462) is one turn to
+        // compare, so the account is closed against the turn and not against each write.
+        if let Some(line) = declared {
+            p.spawn((
+                Text::new(format!("declared {line}")),
+                TextColor(crate::chrome::ink().dim),
+                crate::chrome::typed(crate::chrome::text::LABEL),
+            ));
+        }
+        // **Each statement on its own row, in the agent's words**: what the after picture is asked, drawn
+        // where the person reads the note (#714, NS-19).
+        for statement in statements {
+            p.spawn((
+                Text::new(format!("will hold: {statement}")),
+                TextColor(crate::chrome::ink().dim),
+                crate::chrome::typed(crate::chrome::text::LABEL),
+            ));
+        }
+        if let Some(line) = measured {
+            p.spawn((
+                Text::new(line.clone()),
+                TextColor(crate::chrome::ink().accent),
+                crate::chrome::typed(crate::chrome::text::LABEL),
+            ));
+        }
         for line in assumptions {
             p.spawn((
                 Text::new(format!("assumed: {line}")),
