@@ -111,7 +111,6 @@ fn last_seq(text: &str) -> Option<u64> {
         .max()
 }
 
-
 /// **What the after-edit checks made of one agent operation.**
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditReport {
@@ -529,6 +528,7 @@ fn collect_reports(reports: Res<Reports>, mut journal: ResMut<crate::chrome::Jou
 ///    same declarations through the same function, so the two paths ask one set of sentences.
 /// 5. **`collect_reports`** writes the findings into the journal, where Cmd+E shows them to the person
 ///    whose edit it was.
+///
 pub struct AfterEditPlugin;
 
 impl Plugin for AfterEditPlugin {
@@ -559,20 +559,22 @@ impl Plugin for AfterEditPlugin {
     }
 }
 
-
-/// **Record what each line's own note declared** (#714, NS-19), from the log in hand: the per-line promise
-/// the runner asks, read at the frame the line is queued. A claim's history changes only between frames, so
-/// this is the note as it stood when the write landed.
-/// **Queue the checks owed for agent operations that landed since the last look.**
+/// **Queue the checks owed for agent operations that landed since the last look**, on any workspace: a
+/// project is what a queue needs, and the map only refines what it records.
 fn queue_after_edit(
     project: Option<Res<crate::project::Project>>,
     open: Option<Res<crate::project::OpenMap>>,
     mut queue: ResMut<AfterEditQueue>,
     mut declared_record: Option<ResMut<DeclaredForTurns>>,
 ) {
-    let (Some(project), Some(open)) = (project.as_deref(), open.as_deref()) else {
+    // **A project is enough** (#714 review, round four): `OpenMap` exists only on the Map door, so
+    // requiring one left an agent's write on any other workspace unqueued and never checked. The map is
+    // optional and is used only to read a note's declaration, which is a refinement of the queue, not a
+    // condition of it.
+    let Some(project) = project.as_deref() else {
         return;
     };
+    let open = open.as_deref();
     let Ok(text) = std::fs::read_to_string(crate::ops::oplog_path(project)) else {
         return;
     };
@@ -585,13 +587,16 @@ fn queue_after_edit(
         Some(seen) if newest > seen => {
             let fresh = agent_edits(&text, Some(seen));
             queue.seen = Some(newest);
-            note_what_the_lines_declared(declared_record.as_deref_mut(), Some(open), &text, &fresh);
+            note_what_the_lines_declared(declared_record.as_deref_mut(), open, &text, &fresh);
             queue.pending.extend(fresh);
         }
         Some(_) => {}
     }
 }
 
+/// **Record what each line's own note declared** (#714, NS-19), from the log in hand: the per-line promise
+/// the runner asks, read at the frame the line is queued. A claim's history changes only between frames, so
+/// this is the note as it stood when the write landed.
 fn note_what_the_lines_declared(
     declared: Option<&mut DeclaredForTurns>,
     open: Option<&crate::project::OpenMap>,

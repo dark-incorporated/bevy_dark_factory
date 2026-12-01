@@ -76,6 +76,7 @@ mod an_arrangement_swaps_back;
 mod an_issue_is_composed_previewed_and_filed;
 mod a_projects_servers_are_the_ones_omp_reads;
 mod an_agent_starts_with_the_model_the_settings_name;
+mod an_agent_write_is_queued_with_no_map_open;
 mod areas_drawn_on_the_map;
 mod back_and_forward_across_workspaces;
 mod back_and_forward_returns_to_a_cue_and_a_file;
