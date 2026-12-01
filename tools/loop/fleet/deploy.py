@@ -311,32 +311,37 @@ def launch(record: dict, host: str, base: str, brief: Path | None, runner: Runne
 
 
 def ensure_label(repo: str, runner: Runner) -> None:
-    listed = runner.run(["gh", "label", "list", "-R", repo])
-    if listed.returncode != 0:
-        print(f"gh label list -R {repo} failed: {listed.stderr.strip()}", file=sys.stderr)
-        sys.exit(1)
-    if "worker:fleet" in listed.stdout.split():
-        return
+    """Make `worker:fleet` in one idempotent call: `--force` makes an existing label a success.
+
+    `gh label list` prints 30 labels and the editor has 51, so a "not found" from it was a lie: the create then answered
+    "already exists; use --force" and `up` stopped right after launching a lane (director review round 3).
+    """
     created = runner.run(["gh", "label", "create", "worker:fleet", "-R", repo, "--color", "0E8A16",
-                          "--description", "claimed by a fleet worker"])
+                          "--description", "claimed by a fleet worker", "--force"])
     if created.returncode != 0:
-        print(f"gh label create worker:fleet -R {repo} failed: {created.stderr.strip()}", file=sys.stderr)
+        print(f"gh label create worker:fleet -R {repo} --force failed: {(created.stderr or created.stdout).strip()}",
+              file=sys.stderr)
         sys.exit(1)
 
 
-def claim_issues(record: dict, runner: Runner) -> None:
-    """Every issue a lane takes is marked `worker:fleet`; an `owner/repo#N` issue is labelled in its own repository."""
-    ensure_label(EDITOR, runner)
+def claim_issues(record: dict, runner: Runner, labelled: set[str]) -> None:
+    """Every issue a lane takes is marked `worker:fleet`; an `owner/repo#N` issue is labelled in its own repository.
+
+    `labelled` is the repositories this `up` has already made the label in, so five lanes of one repository make it once.
+    """
     for issue in record.get("issues") or []:
         if "#" in str(issue):
             repo, _, number = str(issue).partition("#")
         else:
             repo, number = record["repo"], str(issue)
-        if repo != EDITOR:
+        if repo not in labelled:
             ensure_label(repo, runner)
+            labelled.add(repo)
         proc = runner.run(["gh", "issue", "edit", number, "-R", repo, "--add-label", "worker:fleet"])
         if proc.returncode != 0:
-            print(f"gh issue edit {number} -R {repo} failed: {proc.stderr.strip()}", file=sys.stderr)
+            # The lane is live and recorded; only the marking failed. Say which, and leave the entry `launched`.
+            print(f"launched {record['name']} on {record['host']}, but labelling issue {number} failed: "
+                  f"{(proc.stderr or proc.stdout).strip()}", file=sys.stderr)
             sys.exit(1)
 
 
@@ -347,6 +352,7 @@ def cmd_up(lanes_path: str, runner: Runner, dry_run: bool = False) -> int:
     probes = probe_all(runner)
     launched: list[str] = []
     queued: list[str] = []
+    labelled: set[str] = set()
     for record in doc["entries"]:
         if record["state"] != "queued":
             continue
@@ -370,15 +376,17 @@ def cmd_up(lanes_path: str, runner: Runner, dry_run: bool = False) -> int:
         extra = write_extra(record, host)
         brief = write_brief(record, host, base, extra, runner)
         launch(record, host, base, brief, runner)
+        # A live worker is recorded before anything can fail: the launch succeeded, so the file must not still say
+        # `queued` when a later step stops the run (round 3: a failed label step left a live lane saved as queued).
         record.update(state="launched", host=host, launched_at=utc_now())
         if not record["light"]:
             probes[host]["free_slots"] -= 1
         roster = STATE_DIR / "roster.txt"
         with roster.open("a") as handle:
             handle.write(f"{host} {record['name']}\n")
-        if record["kind"] == "lane":
-            claim_issues(record, runner)
         save_lanes(path, doc)
+        if record["kind"] == "lane":
+            claim_issues(record, runner, labelled)
         launched.append(record["name"])
     if queued:
         print(f"queued: {', '.join(queued)}")
