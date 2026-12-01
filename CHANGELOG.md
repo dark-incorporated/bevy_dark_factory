@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-11-30
 
+- **ns21-operations-by-kind** `072aea3f` blueprint_list_operations kind= names only the operations that fit what was pointed at, and a note's brief lists at most eight that fit its Change anchors, best match to its words first *No clip: visible, not yet recorded: fleet worker*
 - **ns20-brief** `75398dab` blueprint_state note= answers a bounded brief: each anchor's piece, transform, look and last author, the pieces near it capped, the rest of the map counted per kind, and the before picture, instead of every piece within reach and the whole palette *No clip: visible, not yet recorded: fleet worker*
 - **NS-06** `8ebdb5b1` Stop a note's work at the person's word, keeping what was already done *No clip: visible, not yet recorded: fleet worker*
 - **NS-05** `8ebdb5b1` Fence every agent write by the note it holds, not by a name the call carries *No clip: an API; proved by a_write_without_the_agent_argument_is_still_fenced*
