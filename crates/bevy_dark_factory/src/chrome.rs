@@ -3237,13 +3237,22 @@ pub fn chip<'a>(
     // ink and size alone, and the caller's ink at [`typed`]'s size. It keeps `quiet_chip`'s layout, which
     // breaks at a word or a letter: a chip's least width is its longest word (#494), so it narrows rather
     // than painting over its panel.
+    //
+    // **One line, and it clips rather than wraps** (NS-25, #727). `Art 100%` is two words, and when the chip is
+    // squeezed the row broke it after `Art`, which is a chip twice as tall as the band and, in the status band at
+    // text size 3.0, a hint that wrapped to fourteen lines and pushed the terminal's Invoke button outside the
+    // window (`the_leds_word_is_the_size_of_a_text_beside_it` measured it). A chip's words are one line by
+    // construction — a second line is not a smaller chip, it is a taller row — so the break is off and the chip
+    // clips at its own width, which a `Role::Chip`'s `Overflow::clip()` does.
     let id = chip.id();
     chip.commands().queue(move |world: &mut World| {
         let kids: Vec<Entity> = world.get::<Children>(id).map(|kids| kids.iter().collect()).unwrap_or_default();
         if let Some(words) = kids.into_iter().find(|kid| world.get::<Text>(*kid).is_some())
             && let Ok(mut words) = world.get_entity_mut(words)
         {
-            words.remove::<bevy_gooey::Role>().insert((TextColor(ink), typed(role)));
+            words
+                .remove::<bevy_gooey::Role>()
+                .insert((TextColor(ink), typed(role), TextLayout::default().with_no_wrap()));
         }
     });
     chip

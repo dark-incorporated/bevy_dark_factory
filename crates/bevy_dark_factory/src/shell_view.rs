@@ -593,8 +593,10 @@ pub fn spawn_the_art_share(band: &mut ChildSpawnerCommands) {
     crate::chrome::chip(band, ArtShare, &art_share_words(None), crate::chrome::text::CONTROL, ink.text, ink.bar_bg, ink.panel_edge)
         .insert((
             Name::new("art share"),
-            // `flex_shrink: 0`: the chip's width is its words', so the row squeezes the hint instead.
-            bevy_gooey::TextFlow { shrink: Some(0.0), ..default() },
+            // **The chip may be squeezed; its word may not wrap** (see `chrome::chip`): a chip that refuses to
+            // shrink at all took the room from the hint and, at text size 3.0, wrapped the band's prose to fourteen
+            // lines and pushed the terminal's Invoke button outside the window.
+            bevy_gooey::TextFlow { shrink: Some(1.0), ..default() },
             bevy_gooey::Tooltip::new(next_press_words(ShellView::default())),
         ));
 }
