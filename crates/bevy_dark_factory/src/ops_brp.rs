@@ -291,6 +291,10 @@ pub struct LogParams {
     /// **How many entries at most.**
     #[serde(default = "fifty")]
     pub limit: usize,
+    /// **The thing whose own history is asked for** (#712): a placement id, a grid cell `[x, z]`, or a
+    /// world region `[x0, z0, x1, z1]` in map metres. Absent is the flat list, newest last, unchanged.
+    #[serde(default)]
+    pub object: Option<Value>,
 }
 
 /// **Fifty entries, which is a screenful.**
@@ -3389,18 +3393,49 @@ fn rows_refusal(
     }
 }
 
-/// **`blueprint/oplog_read` — the log, as lines.**
+/// **`blueprint/oplog_read` — the log, as lines, or one thing's own history** (#712).
 ///
 /// **Capped and paged, and it says how to narrow.** A log is append-only and a busy session makes
 /// a long one, so the answer carries the next sequence number to ask from and a sentence saying
 /// so — the brief's rule for a result that hits its cap.
+///
+/// **`object` is the other question, and it is answered from the footprint index.** A placement id, a
+/// cell or a region names the lines whose footprint touches it, each with its source, the note it was
+/// written under (#703) and that note's text — so "who moved this wall, and why" is one call and not a
+/// page of parameters. The index is read once per log and kept until the file's size or modification
+/// time moves, which is why a history is a slice of a cached parse and not a second read of the file.
+/// A question about a thing no line touched is an empty list, which is an answer; the flat list has no
+/// cap to narrow with, because the filter is the cap.
 fn oplog_read(
     In(p): In<LogParams>,
     project: Option<ResMut<crate::project::Project>>,
+    index: Option<ResMut<crate::oplog_index::FootprintIndex>>,
 ) -> Result<Value, String> {
     let Some(project) = project else {
         return Err("no project is open, so there is no log to read.".to_owned());
     };
+    // **A named thing is its own history**, and the answer says which thing was asked about, so a
+    // caller that passed the wrong id can see it answered about nothing rather than a short list.
+    if let Some(object) = p.object.as_ref() {
+        let asked = crate::oplog_index::Object::parse(object)
+            .ok_or_else(|| format!("`object` is a placement id, a cell `[x, z]` or a region `[x0, z0, x1, z1]`, not {object}. Nothing was read."))?;
+        let mut fresh;
+        let own = match index {
+            Some(i) => i.into_inner(),
+            None => {
+                fresh = crate::oplog_index::FootprintIndex::default();
+                &mut fresh
+            }
+        };
+        let entries = own.history_of(&project, &asked).map_err(|r| r.0)?;
+        let lines: Vec<Value> = entries.iter().map(|e| crate::oplog_index::line_with_note(&project, e)).collect();
+        return Ok(json!({
+            "object": object,
+            "entries": lines,
+            "total": lines.len(),
+            "next_seq": Value::Null,
+        }));
+    }
     let path = ops::oplog_path(&project);
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -3815,6 +3850,8 @@ impl Plugin for OpsBridgePlugin {
         if !app.is_plugin_added::<crate::command_run::CommandRunPlugin>() {
             app.add_plugins(crate::command_run::CommandRunPlugin);
         }
+        // **One footprint index per process**, so two questions about one log rebuild it once (#712).
+        app.init_resource::<crate::oplog_index::FootprintIndex>();
 
         app.add_debug_command(
             DebugCommandInfo::new(

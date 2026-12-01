@@ -204,6 +204,7 @@ pub mod terrain_view;
 pub mod notes_view;
 pub mod checks_view;
 pub mod problems_view;
+pub mod oplog_index;
 pub mod oplog_view;
 pub mod data_view;
 pub mod reference_view;
