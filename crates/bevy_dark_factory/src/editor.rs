@@ -2989,6 +2989,10 @@ impl Plugin for EditorPlugin {
         // registered here rather than inside `FollowPlugin` because the count outlives a camera: the cue
         // is drawn on every door, and the follow's own queue is cleared by a gesture.
         app.add_plugins((crate::follow::FollowPlugin, crate::reveal::RevealPlugin, crate::looked::LookedPlugin));
+        // **A view the Night Shift changed is a lease the person can end with one press** (UX-13, #742):
+        // the store beside the view values it describes, its two controls, and the one system that ends a
+        // lease whose value no longer stands.
+        app.add_plugins(crate::view_lease::ViewLeasePlugin);
         app.add_plugins(crate::piece_menu::PieceMenuPlugin);
         app.add_plugins(crate::palette_menu::PaletteMenuPlugin);
         app.add_plugins(crate::command_palette::CommandPalettePlugin);

@@ -1012,6 +1012,14 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // a door change does not make the next refusal news again, and the count it is compared with
     // (`night_shift::PauseRefusals`) is the one pause's, not a door's.
     ("bevy_dark_factory::follow::HiddenRefusal", Ownership::Session),
+    // **The view lease store is the session's** (UX-13, #742): the eye it leases is the workspace's and
+    // the section cut is the session's, and `view_lease::prune_the_leases` is what ends a surface lease
+    // when the workspace's eye goes. Making this `Workspace` would end the cut's lease with a door
+    // change, which is not what its owner does.
+    ("bevy_dark_factory::view_lease::ViewLeases", Ownership::Session),
+    // **How far the ViewChanged state was put away**, by the store's serial: the same rule the Refused
+    // state's Hide follows (`follow::HiddenRefusal`), so it is the session's too.
+    ("bevy_dark_factory::view_lease::PutAwayView", Ownership::Session),
     // **`Session`, and by the chip's own rule**: the cursor it is measured from is where this sitting's
     // person has read to, in the log of the project they have open. It is keyed by the project root and
     // read off disk when that root changes, so a door change neither empties it nor points it at the
