@@ -45,11 +45,10 @@ const PILL_PX: f32 = 24.0;
 /// How far above the note's ground the pill stands, metres: clear of a flat piece's top face.
 const PILL_LIFT_M: f32 = 0.25;
 
-/// **How many pills may stand over one piece before the extra ones are held back**, so two notes on
-/// the same thing do not draw one target exactly over another with only the top one clickable.
-/// `compose::place_labels` withholds colliding labels for the same reason (Bell, Feiner and Höllerer,
-/// 10.1145/502348.502363).
-const PILLS_PER_PLACE: usize = 1;
+/// **The gap between two pills that share one place**, logical pixels: WCAG 2.5.8's 24 px circle
+/// around a target may not touch another target, and a pill is [`PILL_PX`] wide, so any gap above zero
+/// keeps two circles apart. Two pixels is the smallest the layout cannot round away.
+const PILL_GAP_PX: f32 = 2.0;
 
 /// **The glyph a state wears on its pill.** One character, so the pill is a target and not a label;
 /// the words are the card's and the pill's accessible name.
@@ -462,16 +461,16 @@ fn place_note_markers(
             hide(&mut shown);
             continue;
         };
-        // **Two notes on one piece draw one target, not two stacked** (#708): `seen` counts the pills
-        // already standing at this place in the file's own order, so the one a person aims at is the
-        // first note there and the rest are held back rather than drawn under it.
+        // **Two notes on one piece draw two targets, side by side** (#708 review): `seen` counts the
+        // pills already standing at this place in the file's own order, and the second is drawn one
+        // pill and one gap to the right of the first — so neither is buried, and the 24 px circle
+        // around each touches nothing (WCAG 2.2 SC 2.5.8). Withholding the extra (Bell, Feiner and
+        // Höllerer, 10.1145/502348.502363) is right for a *label*, whose words repeat elsewhere; a
+        // note's pill is the only way to its card, and a hidden pill is a note a person cannot read.
         let key = ((x * 1000.0).round() as i64, (z * 1000.0).round() as i64);
         let count = standing.entry(key).or_insert(0);
+        let step = *count as f32;
         *count += 1;
-        if *count > PILLS_PER_PLACE {
-            hide(&mut shown);
-            continue;
-        }
         if node.size() == Vec2::ZERO {
             hide(&mut shown);
             continue;
@@ -480,6 +479,14 @@ fn place_note_markers(
             hide(&mut shown);
             continue;
         };
+        // **A note the viewport does not show has no pill** (#708 review): an orthographic projection
+        // succeeds for ground the camera has panned away from, and the box would then be written at a
+        // negative inset — a live target clipped at the viewport's edge, aimed at nothing. `Rect::contains`
+        // is the same test `compose::place_labels` answers with "No projection, no label".
+        if !rect.contains(point) {
+            hide(&mut shown);
+            continue;
+        }
         if *shown != Visibility::Inherited {
             *shown = Visibility::Inherited;
         }
@@ -487,7 +494,7 @@ fn place_note_markers(
         // **Snapped to whole pixels**: a pill placed at a fraction of a pixel is measured with a
         // fraction in its own size, so the next placement moves it and the one after moves it back —
         // a pill that shakes by half a pixel forever. A whole pixel is where a box belongs anyway.
-        let local = ((point - rect.min) / scale - half).round();
+        let local = ((point - rect.min) / scale - half).round() + Vec2::new(step * (2.0 * half.x + PILL_GAP_PX), 0.0);
         let inset = UiRect { left: Val::Px(local.x), top: Val::Px(local.y), ..UiRect::all(Val::Auto) };
         if at.0 != inset {
             at.0 = inset;

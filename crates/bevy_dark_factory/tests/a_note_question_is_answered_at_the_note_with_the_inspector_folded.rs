@@ -321,6 +321,9 @@ fn the_card_names_the_note_it_is_about() {
     assert_eq!(named.as_deref(), Some("n1"), "the card is the one for note n1");
     // **And the status line said so**, not a toast: the card is the answer, the line is the receipt.
     let state = app.world().resource::<EditorState>();
-    let said = format!("{:?}", state.status);
-    assert!(!said.is_empty(), "the editor's status is readable in the folded shell: {said}");
+    let said = state.status.line().to_owned();
+    assert!(
+        said.contains("answered") && said.contains("n1"),
+        "the receipt names the note it answered: {said:?}"
+    );
 }

@@ -175,12 +175,18 @@ fn a_done_note_keeps_its_pill_and_offers_keep_and_undo() {
     assert_eq!(cards, 1, "the done note's card is on screen");
 }
 
-/// **3. A note that goes behind the camera hides its pill instead of leaving it where it last stood.**
+/// **3. A note the camera pans away from hides its pill instead of leaving it where it last stood.**
 ///
-/// `world_to_viewport` refuses a point behind the camera, and `PlacedAt` left alone is not a place: the
+/// The camera is the rig's (`view::drive` rewrites the transform every frame from `Rig`), so "the camera
+/// turns its back" is a pan: the rig's focus moves past the map's edge, the note's ground is off the
+/// viewport, and the orthographic projection still succeeds. `PlacedAt` left alone is not a place — the
 /// pill keeps the last position the frame before wrote, which is a live target where the note is not.
 #[test]
-fn a_note_that_goes_behind_the_camera_keeps_no_live_target() {
+fn a_note_the_camera_pans_away_from_keeps_no_live_target() {
+    /// **How far past the map the rig is panned**, metres: far enough that no ground of the fixture's
+    /// sixteen-metre map falls inside the viewport at the opening zoom.
+    const PAN_AWAY_M: f32 = 400.0;
+
     let root = root("behind");
     let mut app = editor(&root);
     note_claimed(&mut app, true);
@@ -191,40 +197,44 @@ fn a_note_that_goes_behind_the_camera_keeps_no_live_target() {
     };
     assert_eq!(shown(&mut app), vec![Visibility::Inherited], "the note on the wall is on this screen");
 
-    // **The camera turns its back on the map**: every anchor is now behind it, the case the reviewer
-    // named — a pill that keeps its last position is a target aimed at nothing.
-    {
-        let world = app.world_mut();
-        let mut q = world.query_filtered::<&mut Transform, With<bevy_dark_factory::view::MainCamera>>();
-        for mut tf in q.iter_mut(world) {
-            tf.rotation = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2) * Quat::from_rotation_y(std::f32::consts::PI);
-        }
-    }
+    // **The person pans the view off the note**: the anchor projects — it is in front of the camera —
+    // and lands outside the viewport, which `world_to_viewport` alone cannot tell the pill.
+    app.world_mut().resource_mut::<bevy_dark_factory::view::Rig>().focus.x += PAN_AWAY_M;
     for _ in 0..12 {
         app.update();
     }
-    {
+    let off = {
         let world = app.world_mut();
-        let point = {
-            let mut q = world.query_filtered::<(&Camera, &GlobalTransform), With<bevy_dark_factory::view::MainCamera>>();
-            let (cam, tf) = q.iter(world).next().expect("a camera");
-            let open = world.resource::<OpenMap>();
-            let (ox, oy, oz) = open.map.origin;
-            let note = {
-                let view = world.resource::<bevy_dark_factory::notes_view::NotesView>();
-                bevy_dark_factory::note_card::anchor_point(view.notes().get("n1").expect("the note"), &open.map)
-            };
-            eprintln!("ANCHOR {note:?}");
-            note.map(|(x, z)| cam.world_to_viewport(tf, Vec3::new(ox + x, oy + 0.5, oz + z)))
-        };
-        eprintln!("PROJECTED {point:?} ROT");
-    }
-    assert_eq!(shown(&mut app), vec![Visibility::Hidden], "a note behind the camera draws no pill");
+        let mut q = world.query_filtered::<&Camera, With<bevy_dark_factory::view::MainCamera>>();
+        let cam = q.iter(world).next().expect("a camera");
+        cam.logical_viewport_rect().expect("the camera has a viewport")
+    };
+    let anchor = {
+        let world = app.world_mut();
+        let mut q = world.query_filtered::<(&Camera, &GlobalTransform), With<bevy_dark_factory::view::MainCamera>>();
+        let (cam, tf) = q.iter(world).next().expect("a camera");
+        let open = world.resource::<OpenMap>();
+        let (ox, _oy, oz) = open.map.origin;
+        let view = world.resource::<bevy_dark_factory::notes_view::NotesView>();
+        let (x, z) = bevy_dark_factory::note_card::anchor_point(view.notes().get("n1").expect("the note"), &open.map)
+            .expect("the note names ground");
+        cam.world_to_viewport(tf, Vec3::new(ox + x, 0.25, oz + z)).expect("in front of the camera, off its side")
+    };
+    assert!(!off.contains(anchor), "the fixture is the case at issue: the note is off the viewport ({anchor:?} in {off:?})");
+    assert_eq!(shown(&mut app), vec![Visibility::Hidden], "a note off the viewport draws no pill");
 }
 
-/// **4. Two notes on one piece draw one pill, not two stacked targets.**
+/// **4. Two notes on one piece draw two targets side by side, neither over the other.**
+///
+/// `compose::place_labels` withholds a colliding *label*, whose words repeat elsewhere. A note's pill
+/// is the only way to its card, so withholding the second would be a note a person cannot read: the
+/// second is offset by one pill and one gap instead, and the 24 px circle around each touches nothing
+/// (WCAG 2.2 SC 2.5.8).
 #[test]
-fn two_notes_on_one_piece_draw_one_pill() {
+fn two_notes_on_one_piece_draw_two_pills_side_by_side() {
+    /// The smallest a pill may be, logical px: WCAG 2.2 SC 2.5.8's target.
+    const PILL_PX: f32 = 24.0;
+
     let root = root("one_piece");
     let mut app = editor(&root);
     {
@@ -246,18 +256,30 @@ fn two_notes_on_one_piece_draw_one_pill() {
     for _ in 0..16 {
         app.update();
     }
-    let nodes: usize = {
-        let world = app.world_mut();
-        let mut q = world.query_filtered::<Entity, With<NotePill>>();
-        q.iter(world).count()
-    };
+    // **Both stand**, so both cards can be reached.
     let shown = {
         let world = app.world_mut();
         let mut q = world.query::<(&NotePill, &Visibility)>();
         q.iter(world).filter(|(_, v)| **v != Visibility::Hidden).count()
     };
-    assert_eq!(nodes, 2, "both notes have a pill node");
-    assert_eq!(shown, 1, "only one target stands where two notes meet, so a press is unambiguous");
+    assert_eq!(shown, 2, "both notes keep a reachable pill");
+    // **And they do not cover each other**: the place each pill's `PlacedAt` puts it, in logical px.
+    let places: Vec<Vec2> = {
+        let world = app.world_mut();
+        let mut q = world.query::<(&NotePill, &bevy_gooey::PlacedAt)>();
+        q.iter(world)
+            .map(|(_, at)| {
+                let px = |v: Val| if let Val::Px(px) = v { px } else { f32::NAN };
+                Vec2::new(px(at.0.left), px(at.0.top))
+            })
+            .collect()
+    };
+    assert_eq!(places.len(), 2, "{places:?}");
+    let gap = (places[0] - places[1]).abs();
+    assert!(
+        gap.x >= PILL_PX && gap.y < 1.0,
+        "two notes on one piece stand one pill apart on one row, not over each other: {places:?}"
+    );
 }
 
 /// **5. Pressing a pill opens its note's card at the note.**
