@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **fleet-slots-and-where** A lanes file sets each host's slot cap, and an entry can name its host *No clip: tooling only; proved by tools/loop/fleet/test_deploy.py*
 - **ux06-footprint-undo** `9d49ed1b` Every operation declares the ground it touches, so an undo is refused only by a change that overlaps it, and the refusal names every change in the way *No clip: visible, not yet recorded: fleet worker*
 - **ux731-floor-rounding** `49a06c2b` Every control is at least the 24 px target floor tall, the rounding no longer carries it a third of a pixel under *No clip: visible, not yet recorded: fleet worker*
 - **ux01-watch-dead** The fleet watcher reports a worker whose herdr agent no longer exists, instead of never noticing it *No clip: a fix inside the fleet tooling; proved by tools/loop/fleet/test_watch.py*
