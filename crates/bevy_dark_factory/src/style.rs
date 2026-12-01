@@ -387,23 +387,29 @@ pub fn target_px() -> f32 {
 /// px, a third under the floor it asked for** (the status band; `every_target_is_big_enough_or_spaced` listed
 /// every such row at 23 px). A floor that rounding can carry below itself is not a floor.
 ///
-/// The size that cannot fall short is the floor **plus one logical pixel**, and that is provable rather than
-/// tuned. A node's height at layout scale `s` is at worst `floor((target + 1) * s) / s`, so it stays at or
-/// above the floor whenever `floor((target + 1) * s) >= target * s`, which holds wherever `s >= 1`; below that
-/// it holds down to `s` = [`SCALE_RANGE`](crate::settings::SCALE_RANGE)'s floor times the design's own
-/// `ui_scale` (0.6), where `floor(25 x 0.6) = 15 >= 14.4` still. One logical pixel is therefore enough across
-/// every scale the settings allow, and the worst case is the floor again, never under it.
+/// The size that cannot fall short at the scales the editor is drawn at is the floor **plus one logical
+/// pixel**. A node's height at layout scale `s` is the difference of two rounded edges, so at worst
+/// `floor((target + 1) * s) / s`, and it stays at or above the floor whenever `floor((target + 1) * s) >=
+/// target * s`. That holds for every `s >= 1`, which includes the design's own 1.2. It does **not** hold for
+/// every `s` below 1: a sweep of `s` from 0.6 to 6.0 in steps of 0.0005 finds nine bands under 1.0 (0.6255 to
+/// 0.64, 0.667 to 0.68, 0.7085 to 0.72, 0.7505 to 0.76, 0.792 to 0.80, 0.8335 to 0.84, 0.8755 to 0.88, 0.917
+/// to 0.92, 0.9585 to 0.96) where a control is laid up to 0.54 logical px under the floor, worst at
+/// `s` = 0.6395, where `25 x s` = 15.99 floors to 15 device px. `s` is the interface size
+/// ([`SCALE_RANGE`](crate::settings::SCALE_RANGE), 0.5 to 3.0) times the design's `ui_scale` (1.2) times the
+/// window's scale factor, so a layout scale under 1.0 is an interface size under about 83 percent on a
+/// display at scale factor 1. That is a known, measured limit. The exact fix is to ask a whole number of
+/// device pixels, `ceil(target * s) / s`, which needs the live scale where the control is laid out.
 const ROUNDING_SLACK_PX: f32 = 1.0;
 
 /// **The least height a control is asked for, in logical px, that the layout will not round under the
-/// floor** (#731): [`target_px`] plus the [`ROUNDING_SLACK_PX`] that absorbs Bevy's edge rounding.
+/// floor** (#731): [`target_px`] plus the `ROUNDING_SLACK_PX` that absorbs Bevy's edge rounding.
 pub fn target_floor_px() -> f32 {
     target_px() + ROUNDING_SLACK_PX
 }
 
 /// **The target floor as a `Sizing` a control carries**, for a spawn site that draws a control gooey would
 /// otherwise size from its own `target()` — which `Density::Compact` caps at the floor itself and writes
-/// unsnapped, so it lands a third of a pixel under (see [`ROUNDING_SLACK_PX`]). `Sizing` is what `apply_skin`
+/// unsnapped, so it lands a third of a pixel under (see `ROUNDING_SLACK_PX`). `Sizing` is what `apply_skin`
 /// writes *after* a role's own arm, so it is the one lever that wins over that arm.
 pub fn target_floor() -> bevy_gooey::Sizing {
     bevy_gooey::Sizing { min_height: Some(bevy_gooey::Extent::Px(target_floor_px())), ..default() }
