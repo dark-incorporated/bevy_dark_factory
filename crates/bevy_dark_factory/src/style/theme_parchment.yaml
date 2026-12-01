@@ -2,8 +2,9 @@
 # `GooeySkin::parchment()` made into a whole ladder and the editor's own tones. A layer of the style sheet
 # (`crate::style`), laid over `editor.yaml`, so a theme never moves a layout: it sets colours and nothing else.
 # `surface`, `text` and `accent` are the preset's own; `surface_raised` (lighter than the panel, so a row stands
-# off it), `text_muted`, `danger` and the tones are set so every ink the editor draws reads on every ground it is
-# drawn on (`tests/the_theme_moves_every_colour.rs`). `held`, `held_ground` and `unchecked` are `null`: the
+# off it), `text_muted`, `danger` and the tones are set so each ink the editor draws reads on the grounds it is drawn on
+# (`tests/the_theme_moves_every_colour.rs`), with one measured exception: `Ink::accent` on `Ink::row_selected` is 4.34:1
+# here, under AA, which is why the armed mark takes `Ink::text` (`editor.rs`, the palette row). `held`, `held_ground` and `unchecked` are `null`: the
 # theme's own state colours are derived from its ladder, not taken from the dark sheet.
 version: 1
 skin:
