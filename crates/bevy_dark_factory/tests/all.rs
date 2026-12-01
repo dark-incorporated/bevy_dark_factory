@@ -29,6 +29,7 @@ mod a_maps_water_is_listed_in_the_world_workspace;
 mod a_markdown_page_wraps_and_is_drawn_in_ink;
 mod a_markdown_pages_emphasis_is_drawn_in_colour;
 mod a_marquee_selects_what_it_covers;
+mod a_note_card_stands_only_where_it_can_be_seen;
 mod a_note_question_is_answered_at_the_note_with_the_inspector_folded;
 mod a_prose_text_keeps_its_face_through_a_restyle;
 mod a_raised_terminal_shows_its_words_on_the_next_frame;
@@ -644,6 +645,7 @@ mod volume_snow;
 mod volume_wears_its_cover;
 mod water_place_is_an_operation;
 mod water_run_settles_a_pond;
+mod widening_a_note_is_the_persons_answer;
 mod world_gizmos_stay_in_the_world;
 mod workspace_chords_work_over_the_activity_bar;
 

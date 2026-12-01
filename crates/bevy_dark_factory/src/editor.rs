@@ -39,8 +39,10 @@ use blueprint_model::grid::{self, SnapLevel};
 /// Where a descriptor with no `kind` goes. Named rather than hidden: an untagged piece is work to do,
 /// and a palette that quietly omitted it would be a palette missing pieces.
 const UNSORTED: &str = "unsorted";
-/// A review thumbnail's box: a fixed 4:3 picture, in logical px.
-const REVIEW_THUMBNAIL_PX: Vec2 = Vec2::new(160.0, 120.0);
+/// A review thumbnail's box: a fixed 4:3 picture, in logical px. **One constant**, shared by the
+/// Inspector's NOTES row and the note's card (#708), so the same review is the same size wherever it
+/// is drawn.
+pub(crate) const REVIEW_THUMBNAIL_PX: Vec2 = Vec2::new(160.0, 120.0);
 // The bounds wireframe and the grid lines are `chrome::{BOUNDS_LINE, GRID_LINE}` — world ink two
 // tabs state, so the values live with the palette rather than drifting here and in `tiles`.
 
@@ -198,6 +200,9 @@ pub struct EditorState {
     pub status: crate::chrome::Status,
     /// The ghost's running commentary. Written every frame; never mixed with [`Self::status`].
     pub hint: String,
+    /// **What the last fence refusal named outside the note it refused** (#713): the card's *Widen to N
+    /// things* adds exactly those as change anchors. Per tab, like the status it sits beside.
+    pub widening: NoteWidening,
     /// Monotonic counter behind generated placement ids, so two crates never share a name.
     next_id: u32,
     /// Advanced on every solve, so pressing `G` twice offers a different arrangement rather than the
@@ -1454,6 +1459,7 @@ impl Default for EditorState {
             brush_tip: (0, 0),
             status: crate::chrome::Status::default(),
             hint: String::new(),
+            widening: NoteWidening::default(),
             next_id: 0,
             seed: 1,
             pinning: None,
@@ -1701,6 +1707,21 @@ pub struct NoteLeaseButton {
     pub op: &'static str,
     /// What `note_ask`, `note_answer` and `note_resolve` carry as their text.
     pub text: &'static str,
+    /// **The pieces a `note_widen` press adds to the note** (#713): the ones a fence refusal named, in
+    /// the order it named them. Empty for every other button.
+    pub widen: Vec<String>,
+}
+
+impl NoteLeaseButton {
+    /// Every button that names only its note: a lease, a Keep, an Undo, a Stop.
+    pub fn of(id: &str, op: &'static str, text: &'static str) -> NoteLeaseButton {
+        NoteLeaseButton { id: id.to_owned(), op, text, widen: Vec::new() }
+    }
+
+    /// **The Widen button** (#713): the pieces the fence named become the note's Change anchors.
+    pub fn widen(id: &str, pieces: Vec<String>) -> NoteLeaseButton {
+        NoteLeaseButton { id: id.to_owned(), op: "note_widen", text: "", widen: pieces }
+    }
 }
 
 #[derive(Component, Clone, Copy)]
@@ -2737,6 +2758,19 @@ fn lease_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut Edi
         serde_json::json!({"id": id, "agent": "person"})
     };
     dispatch_note(project, open, state, op, params, "change a note's lease");
+}
+
+/// **Widen a note to the pieces a fence refusal named** (#713), through the registry as `note_widen`.
+///
+/// The note's card and the Inspector's row both come here, and an agent's `apply` of the same operation
+/// is refused by the operation itself: a widening is the person's word about the scope they pointed at.
+fn widen_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut EditorState, id: &str, pieces: &[String]) {
+    if pieces.is_empty() {
+        state.status.problem("there is nothing outside the note for it to widen to".to_owned());
+        return;
+    }
+    let params = serde_json::json!({"id": id, "pieces": pieces});
+    dispatch_note(project, open, state, "note_widen", params, "widen a note");
 }
 
 /// **Ask, answer or finish a note through the registry** (#92): `op` is `note_ask`, `note_answer` or
@@ -7294,6 +7328,8 @@ fn on_notes_click(
             undo_note_work(project.as_deref_mut(), &mut open, &mut state, &lease.id);
         } else if matches!(lease.op, "note_ask" | "note_answer" | "note_resolve" | "note_keep") {
             talk_note(project.as_deref_mut(), &mut open, &mut state, lease.op, &lease.id, lease.text);
+        } else if lease.op == "note_widen" {
+            widen_note(project.as_deref_mut(), &mut open, &mut state, &lease.id, &lease.widen);
         } else {
             lease_note(project.as_deref_mut(), &mut open, &mut state, lease.op, &lease.id);
         }
@@ -7696,7 +7732,7 @@ fn refresh_notes_list(
                 p.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Tight.class())).with_children(|h| {
                     h.spawn((bevy_gooey::button("Edit"), NoteEditButton { id: id.clone() }));
                     for (op, label, text) in ops {
-                        h.spawn((bevy_gooey::button(*label), NoteLeaseButton { id: id.clone(), op, text }));
+                        h.spawn((bevy_gooey::button(*label), NoteLeaseButton::of(id, op, text)));
                     }
                 });
             }
@@ -8050,6 +8086,33 @@ impl ProposalClock {
     pub fn tick(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(1);
         self.0
+    }
+}
+
+/// **What the last refused write said stood outside the note it was fenced by** (#713).
+///
+/// The fence is the editor's own trial: it runs the write on a scratch copy, measures what it touched,
+/// and refuses, naming the pieces beyond the note's reach. Those ids are kept on the tab's state so the
+/// note's card can offer *Widen to N things* — one press, the person's word, and the same write lands.
+/// Held by note id, because a refusal is about one note's work.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NoteWidening {
+    /// The note whose fence refused, and the pieces it named outside.
+    pub refused: Option<(String, Vec<String>)>,
+}
+
+impl NoteWidening {
+    /// Keep what a refusal named, or clear it when nothing stands outside.
+    pub fn record(&mut self, note: &str, outside: Vec<String>) {
+        self.refused = (!outside.is_empty()).then(|| (note.to_owned(), outside));
+    }
+
+    /// The pieces the last refusal named outside `note`, if it is that note's.
+    pub fn of(&self, note: &str) -> &[String] {
+        match &self.refused {
+            Some((id, pieces)) if id == note => pieces,
+            _ => &[],
+        }
     }
 }
 

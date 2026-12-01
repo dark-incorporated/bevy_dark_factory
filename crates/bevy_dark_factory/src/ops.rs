@@ -8291,6 +8291,7 @@ pub fn registry() -> Vec<Box<dyn Operation>> {
         Box::new(crate::ops_notes::NoteKeep),
         Box::new(crate::ops_notes::NoteUndoWork),
         Box::new(crate::ops_notes::NoteStop),
+        Box::new(crate::ops_notes::NoteWiden),
     ]
 }
 
@@ -8758,6 +8759,10 @@ pub const UI_ENTRY_POINTS: &[(&str, &str)] = &[
     // **Stop on a held note (#707)** — the person ends an agent's work where it stands, keeping what
     // was done; the row dispatches `note_stop` through `lease_note` as the person.
     ("note_stop", "lease_note("),
+    // **Widen on a refused note (#713)** — a fence refusal names the pieces outside the note, and the
+    // card's Widen button adds exactly those as Change anchors through `widen_note`. The person's verb:
+    // an agent's call is refused by the operation itself.
+    ("note_widen", "widen_note("),
     // **The Terrain field's `plan clear` line (E-069)** dispatches `plan_set` with no items through
     // `clear_plan`, so a person can empty an agent's plan the way an agent replaces it. The checklist
     // panel that shows it is owed (it needs a display to verify).

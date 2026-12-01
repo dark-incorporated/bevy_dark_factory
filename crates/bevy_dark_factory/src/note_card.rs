@@ -34,7 +34,7 @@ use bevy::prelude::*;
 use bevy::ui::UiScale;
 use blueprint_model::notes::{Notes, State};
 
-use crate::editor::NoteLeaseButton;
+use crate::editor::{NoteLeaseButton, REVIEW_THUMBNAIL_PX};
 use crate::notes_view::NotesView;
 use crate::project::OpenMap;
 use crate::view::MainCamera;
@@ -45,9 +45,11 @@ const PILL_PX: f32 = 24.0;
 /// How far above the note's ground the pill stands, metres: clear of a flat piece's top face.
 const PILL_LIFT_M: f32 = 0.25;
 
-/// **The review picture's box**, logical px: the Inspector's NOTES row draws its own before and after
-/// at this size, and the card is the same record where the work is.
-const REVIEW_THUMBNAIL_PX: Vec2 = Vec2::new(160.0, 120.0);
+/// **How many pills may stand over one piece before the extra ones are held back**, so two notes on
+/// the same thing do not draw one target exactly over another with only the top one clickable.
+/// `compose::place_labels` withholds colliding labels for the same reason (Bell, Feiner and Höllerer,
+/// 10.1145/502348.502363).
+const PILLS_PER_PLACE: usize = 1;
 
 /// **The glyph a state wears on its pill.** One character, so the pill is a target and not a label;
 /// the words are the card's and the pill's accessible name.
@@ -104,7 +106,7 @@ impl NoteCards {
         notes
             .notes
             .iter()
-            .filter(|n| n.stands())
+            .filter(|n| !matches!(n.state, State::Kept { .. }))
             .find(|n| match n.pending_question() {
                 Some(question) => self.closed.get(&n.id) != Some(&question.to_owned()),
                 None => false,
@@ -166,7 +168,10 @@ type Shown = (Vec<PillKey>, Option<(String, CardKey)>);
 type PillKey = (String, &'static str);
 
 /// One card's whole body. Rebuilt rather than patched, because every line of it is the note's.
-type CardKey = (&'static str, String, Option<String>, Vec<String>, Vec<String>);
+///
+/// The last row is **what the note does not reach yet** (#713): the pieces a fence refusal named
+/// outside it, which the Widen button adds as change anchors. Empty when nothing stands outside.
+type CardKey = (&'static str, String, Option<String>, Vec<String>, Vec<String>, Vec<String>);
 
 fn glyph(note: &blueprint_model::notes::Note) -> &'static str {
     match &note.state {
@@ -204,6 +209,17 @@ pub fn anchor_point(note: &blueprint_model::notes::Note, map: &blueprint_model::
     seen.map(|r: [f32; 4]| ((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5))
 }
 
+/// **The pieces a fence refusal named outside this note** (#713), in the order the editor recorded
+/// them, so the card can say *Widen to N things* and a press can add exactly those.
+///
+/// **Where the list comes from.** A fence refusal is the editor's own sentence about a write it tried in
+/// a scratch copy and threw away ([`crate::ops_notes::fence_refusal`]), so the pieces are not guessed
+/// here from a rectangle: they are what the last refused write touched and the note does not reach.
+/// Read from [`crate::editor::EditorState::widening`], which the apply door fills.
+fn outside_pieces(note: &blueprint_model::notes::Note, widening: &crate::editor::NoteWidening) -> Vec<String> {
+    widening.of(&note.id).to_vec()
+}
+
 /// **Build the pills and the open card, and take down what no longer stands.**
 ///
 /// One pill per note the file holds, so a done note can still be read and kept from the map side, and a
@@ -212,6 +228,7 @@ pub fn anchor_point(note: &blueprint_model::notes::Note, map: &blueprint_model::
 fn sync_note_cards(
     mut commands: Commands,
     view: Res<NotesView>,
+    state: Option<Res<crate::editor::EditorState>>,
     frame: Option<Res<crate::chrome::Frame>>,
     cards: Res<NoteCards>,
     pills: Query<(Entity, &NotePill)>,
@@ -222,7 +239,10 @@ fn sync_note_cards(
     let notes = view.notes();
     let open_id = cards.open_of(notes);
     let want: Shown = (
-        notes.notes.iter().filter(|n| n.stands()).map(|n| (n.id.clone(), glyph(n))).collect(),
+        // **A done note keeps its pill and card until the person keeps or removes it** (#708): `Kept`
+        // is archived and gone, but `Resolved` is the review the card exists for — Keep and Undo this
+        // note live on it, so a filter on "stands" hid exactly the two buttons the Proposal names.
+        notes.notes.iter().filter(|n| !matches!(n.state, State::Kept { .. })).map(|n| (n.id.clone(), glyph(n))).collect(),
         open_id.as_ref().and_then(|id| notes.get(id)).map(|n| {
             let (assumptions, captures) = match &n.state {
                 State::Resolved { assumptions, captures, .. } | State::Kept { assumptions, captures, .. } => {
@@ -230,7 +250,8 @@ fn sync_note_cards(
                 }
                 _ => (Vec::new(), Vec::new()),
             };
-            (n.id.clone(), (n.status(), n.text.clone(), n.pending_question().map(str::to_owned), assumptions, captures))
+            let outside = state.as_deref().map_or_else(Vec::new, |s| outside_pieces(n, &s.widening));
+            (n.id.clone(), (n.status(), n.text.clone(), n.pending_question().map(str::to_owned), assumptions, captures, outside))
         }),
     );
     if shown.as_ref() == Some(&want) {
@@ -278,14 +299,13 @@ fn sync_note_cards(
     if let Some((card_id, key)) = &want.1
         && let Some(pill) = card_for
     {
-        spawn_card(&mut commands, pill, card_id, key, notes, &mut images);
+        spawn_card(&mut commands, pill, card_id, key, &mut images);
     }
 }
 
 /// **The card's body**, as a child of gooey's popover.
-fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, notes: &Notes, images: &mut Assets<Image>) {
-    let (status, text, question, assumptions, captures) = key;
-    let _ = notes;
+fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, images: &mut Assets<Image>) {
+    let (status, text, question, assumptions, captures, outside) = key;
     // **`popover` brings its own `GlobalZIndex`** (#708): adding a second one is a duplicate
     // component and Bevy refuses the whole bundle, so the card's layer is gooey's.
     let mut card = commands.spawn((
@@ -313,8 +333,8 @@ fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, no
                 crate::chrome::typed(crate::chrome::text::BODY),
             ));
             crate::chrome::wrapping_row(p, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center).with_children(|row| {
-                row.spawn((bevy_gooey::button("Yes"), NoteLeaseButton { id: id.to_owned(), op: "note_answer", text: "yes" }));
-                row.spawn((bevy_gooey::button("No"), NoteLeaseButton { id: id.to_owned(), op: "note_answer", text: "no" }));
+                row.spawn((bevy_gooey::button("Yes"), NoteLeaseButton::of(id, "note_answer", "yes")));
+                row.spawn((bevy_gooey::button("No"), NoteLeaseButton::of(id, "note_answer", "no")));
             });
         }
         // **The before and after**, drawn as pictures when the files decode — the same files the
@@ -371,8 +391,20 @@ fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, no
         if !ops.is_empty() {
             crate::chrome::wrapping_row(p, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center).with_children(|row| {
                 for (op, label) in ops {
-                    row.spawn((bevy_gooey::button(*label), NoteLeaseButton { id: id.to_owned(), op, text: "" }));
+                    row.spawn((bevy_gooey::button(*label), NoteLeaseButton::of(id, op, "")));
                 }
+            });
+        }
+        // **Widen to N things** (#713): the pieces a fence refusal named outside this note. A press
+        // adds exactly them as change anchors, through the person's one dispatch — so the answer to
+        // "I need the piece beside this one" is the person's, made where they are looking (Jelly,
+        // 10.1145/3706598.3713285: *"Clicking on an item opens a popup card … revealing the details
+        // for in-situ inspection"*).
+        if !outside.is_empty() {
+            let label = format!("Widen to {} thing{}", outside.len(), if outside.len() == 1 { "" } else { "s" });
+            let pieces: Vec<String> = outside.clone();
+            crate::chrome::wrapping_row(p, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center).with_children(|row| {
+                row.spawn((bevy_gooey::button(label), NoteLeaseButton::widen(id, pieces)));
             });
         }
     });
@@ -386,26 +418,71 @@ fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, no
 /// the pill covers. Written only when it moved: `PlacedAt` is change-detected and the skin writes the
 /// box from it.
 fn place_note_markers(
-    open_map: Res<OpenMap>,
+    open_map: Option<Res<OpenMap>>,
     view: Res<NotesView>,
     ui_scale: Res<UiScale>,
     camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
-    mut pills: Query<(&NotePill, &mut bevy_gooey::PlacedAt, &ComputedNode), Without<NotePillButton>>,
+    mut pills: Query<(&NotePill, &mut bevy_gooey::PlacedAt, &mut Visibility, &ComputedNode), Without<NotePillButton>>,
 ) {
-    let Some(camera) = camera else { return };
+    // **A door with no map has no pills to place.** `args::Opened::insert_into` removes `OpenMap` for
+    // every workspace but Map, and the Kit door is a direct entry — a bare `Res<OpenMap>` here is a
+    // system Bevy 0.20 panics on that door (the trap `editor.rs`'s `map_is_open` closes).
+    let Some(open_map) = open_map else { return };
+    let Some(camera) = camera else {
+        for (_, _, mut shown, _) in &mut pills {
+            *shown = Visibility::Hidden;
+        }
+        return;
+    };
     let (cam, cam_tf) = *camera;
-    let Some(rect) = cam.logical_viewport_rect() else { return };
+    let Some(rect) = cam.logical_viewport_rect() else {
+        for (_, _, mut shown, _) in &mut pills {
+            *shown = Visibility::Hidden;
+        }
+        return;
+    };
     let scale = ui_scale.0.max(f32::EPSILON);
     let (ox, oy, oz) = open_map.map.origin;
-    for (pill, mut at, node) in &mut pills {
+    let mut standing: std::collections::BTreeMap<(i64, i64), usize> = std::collections::BTreeMap::new();
+    for (pill, mut at, mut shown, node) in &mut pills {
         // A node that has not been measured yet has no half to take off, and writing a guess would
-        // move the pill the frame it is measured.
-        if node.size() == Vec2::ZERO {
+        // move the pill the frame it is measured. **Hidden rather than left where it last stood**:
+        // `PlacedAt::Auto` is the viewport's top-left, so a pill nobody placed is a live 24 px target
+        // in the corner (the case `compose::place_labels` answers with "No projection, no label").
+        fn hide(shown: &mut Mut<Visibility>) {
+            if **shown != Visibility::Hidden {
+                **shown = Visibility::Hidden;
+            }
+        }
+        let Some(note) = view.notes().get(&pill.id) else {
+            hide(&mut shown);
+            continue;
+        };
+        let Some((x, z)) = anchor_point(note, &open_map.map) else {
+            hide(&mut shown);
+            continue;
+        };
+        // **Two notes on one piece draw one target, not two stacked** (#708): `seen` counts the pills
+        // already standing at this place in the file's own order, so the one a person aims at is the
+        // first note there and the rest are held back rather than drawn under it.
+        let key = ((x * 1000.0).round() as i64, (z * 1000.0).round() as i64);
+        let count = standing.entry(key).or_insert(0);
+        *count += 1;
+        if *count > PILLS_PER_PLACE {
+            hide(&mut shown);
             continue;
         }
-        let Some(note) = view.notes().get(&pill.id) else { continue };
-        let Some((x, z)) = anchor_point(note, &open_map.map) else { continue };
-        let Ok(point) = cam.world_to_viewport(cam_tf, Vec3::new(ox + x, oy + PILL_LIFT_M, oz + z)) else { continue };
+        if node.size() == Vec2::ZERO {
+            hide(&mut shown);
+            continue;
+        }
+        let Ok(point) = cam.world_to_viewport(cam_tf, Vec3::new(ox + x, oy + PILL_LIFT_M, oz + z)) else {
+            hide(&mut shown);
+            continue;
+        };
+        if *shown != Visibility::Inherited {
+            *shown = Visibility::Inherited;
+        }
         let half = node.size() * node.inverse_scale_factor() * 0.5;
         // **Snapped to whole pixels**: a pill placed at a fraction of a pixel is measured with a
         // fraction in its own size, so the next placement moves it and the one after moves it back —

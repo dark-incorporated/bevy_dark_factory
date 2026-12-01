@@ -253,6 +253,11 @@ pub enum What {
     /// under this note is refused (Horvitz 1999, 10.1145/302979.303030: an agent should end its work
     /// cleanly, at a word from the person, rather than keep acting).
     Stopped,
+    /// **The person widened the note to pieces it did not point at** (#713), naming them.
+    ///
+    /// The answer to a fence refusal that named things outside: each becomes a Change anchor and the
+    /// note's ground grows to where they stand, so the same write lands on the next try.
+    Widened { pieces: Vec<String> },
 }
 
 fn now() -> u64 {
@@ -314,6 +319,21 @@ pub struct Change {
     pub person_placed: Vec<String>,
     /// What the note asks for that the kit cannot supply, when the agent found something.
     pub needs_unmapped: Option<String>,
+    /// **The pieces the change touches that stand beyond the note's reach** (#713), by id and cell.
+    ///
+    /// A refusal that named only the cell rectangle left the agent nothing to point at: a person
+    /// widens a note to *things*, and the things are pieces. Measured by the editor, which is the only
+    /// place that holds both the map and the note.
+    pub outside: Vec<Outside>,
+}
+
+/// **One piece a change touches that the note does not reach** (#713): what the fence names, and what
+/// the person may widen the note to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outside {
+    pub id: String,
+    /// The piece's own cell, for a reader that has no map in hand.
+    pub cell: (i32, i32),
 }
 
 /// What the holder records when it resolves a note.
@@ -784,6 +804,78 @@ impl Notes {
         Ok(())
     }
 
+    /// **The person widens a standing note to pieces it did not point at** (#713).
+    ///
+    /// The fence refuses a write that reaches beyond the note's area plus its margin and names the
+    /// pieces it overran. This is the person's answer to that refusal: each named piece becomes a
+    /// [`Role::Change`] anchor of the note — the same anchor kind a pick leaves, so a widened note is
+    /// an ordinary note and a later fence measures the grown ground without a second rule — and the
+    /// ground they stand on widens the note's own rectangle, so the write the fence refused lands.
+    ///
+    /// **The person's verb.** An agent holds the note; letting it widen its own fence would let it lift
+    /// the refusal it was given, so a caller that is not the person is refused by name (the door's own
+    /// check, as `note_stop`'s is). A note that no longer stands is a record and is not widened.
+    pub fn widen(&mut self, id: &str, pieces: Vec<Outside>) -> Result<Vec<String>, String> {
+        if pieces.is_empty() {
+            return Err("notes: a widening names at least one piece".to_owned());
+        }
+        let note = self.get_mut(id)?;
+        if !note.stands() {
+            return Err(format!("notes: {id} is done, so it cannot be widened; leave a new note for more work"));
+        }
+        let mut added = Vec::new();
+        for piece in &pieces {
+            if note.anchors.iter().any(|a| a.subject.placement() == Some(piece.id.as_str()) && a.role == Role::Change) {
+                continue;
+            }
+            note.anchors.push(Anchor::change(Subject::Placement(piece.id.clone())));
+            added.push(piece.id.clone());
+        }
+        if added.is_empty() {
+            return Err(format!("notes: {id} already points at every piece named, so it was not widened"));
+        }
+        // **The ground grows with the pieces**, so the note's own rectangle — the one the sign is drawn
+        // over and the fence measures against — covers where they stand. `Site::pieces` grows too: it is
+        // what the note says stood there, and the list is read by the card and the bundle.
+        let reach: (i32, i32) = pieces
+            .iter()
+            .fold((pieces[0].cell.0, pieces[0].cell.1), |r, p| (r.0.min(p.cell.0), r.1.min(p.cell.1)));
+        let far: (i32, i32) = pieces
+            .iter()
+            .fold((pieces[0].cell.0, pieces[0].cell.1), |r, p| (r.0.max(p.cell.0), r.1.max(p.cell.1)));
+        let t = crate::grid::TILE;
+        match note.site.as_mut() {
+            Some(site) => {
+                site.cells = (site.cells.0.min(reach.0), site.cells.1.min(reach.1), site.cells.2.max(far.0), site.cells.3.max(far.1));
+                site.world = (
+                    site.cells.0 as f32 * t,
+                    site.cells.1 as f32 * t,
+                    (site.cells.2 + 1) as f32 * t,
+                    (site.cells.3 + 1) as f32 * t,
+                );
+                for piece in &pieces {
+                    if !site.pieces.contains(&piece.id) {
+                        site.pieces.push(piece.id.clone());
+                    }
+                }
+            }
+            // A note made from anchors alone carried no site; the widened one names ground now, so it
+            // gets the rectangle its anchors cover and a margin like any other.
+            None => {
+                let cells = (reach.0.min(far.0), reach.1.min(far.1), reach.0.max(far.0), reach.1.max(far.1));
+                note.site = Some(Site {
+                    cells,
+                    world: (cells.0 as f32 * t, cells.1 as f32 * t, (cells.2 + 1) as f32 * t, (cells.3 + 1) as f32 * t),
+                    pieces: pieces.iter().map(|p| p.id.clone()).collect(),
+                    margin: DEFAULT_MARGIN,
+                    camera: (0.0, 0.0, 0.0, 0.0, 0.0),
+                });
+            }
+        }
+        note.log(What::Widened { pieces: added.clone() });
+        Ok(added)
+    }
+
     /// Sends one draft: an agent may claim it from now on.
     pub fn send(&mut self, id: &str) -> Result<(), String> {
         let note = self.get_mut(id)?;
@@ -1004,8 +1096,23 @@ impl Notes {
         if let (Some((x0, z0, x1, z1)), Some((rx0, rz0, rx1, rz1))) = (change.cells, reach)
             && (x0 < rx0 || z0 < rz0 || x1 > rx1 || z1 > rz1)
         {
+            // **A refusal names the things, not only the ground** (#713): a person widens a note to
+            // pieces, so the sentence says how many stand beyond the reach and which ones. The cell
+            // rectangle stays in it, because an agent that moved no piece still has to see what it
+            // overran.
+            let outside = if change.outside.is_empty() {
+                String::new()
+            } else {
+                let names: Vec<&str> = change.outside.iter().map(|o| o.id.as_str()).collect();
+                format!(
+                    " It touches {} thing{} outside it: {}. A person widens the note to them with note_widen.",
+                    names.len(),
+                    if names.len() == 1 { "" } else { "s" },
+                    names.join(", ")
+                )
+            };
             return Err(format!(
-                "notes: the change reaches cells ({x0},{z0})..({x1},{z1}), outside note {id}'s area plus its margin ({rx0},{rz0})..({rx1},{rz1}); nothing was changed"
+                "notes: the change reaches cells ({x0},{z0})..({x1},{z1}), outside note {id}'s area plus its margin ({rx0},{rz0})..({rx1},{rz1}); nothing was changed.{outside}"
             ));
         }
         let mut why = Vec::new();
@@ -1015,7 +1122,17 @@ impl Notes {
         if let (Some((x0, z0, x1, z1)), Some((ax0, az0, ax1, az1))) = (change.cells, note.area_cells())
             && (x0 < ax0 || z0 < az0 || x1 > ax1 || z1 > az1)
         {
-            why.push("it touches the margin around the area".to_owned());
+            if change.outside.is_empty() {
+                why.push("it touches the margin around the area".to_owned());
+            } else {
+                let names: Vec<&str> = change.outside.iter().map(|o| o.id.as_str()).collect();
+                why.push(format!(
+                    "it touches the margin around the area, on {} thing{} outside it: {}",
+                    names.len(),
+                    if names.len() == 1 { "" } else { "s" },
+                    names.join(", ")
+                ));
+            }
         }
         if !change.person_placed.is_empty() {
             why.push(format!("it removes {}, placed by a person", change.person_placed.join(", ")));
