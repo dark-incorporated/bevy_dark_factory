@@ -1194,10 +1194,10 @@ fn light_the_focused_panel(mut panels: Query<(&mut BorderColor, Has<Focused>), W
 /// has to fit. One panel per door is visible at a time (`Display::None` is how the rest hide, which
 /// is also why they lay out to nothing and are skipped here).
 ///
-/// **Both sides are squeezed by the same fraction**, so the pair keeps the proportion its two
-/// constants chose rather than one side winning a negotiation it started with a wider number. When
-/// the fraction is 1 nothing is written at all, which is the common case and the reason this costs
-/// nothing on an ordinary window.
+/// **Both sides are answered together, each toward its own floor** (#733): while the row can pay both
+/// docks their wishes and the map its reserve, nothing is written at all — the common case, and the
+/// reason this costs nothing on an ordinary window. When it cannot, the wider dock gives way first
+/// ([`dock_widths`]), so the room a dock asks for beyond its own floor is the room the map is owed.
 ///
 /// The floor is the sheet's `dock_min_w` per side. A window narrower than the two floors can afford does not
 /// get a smaller interface, it gets the viewport it has left — the docks cannot lie about their
@@ -1252,16 +1252,17 @@ fn fit_docks_to_the_window(
         overhead = overhead.max(px(node.margin.left) + px(node.margin.right));
     }
     let layout = crate::style::metrics().layout;
-    let sides: Vec<f32> = widest.iter().copied().filter(|w| *w > 0.0).collect();
-    if sides.is_empty() {
+    // **A side is in the row only if a visible panel asks for room in it**, so a door with one dock is
+    // answered for one.
+    let present = [widest[0] > 0.0, widest[1] > 0.0];
+    if !present.iter().any(|there| *there) {
         return;
     }
-    let sum_pref: f32 = sides.iter().sum();
-    let sum_overhead = overhead * sides.len() as f32;
+    let sum_overhead = overhead * present.iter().filter(|there| **there).count() as f32;
 
     // **The viewport is paid first.** The docks were not overflowing a 900 px window — measured, they
     // took 835 of it and left the map 65 — so the question is not "do they fit" but "what is the map
-    // owed". `squeeze` is the fraction of its preferred width each panel keeps.
+    // owed".
     //
     // **Owed: the floor, or its share of the window, and the divider comes out of the room first**
     // (#282). The shell's split costs a divider's width that the two fixed docks never paid, and a
@@ -1273,25 +1274,11 @@ fn fit_docks_to_the_window(
     let owed = layout.viewport_min_w.max(layout.viewport_share * room);
     // (The map is owed its share of the room *before* the bar comes out, below.)
     let room = room - bar;
-    let squeeze = if room - (sum_pref + sum_overhead) >= owed {
-        1.0
-    } else {
-        let affordable = room - owed - sum_overhead;
-        (affordable / sum_pref).clamp(0.0, 1.0)
-    };
-    // **No panel narrower than the floor**, which binds hardest on the *narrowest* side: the two
-    // sides scale by one fraction, so the fraction that keeps the smaller panel at `dock_min_w` is
-    // the one that keeps both usable.
-    //
-    // **Measured (NS-25, #727): this shared fraction is why the map misses its reserve at the sheet's smallest
-    // window.** With the left panel preferring 380 and the right 264 the fraction is 0.6 for both, so the left dock
-    // keeps 228 px where its own floor is 158 and the map is left 381.7 px of `viewport_min_w`'s 420 at 1024 x 640
-    // (853 design px). Changing it to a per-side floor moves the map to 415 px and still misses, because the panels'
-    // margins are also in the row. **Fixing it is #733's**, which owns this arithmetic: the four cells it affects are
-    // named in `tests/the_shell_keeps_its_floors_at_every_window.rs`'s `NOT_PAID` with these numbers, and that list's
-    // entries are deleted when #733 lands.
-    let floor_fraction = layout.dock_min_w() / sides.iter().copied().fold(f32::INFINITY, f32::min);
-    let squeeze = squeeze.max(floor_fraction.min(1.0));
+    // **Each dock is squeezed toward its own floor, the wider one first** ([`dock_widths`]), which is
+    // what gives the map its reserve wherever two floors and the reserve fit (#733). The single shared
+    // fraction this replaced kept the wider dock above its own floor and left the map 381.7 px of
+    // `viewport_min_w`'s 420 at the sheet's smallest window (1024 x 640, 853 design px).
+    let applied = dock_widths(widest, present, room - owed - sum_overhead, layout.dock_min_w());
 
     let person_owns_the_split = !owned.is_empty();
     for (want, _, mut sizing, _) in &mut panels {
@@ -1301,11 +1288,55 @@ fn fit_docks_to_the_window(
         if (person_owns_the_split || centred) && want.side == Side::Left {
             continue;
         }
-        let width = Some(bevy_gooey::Extent::Px(want.preferred * squeeze));
+        // **The dock's wish is its widest panel's**, so every panel in a dock keeps the same fraction of
+        // its own wish and the dock is exactly as wide as what it asks for. Never more than the wish: a
+        // panel that asks for less than a dock's floor is not widened to it.
+        let side = usize::from(want.side == Side::Right);
+        let fraction = if widest[side] > 0.0 { (applied[side] / widest[side]).min(1.0) } else { 1.0 };
+        let width = Some(bevy_gooey::Extent::Px(want.preferred * fraction));
         if sizing.width != width {
             sizing.width = width;
         }
     }
+}
+
+/// **What width each dock takes when the row cannot pay both their wishes and the map's owed room** (#733).
+///
+/// `budget` is the room the row has for the docks once the map is paid its reserve and the panels'
+/// margins are counted; `preferred` is the widest visible panel on each side, index 0 the left dock.
+///
+/// **Each dock keeps its wish while the budget allows, and gives way toward its own floor** — the wider
+/// dock first, a tie by side — rather than both shrinking by one fraction. One fraction is what squeezed
+/// the 380-px dock to 228 px where its floor was 158 and left the map 381.7 px of its 420-px reserve at
+/// 1024 x 640 (NS-25, #727): a dock's floor is its own, and the room its wish asks for beyond that floor
+/// is the room the map is owed.
+///
+/// **A budget under both floors is not a width either dock can have**: each takes its floor and the map
+/// keeps what is left, which is `LayoutMetrics::viewport_min_w`'s *"a reserve, not a guarantee"*.
+fn dock_widths(preferred: [f32; 2], present: [bool; 2], budget: f32, floor: f32) -> [f32; 2] {
+    let mut want = [0.0f32; 2];
+    for side in 0..2 {
+        if present[side] {
+            want[side] = preferred[side].max(floor);
+        }
+    }
+    let total: f32 = want.iter().sum();
+    // A negative budget is a window narrower than the map's reserve alone: it is the same answer as a
+    // budget under both floors, and the subtraction below must not turn `excess` into a widening.
+    let mut excess = total - budget.max(0.0);
+    if excess <= 0.0 {
+        return want;
+    }
+    let order = if want[1] > want[0] { [1, 0] } else { [0, 1] };
+    for side in order {
+        if excess <= 0.0 {
+            break;
+        }
+        let give = (want[side] - floor).min(excess).max(0.0);
+        want[side] -= give;
+        excess -= give;
+    }
+    want
 }
 
 /// **Build the frame and remember its slots.**
