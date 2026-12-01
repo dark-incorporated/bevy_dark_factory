@@ -183,6 +183,7 @@ mod an_update_downloads_behind_a_bar;
 mod a_destructible_file_of_another_version_is_refused;
 mod a_destructible_file_that_does_not_read_is_named;
 mod a_door_answer_says_whether_it_waits;
+mod a_dwell_card_names_the_piece_the_verbs_will_move;
 mod a_dream_board_for_every_place;
 mod an_agent_cannot_copy_a_host_file_onto_a_board;
 mod a_dropped_image_becomes_a_reference;
