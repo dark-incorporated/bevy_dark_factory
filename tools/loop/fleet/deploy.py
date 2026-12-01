@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+"""Place every fleet worker, code task and heavy job on a host that has a free slot, and show each in Herdr (#735, UX-01).
+
+    python3 tools/loop/fleet/deploy.py hosts
+    python3 tools/loop/fleet/deploy.py up <lanes.json> [--dry-run]
+    python3 tools/loop/fleet/deploy.py mark <lanes.json> <name> finished|merged|stopped
+    python3 tools/loop/fleet/deploy.py reap <lanes.json>
+
+The one-worker-per-host rule of 2026-11-09 is superseded (owner, 2026-12-01: "maximize parallelism across the hosts so
+that compute is never the constraint, through a command whose agents show up in Herdr").
+
+Every `ssh`, `hc`, `gh`, `git` and `launch.sh` call goes through one Runner (`Runner.run`), so the unit tests inject a
+fake and nothing here touches a real host. A missing slot, a failing probe, a failed launch: each exits non-zero with a
+message naming the host and the command. There is one path.
+"""
+
+import argparse
+import datetime
+import json
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+# **The fleet's hosts, and how many workers each may carry at once** (owner, 2026-12-01). mac_air is absent: it runs the
+# director, integration, the gate and the release runner, and its `hc` core cannot register terminals, so a worker there
+# would never show in the Herdr app (`cannot save terminals: registry writer stopped`).
+HOSTS = {"big": 3, "bmb": 2, "big_mac": 2}
+HOMES = {"big": "/home/ladvien", "bmb": "/Users/rebekahbrittain", "big_mac": "/Users/ladvien"}
+# A Night Shift lane's target dir measured 15 to 49 GB, and predone.sh refuses to start under PREDONE_MIN_FREE_GB.
+WORKER_DISK_GB = 50
+HOST_RESERVE_GB = 30
+MODEL = "ollama-cloud/deepseek-v4.1-flash:1017"
+EDITOR = "dark-incorporated/bevy_dark_factory"
+DEFAULT_BASE = "origin/main"
+STATES = ("queued", "launched", "finished", "merged", "stopped", "reaped")
+KINDS = ("lane", "task", "job")
+# big's ad hoc cargo runs take a shared lock, so several may run together but wait behind a whole-suite predone.sh.
+BIG_HEAVY_LOCK = "/tmp/fleet/big-heavy.lock"
+BIG_MEM_CAP = "12G"
+HOST_PATH = "/opt/homebrew/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+
+HERE = Path(__file__).resolve().parent
+LAUNCH = HERE / "launch.sh"
+BRIEF = HERE / "brief.py"
+STATE_DIR = Path("/tmp/fleet-mgr")
+
+# One ssh round trip per host answers everything `hosts` needs, so a probe costs one connection, not five.
+PROBE_SCRIPT = r"""
+export PATH=/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH
+if [ -r /proc/cpuinfo ]; then cores=$(nproc); else cores=$(sysctl -n hw.ncpu); fi
+if [ -r /proc/meminfo ]; then
+  total=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
+  avail=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)
+else
+  total=$(($(sysctl -n hw.memsize)/1048576))
+  page=$(vm_stat | awk '/page size of/ {gsub(/\./,"",$8); print $8}')
+  pages=$(vm_stat | awk -F: '/Pages free|Pages inactive|Pages speculative/ {gsub(/[^0-9]/,"",$2); s+=$2} END {print s+0}')
+  avail=$((pages*page/1048576))
+fi
+free_gb=$(df -Pk "$HOME" | awk 'NR==2 {print int($4/1048576)}')
+busy=0; names=""
+for b in /tmp/fleet/brief-*.md; do
+  [ -e "$b" ] || continue
+  x=${b#/tmp/fleet/brief-}; x=${x%.md}
+  grep -q '^FLEET-RESULT' "/tmp/fleet/result-$x.md" 2>/dev/null && continue
+  busy=$((busy+1)); names="$names w$x"
+done
+echo "cores $cores"
+echo "ram_total_gb $total"
+echo "ram_avail_gb $avail"
+echo "free_gb $free_gb"
+echo "busy $busy"
+echo "names$names"
+"""
+
+
+def utc_now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
+
+
+class Runner:
+    """The only door to the world: one call per `ssh`, `hc`, `gh`, `git` or `launch.sh` invocation."""
+
+    def run(self, argv, stdin=None, env=None, cwd=None):
+        return subprocess.run(list(argv), input=stdin, capture_output=True, text=True, env=env, cwd=cwd)
+
+
+def launch_env(entry: dict, host: str) -> dict:
+    env = dict(os.environ)
+    env["FLEET_DEPLOY"] = "1"
+    env["FLEET_MODEL"] = MODEL
+    env["FLEET_REPO"] = entry["repo"]
+    env["FLEET_HOST_SLOTS"] = str(HOSTS[host])
+    env["FLEET_LIGHT"] = "1" if entry["light"] else "0"
+    return env
+
+
+def repo_name(repo: str) -> str:
+    return repo.split("/", 1)[1]
+
+
+def clone_home(repo: str) -> str:
+    """The editor keeps its fleet clone at $HOME/dark-incorporated/<repo name> on every host (launch.sh's default)."""
+    return f"dark-incorporated/{repo_name(repo)}"
+
+
+def worktree_of(repo: str, cluster: str) -> str:
+    return f"worktrees/{repo_name(repo)}-fleet-{cluster}"
+
+
+def parse_probe(stdout: str) -> dict:
+    row = {"cores": 0, "ram_total_gb": 0, "ram_avail_gb": 0, "free_gb": 0, "busy": 0, "names": ""}
+    for line in stdout.splitlines():
+        key, _, value = line.partition(" ")
+        if key in ("names",):
+            row["names"] = value
+            continue
+        if key not in row:
+            continue
+        try:
+            row[key] = int(value.strip())
+        except ValueError:
+            row[key] = 0
+    return row
+
+
+def free_slots(row: dict) -> int:
+    """A host's slots: what is left of its maximum, and what its disk can hold (a target dir is WORKER_DISK_GB)."""
+    if not row.get("herdr_ok", True):
+        return 0
+    by_max = row["max"] - row["busy"]
+    by_disk = (row["free_gb"] - HOST_RESERVE_GB) // WORKER_DISK_GB
+    return max(0, min(by_max, by_disk))
+
+
+def probe_host(host: str, runner: Runner) -> dict:
+    """Read one host, then ask its own core whether it registers terminals: the Herdr probe, exit 0 or no slots."""
+    proc = runner.run(["ssh", host, "bash -s"], stdin=PROBE_SCRIPT)
+    if proc.returncode != 0:
+        return {"host": host, "cores": 0, "ram_total_gb": 0, "ram_avail_gb": 0, "free_gb": 0, "busy": 0,
+                "names": "", "max": HOSTS[host], "herdr_ok": False, "free_slots": 0,
+                "error": (proc.stderr or proc.stdout).strip() or f"ssh {host} exited {proc.returncode}"}
+    row = parse_probe(proc.stdout)
+    row.update(host=host, max=HOSTS[host])
+    probe = runner.run(["hc", "run", "--on", host, "--bg", "--rm", "--no-parent", "--no-notify",
+                        "--name", f"probe-{host}", "--", "true"])
+    row["herdr_ok"] = probe.returncode == 0
+    row["error"] = "" if row["herdr_ok"] else ((probe.stderr or probe.stdout).strip() or
+                                               f"hc run probe on {host} exited {probe.returncode}")
+    row["free_slots"] = free_slots(row)
+    return row
+
+
+def probe_all(runner: Runner) -> dict:
+    return {host: probe_host(host, runner) for host in HOSTS}
+
+
+def pick_worker_host(probes: dict) -> str | None:
+    """The host with the most free slots, ties broken in HOSTS order; None when no host has one."""
+    best, best_slots = None, 0
+    for host in HOSTS:
+        slots = probes[host]["free_slots"]
+        if slots > best_slots:
+            best, best_slots = host, slots
+    return best
+
+
+def pick_light_host(probes: dict) -> str | None:
+    """A read-only review takes no slot: it goes where the fewest live agents are, so it does not slow a worker.
+
+    Only a host that answered is a candidate; a review run on an unreachable host is no review at all.
+    """
+    reachable = [host for host in HOSTS if not probes[host].get("error")]
+    if not reachable:
+        return None
+    return min(reachable, key=lambda host: (probes[host]["busy"], list(HOSTS).index(host)))
+
+
+def cmd_hosts(runner: Runner) -> int:
+    probes = probe_all(runner)
+    header = f"{'host':<8}{'cores':>6}{'ram_avail_gb':>14}{'free_gb':>9}{'busy':>6}{'max':>5}{'free_slots':>12}{'herdr':>7}"
+    print(header)
+    errors = []
+    for host in HOSTS:
+        row = probes[host]
+        print(f"{host:<8}{row['cores']:>6}{row['ram_avail_gb']:>14}{row['free_gb']:>9}"
+              f"{row['busy']:>5}{row['max']:>5}{row['free_slots']:>12}{'yes' if row['herdr_ok'] else 'no':>7}")
+        if row["error"]:
+            errors.append(f"{host}: {row['error']}")
+    for line in errors:
+        print(line, file=sys.stderr)
+    return 0
+
+
+def load_lanes(path: Path) -> dict:
+    """Read and validate the lanes file; a duplicate name, an unknown state, kind or need exits 2 naming the entry."""
+    try:
+        doc = json.loads(path.read_text())
+    except FileNotFoundError:
+        refuse(f"lanes file not found: {path}")
+    except json.JSONDecodeError as exc:
+        refuse(f"{path} is not JSON: {exc}")
+    entries = doc.get("entries")
+    if not isinstance(entries, list):
+        refuse(f"{path} has no entries list")
+    names = set()
+    for record in entries:
+        name = record.get("name")
+        if not isinstance(name, str) or not name:
+            refuse(f"{path}: an entry has no name")
+        if name in names:
+            refuse(f"{path}: duplicate entry '{name}'")
+        names.add(name)
+        if record.get("state") not in STATES:
+            refuse(f"{path}: entry '{name}' has unknown state {record.get('state')!r}")
+        if record.get("kind") not in KINDS:
+            refuse(f"{path}: entry '{name}' has unknown kind {record.get('kind')!r}")
+    for record in entries:
+        for need in record.get("needs") or []:
+            if need not in names:
+                refuse(f"{path}: entry '{record['name']}' needs '{need}', which is no entry of this file")
+    return doc
+
+
+def refuse(message: str) -> None:
+    print(message, file=sys.stderr)
+    sys.exit(2)
+
+
+def save_lanes(path: Path, doc: dict) -> None:
+    """Rewrite the lanes file atomically: a reader never sees half a document."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(doc, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
+def entry_base(record: dict, doc: dict) -> str:
+    if record.get("base"):
+        return record["base"]
+    integ = (doc.get("integ") or {}).get(record["repo"])
+    return integ or DEFAULT_BASE
+
+
+def big_cargo_rule(name: str) -> str:
+    """What a worker on big runs each cargo command through: a shared lock, a RAM cap, `$VAR` and never `${VAR}`."""
+    return (
+        f"Run every cargo or nextest command as `flock -s {BIG_HEAVY_LOCK} gpu-tenant capped --who ux-{name}@big "
+        f"--mem {BIG_MEM_CAP} -- <command>` with `CARGO_BUILD_JOBS=8`. Inside the capped command write `$VAR`, "
+        "never `${VAR}`: systemd-run expands `${...}` itself."
+    )
+
+
+def write_extra(record: dict, host: str) -> Path:
+    """The worker's EXTRA section: the entry's own file, plus big's cargo rule for anything that compiles."""
+    path = STATE_DIR / f"extra-{record['name']}.md"
+    text = Path(record["extra"]).read_text() if record.get("extra") else ""
+    if host == "big" and not record["light"]:
+        text = text + big_cargo_rule(record["name"]) + "\n"
+    path.write_text(text)
+    return path
+
+
+def write_brief(record: dict, host: str, base: str, extra: Path, runner: Runner) -> Path | None:
+    """A lane's or task's brief, rendered by brief.py; a job has none (launch.sh writes its one-line marker)."""
+    if record["kind"] == "job":
+        return None
+    out = STATE_DIR / f"brief-{record['name']}.md"
+    argv = [sys.executable, str(BRIEF)]
+    if record["kind"] == "lane":
+        argv += [str(n) for n in record["issues"]]
+    elif record["kind"] == "task":
+        if not record.get("prompt"):
+            refuse(f"entry '{record['name']}' is a task with no prompt")
+        argv += ["--task", str(record["prompt"])]
+    argv += ["--repo", record["repo"], "--cluster", record["name"], "--branch", f"fleet/{record['name']}",
+             "--worktree", f"{HOMES[host]}/{worktree_of(record['repo'], record['name'])}",
+             "--host", host, "--extra", str(extra), "--out", str(out)]
+    proc = runner.run(argv)
+    if proc.returncode != 0:
+        print(f"brief for '{record['name']}' failed: {(proc.stderr or proc.stdout).strip()}", file=sys.stderr)
+        sys.exit(1)
+    return out
+
+
+def write_job_cmd(record: dict) -> Path:
+    path = STATE_DIR / f"jobcmd-{record['name']}.sh"
+    path.write_text((record.get("cmd") or "") + "\n")
+    return path
+
+
+def launch(record: dict, host: str, base: str, brief: Path | None, runner: Runner) -> None:
+    env = launch_env(record, host)
+    if record["kind"] == "job":
+        cmd = write_job_cmd(record)
+        argv = [str(LAUNCH), "--job", host, record["name"], base, str(cmd)]
+    else:
+        argv = [str(LAUNCH), host, record["name"], base, str(brief)]
+    proc = runner.run(argv, env=env)
+    if proc.returncode != 0:
+        print(f"launch of '{record['name']}' on {host} failed: {(proc.stderr or proc.stdout).strip()}",
+              file=sys.stderr)
+        sys.exit(1)
+
+
+def ensure_label(repo: str, runner: Runner) -> None:
+    listed = runner.run(["gh", "label", "list", "-R", repo])
+    if listed.returncode != 0:
+        print(f"gh label list -R {repo} failed: {listed.stderr.strip()}", file=sys.stderr)
+        sys.exit(1)
+    if "worker:fleet" in listed.stdout.split():
+        return
+    created = runner.run(["gh", "label", "create", "worker:fleet", "-R", repo, "--color", "0E8A16",
+                          "--description", "claimed by a fleet worker"])
+    if created.returncode != 0:
+        print(f"gh label create worker:fleet -R {repo} failed: {created.stderr.strip()}", file=sys.stderr)
+        sys.exit(1)
+
+
+def claim_issues(record: dict, runner: Runner) -> None:
+    """Every issue a lane takes is marked `worker:fleet`; an `owner/repo#N` issue is labelled in its own repository."""
+    ensure_label(EDITOR, runner)
+    for issue in record.get("issues") or []:
+        if "#" in str(issue):
+            repo, _, number = str(issue).partition("#")
+        else:
+            repo, number = record["repo"], str(issue)
+        if repo != EDITOR:
+            ensure_label(repo, runner)
+        proc = runner.run(["gh", "issue", "edit", number, "-R", repo, "--add-label", "worker:fleet"])
+        if proc.returncode != 0:
+            print(f"gh issue edit {number} -R {repo} failed: {proc.stderr.strip()}", file=sys.stderr)
+            sys.exit(1)
+
+
+def cmd_up(lanes_path: str, runner: Runner, dry_run: bool = False) -> int:
+    path = Path(lanes_path)
+    doc = load_lanes(path)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    probes = probe_all(runner)
+    launched: list[str] = []
+    queued: list[str] = []
+    for record in doc["entries"]:
+        if record["state"] != "queued":
+            continue
+        if any(by_name(doc, need)["state"] != "merged" for need in record.get("needs") or []):
+            continue
+        if record["light"]:
+            host = pick_light_host(probes)
+        else:
+            host = pick_worker_host(probes)
+        if host is None:
+            queued.append(record["name"])
+            continue
+        base = entry_base(record, doc)
+        if dry_run:
+            print(f"{host} {record['name']} {base}")
+            continue
+        extra = write_extra(record, host)
+        brief = write_brief(record, host, base, extra, runner)
+        launch(record, host, base, brief, runner)
+        record.update(state="launched", host=host, launched_at=utc_now())
+        if not record["light"]:
+            probes[host]["free_slots"] -= 1
+        roster = STATE_DIR / "roster.txt"
+        with roster.open("a") as handle:
+            handle.write(f"{host} {record['name']}\n")
+        if record["kind"] == "lane":
+            claim_issues(record, runner)
+        save_lanes(path, doc)
+        launched.append(record["name"])
+    if queued:
+        print(f"queued: {', '.join(queued)}")
+    if launched:
+        print(f"launched: {', '.join(launched)}")
+    return 0
+
+
+def by_name(doc: dict, name: str) -> dict:
+    return next(record for record in doc["entries"] if record["name"] == name)
+
+
+def cmd_mark(lanes_path: str, name: str, state: str) -> int:
+    path = Path(lanes_path)
+    doc = load_lanes(path)
+    if state not in ("finished", "merged", "stopped"):
+        refuse(f"mark takes finished, merged or stopped, not {state!r}")
+    if name not in {record["name"] for record in doc["entries"]}:
+        refuse(f"{path}: no entry '{name}'")
+    by_name(doc, name)["state"] = state
+    save_lanes(path, doc)
+    return 0
+
+
+def reap_remote(repo: str, name: str, runner: Runner, host: str) -> None:
+    """Take one finished entry's lane off its host: worktree, local branch, target dir and /tmp/fleet files."""
+    home = HOMES[host]
+    clone = f"{home}/{clone_home(repo)}"
+    worktree = f"{home}/{worktree_of(repo, name)}"
+    script = "\n".join([
+        "export PATH=/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH",
+        f"git -C {shlex.quote(clone)} worktree remove --force {shlex.quote(worktree)} || "
+        f"echo \"no worktree {worktree}\" >&2",
+        f"git -C {shlex.quote(clone)} branch -D {shlex.quote('fleet/' + name)} || "
+        f"echo \"no branch fleet/{name}\" >&2",
+        f"rm -rf {shlex.quote(home + '/.cargo-target-fleet/' + name)}",
+        "mkdir -p /tmp/fleet/done",
+        f"for f in /tmp/fleet/{{brief,light,result,predone,job}}-{name}*; do",
+        '  [ -e "$f" ] && mv "$f" /tmp/fleet/done/ || true',
+        "done",
+        "",
+    ])
+    proc = runner.run(["ssh", host, "bash -s"], stdin=script)
+    if proc.returncode != 0:
+        print(f"reap of '{name}' on {host} failed: {(proc.stderr or proc.stdout).strip()}", file=sys.stderr)
+        sys.exit(1)
+
+
+def cmd_reap(lanes_path: str, runner: Runner) -> int:
+    path = Path(lanes_path)
+    doc = load_lanes(path)
+    for record in doc["entries"]:
+        done = record["state"] == "merged" if record["kind"] == "lane" else record["state"] in ("finished", "merged")
+        if not done or not record.get("host"):
+            continue
+        reap_remote(record["repo"], record["name"], runner, record["host"])
+        record["state"] = "reaped"
+        save_lanes(path, doc)
+        print(f"reaped {record['name']} on {record['host']}")
+    return 0
+
+
+def main(argv=None, runner: Runner | None = None) -> int:
+    runner = runner or Runner()
+    ap = argparse.ArgumentParser(prog="deploy.py")
+    sub = ap.add_subparsers(dest="verb", required=True)
+    sub.add_parser("hosts")
+    up = sub.add_parser("up")
+    up.add_argument("lanes")
+    up.add_argument("--dry-run", action="store_true")
+    mark = sub.add_parser("mark")
+    mark.add_argument("lanes")
+    mark.add_argument("name")
+    mark.add_argument("state")
+    reap = sub.add_parser("reap")
+    reap.add_argument("lanes")
+    a = ap.parse_args(argv)
+    try:
+        if a.verb == "hosts":
+            return cmd_hosts(runner)
+        if a.verb == "up":
+            return cmd_up(a.lanes, runner, a.dry_run)
+        if a.verb == "mark":
+            return cmd_mark(a.lanes, a.name, a.state)
+        return cmd_reap(a.lanes, runner)
+    except SystemExit as exc:
+        # refuse() and argparse both end a command with a code; main reports it rather than raising, so a caller and a
+        # test read the same answer `python3 deploy.py` exits with.
+        return exc.code if isinstance(exc.code, int) else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

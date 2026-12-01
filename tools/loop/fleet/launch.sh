@@ -1,52 +1,114 @@
 #!/bin/bash
 # launch.sh <host> <cluster> <base-ref> <brief-file>
-# Opens one omp worker on DeepSeek in herdr, in its own worktree and branch fleet/<cluster>.
-# <host> is "local" or a herdr machine label that is also an ssh alias.
-# <cluster> is lower-case letters only; the herdr agent is w<cluster>. One worker per machine: a host with a brief
-# whose result file has no FLEET-RESULT line is busy, and launch.sh exits 1 before creating anything.
+# launch.sh --job <host> <name> <base-ref> <cmd-file>
+# Opens one omp worker on DeepSeek in herdr, in its own worktree and branch fleet/<cluster>; --job runs a shell command
+# instead. <host> is a fleet host (big, bmb, big_mac) that is also an ssh alias; deploy.py places the worker. A host
+# carries several workers (owner, 2026-12-01): FLEET_HOST_SLOTS says how many, default 1, and a host at its slots
+# exits 1 before creating anything.
 set -euo pipefail
-[ $# -eq 4 ] || { echo "usage: launch.sh <host> <cluster> <base-ref> <brief-file>" >&2; exit 2; }
-host=$1 cluster=$2 base=$3 brief=$4
-[[ $cluster =~ ^[a-z]+$ ]] || { echo "cluster must be lower-case letters only: $cluster" >&2; exit 2; }
-# Owner, 2026-11-13: ollama cloud ran out of credits, so every fleet worker is Claude Sonnet 5.5.
-MODEL=${FLEET_MODEL:-anthropic/claude-sonnet-5-5}
-
-if [ "$host" = local ]; then
-  common=$(git rev-parse --path-format=absolute --git-common-dir)
-  clone=${common%/.git}
+DEPLOY_TOOL=tools/loop/fleet/deploy.py
+# One path: a worker is launched through /fleet-deploy, which places it on a host with a free slot and records it.
+[ "${FLEET_DEPLOY:-}" = 1 ] || {
+  echo "launch.sh runs through /fleet-deploy ($DEPLOY_TOOL up); FLEET_DEPLOY is unset" >&2
+  exit 2
+}
+if [ "${1:-}" = --job ]; then
+  [ $# -eq 5 ] || { echo "usage: launch.sh --job <host> <name> <base-ref> <cmd-file>" >&2; exit 2; }
+  job=1 host=$2 cluster=$3 base=$4 cmdfile=$5
 else
-  clone=${FLEET_CLONE:-'$HOME/dark-incorporated/bevy_dark_factory'}
+  [ $# -eq 4 ] || { echo "usage: launch.sh <host> <cluster> <base-ref> <brief-file>" >&2; exit 2; }
+  job=0 host=$1 cluster=$2 base=$3 brief=$4
 fi
+[[ $host =~ ^(big|bmb|big_mac)$ ]] || {
+  echo "unknown host: $host (deploy.py hosts lists big, bmb and big_mac)" >&2
+  exit 2
+}
+[[ $cluster =~ ^[a-z]+$ ]] || { echo "cluster must be lower-case letters only: $cluster" >&2; exit 2; }
+# Owner, 2026-11-13: ollama cloud ran out of credits, so every fleet worker is Claude Sonnet 5.5. deploy.py passes
+# HOSTS's model through FLEET_MODEL (#735); a hand run keeps the default.
+MODEL=${FLEET_MODEL:-anthropic/claude-sonnet-5-5}
+# Which repository this worker is for: the clone and the worktree are named for it, so several crates share one host.
+FLEET_REPO=${FLEET_REPO:-dark-incorporated/bevy_dark_factory}
+reponame=${FLEET_REPO#*/}
+slots=${FLEET_HOST_SLOTS:-1}
+light=${FLEET_LIGHT:-0}
+
+rhome=$(ssh "$host" 'printf %s "$HOME"')
 # **Worktrees live in the host's home, never in /tmp** (owner, 2026-11-12): big's /tmp is a 16 GB tmpfs that lives in swap, and
 # its worktrees (~230 MB each, plus any stray target/) filled it until swap sat at 27 of 32 GB and systemd-oomd killed the push gate
 # eight times in a row.
-if [ "$host" = local ]; then rhome=$HOME; else rhome=$(ssh "$host" 'printf %s "$HOME"'); fi
-worktree=$rhome/worktrees/bevy_dark_factory-fleet-$cluster
+if [ "$job" = 1 ]; then
+  worktree=$rhome/worktrees/$reponame-job-$cluster
+else
+  worktree=$rhome/worktrees/$reponame-fleet-$cluster
+fi
 branch=fleet/$cluster
+# A light review is not a worker: its brief is named light-<cluster> so no slot scan counts it.
+if [ "$light" = 1 ]; then briefname=light-$cluster; else briefname=brief-$cluster; fi
 
-remote() { if [ "$host" = local ]; then bash -s; else ssh "$host" bash -s; fi; }
+# FLEET_CLONE is a path on the host, so it is expanded there ($HOME), never here in the manager's shell.
+remote() { ssh "$host" bash -s; }
 remote <<SH
 set -e
 # A non-interactive ssh shell has a bare PATH: git-lfs (checkout filter) lives under homebrew on a Mac.
 export PATH=/opt/homebrew/bin:/usr/local/bin:\$HOME/.local/bin:\$HOME/.cargo/bin:\$PATH
 mkdir -p /tmp/fleet \$HOME/worktrees \$HOME/.cargo-target-fleet
-for b in /tmp/fleet/brief-*.md; do
-  [ -e "\$b" ] || continue
-  x=\${b#/tmp/fleet/brief-}; x=\${x%.md}
-  grep -q '^FLEET-RESULT' "/tmp/fleet/result-\$x.md" 2>/dev/null || { echo "host busy: w\$x" >&2; exit 1; }
-done
-clone=$clone
+clone=\${FLEET_CLONE:-\$HOME/dark-incorporated/$reponame}
+if [ "$job" = 0 ] && [ "$light" != 1 ]; then
+  busy=0; names=""
+  for b in /tmp/fleet/brief-*.md; do
+    [ -e "\$b" ] || continue
+    x=\${b#/tmp/fleet/brief-}; x=\${x%.md}
+    grep -q '^FLEET-RESULT' "/tmp/fleet/result-\$x.md" 2>/dev/null && continue
+    busy=\$((busy+1)); names="\$names w\$x"
+  done
+  if [ "\$busy" -ge "$slots" ]; then
+    echo "host full: \$busy of $slots slots (\$names)" >&2; exit 1
+  fi
+fi
 [ -e "$worktree" ] && { echo "worktree exists: $worktree" >&2; exit 1; }
+if [ ! -d "\$clone/.git" ]; then
+  mkdir -p "\$(dirname "\$clone")"
+  git clone -q "git@github.com:$FLEET_REPO" "\$clone"
+fi
 git -C "\$clone" fetch -q origin
 # A clone may fetch only main; fleet branches (a base such as origin/fleet/integration) need their own refspec.
 git -C "\$clone" fetch -q origin "+refs/heads/fleet/*:refs/remotes/origin/fleet/*"
-git -C "\$clone" worktree add -q -b "$branch" "$worktree" "$base"
+if [ "$job" = 1 ]; then
+  git -C "\$clone" worktree add -q --detach "$worktree" "$base"
+else
+  git -C "\$clone" worktree add -q -b "$branch" "$worktree" "$base"
+fi
 SH
-if [ "$host" = local ]; then cp "$brief" "/tmp/fleet/brief-$cluster.md"; else scp -q "$brief" "$host:/tmp/fleet/brief-$cluster.md"; fi
+
+if [ "$job" = 1 ]; then
+  # A job has no brief: a one-line marker is all a slot scan needs.
+  printf '%s\n' "$cluster" > "/tmp/fleet/brief-$cluster.md"
+  scp -q "/tmp/fleet/brief-$cluster.md" "$host:/tmp/fleet/brief-$cluster.md"
+else
+  scp -q "$brief" "$host:/tmp/fleet/$briefname.md"
+fi
+
+if [ "$job" = 1 ]; then
+  cmdtext=$(cat "$cmdfile")
+  if [ "$host" = big ]; then
+    # big is swap-bound: a heavy command takes the shared lock and a RAM cap. $VAR, never ${VAR}: systemd-run expands
+    # ${...} itself (brief rule 2, which deploy.py writes into every big worker's EXTRA section).
+    cmdtext="flock -s /tmp/fleet/big-heavy.lock gpu-tenant capped --who ux-$cluster@big --mem 12G -- bash -c '$cmdtext'"
+  fi
+  # shellcheck disable=SC2016  # $HOME is expanded by the host's bash, not here
+  env='export CARGO_TARGET_DIR=$HOME/.cargo-target-fleet/'"$cluster"' CARGO_INCREMENTAL=1 RUSTC_WRAPPER= PATH=/opt/homebrew/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH'
+  hc run --on "$host" --bg --no-parent --no-notify --outlive-parent --name "j$cluster" --cwd "$worktree" -- \
+    bash -lc "$env; $cmdtext; rc=\$?; echo \"FLEET-RESULT $cluster FINISHED rc=\$rc\" >> /tmp/fleet/result-$cluster.md" || {
+    echo "job $cluster started on $host but is not shown in Herdr: hc run failed" >&2; exit 1
+  }
+  echo "launched job $cluster on $host worktree $worktree"
+  exit 0
+fi
 
 if [ "$host" = local ]; then H=(herdr); else H=(herdr --machine "$host"); fi
 js() { python3 -c "import json,sys; d=json.load(sys.stdin); $1"; }
-hd() { local out; out=$("${H[@]}" "$@") || { echo "herdr $* failed" >&2; exit 1; }; printf '%s' "$out"; }
+hd() { local out; out=$("${H[@]}" "$@") || { echo "herdr $* on $host failed" >&2; exit 1; }; printf '%s' "$out"; }
 
 ws=$(hd workspace list | js 'w=[x for x in d["result"]["workspaces"] if x.get("label")=="fleet"]; print(w[0]["workspace_id"] if w else "")')
 if [ -z "$ws" ]; then
@@ -62,11 +124,15 @@ fi
 hd pane run "$pane" "exec env POWERLEVEL9K_DISABLE_CONFIGURATION_WIZARD=true zsh -l" >/dev/null
 sleep 3
 hd agent start "w$cluster" --kind omp --pane "$pane" --timeout 120000 -- --model "$MODEL" --thinking high >/dev/null
-hd agent prompt "w$cluster" "Read /tmp/fleet/brief-$cluster.md and follow it exactly; it is your whole task." >/dev/null
-# Show the worker in the Herdr app too: an hc terminal under the manager's own, attached to the agent's pane.
-# The app lists hc terminals, not herdr-CLI sessions. --takeover because herdr's own pane view already holds the attach.
-if command -v hc >/dev/null; then
-  if [ "$host" = local ]; then attach=(herdr agent attach "w$cluster" --takeover); else attach=(ssh -t "$host" "herdr --session loops agent attach w$cluster --takeover"); fi
-  hc run --bg --no-notify --name "w$cluster" -- "${attach[@]}" >/dev/null || echo "warning: no hc viewer for w$cluster" >&2
-fi
-echo "launched w$cluster on $host pane $pane branch $branch worktree $worktree"
+hd agent prompt "w$cluster" "Read /tmp/fleet/$briefname.md and follow it exactly; it is your whole task." >/dev/null
+# Show the worker in the Herdr app too: the host's own core starts a terminal attached to the agent's pane, so it is the
+# app that lists it. mac_air's core cannot register terminals, and this is the one path: a failure stops the launch.
+herdr=$(ssh "$host" 'PATH=/opt/homebrew/bin:$HOME/.local/bin:$PATH command -v herdr') || {
+  echo "worker w$cluster started on $host but is not shown in Herdr: no herdr on $host" >&2; exit 1
+}
+[ -n "$herdr" ] || { echo "worker w$cluster started on $host but is not shown in Herdr: no herdr on $host" >&2; exit 1; }
+hc run --on "$host" --bg --no-parent --no-notify --outlive-parent --name "w$cluster" -- \
+  "$herdr" --session loops agent attach "w$cluster" --takeover || {
+  echo "worker w$cluster started on $host but is not shown in Herdr: hc run failed" >&2; exit 1
+}
+echo "launched w$cluster on $host pane $pane branch $branch worktree $worktree model $MODEL"
