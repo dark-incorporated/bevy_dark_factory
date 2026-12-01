@@ -91,7 +91,7 @@ These keys work in the Map workspace.
 | --- | --- | --- |
 | `Cmd+Z` | Any time | Undo. |
 | `Cmd+Shift+Z` | Any time | Redo. |
-| `H` | Any time | Target the stack. |
+| `H` | Any time | Target the stack. Resting the pointer on a piece for a moment shows a card under it naming the piece and its place in the stack (2 of 3) with the keys below, so you can see which one a keypress will move before you press it. |
 | `Up` / `Down` | Nothing in hand | Walk the palette. Hold Shift to move five at a time. Works in filter boxes. |
 | `P` | Nothing in hand | Take the arrow keys to the compositions. |
 | `Shift+Up` / `Shift+Down` | While a composition is being picked | Walk the compositions. |

@@ -22,6 +22,32 @@
 //! **Zen keeps both**, because neither is a member of `crate::shell_view`'s `ZenParts`: the pill is a
 //! child of the viewport slot, which is the one thing Zen leaves.
 //!
+//! # The dwell card: which piece the verbs will move, and their keys (#740, UX-11)
+//!
+//! The same popover component carries a second card, one that is nobody's note: after the pointer rests
+//! on a piece for [`DWELL_MS`], a card under the piece's own box names it, its place in the stack
+//! (`editor::stack_under`, the list `H` walks) and the verb keys. It exists because the piece `R`, `T`,
+//! `Y` and `U` act on was named only in the Inspector's UNDER CURSOR row — which Zen folds — and a
+//! person over a stack of three could not see which one the next keypress turns.
+//!
+//! **Anchored to the box, never to the pointer.** An overlay that followed the mouse would be a second
+//! thing to read while the hand moves; a box's card stays where the piece is. That is `popover`'s own
+//! rule on the note path, reused rather than re-derived: the anchor is a [`DwellAnchor`] whose own
+//! `Node` is written from the piece's projected box, and the card is its `Placement::Below` child.
+//!
+//! **A transient, spawned on demand and taken down the frame the pointer moves**, not a hidden card
+//! kept around — `follow.rs`'s reveal-on-demand pattern, and the reason the cache below compares the
+//! whole card body rather than only its visibility. It takes no pointer and no focus (`popover`, not
+//! `popover_modal`), and it is drawn in Work as in Look, being a child of the viewport slot like a pill.
+//!
+//! Sources: Grossman & Fitzmaurice 2010, [10.1145/1753326.1753552](https://doi.org/10.1145/1753326.1753552)
+//! — *"ToolClips fade in when the cursor dwells over an associated visual user interface component for
+//! 400ms, providing a low transaction cost"*; Coppers et al. 2019,
+//! [10.1145/3331162](https://doi.org/10.1145/3331162) — showing what a widget will do before the click
+//! made participants click significantly less often to finish; Kristensson & Zhai 2007,
+//! [10.1145/1240624.1240797](https://doi.org/10.1145/1240624.1240797) — *"For unfamiliar commands,
+//! preview dramatically reduced error rate"*.
+//!
 //! Research: Cao et al. 2025 (Jelly), [10.1145/3706598.3713285](https://doi.org/10.1145/3706598.3713285)
 //! — *"Clicking on an item opens a popup card … We choose the popup as a default form of revealing the
 //! details for in-situ inspection."* Dang et al. 2023 (Choice Over Control),
@@ -35,8 +61,10 @@ use bevy::ui::UiScale;
 use blueprint_model::notes::{Notes, State};
 
 use crate::editor::{NoteLeaseButton, REVIEW_THUMBNAIL_PX};
+use crate::editor::stack_under;
+use crate::keys::{self, Action};
 use crate::notes_view::NotesView;
-use crate::project::OpenMap;
+use crate::project::{OpenMap, Project};
 use crate::view::MainCamera;
 
 /// **The smallest a pill may be**, logical pixels: WCAG 2.2 SC 2.5.8's 24 px target.
@@ -70,6 +98,30 @@ pub struct NotePill {
 pub struct NotePillButton {
     pub id: String,
 }
+
+/// **How long a still pointer owes a piece before its card stands**, milliseconds.
+///
+/// 400 ms, and the number is ToolClips': *"ToolClips fade in when the cursor dwells over an associated
+/// visual user interface component for 400ms, providing a low transaction cost"* — Grossman &
+/// Fitzmaurice 2010, [10.1145/1753326.1753552](https://doi.org/10.1145/1753326.1753552). Long enough
+/// that a pointer crossing the map pays nothing, short enough that a hand that has stopped reads the
+/// card without waiting for it.
+///
+/// **Counted on the editor's own clock**, `Time<Virtual>`, not the wall clock: a test gives the dwell
+/// as frames, and a paused or slowed editor does not owe a card it has not spent the time for — the
+/// same rule `autosave::tick` holds its countdown to.
+pub const DWELL_MS: u32 = 400;
+
+/// **The box the dwell card hangs from**: a [`bevy_gooey::placed`] node whose `PlacedAt` is written
+/// from the piece's own projected box, so the card that is its child is anchored to the piece and not
+/// to the pointer. One stands while a card is up, and it is a marker a reader (and a test) finds.
+#[derive(Component)]
+pub struct DwellAnchor;
+
+/// **The card that names the piece the verbs will move**, after the dwell (#740). Its body is rebuilt
+/// from the placement, so the words a reader sees are the ones the resolver would act on.
+#[derive(Component)]
+pub struct DwellCard;
 
 /// **A note's card** — gooey's popover, a child of the note's pill. Its `.0` is the note it is about.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
@@ -149,18 +201,129 @@ pub struct NoteCardPlugin;
 impl Plugin for NoteCardPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<NoteCards>()
+            .init_resource::<Dwell>()
             .add_systems(
                 Update,
-                // **After the view that holds the notes** (UX-12, #741): `sync_notes_view` reads the notes
-                // file, and without an order the pill's sync could run first and see the notes of the render
-                // before — a pill that arrives one render after its note, which is the latency
-                // `every_transient_overlay_appears_in_the_first_frame_after_its_cause` bounds.
-                (sync_note_cards.after(crate::notes_view::sync_notes_view), place_note_markers)
+                (
+                    // **After the view that holds the notes** (UX-12, #741): `sync_notes_view` reads the notes
+                    // file, and without an order the pill's sync could run first and see the notes of the render
+                    // before — a pill that arrives one render after its note, which is the latency
+                    // `every_transient_overlay_appears_in_the_first_frame_after_its_cause` bounds.
+                    sync_note_cards.after(crate::notes_view::sync_notes_view),
+                    place_note_markers,
+                    // **After the notes' own sync, so the two popovers are built in one frame** — and
+                    // last, because the dwell card is the overlay that changes every time the pointer
+                    // moves and the pills do not.
+                    sync_the_dwell_card.after(place_note_markers),
+                )
                     .chain()
                     .run_if(in_state(crate::screen::Screen::Editor)),
             )
             .add_observer(on_a_pill_press)
             .add_observer(on_a_card_closed);
+    }
+}
+
+/// **How long the pointer has rested, and on what** — the dwell card's own clock (#740).
+///
+/// Written by `editor::sense_under_cursor`, the system that already asks the resolver which piece the
+/// verbs mean: a card that picked for itself could name a piece `R` does not turn.
+///
+/// A resource because it is *this map's* pointer over *this map's* piece, so a door change resets it
+/// (`screen::OWNERSHIP`), and because it outlives the frame it is written on.
+#[derive(Resource, Default, Debug)]
+pub struct Dwell {
+    /// **Where the pointer came to rest, and the editor's own second it did** — `None` while it moves.
+    /// The pointer's position is part of the key on purpose: the issue's rule is that the card *hides
+    /// when the pointer moves*, so any movement starts the dwell again.
+    rest: Option<(Vec2, f64)>,
+    /// **The resolver's answer once the dwell is paid**: the placement, its place in the stack
+    /// (1-based) and the stack's size. `None` before the dwell, and whenever a card must not stand.
+    subject: Option<(String, usize, usize)>,
+}
+
+impl Dwell {
+    /// **What the card is about**: the placement's id, its place in the stack, and the stack's size —
+    /// or `None` when no card should stand.
+    pub fn paid(&self) -> Option<(&str, usize, usize)> {
+        self.subject.as_ref().map(|(id, place, of)| (id.as_str(), *place, *of))
+    }
+
+    /// **Read one frame of the pointer**, and decide whether the card is owed, and about what.
+    ///
+    /// The ways a card goes, each the issue's own rule rather than a second one:
+    ///
+    /// - **The pointer moved.** Any card naming the old piece names a piece nobody is pointing at, so
+    ///   the dwell starts over where the hand is now.
+    /// - **A gesture started** (a pointer button went down): the person is placing, dragging or
+    ///   removing, and a card over the map is a second thing to read while the hand is busy.
+    /// - **The pointer is on a panel, or off the map**: there is no piece under it to name.
+    /// - **Nothing is under it**, or the piece the resolver names has gone: no subject, no card.
+    ///
+    /// Otherwise the card stands once the pointer has rested for [`DWELL_MS`], and it names **what the
+    /// resolver answers now** — so a piece `H` steps to while the hand is still is the piece the card
+    /// names, at once: the card is the answer to "which one will `R` turn", and `H` is how a person
+    /// asks it. Re-dwelling there would hide the answer at the moment it was asked for.
+    ///
+    /// **[`DWELL_MS`] is the editor's own clock's**, not the wall clock's: `time.elapsed_secs_f64()` is
+    /// the frames the editor stepped, so a test gives the dwell as frames and a paused editor owes
+    /// nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn follow(
+        &mut self,
+        pointer: crate::view::Pointer,
+        on_ui: bool,
+        gesture: bool,
+        target: Option<usize>,
+        project: &Project,
+        open: &OpenMap,
+        time: &Time,
+    ) {
+        let now = time.elapsed_secs_f64();
+        // **A pointer on a panel, with no pointer at all, or a hand in the middle of a gesture** has no
+        // piece to name.
+        let Some(at) = pointer.0.filter(|_| !on_ui && !gesture) else {
+            self.clear();
+            return;
+        };
+        // **It moved**: the dwell starts from here, and no card stands until it rests again.
+        let Some(rested) = (match self.rest {
+            Some((was, since)) if was == at => Some(since),
+            _ => {
+                self.subject = None;
+                self.rest = Some((at, now));
+                None
+            }
+        }) else {
+            return;
+        };
+        // **The answer `editor::sense_under_cursor` already has** — the resolver's pick, through the
+        // caller's own `TargetLock`, so a locked target (`H`) is the one the card names and the one `R`
+        // turns. The card never picks for itself.
+        let Some(index) = target else {
+            self.subject = None;
+            return;
+        };
+        let Some(piece) = open.map.placements.get(index) else {
+            self.subject = None;
+            return;
+        };
+        // **Its place in the stack, from the one walk `H` uses** (#740): the card says "2 of 3" only if
+        // `H`'s own list says the same three, and it names the piece `R` will turn only if it reads that
+        // piece from that list.
+        let stack = stack_under(project, open, piece.at);
+        let Some(place) = stack.iter().position(|i| *i == index) else {
+            self.subject = None;
+            return;
+        };
+        self.subject = (now - rested >= f64::from(DWELL_MS) / 1000.0)
+            .then(|| (piece.id.clone(), place + 1, stack.len()));
+    }
+
+    /// **No card stands**: the pointer left, or nothing is under it.
+    fn clear(&mut self) {
+        self.rest = None;
+        self.subject = None;
     }
 }
 
@@ -512,6 +675,202 @@ fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, im
         }
     });
 }
+
+/// **The card that names the piece the verbs will move, once the pointer has rested on it** (#740).
+///
+/// **Spawned on demand and taken down the frame it is owed nothing**, not a hidden card kept around: a
+/// card is a transient overlay, and `follow.rs`'s reveal-on-demand is the pattern it copies rather than
+/// a second one. So this compares the whole body — the piece, its place, the stack, the anchor's
+/// projected box — and rebuilds on any change, which is also how a moved camera moves the card.
+///
+/// **The anchor is the piece's own box**, `Placement::Below` of the card: the box is written from the
+/// projected footprint of the placement, so the card hangs under the piece and never under the pointer.
+/// **[`Floats`]** marks it as over the art and counted against it (NS-25, #727), the same as a pill and
+/// a note's card.
+#[allow(clippy::too_many_arguments)]
+fn sync_the_dwell_card(
+    mut commands: Commands,
+    dwell: Res<Dwell>,
+    project: Option<Res<crate::project::Project>>,
+    open_map: Option<Res<OpenMap>>,
+    frame: Option<Res<crate::chrome::Frame>>,
+    ui_scale: Res<UiScale>,
+    camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
+    anchors: Query<Entity, With<DwellAnchor>>,
+    // **The chords the person actually presses**: a rebound key on a card that still said the census's
+    // would name a key the build does not read — the failure `keys::chord_in` exists to stop.
+    live: Option<Res<crate::keys::Live>>,
+    bindings: Option<Res<bevy_gooey::BindingSettings>>,
+    mut shown: Local<Option<DwellShown>>,
+) {
+    // **A door with no map, or no frame, has no card to stand**: the same guard the pills take for the
+    // same reason — a bare `Res<OpenMap>` is a system Bevy 0.20 panics on the Kit door.
+    let (Some(frame), Some(project), Some(open_map)) = (frame, project, open_map) else {
+        // **No map, no card**: the Kit door is a direct entry with no `OpenMap`, and a card left over it
+        // would be a box on nothing. The note pills' own `place_note_markers` guards the same door.
+        for entity in &anchors {
+            commands.entity(entity).despawn();
+        }
+        *shown = None;
+        return;
+    };
+    // **What the card would say, and where it would stand**, or nothing.
+    let spelling = bindings.as_deref().map_or_else(crate::ui::editor_binding_settings, Clone::clone);
+    let rebound = live.as_deref().map_or(keys::Rebound::NONE, |l| l.3);
+    let want: Option<DwellShown> = dwell.paid().and_then(|(id, place, of)| {
+        let index = open_map.map.placements.iter().position(|p| p.id == id)?;
+        let piece = open_map.map.placements.get(index)?;
+        let descriptor = blueprint_model::stack::descriptor_of(&project.library, piece)?;
+        let (w, depth) = crate::fill::cell_extents(&descriptor, piece.yaw, piece.tip);
+        let (cam, cam_tf) = camera.as_ref().map(|c| **c)?;
+        let rect = cam.logical_viewport_rect()?;
+        let scale = ui_scale.0.max(f32::EPSILON);
+        let (ox, oy, oz) = open_map.map.origin;
+        let y = crate::ops_terrain::heights_on_ground(&project, &open_map)
+            .ok()
+            .and_then(|ys| ys.get(index).copied())
+            .unwrap_or(0.0);
+        // **The footprint's four top corners**, projected, so the anchor is the piece's box on screen
+        // rather than a point at its centre.
+        let (s, c) = piece.yaw.to_radians().sin_cos();
+        let top = oy + y + blueprint_model::descriptor::placed_height(&descriptor).unwrap_or(0.0);
+        let mut points: Vec<Vec2> = Vec::with_capacity(4);
+        for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let (lx, lz) = (sx * w * 0.5, sz * depth * 0.5);
+            let x = piece.at.0 + c * lx + s * lz;
+            let z = piece.at.1 - s * lx + c * lz;
+            points.push(cam.world_to_viewport(cam_tf, Vec3::new(ox + x, top, oz + z)).ok()?);
+        }
+        let (mut min, mut max) = (points[0], points[0]);
+        for p in &points[1..] {
+            min = min.min(*p);
+            max = max.max(*p);
+        }
+        // **The viewport slot's own origin**, as `place_note_markers` measures it: `local` is in UI
+        // logical px from the slot's corner, and `rect` is the window's whose min is that corner.
+        let local = (min - rect.min) / scale;
+        let size = ((max - min) / scale).max(Vec2::splat(MIN_DWELL_BOX_PX));
+        let slot = Rect::from_corners(Vec2::ZERO, rect.size() / scale);
+        if !slot.contains(local) || !slot.contains(local + size) {
+            return None;
+        }
+        // **The verb keys, from the one table `keys.rs` holds** — never retyped here, so a rebind
+        // follows and a key the build does not read cannot be named. `[` and `]` lift and lower.
+        let keys = [
+            Action::TurnPieceLeft,
+            Action::TurnPieceRight,
+            Action::TipX,
+            Action::TipZ,
+            Action::LiftDown,
+            Action::LiftUp,
+        ]
+        .map(|action| keys::chord_in(action, &rebound, &spelling))
+        .join(" ");
+        Some(DwellShown {
+            id: id.to_owned(),
+            name: crate::editor::piece_name(id),
+            keys,
+            left: local.x.round(),
+            top: local.y.round(),
+            width: size.x.round(),
+            place,
+            of,
+        })
+    });
+    // **The same card, standing where it was**: one comparison and nothing else. The anchor's inset is
+    // part of the comparison, so a camera that moved rebuilds the card rather than leaving it behind —
+    // and a settled pointer over a still camera costs one `PartialEq`.
+    if shown.as_ref() == want.as_ref() && anchors.iter().next().is_some() == want.is_some() {
+        return;
+    }
+    // **A card that belongs nowhere is taken down**, and the anchor with it: the popover is the anchor's
+    // child, so it goes too.
+    for entity in &anchors {
+        commands.entity(entity).despawn();
+    }
+    *shown = None;
+    let Some(card) = want else { return };
+    spawn_the_dwell_card(&mut commands, frame.viewport, &card);
+    *shown = Some(card);
+}
+
+/// **One dwell card's whole body**: the piece, its name, the box the anchor stands on, and its place in
+/// the stack. Rebuilt rather than patched, because any of the four changing changes the words or where
+/// they hang.
+#[derive(Clone, Debug, PartialEq)]
+struct DwellShown {
+    id: String,
+    name: String,
+    /// The verb chords, already spelled — part of the body so a rebind redraws the card.
+    keys: String,
+    /// The anchor's box on screen, logical px from the viewport slot's corner.
+    left: f32,
+    top: f32,
+    width: f32,
+    /// The place in the stack, 1-based.
+    place: usize,
+    /// How many pieces the stack holds.
+    of: usize,
+}
+
+/// **Spawn the anchor on the piece's box and the card under it.**
+fn spawn_the_dwell_card(commands: &mut Commands, viewport: Entity, card: &DwellShown) {
+    // **The piece's own box, written here each rebuild**: `HostGeometry` tells the skin to leave these
+    // four numbers alone (a `PlacedAt` it would rewrite every restyle), and the box is invisible — a
+    // popover hangs from it, and nothing is drawn in it.
+    let anchor = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(card.left),
+                top: Val::Px(card.top),
+                width: Val::Px(card.width),
+                // **Clear of any height** rather than the piece's own: the box exists to hang a popover
+                // from, and a header two metres up would otherwise hang the card two metres under its
+                // anchor's bottom edge, off the bottom of the map.
+                height: Val::Px(MIN_DWELL_BOX_PX),
+                ..default()
+            },
+            bevy_gooey::HostGeometry,
+            // **The card takes no pointer** (#740), and the anchor is the card's own box: a plain `Node`
+            // grabs picks by default, so without this the box would swallow the click that places the
+            // next piece under it. `placed`, which a note's pill uses, sets the same thing.
+            bevy::picking::Pickable::IGNORE,
+            // **Over the art, and counted against it** (NS-25, #727): a card stands on the map, so
+            // `rects.art_share_net` subtracts it from the art's share, as the pills and the note card are.
+            crate::chrome::Floats,
+            GlobalZIndex(crate::style::metrics().z.balloon),
+            DwellAnchor,
+            // **A child of the viewport slot, as a pill is**: the slot is the one thing Zen leaves, so
+            // the card is drawn in Work and in Look alike.
+            ChildOf(viewport),
+        ))
+        .id();
+    // **The card is gooey's own popover**, the same component the note card is: it takes no pointer and
+    // no focus, its layer is gooey's, and it is placed under its anchor. One popover, not a second.
+    commands.spawn((
+        bevy_gooey::popover(anchor, bevy_gooey::Placement::Below),
+        // **Over the art, and counted against it** (NS-25, #727), as the note card is.
+        crate::chrome::Floats,
+        DwellCard,
+    )).with_children(|p| {
+        p.spawn((
+            Text::new(format!("{}  —  {} of {}", card.name, card.place, card.of)),
+            TextColor(crate::chrome::ink().text),
+            crate::chrome::typed(crate::chrome::text::BODY),
+        ));
+        p.spawn((
+            Text::new(format!("{} act on it", card.keys)),
+            TextColor(crate::chrome::ink().dim),
+            crate::chrome::typed(crate::chrome::text::LABEL),
+        ));
+    });
+}
+
+/// **The smallest a dwell anchor is drawn**, logical px: a footprint edge-on is a line, and a popover
+/// anchored to a line has nowhere to hang from. Two dozen pixels is one target's width, which is the
+/// size a box nobody can see still reads as.
+const MIN_DWELL_BOX_PX: f32 = 24.0;
 
 /// **Put each pill's centre on its note's ground**, in the viewport's own pixels.
 ///

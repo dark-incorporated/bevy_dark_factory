@@ -153,6 +153,9 @@ rules:
   ".night-cue-changed": {border: {all: 1.0}}
   ".night-cue-asks": {border: {all: 2.0}}
   ".night-cue-refused": {border: {all: 2.0}}
+  # **A view the Night Shift changed** (UX-13, #742) wears the two-line frame too: a hidden surface or a
+  # section cut is in neither the log nor `Cmd+Z`, so the person has to read this one to take it back.
+  ".night-cue-view-changed": {border: {all: 2.0}}
   # **A chip drawn over the art is opaque** (NS-26, #728). Text over a translucent plate is text over whatever the map
   # happens to show: picking from a 50%-transparent palette was in most conditions about as fast as from an opaque one,
   # but a highly transparent one failed (Harrison, Kurtenbach and Vicente 1995, 10.1145/215585.215669), and the lower the

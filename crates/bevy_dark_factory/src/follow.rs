@@ -589,6 +589,14 @@ pub struct LookChip {
 /// three times. Pu et al. 2025 ([10.1145/3706598.3713357](https://doi.org/10.1145/3706598.3713357))
 /// is the rule the border weights follow: *"the salience of the AI presence should match the
 /// significance of the action"* — a question and a refusal carry a heavier frame than a change.
+///
+/// **`ViewChanged` is the fourth state, and it ranks above `Changed`** (UX-13, #742). A change to the
+/// map can be undone with `Cmd+Z` and the log names it; a change to the **view** — a hidden surface, a
+/// section cut — is in neither, so the person has no other record of it. Shneiderman and Maes 1997
+/// (`10.1145/267505.267514`, page 13, line 184): *"control means that users must be able to turn over
+/// control of tasks to agents but users must never feel out of control"* — a view taken with no word
+/// is exactly that feeling, so its notice outranks the one it describes. A question, a refusal and a
+/// held hand-back still win: `Asks` is the person being blocked, and this is the person being told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Cue {
     /// Today's words: what the Night Shift changed and has not shown yet.
@@ -598,6 +606,10 @@ pub enum Cue {
     Asks,
     /// Writes the pause turned away, while the pause is on.
     Refused,
+    /// **A view the Night Shift changed and has not given back** (UX-13, #742): the map's own surfaces
+    /// hidden, or a section plane placed. One press gives back every value the person has not changed
+    /// since.
+    ViewChanged,
 }
 
 /// **What the cue's Asks state is asking** (NS-15, #723), so the Answer button reaches the right thing:
@@ -718,6 +730,32 @@ impl LookChip {
             ask: None,
         }
     }
+
+    /// **The cue's words for the ViewChanged state** (UX-13, #742): who changed the view, and what it
+    /// was, in the person's words.
+    ///
+    /// **The agent's own name leads**, as `Asks:` and `Refused:` lead with their state and for the same
+    /// reason: the state must be readable without colour, and the one thing a person needs to know about
+    /// a hole in the ground is whose it is. **The list is what the press gives back**, so a person reads
+    /// how much of their view a single press buys — and the list is already at most three surfaces plus
+    /// the cut, which is a chip's line rather than a paragraph.
+    pub fn of_view(leases: &crate::view_lease::ViewLeases) -> LookChip {
+        let mut changed: Vec<String> = Vec::new();
+        for surface in leases.surfaces().keys() {
+            changed.push(surface.clone());
+        }
+        if let Some(cut) = leases.cut() {
+            // **Which way the plane moved**, because that is what the person's press gives back: a plane
+            // placed is a cut to take away, and a plane taken away is the cut to put back.
+            changed.push(if cut.set().is_some() { "the section cut".to_owned() } else { "the section cut taken away".to_owned() });
+        }
+        LookChip {
+            sentence: Some(format!("{} changed the view: {} — Put back", THE_AGENT, changed.join(", "))),
+            queued: 0,
+            cue: Cue::ViewChanged,
+            ask: None,
+        }
+    }
 }
 
 /// **`text` cut to [`ASK_WORDS_MAX`] characters at the last word boundary**, with an ellipsis when
@@ -754,6 +792,15 @@ pub struct ResumeWritesButton;
 /// **The Refused state's Hide button** (NS-15, #723).
 #[derive(Component)]
 pub struct HideRefusalButton;
+
+/// **The ViewChanged state's Put back button** (UX-13, #742): one press gives back every view value the
+/// Night Shift changed that the person has not changed since.
+#[derive(Component)]
+pub struct PutBackButton;
+
+/// **The ViewChanged state's Hide button** (UX-13, #742), the Refused state's own gesture.
+#[derive(Component)]
+pub struct HideViewButton;
 
 /// **The two buttons a Look can be pressed from**: the cue's, and the AGENT block's (NS-16, #724).
 type TheLooksButtons = Or<(With<LookButton>, With<crate::night_shift::AgentLookButton>)>;
@@ -1524,10 +1571,11 @@ fn draw_the_follow_outline(
 
 /// **Keep the one Night Shift cue equal to what the editor holds** (AF-04, #360; NS-15, #723).
 ///
-/// **Three states in priority order**, because a chip that said all three at once would spend the
+/// **Four states in priority order**, because a chip that said all of them at once would spend the
 /// attention a peripheral mark is given three times: a question the person must answer, a write the
-/// pause turned away, then what changed. Compared before writing, which is the whole reason this is a
-/// resource: a cue rewritten every frame dirties whatever draws it.
+/// pause turned away, a view the Night Shift changed and has not given back (UX-13, #742), then what
+/// changed. Compared before writing, which is the whole reason this is a resource: a cue rewritten
+/// every frame dirties whatever draws it.
 #[allow(clippy::too_many_arguments)]
 fn follow_the_chip(
     following: Res<Following>,
@@ -1541,6 +1589,10 @@ fn follow_the_chip(
     looked: Option<Res<crate::looked::Looked>>,
     mut unseen_cache: Option<ResMut<crate::agent_view::UnseenCache>>,
     shown: Option<Res<ShownChange>>,
+    // **The view the Night Shift changed and has not given back** (UX-13, #742), and how far the person
+    // has put that news away.
+    leases: Option<Res<crate::view_lease::ViewLeases>>,
+    away: Option<Res<crate::view_lease::PutAwayView>>,
     mut chip: ResMut<LookChip>,
 ) {
     // **What the log holds after the watermark**, read once here and used below: the Changed state is
@@ -1579,6 +1631,20 @@ fn follow_the_chip(
     let serial = refused.as_deref().map_or(0, |r| r.refusals);
     if pause.as_deref().is_some_and(|p| p.0) && serial > hidden.serial {
         let want = LookChip::refusing(refused.as_deref().map_or(0, crate::night_shift::PauseRefusals::count));
+        if *chip != want {
+            *chip = want;
+        }
+        return;
+    }
+    // **A view the Night Shift changed comes next** (UX-13, #742): above a change, because a change to
+    // the map is in the log and `Cmd+Z` takes it back while a hidden surface or a section plane is in
+    // neither. Below a refusal and a question, which are the person being blocked rather than told.
+    // The serial is the store's, which only grows, so a change leased after a Hide is always above it.
+    if let Some(leases) = leases.as_deref()
+        && !leases.is_empty()
+        && leases.serial() > away.as_deref().map_or(0, |away| away.serial)
+    {
+        let want = LookChip::of_view(leases);
         if *chip != want {
             *chip = want;
         }
@@ -1751,6 +1817,9 @@ fn draw_the_look_chip(
         Cue::Changed => "chrome-chip chrome-float follow-look-chip night-cue-changed",
         Cue::Asks => "chrome-chip chrome-float follow-look-chip night-cue-asks",
         Cue::Refused => "chrome-chip chrome-float follow-look-chip night-cue-refused",
+        // **A view taking needs the person's word** (UX-13, #742), so it wears the heavier frame the
+        // question and the refusal wear: the person has to read it to take it back.
+        Cue::ViewChanged => "chrome-chip chrome-float follow-look-chip night-cue-view-changed",
     };
     let mut root = commands.spawn((
         LookChipNode,
@@ -1789,6 +1858,12 @@ fn draw_the_look_chip(
             Cue::Refused => {
                 chip_node.spawn((crate::ui::submit_button("Resume writes"), ResumeWritesButton));
                 chip_node.spawn((bevy_gooey::button("Hide"), HideRefusalButton));
+            }
+            Cue::ViewChanged => {
+                // **Put back**, the one press the issue asks for: every value the person has not
+                // changed since, and nothing else.
+                chip_node.spawn((crate::ui::submit_button("Put back"), PutBackButton));
+                chip_node.spawn((bevy_gooey::button("Hide"), HideViewButton));
             }
         }
     });

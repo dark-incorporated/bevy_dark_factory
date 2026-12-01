@@ -5,6 +5,9 @@ What each change added, newest first. A visible change has a clip: click the sti
 ## 2026-12-01
 
 - **ux12-reveal-budget** `fdd5e393d1` Every transient overlay is bounded to the first render after its cause *No clip: visible, not yet recorded: fleet worker*
+- **ux13-view-lease** `d206ce93` A view the Night Shift changed is a lease, and one press gives it back *No clip: visible, not yet recorded: fleet worker*
+- **ux733-not-paid-emptied** `9c7d04cacd` The window sweep holds the map's reserve at every cell, with no unpaid cell named *No clip: a test's own list; proved by the_shell_keeps_its_floors_at_every_window*
+- **ux11-dwell-card** `238b150c` Rest the pointer on a piece and a card under it names the piece, its place in the stack and the keys that move it, so you can see which one R, T, Y and U will act on *For you: Hover a piece and a little card appears under it saying which piece it is, where it sits in a stack (like 2 of 3) and which keys move it — so you can see what a keypress will do before you press it.* *No clip: visible, not yet recorded: fleet worker*
 - **tell-the-agent-what-a-person-took-back** `1c258a5f1e` An agent is told which of its own changes a person took back *No clip: visible, not yet recorded: fleet worker*
 - **ux733-map-reserve** `63efb9c7` Each dock gives way to its own floor, so the map keeps its 420 px reserve at the smallest window on Map, Kit, Animation and Design *No clip: visible, not yet recorded: fleet worker*
 - **fix-717-rust-analyzer-refusal** `9f8668f8` The push gate refuses at once, naming the install command, when rust-analyzer is missing *No clip: gate only; no editor behaviour changed; proved by the hook's own check block run with an empty RUSTUP_HOME*
