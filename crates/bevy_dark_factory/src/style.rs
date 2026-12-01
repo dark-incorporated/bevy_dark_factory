@@ -362,6 +362,28 @@ fn publish_spacing(next: [f32; 6]) {
     }
 }
 
+/// **The running skin's target floor now** (`skin.min_target`, logical px): WCAG 2.2 SC 2.5.8's 24 px, and
+/// P11's, read through the sheet rather than written as a literal wherever a control is spawned.
+///
+/// Process-wide like [`metrics`] and [`space`] because the spawn closures that measure with it (a chip's least
+/// height, [a tab's](#731)) hold no `Res<GooeySkin>`: `chrome::chip` is called from fourteen systems, and
+/// threading a resource through all of them to read one number is what this replaces. Only [`StylePlugin`]
+/// writes it, from the same merged sheet that writes the skin, so the two cannot disagree.
+static LIVE_TARGET: LazyLock<RwLock<f32>> = LazyLock::new(|| RwLock::new(compiled_default().skin.min_target));
+
+/// **The skin's target floor in logical px**, as the shipped sheet states it (`skin.min_target`, 24 px).
+/// A spawn that must give a control a least height reads this rather than restating the number (#731).
+pub fn target_px() -> f32 {
+    *LIVE_TARGET.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn publish_target(next: f32) {
+    let mut held = LIVE_TARGET.write().unwrap_or_else(PoisonError::into_inner);
+    if *held != next {
+        *held = next;
+    }
+}
+
 // ── a layer ──────────────────────────────────────────────────────────────────────────────────────
 
 /// What a layer must read as, whole, before any of it is merged: the check that names a bad key's path.
@@ -900,6 +922,7 @@ pub fn apply_style(
     let previous = watch.applied.clone().unwrap_or_else(compiled_default);
     if previous.skin != style.skin {
         publish_spacing(style.skin.spacing);
+        publish_target(style.skin.target());
         let mut skin = style.skin.clone();
         if let Some(scale) = text_scale {
             skin.text_scale = scale;

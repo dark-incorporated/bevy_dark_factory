@@ -3190,8 +3190,11 @@ pub fn gap_cell(row: &mut ChildSpawnerCommands, width_px: f32) {
 ///
 /// # What stays the editor's
 ///
-/// - **Its height**: the skin's chip arm floors a chip at a target's height, and `min_height: Auto` makes
-///   it the 20 px of the rows it stands in (`the_g87_nodes_are_gooeys::the_chips_buttons_and_rows_keep_their_drawn_heights`).
+/// - **Its height**: the sheet's target floor, `style::target_px()` (24 logical px, WCAG 2.2 SC 2.5.8, P11;
+///   #731). It used to be `min_height: Auto`, which made a chip the height of the rows it stood in — 20 px in
+///   the status band and 23 px everywhere else, both under the floor — so every band chip was allow-listed as a
+///   first-audit finding. The owner ruled on 2026-12-01 that the floor is the skin's control height, and the
+///   chip now asks for it by name rather than restating 24 here.
 /// - **Its inset and corner**, the sheet's `.chrome-chip`, and its edge, `layout.edge_w`.
 /// - **Its paint**: `InkFollow`, so the skin writes neither fill nor edge and `style_list_rows` stays the
 ///   one painter of every row and chip (rest, hover, press, held) from `RowRest` and `Hovered`. Whether
@@ -3226,7 +3229,7 @@ pub fn chip<'a>(
         marker,
         bevy_gooey::StyleClass::of("chrome-chip"),
         bevy_gooey::BorderPx(bevy_gooey::Sides::all(crate::style::metrics().layout.edge_w)),
-        bevy_gooey::Sizing { min_height: Some(bevy_gooey::Extent::Auto), ..default() },
+        bevy_gooey::Sizing { min_height: Some(bevy_gooey::Extent::Px(crate::style::target_px())), ..default() },
         bevy_gooey::InkFollow,
         RowRest(fill),
         BorderColor::all(border),
