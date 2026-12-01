@@ -1026,9 +1026,10 @@ pub struct Outcome {
     /// [`undo`] dispatches. `None` for an operation that declares no inverse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inverse: Option<serde_json::Value>,
-    /// **The part of the editor's state this change left behind**, as [`Operation::state`] reads
-    /// it. [`undo`] refuses when the state is no longer this, because something outside the log
-    /// changed it.
+    /// **What this change left behind**, as the operation answered it in `after`: the ids it laid and
+    /// consumed, the cells and files it wrote. The line's footprint is read from it together with `params`
+    /// and `inverse` ([`Operation::footprint`]), and [`undo`] decides whether a newer change is in the way
+    /// from those footprints, not from this value alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<serde_json::Value>,
 }
