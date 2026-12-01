@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **nscue-no-box-step** `49ff08db` A change with nothing on the map to frame — a style page, a kit binding — is counted by the since-you-looked cue, and the Look that reaches it names it for that one step and moves the watermark past it *For you: The little count in the corner no longer skips changes it cannot point a camera at: it names them for one step and moves on.* *No clip: visible, not yet recorded: fleet worker*
 - **since-you-looked** `54b3877b` The one cue counts the Night Shift's changes since you last looked, and Shift+Cmd+L walks them oldest first *No clip: visible, not yet recorded: fleet worker*
 - **ns15-cue-follows** `93cb68e1` The one cue's words follow while it stays in one state, Hide survives a pause that restarts the count, and the Refused controls are held to the 24 px floor *No clip: a fix to words already visible; proved by tests/the_cue_updates_without_a_respawn.rs and tests/hide_and_the_cues_priority_endure_a_pause.rs*
 - **ns15-cue-in-look** `93cb68e1` One Night Shift cue in Look: asks, refusals and changes, one state at a time, with Answer, Resume writes and Hide *For you: In Look, the corner mark now tells you when the agent is waiting on your answer or has been stopped from writing, not just what it changed.* *No clip: visible, not yet recorded: fleet worker*
