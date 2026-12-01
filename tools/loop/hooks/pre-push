@@ -210,6 +210,13 @@ load1() { uptime 2>/dev/null | sed -E 's/.*load averages?: *([0-9.]+).*/\1/'; }
 # ("Connection to github.com closed by remote host", bevy_emerge_loop, 2026-10-29): the gate passed,
 # the push did not. Pushing the same commit again needs no second gate.
 if gated "$target"; then note "already gated, pushing again"; echo "pre-push gate: ${target:0:9} already passed the gate in this clone; pushing it again" >&2; exit 0; fi
+# **A host without `rust-analyzer` is told at once, not 185 s into the test step** (#717). The editor's test
+# `a_rust_files_compiler_errors_are_marked_by_rust_analyzer` polls 6,000 frames before it learns the binary is
+# absent, so the gate reports a slow test failure that reads as broken code when the answer is a missing component.
+# Every fast path has exited above, so a docs-only, media-only or version-bump push never pays for this line.
+tc=$(rustup show active-toolchain | cut -d' ' -f1)
+tc=${tc:-<unknown>}
+rustup which rust-analyzer --toolchain "$tc" >/dev/null 2>&1 || refuse "rust-analyzer is not installed for $tc: run 'rustup component add rust-analyzer --toolchain $tc' (the editor's rust-analyzer test needs it; #717)"
 note "env host=$(uname -n) cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null) load=$(load1) CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-unset} NEXTEST_TEST_THREADS=${NEXTEST_TEST_THREADS:-unset} CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-unset}"
 start=$(date +%s)
 if clean_merge_of_main; then
