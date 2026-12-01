@@ -20,6 +20,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use bevy::prelude::*;
 use bevy_oracle::{Checks, Error as DecideError, Evidence, Finding, Transport};
 
+use crate::declared_turns::{self, DeclaredForTurns};
 use crate::ops::{Entry, Source};
 
 /// One agent operation whose after-edit checks are owed.
@@ -37,64 +38,6 @@ pub struct AgentEdit {
     pub result: String,
 }
 
-/// **The statements each owed turn's note declared** (#714, NS-19), by note id.
-///
-/// **A resource rather than a field of [`AgentEdit`]**, because an edit is one log line and carries what
-/// the line says; a statement is about the turn, not about the line that opened it, and three tests
-/// construct an `AgentEdit` whole. Keyed by the note the line was stamped with, which is the editor's own
-/// finding ([`crate::ops_notes::held_note`]) and never the call's word — so a turn cannot be asked about a
-/// promise made under another note.
-#[derive(Resource, Default, Debug)]
-pub struct DeclaredForTurns {
-    /// By the log line's `seq`. **A `seq`, not a field on [`AgentEdit`]**, because an edit is one log line
-    /// and three tests build one whole; the line's own number is already how a finding hangs on a step.
-    by_seq: std::collections::BTreeMap<u64, Vec<String>>,
-}
-
-impl DeclaredForTurns {
-    /// **What `note`'s claim declared**, read from the note's own history. Empty for a note nobody
-    /// declared anything on, and for a claim that declared nothing.
-    pub fn of(notes: &blueprint_model::notes::Notes, note: &str) -> Vec<String> {
-        notes.get(note).and_then(|n| n.declaration()).map(|d| d.statements).unwrap_or_default()
-    }
-
-    /// Remember what the note the line `seq` was stamped with declared.
-    pub fn record(&mut self, seq: u64, statements: Vec<String>) {
-        if statements.is_empty() {
-            return;
-        }
-        self.by_seq.insert(seq, statements);
-    }
-
-    /// The statements owed for the line `seq`.
-    pub fn for_seq(&self, seq: u64) -> Vec<String> {
-        self.by_seq.get(&seq).cloned().unwrap_or_default()
-    }
-
-    /// **What the turn behind `edits` declared** (#714, NS-19): every statement of every line's own note,
-    /// each once, in the order the lines come.
-    ///
-    /// **The one reading both production systems make.** The promise belongs to the line that was queued,
-    /// not to the note held when the checks happen to run — a claim resolved, released or superseded by a
-    /// second claim would otherwise have the run ask a different turn's sentences (or, after a release,
-    /// none). So the answer is a function of the edits alone, and `None` (no record at all) reads as no
-    /// promise rather than as an error.
-    pub fn for_edits(declared: Option<&DeclaredForTurns>, edits: &[AgentEdit]) -> Vec<String> {
-        let Some(declared) = declared else {
-            return Vec::new();
-        };
-        let mut out: Vec<String> = Vec::new();
-        for edit in edits {
-            for statement in declared.for_seq(edit.seq) {
-                if !out.contains(&statement) {
-                    out.push(statement);
-                }
-            }
-        }
-        out
-    }
-}
-
 /// **The checks owed, oldest first.**
 #[derive(Resource, Default, Debug)]
 pub struct AfterEditQueue {
@@ -102,7 +45,7 @@ pub struct AfterEditQueue {
     pub pending: Vec<AgentEdit>,
     /// The last log sequence looked at. `None` until the first read, which takes the log as it stands
     /// as already seen: history is not re-checked each time the editor opens.
-    seen: Option<u64>,
+    pub seen: Option<u64>,
 }
 
 /// The operation name a person's **Check view** run carries, which a finding's line names.
@@ -113,14 +56,6 @@ pub const CHECK_VIEW: &str = "check view";
 pub struct CheckViewButton;
 
 impl AfterEditQueue {
-    /// **The last log sequence the queue has looked at.** `None` before its first look, which is worth
-    /// telling apart from "looked and found nothing owed": the first look takes whatever the log holds as
-    /// history and checks none of it, so a caller that has just written must wait for it before its own
-    /// lines are owed anything.
-    pub fn seen(&self) -> Option<u64> {
-        self.seen
-    }
-
     /// **A person asked for the checks on the current view.** It is queued like an agent's operation,
     /// so it takes the same picture and the same path; only the person's click makes it, never an edit.
     pub fn request_view(&mut self) {
@@ -176,54 +111,6 @@ fn last_seq(text: &str) -> Option<u64> {
         .max()
 }
 
-/// **Queue the checks owed for agent operations that landed since the last look.**
-fn queue_after_edit(
-    project: Option<Res<crate::project::Project>>,
-    open: Option<Res<crate::project::OpenMap>>,
-    mut queue: ResMut<AfterEditQueue>,
-    mut declared: Option<ResMut<DeclaredForTurns>>,
-) {
-    let Some(project) = project else {
-        return;
-    };
-    let open = open.as_deref();
-    let Ok(text) = std::fs::read_to_string(crate::ops::oplog_path(project.as_ref())) else {
-        return;
-    };
-    let Some(newest) = last_seq(&text) else {
-        return;
-    };
-    match queue.seen {
-        // First look: what is there already was checked, or was not asked about, in its own session.
-        None => queue.seen = Some(newest),
-        Some(seen) if newest > seen => {
-            let fresh = agent_edits(&text, Some(seen));
-            queue.seen = Some(newest);
-            // **What the note each line was stamped with declared** (#714, NS-19): read here, where the
-            // log is in hand and the line's own `note` says which note, and kept for the runner. A turn's
-            // promise is asked of the picture that turn produced, and every line of it names one note.
-            //
-            // **Read at the frame the line is queued, not at the write**: a claim's history changes only
-            // between frames (the door's dispatch is one call, and the note is written once), so the note
-            // as this system reads it is the note as it stood when the write landed. A frame is the
-            // granularity the whole queue works at (`seen` is a sequence, not a timestamp).
-            if let Some(declared) = declared.as_mut()
-                && let Some(open) = open
-                && let Ok(notes) = blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(&open.map_path))
-            {
-                for edit in &fresh {
-                    for line in text.lines().filter_map(|l| serde_json::from_str::<Entry>(l).ok()).filter(|e| e.seq == edit.seq) {
-                        if let Some(note) = line.note.as_deref() {
-                            declared.record(edit.seq, DeclaredForTurns::of(&notes, note));
-                        }
-                    }
-                }
-            }
-            queue.pending.extend(fresh);
-        }
-        Some(_) => {}
-    }
-}
 
 /// **What the after-edit checks made of one agent operation.**
 #[derive(Clone, Debug, PartialEq)]
@@ -274,13 +161,8 @@ fn facts_of(edit: &AgentEdit) -> serde_json::Value {
 
 /// **Run every after-edit check on each operation.** `capture` supplies the pictures by name; the editor
 /// supplies the view and a close-up, and a check that needs one it was not given is reported as skipped.
-/// Blocking: call it off the main thread.
-///
-/// **A note's declared statements are checks in `checks`** (#714, NS-19). [`declared_checks`] builds one
-/// `bevy_oracle::Check` per statement, and [`checks_with_the_turn`] merges them into the editor's set, so
-/// the runner asks a promise of the after picture through the same loop, the same transport and the same
-/// `Finding` as `floating` — there is no second judge, no new operation and no second entry point (review
-/// of #714, item 1: the wrapper that passed nothing was the defect).
+/// Blocking: call it off the main thread. A note's declared statements are in `checks`
+/// ([`crate::declared_turns`], #714), merged before the run, so one runner asks them all.
 pub fn run_due(
     edits: &[AgentEdit],
     checks: &Checks,
@@ -313,60 +195,6 @@ pub fn run_due(
         .collect()
 }
 
-/// **The turn's declared statements as checks** (#714, NS-19): one per statement, named `declared-1`,
-/// `declared-2` in the claim's own order, each about the after picture.
-///
-/// **A check and not a second runner.** The `checks.yaml` rows are authorable and calibrated; a declared
-/// statement is one agent's sentence about one turn, so it cannot be a row of that file — but it is the
-/// same question about the same picture, and giving it the same shape is what makes one runner enough.
-pub fn declared_checks(statements: &[String]) -> Vec<bevy_oracle::Check> {
-    statements
-        .iter()
-        .enumerate()
-        .map(|(at, statement)| declared_check(&crate::turn_questions::declared_id(at), statement))
-        .collect()
-}
-
-/// **The editor's checks with the turn's declared statements over them** (#714, NS-19): what
-/// `spawn_checks` hands the runner, so the promise a note's claim made is asked of the picture the turn
-/// produced.
-///
-/// A statement's name is `declared-N`, which no `checks.yaml` row may be called (the file's names are
-/// words), so a merge never replaces an authored check.
-pub fn checks_with_the_turn(checks: Checks, statements: &[String]) -> Checks {
-    let declared = declared_checks(statements);
-    if declared.is_empty() {
-        return checks;
-    }
-    checks.merged(Checks { checks: declared, ..Checks::default() })
-}
-
-/// **One declared statement as a check**: the words the turn's question record carries for it, so a
-/// finding here and the label there are about one sentence, and the threshold a check's own default —
-/// there is no calibration for a sentence nobody has answered before.
-///
-/// **It needs the facts and no picture**, which is the one shape both paths that start the checks can
-/// satisfy: the facts are the line's own record, always in hand, while the `after` picture exists only on
-/// the path that takes a screenshot (`launch_shot_checks`). A declaration asking for a picture was
-/// reported *skipped* on the fact-only path — a promise nobody asked, which is the defect review item 1
-/// is about — so the statement is asked of what the turn recorded and of the picture when the editor has
-/// one, which is the reading a reviewer makes too.
-fn declared_check(id: &str, statement: &str) -> bevy_oracle::Check {
-    bevy_oracle::Check {
-        name: id.to_owned(),
-        question: crate::turn_questions::Templates::CURRENT.specified.replace("{}", statement),
-        images: Vec::new(),
-        facts: true,
-        threshold: DECLARED_THRESHOLD,
-        after_edit: true,
-        calibrations: Vec::new(),
-    }
-}
-
-/// **The threshold a declared statement's finding is raised at**, before any calibration: the same
-/// author's default the shipped checks carry, so one sentence is not held to a bar another is not.
-pub const DECLARED_THRESHOLD: f64 = 0.7;
-
 /// Reports coming back from the threads that ask.
 #[derive(Resource)]
 struct Reports {
@@ -387,12 +215,7 @@ impl Default for Reports {
 #[derive(Resource, Default, Debug)]
 pub struct ShotWait {
     next: u64,
-    /// The edits a ticket is for, and how long they have waited.
-    ///
-    /// **Nothing about the turn's declaration is held here** (#714 review, item 3): this is the picture
-    /// path, and what a turn promised is read by the runner from the queue's per-line record at the moment
-    /// it runs (`DeclaredForTurns::for_edits`), so a second copy kept beside the ticket would be a value
-    /// nothing reads.
+    /// The edits a ticket is for, and how long they have waited (no declaration: the runner reads it).
     waiting: BTreeMap<u64, (Vec<AgentEdit>, u32)>,
 }
 
@@ -400,7 +223,6 @@ pub struct ShotWait {
 pub const SHOT_FRAMES: u32 = 180;
 
 impl ShotWait {
-    /// Hold `edits` until their picture lands. Returns the ticket the picture will carry.
     /// Hold `edits` until their picture lands. Returns the ticket the picture will carry.
     pub fn hold(&mut self, edits: Vec<AgentEdit>) -> u64 {
         let id = self.next;
@@ -555,9 +377,7 @@ fn spawn_checks(
     asks: (crate::decision_model::Source, std::path::PathBuf),
     declared: Vec<String>,
 ) {
-    // **The turn's promise is one more check of the same set** (#714, NS-19): the runner then asks it in
-    // the loop it already runs, with the pictures it already collected.
-    let checks = checks_with_the_turn(checks, &declared);
+    let checks = declared_turns::checks_with_the_turn(checks, &declared);
     std::thread::spawn(move || {
         // **The person's `decision_model`, read when the checks run** (DM-03, #454): one endpoint, and a choice that cannot be asked
         // (Remote with no key) fails each check with that sentence instead of asking the other model.
@@ -597,8 +417,6 @@ fn start_checks(
     mut journal: ResMut<crate::chrome::Journal>,
     view: Option<Res<crate::checks_view::ChecksView>>,
     decisions: crate::decision_model::Decisions,
-    // **What each queued line's own note declared** (#714, NS-19), from the record `queue_after_edit`
-    // filled. `Option` because a door may install no record, which is the ordinary headless case.
     declared_turns: Option<Res<DeclaredForTurns>>,
 ) {
     // A headless app has no window and so no picture of the editor to ask about: the owed checks stay
@@ -610,8 +428,6 @@ fn start_checks(
         return;
     };
     let edits = std::mem::take(&mut queue.pending);
-    // **The turn behind these edits**, read before the picture is taken so both paths below ask the same
-    // sentences: the note each line was queued under, never the one held now.
     let declared = DeclaredForTurns::for_edits(declared_turns.as_deref(), &edits);
     let checks = match crate::checks_view::checks_for(view.as_deref(), &project.root) {
         Ok(c) => c,
@@ -634,8 +450,6 @@ fn start_checks(
         (Some(open), Some(cam)) => frames_of(&edits, open.map.origin, cam.0, cam.1, &placed),
         _ => BTreeMap::new(),
     };
-    // **The promise travels with the picture** (#714, NS-19): the wait may take frames, so the statements
-    // are held beside the edits rather than re-read by a later system with no turn to read.
     let ticket = wait.hold(edits);
     commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(
         move |shot: On<bevy::render::view::screenshot::ScreenshotCaptured>| {
@@ -657,7 +471,6 @@ fn start_checks(
 #[allow(clippy::too_many_arguments)] // a Bevy system's parameters are its queries and resources, one each
 fn launch_shot_checks(
     project: Option<Res<crate::project::Project>>,
-    // **What each turn's note declared** (#714, NS-19), from the queue: none on a door with no ledger.
     declared_turns: Option<Res<DeclaredForTurns>>,
     reports: Res<Reports>,
     shots: Res<Shots>,
@@ -666,12 +479,7 @@ fn launch_shot_checks(
     view: Option<Res<crate::checks_view::ChecksView>>,
     decisions: crate::decision_model::Decisions,
 ) {
-    // **A released wait and a landed picture are the same shape**: the operations, what the turn declared
-    // (#714, NS-19), and the pictures (none for a wait that ran out).
-    type Ready = (Vec<AgentEdit>, Pictures);
-    // **What the turn declared travels on each edit** (#714, NS-19), so a released ticket and a landed
-    // picture are the same shape and `tick`'s own answer stays the operations it always was.
-    let mut ready: Vec<Ready> = wait.tick().into_iter().map(|edits| (edits, Pictures::default())).collect();
+    let mut ready: Vec<(Vec<AgentEdit>, Pictures)> = wait.tick().into_iter().map(|e| (e, Pictures::default())).collect();
     if let Ok(rx) = shots.rx.lock() {
         while let Ok((ticket, pictures)) = rx.try_recv() {
             if let Some(edits) = wait.deliver(ticket) {
@@ -688,7 +496,6 @@ fn launch_shot_checks(
         let (Ok(checks), Ok(tx)) = (crate::checks_view::checks_for(view.as_deref(), &project.root), reports.tx.lock().map(|t| t.clone())) else {
             continue;
         };
-        // **The turn's own promise**, read the one way `start_checks` reads it (#714 review, item 1).
         let declared = DeclaredForTurns::for_edits(declared_turns.as_deref(), &edits);
         spawn_checks(edits, checks, pictures, tx, (decisions.source(), project.root.clone()), declared);
     }
@@ -708,6 +515,20 @@ fn collect_reports(reports: Res<Reports>, mut journal: ResMut<crate::chrome::Jou
     }
 }
 
+/// **This module's plugin**: the resources the checks need, and the chain that owes, starts and reports
+/// them.
+///
+/// # The chain, and why its order is the contract
+///
+/// 1. **The views follow their files**: each decides once per change whether the file it reads still
+///    reads, and the checks, log, data and reference views are registered in that step.
+/// 2. **`queue_after_edit`** reads the operation log, takes what has landed since its last look, and
+///    records what each line's own note declared ([`crate::declared_turns`], #714).
+/// 3. **`start_checks`** starts the run with those declarations merged in as questions of their own.
+/// 4. **`launch_shot_checks`** starts a run whose picture landed, or whose wait ran out, reading the
+///    same declarations through the same function, so the two paths ask one set of sentences.
+/// 5. **`collect_reports`** writes the findings into the journal, where Cmd+E shows them to the person
+///    whose edit it was.
 pub struct AfterEditPlugin;
 
 impl Plugin for AfterEditPlugin {
@@ -716,9 +537,9 @@ impl Plugin for AfterEditPlugin {
         // **The two settings files are followed, not polled** (#501 item 18): the project's by its index, the person's by a folder outside the project.
         crate::project_index::ensure(app);
         crate::project_index::ensure_outside(app);
+        install_declared(app);
         app.add_observer(on_check_view)
             .init_resource::<AfterEditQueue>()
-            .init_resource::<DeclaredForTurns>()
             .init_resource::<Reports>()
             .init_resource::<Shots>()
             .init_resource::<ShotWait>()
@@ -736,4 +557,64 @@ impl Plugin for AfterEditPlugin {
                 (crate::checks_view::sync_checks_view, crate::oplog_view::sync_oplog_view, crate::data_view::sync_data_view, crate::reference_view::sync_reference_view, crate::settings::follow_the_user_file, crate::settings::sync_settings, crate::agent_guide::sync_guide_reload, queue_after_edit, start_checks, launch_shot_checks, collect_reports).chain(),
             );
     }
+}
+
+
+/// **Record what each line's own note declared** (#714, NS-19), from the log in hand: the per-line promise
+/// the runner asks, read at the frame the line is queued. A claim's history changes only between frames, so
+/// this is the note as it stood when the write landed.
+/// **Queue the checks owed for agent operations that landed since the last look.**
+fn queue_after_edit(
+    project: Option<Res<crate::project::Project>>,
+    open: Option<Res<crate::project::OpenMap>>,
+    mut queue: ResMut<AfterEditQueue>,
+    mut declared_record: Option<ResMut<DeclaredForTurns>>,
+) {
+    let (Some(project), Some(open)) = (project.as_deref(), open.as_deref()) else {
+        return;
+    };
+    let Ok(text) = std::fs::read_to_string(crate::ops::oplog_path(project)) else {
+        return;
+    };
+    let Some(newest) = last_seq(&text) else {
+        return;
+    };
+    match queue.seen {
+        // First look: what is there already was checked, or was not asked about, in its own session.
+        None => queue.seen = Some(newest),
+        Some(seen) if newest > seen => {
+            let fresh = agent_edits(&text, Some(seen));
+            queue.seen = Some(newest);
+            note_what_the_lines_declared(declared_record.as_deref_mut(), Some(open), &text, &fresh);
+            queue.pending.extend(fresh);
+        }
+        Some(_) => {}
+    }
+}
+
+fn note_what_the_lines_declared(
+    declared: Option<&mut DeclaredForTurns>,
+    open: Option<&crate::project::OpenMap>,
+    text: &str,
+    fresh: &[AgentEdit],
+) {
+    let (Some(declared), Some(open)) = (declared, open) else {
+        return;
+    };
+    let Ok(notes) = blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(&open.map_path)) else {
+        return;
+    };
+    let lines: Vec<Entry> = text.lines().filter_map(|l| serde_json::from_str::<Entry>(l).ok()).collect();
+    for edit in fresh {
+        if let Some(note) = lines.iter().find(|e| e.seq == edit.seq).and_then(|e| e.note.as_deref()) {
+            declared.record(edit.seq, DeclaredForTurns::of(&notes, note));
+        }
+    }
+}
+
+/// **The systems and resources this module owns**, one list, so the plugin's body above stays the shape it
+/// has always had and the declarations a claim makes are registered beside the code that reads them
+/// (#714).
+fn install_declared(app: &mut App) {
+    app.init_resource::<DeclaredForTurns>();
 }

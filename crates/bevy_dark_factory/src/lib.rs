@@ -248,6 +248,8 @@ pub mod session;
 pub mod snip;
 pub mod stage_panels;
 pub mod after_edit;
+// **A note's claim as the checks the after-edit runner asks** (#714, NS-19).
+pub mod declared_turns;
 // **Every agent turn as one record, for training the decision model** (DL-01, #460): the file format, and the editor's side of it.
 pub mod turn_store;
 pub mod turn_ledger;

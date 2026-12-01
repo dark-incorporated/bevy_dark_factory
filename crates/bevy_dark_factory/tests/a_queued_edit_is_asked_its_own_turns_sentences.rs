@@ -25,7 +25,8 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
-use bevy_dark_factory::after_edit::{AfterEditQueue, DeclaredForTurns, SHOT_FRAMES};
+use bevy_dark_factory::after_edit::{AfterEditQueue, SHOT_FRAMES};
+use bevy_dark_factory::declared_turns::DeclaredForTurns;
 use bevy_dark_factory::decision_model::{DecisionState, DecisionLink};
 use bevy_dark_factory::project::{OpenMap, Project};
 use bevy_oracle::Endpoints;
@@ -153,7 +154,7 @@ fn open_the_window(app: &mut App) {
 fn settle(app: &mut App) {
     for _ in 0..60 {
         app.update();
-        if app.world().resource::<AfterEditQueue>().seen().is_some() {
+        if app.world().resource::<AfterEditQueue>().seen.is_some() {
             return;
         }
     }
