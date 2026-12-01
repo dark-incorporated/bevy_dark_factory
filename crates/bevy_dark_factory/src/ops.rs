@@ -9345,7 +9345,7 @@ pub struct Standing {
     pub by: Option<Source>,
     /// **Which control took it back**, as the undo line recorded it ([`Entry::undo_route`]).
     pub route: Option<String>,
-    /// **Whether the change is in effect**, by the one rule [`chains_of`] applies to an undo.
+    /// **Whether the change is in effect**, by the one rule `chains_of` applies to an undo.
     pub stands: bool,
 }
 
