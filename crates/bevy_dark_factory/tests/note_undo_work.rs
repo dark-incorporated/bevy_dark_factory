@@ -39,7 +39,16 @@ fn ids(ctx: &Ctx) -> Vec<String> {
     ctx.open.as_ref().unwrap().map.placements.iter().map(|p| p.id.clone()).collect()
 }
 
-/// A note an agent worked: three pieces placed, then resolved naming those operations.
+/// **One agent write under a held note**, dispatched through the agent door so the line is stamped with
+/// the note (#703): the stamp is the editor's record, and it is what the note's work is read from.
+fn work(ctx: &mut Ctx, op: &str, p: Value) -> Result<String, String> {
+    match ops::dispatch_noted(ctx, op, &p, "n1") {
+        Ok(Applied::Done { operation_id, .. }) => Ok(operation_id),
+        Ok(Applied::Refused(e)) | Err(e) => Err(e.0),
+    }
+}
+
+/// A note an agent worked: three pieces placed under its stamp, then resolved.
 fn done(ctx: &mut Ctx) -> (String, Vec<String>) {
     // **A rectangle of ground is one Change anchor in map metres** (#705).
     let note = json!({"anchors": [{"subject": {"region": {"rect": [4.0, 4.0, 6.0, 6.0]}}, "role": "change"}], "text": "three walls"});
@@ -48,9 +57,10 @@ fn done(ctx: &mut Ctx) -> (String, Vec<String>) {
     run(ctx, "note_claim", json!({"id": "n1", "agent": "omp", "at": 1000})).unwrap();
     let mut ops_run = Vec::new();
     for x in [4.5, 5.5, 6.5] {
-        ops_run.push(run(ctx, "placement_add", json!({"piece": "site/wall", "at": [x, 4.5]})).unwrap().1);
+        ops_run.push(work(ctx, "placement_add", json!({"piece": "site/wall", "at": [x, 4.5]})).unwrap());
     }
-    run(ctx, "note_resolve", json!({"id": "n1", "agent": "omp", "summary": "walls", "ops": ops_run, "captures": ["b.png", "a.png"], "at": 1010})).unwrap();
+    // **`note_resolve` takes no `ops`**: the note's work is the log's stamped lines (#703).
+    run(ctx, "note_resolve", json!({"id": "n1", "agent": "omp", "summary": "walls", "captures": ["b.png", "a.png"], "at": 1010})).unwrap();
     ("n1".to_owned(), ops_run)
 }
 
