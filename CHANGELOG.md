@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ux-deploy-reaped-need** `2f36737be65ca6e9657bc17c707d7ded2683a488` deploy.py up treats an entry whose need was reaped as satisfied *No clip: tooling only; proved by tools/loop/fleet/test_deploy.py*
 - **ux13-view-lease** `d206ce93` A view the Night Shift changed is a lease, and one press gives it back *No clip: visible, not yet recorded: fleet worker*
 - **ux733-not-paid-emptied** `9c7d04cacd` The window sweep holds the map's reserve at every cell, with no unpaid cell named *No clip: a test's own list; proved by the_shell_keeps_its_floors_at_every_window*
 - **ux11-dwell-card** `238b150c` Rest the pointer on a piece and a card under it names the piece, its place in the stack and the keys that move it, so you can see which one R, T, Y and U will act on *For you: Hover a piece and a little card appears under it saying which piece it is, where it sits in a stack (like 2 of 3) and which keys move it — so you can see what a keypress will do before you press it.* *No clip: visible, not yet recorded: fleet worker*
