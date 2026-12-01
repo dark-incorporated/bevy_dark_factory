@@ -51,13 +51,15 @@ PROBE_SCRIPT = r"""
 export PATH=/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH
 if [ -r /proc/cpuinfo ]; then cores=$(nproc); else cores=$(sysctl -n hw.ncpu); fi
 if [ -r /proc/meminfo ]; then
-  total=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
-  avail=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)
+  # /proc/meminfo is kB: kB -> GB is /1048576, rounded down. A MiB step here printed 12523 under a "GB" header.
+  total=$(awk '/^MemTotal:/ {print int($2/1048576)}' /proc/meminfo)
+  avail=$(awk '/^MemAvailable:/ {print int($2/1048576)}' /proc/meminfo)
 else
-  total=$(($(sysctl -n hw.memsize)/1048576))
+  # hw.memsize and the vm_stat page sum are bytes: bytes -> GB is /1073741824.
+  total=$(($(sysctl -n hw.memsize)/1073741824))
   page=$(vm_stat | awk '/page size of/ {gsub(/\./,"",$8); print $8}')
   pages=$(vm_stat | awk -F: '/Pages free|Pages inactive|Pages speculative/ {gsub(/[^0-9]/,"",$2); s+=$2} END {print s+0}')
-  avail=$((pages*page/1048576))
+  avail=$((pages*page/1073741824))
 fi
 free_gb=$(df -Pk "$HOME" | awk 'NR==2 {print int($4/1048576)}')
 busy=0; names=""
@@ -406,9 +408,49 @@ def cmd_mark(lanes_path: str, name: str, state: str) -> int:
 REAP_KINDS = ("brief", "light", "result", "predone", "job")
 
 
+VIEWER_NAME = {"job": "j", "lane": "w", "task": "w"}
+
+
+def end_viewer(entry: dict, runner: Runner, host: str) -> None:
+    """End what shows the entry in the Herdr app: its agent's tab (not a job's) and its terminal on the host's core.
+
+    A reaped worker that stayed in the app was the live run's finding (director review round 2): the herdr agent and tab
+    `wprobe` sat idle and the `hc` viewer terminal stayed live on big's own core. Every step goes through the Runner, and
+    a failure stops the reap with the host, the command and the entry named; there is no fallback.
+    """
+    name, kind = entry["name"], entry["kind"]
+    terminal = f"{VIEWER_NAME[kind]}{name}"
+    if kind != "job":
+        got = runner.run(["herdr", "--machine", host, "agent", "get", f"w{name}"])
+        if got.returncode == 0:
+            tab = json.loads(got.stdout)["result"]["agent"]["tab_id"]
+            closed = runner.run(["herdr", "--machine", host, "tab", "close", tab])
+            if closed.returncode != 0:
+                stop_reap(host, f"herdr --machine {host} tab close {tab}", name,
+                          (closed.stderr or closed.stdout).strip())
+        # An agent herdr no longer knows (`agent get` exits non-zero) needs no tab closed.
+    ref = f"{host}/{terminal}"
+    removed = runner.run(["hc", "rm", ref])
+    if removed.returncode != 0:
+        if "live" not in (removed.stderr + removed.stdout).lower():
+            stop_reap(host, f"hc rm {ref}", name, (removed.stderr or removed.stdout).strip())
+        killed = runner.run(["hc", "kill", ref])
+        if killed.returncode != 0:
+            stop_reap(host, f"hc kill {ref}", name, (killed.stderr or killed.stdout).strip())
+        again = runner.run(["hc", "rm", ref])
+        if again.returncode != 0:
+            stop_reap(host, f"hc rm {ref}", name, (again.stderr or again.stdout).strip())
+
+
+def stop_reap(host: str, command: str, name: str, detail: str) -> None:
+    print(f"reap of '{name}' on {host} stopped: `{command}` failed: {detail}", file=sys.stderr)
+    sys.exit(1)
+
+
 def reap_remote(entry: dict, runner: Runner, host: str) -> None:
     """Take one finished entry off its host: its worktree, its local branch (not a job's), target dir and files."""
     repo, name, kind = entry["repo"], entry["name"], entry["kind"]
+    end_viewer(entry, runner, host)
     home = HOMES[host]
     clone = f"{home}/{clone_home(repo)}"
     worktree = f"{home}/{worktree_of(repo, name, kind)}"
@@ -435,8 +477,7 @@ def reap_remote(entry: dict, runner: Runner, host: str) -> None:
     script = "\n".join(lines)
     proc = runner.run(["ssh", host, "bash -s"], stdin=script)
     if proc.returncode != 0:
-        print(f"reap of '{name}' on {host} failed: {(proc.stderr or proc.stdout).strip()}", file=sys.stderr)
-        sys.exit(1)
+        stop_reap(host, f"ssh {host} bash -s", name, (proc.stderr or proc.stdout).strip())
 
 
 def cmd_reap(lanes_path: str, runner: Runner) -> int:

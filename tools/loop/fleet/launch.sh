@@ -19,10 +19,8 @@ else
   [ $# -eq 4 ] || { echo "usage: launch.sh <host> <cluster> <base-ref> <brief-file>" >&2; exit 2; }
   job=0 host=$1 cluster=$2 base=$3 brief=$4
 fi
-[[ $host =~ ^(big|bmb|big_mac)$ ]] || {
-  echo "unknown host: $host (deploy.py hosts lists big, bmb and big_mac)" >&2
-  exit 2
-}
+# The fleet's hosts are deploy.py's HOSTS, the one list: this script only ever runs under deploy.py (FLEET_DEPLOY=1),
+# which has already chosen the host, so a second copy of the names here would only drift from it.
 [[ $cluster =~ ^[a-z]+$ ]] || { echo "cluster must be lower-case letters only: $cluster" >&2; exit 2; }
 # Owner, 2026-11-13: ollama cloud ran out of credits, so every fleet worker is Claude Sonnet 5.5. deploy.py passes
 # HOSTS's model through FLEET_MODEL (#735); a hand run keeps the default.
