@@ -2,6 +2,11 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-12-01
+
+- **ns15-cue-follows** `93cb68e1` The one cue's words follow while it stays in one state, Hide survives a pause that restarts the count, and the Refused controls are held to the 24 px floor *No clip: a fix to words already visible; proved by tests/the_cue_updates_without_a_respawn.rs and tests/hide_and_the_cues_priority_endure_a_pause.rs*
+- **ns15-cue-in-look** `93cb68e1` One Night Shift cue in Look: asks, refusals and changes, one state at a time, with Answer, Resume writes and Hide *For you: In Look, the corner mark now tells you when the agent is waiting on your answer or has been stopped from writing, not just what it changed.* *No clip: visible, not yet recorded: fleet worker*
+
 ## 2026-11-30
 
 - **ns22ns23-review-fixes** A stamped piece's history is asked and not refused, the strip's target sweep names its controls by their words, and the strip's controls stand on gooey's 24 px floor rather than the skin's bar height *No clip: the query's own behaviour and a headless layout measurement; proved by a_stamped_pieces_history_is_asked_not_refused, the_strips_controls_are_targets_the_audit_can_hit and history_button_h*

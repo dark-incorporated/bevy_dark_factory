@@ -1212,7 +1212,7 @@ impl Gates<'_, '_> {
     /// never reaches it (a person is never paused).
     fn refuse(&mut self) {
         if let Some(refused) = self.pause_refusals.as_mut() {
-            refused.0 = refused.0.saturating_add(1);
+            refused.refuse_one();
         }
     }
 
@@ -1753,7 +1753,7 @@ fn editor_state(
         // asked it to. A missing resource is a harness without the Night Shift's plugin, and reads as unpaused.
         "agent_writes": json!({
             "paused": pause.as_deref().is_some_and(|p| p.0),
-            "refused": pause_refusals.map_or(0, |r| r.0),
+            "refused": pause_refusals.as_deref().map_or(0, crate::night_shift::PauseRefusals::count),
         }),
     }))
 }

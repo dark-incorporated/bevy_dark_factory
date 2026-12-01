@@ -997,6 +997,10 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // agents, not about this door's documents, and it is rebuilt on the next frame from a queue that
     // is itself `Session` — a `Door` classification would blank it for one frame for no reason.
     ("bevy_dark_factory::follow::LookChip", Ownership::Session),
+    // **`Session`**: how far the person has put the Refused state away is their call for the sitting —
+    // a door change does not make the next refusal news again, and the count it is compared with
+    // (`night_shift::PauseRefusals`) is the one pause's, not a door's.
+    ("bevy_dark_factory::follow::HiddenRefusal", Ownership::Session),
     // **`Session`**: what the person has hidden of the shell (the left panel, Zen mode) is their call for the sitting, not a door's;
     // the next door's frame is folded the same way the frame of this one was.
     ("bevy_dark_factory::shell_view::ShellView", Ownership::Session),

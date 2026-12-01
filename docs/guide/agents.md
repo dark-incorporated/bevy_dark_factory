@@ -352,6 +352,16 @@ Goal: stop an agent changing the map while you look, think or take over, without
 
 Your own edits are not affected, and the pause is not saved: the next session starts with the agent free to write.
 
+**The one cue in Look says all of this without the panels.** In Look (Zen) the docks fold, so the mark that survives over the art is the one Night Shift cue. It shows one state at a time, most urgent first, and each state leads with its own word so it reads without colour:
+
+| State | Words | Buttons |
+|---|---|---|
+| Asks | `Asks: <the question's first 60 characters>` | **Answer** opens the note's card, or asks a held hand-back now |
+| Refused | `Refused: <n> writes while paused`, `<n>` this pause's own count | **Resume writes** turns the pause off; **Hide** puts it away until the next refusal — so a later pause that begins its count again still shows its first refusal |
+| Changed | the change's own words, `— Look` | **Look** shows the oldest change now |
+
+None of the three buttons is a registered operation: `Resume writes` is your switch, `Answer` is you answering, and no agent can reach either. The cue is absent when it has nothing to say, and nothing in it animates.
+
 ## See what the agent did, and take it back
 
 Goal: know whether the agent is there, whose the newest change is, and undo the agent's without touching yours.

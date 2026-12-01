@@ -1099,7 +1099,19 @@ pub struct HeldAsk {
 /// **One name for the rule, read at both ends of a hold** (NS-08, #720): `blueprint/present` decides whether to ask in
 /// the block, and `ask_a_held_hand_back` decides again when it asks, because the block can be folded in between.
 pub fn block_is_laid_out(blocks: &Query<Option<&bevy::ui::ComputedNode>, With<crate::night_shift::NightShift>>) -> bool {
-    blocks.iter().any(|node| node.is_none_or(|node| node.size().min_element() > 0.0))
+    blocks.iter().any(sized_to_read)
+}
+
+/// **The same rule, asked from a `World`** (NS-15, #723): the cue's Answer presses a button, which runs
+/// outside any system's query.
+pub fn the_block_is_laid_out(world: &mut World) -> bool {
+    let mut blocks = world.query_filtered::<Option<&bevy::ui::ComputedNode>, With<crate::night_shift::NightShift>>();
+    blocks.iter(world).any(sized_to_read)
+}
+
+/// **Is this block laid out at a size a person can read?** One rule, read at both ends of a hold.
+fn sized_to_read(node: Option<&bevy::ui::ComputedNode>) -> bool {
+    node.is_none_or(|node| node.size().min_element() > 0.0)
 }
 
 /// **Ask a held hand-back on the first frame the person is not working the view and no question is
@@ -1117,25 +1129,66 @@ fn ask_a_held_hand_back(
     blocks: Query<Option<&bevy::ui::ComputedNode>, With<crate::night_shift::NightShift>>,
     here: Option<Res<crate::night_shift::HandBackHere>>,
 ) {
-    let Some(ask) = held.0.as_ref() else { return };
+    if held.0.is_none() {
+        return;
+    }
     if following.is_some_and(|following| following.busy()) || confirm.is_open() {
         return;
     }
+    let inline = here.is_some_and(|here| here.0) && block_is_laid_out(&blocks);
+    let Some((title, body, undo)) = held.0.as_ref().map(|ask| (ask.title.clone(), ask.body.clone(), ask.undo.clone())) else { return };
+    release_the_held(&mut held, &mut confirm, &mut presenting, inline, (title, body, undo));
+}
+
+/// **Ask the held hand-back now, on the person's own press** (NS-15, #723): the cue's Answer.
+///
+/// **The same release the idle clock performs**, not a second one: a press is the person asking, so it
+/// does not wait on the gesture clock the hold exists for, and the note, the inline choice and the
+/// clearing of the hold are the one function's.
+pub fn ask_the_held_hand_back(world: &mut World) {
+    if world.get_resource::<HeldHandBack>().is_none_or(|held| held.0.is_none()) {
+        return;
+    }
+    let here = world.get_resource::<crate::night_shift::HandBackHere>().is_some_and(|here| here.0);
+    let inline = here && the_block_is_laid_out(world);
+    let Some(words) = world
+        .get_resource::<HeldHandBack>()
+        .and_then(|held| held.0.as_ref().map(|ask| (ask.title.clone(), ask.body.clone(), ask.undo.clone())))
+    else {
+        return;
+    };
+    world.resource_scope(|rest, mut held: Mut<HeldHandBack>| {
+        rest.resource_scope(|rest, mut presenting: Mut<Presenting>| {
+            rest.resource_scope(|rest, mut confirm: Mut<crate::confirm::Confirm>| {
+                let _ = &rest;
+                release_the_held(&mut held, &mut confirm, &mut presenting, inline, words);
+            });
+        });
+    });
+}
+
+/// **The one release of a held hand-back**: it goes up now (in the block, or as the modal), and the hold
+/// is cleared. A hold whose record has been replaced is dropped rather than asked over somebody else's.
+fn release_the_held(
+    held: &mut HeldHandBack,
+    confirm: &mut crate::confirm::Confirm,
+    presenting: &mut Presenting,
+    inline: bool,
+    (title, body, undo): (String, String, String),
+) {
+    let Some(ask) = held.0.as_ref() else { return };
     // **The record it was asked for, or nothing.** A door change or a later hand-back replaces `Presenting`; asking
     // this one over another's record would set a flag on a question nobody asked and leave the agent waiting.
     let Some(presented) = presenting.0.as_mut().filter(|presented| presented.id == ask.id) else {
         held.0 = None;
         return;
     };
-    // **The block is measured again here** (review of #720): it can be folded between the call and the release, and a
-    // question in a 0 x 0 node is a question nobody sees.
-    let inline = here.is_some_and(|here| here.0) && block_is_laid_out(&blocks);
     // **The block's card is drawn from `Presented::inline`, so that is what a released question turns on**;
     // while it waits, nothing on screen asks, which is the whole point of the hold.
     presented.inline = inline;
     presented.held = false;
     if !inline {
-        confirm.ask(Asked::Presentation, ask.title.clone(), ask.body.clone(), ask.undo.clone(), "Keep");
+        confirm.ask(Asked::Presentation, title, body, undo, "Keep");
     }
     held.0 = None;
 }
