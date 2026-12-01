@@ -17,6 +17,7 @@
 //!   project file, but CAD users expressed the need to branch just a subset of the project" — the strip
 //!   is how a person acts on one thing, and its controls have to be reachable.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use bevy::prelude::*;
@@ -94,19 +95,70 @@ fn a_piece_with_history(app: &mut App, id: &str) {
     }
 }
 
+/// **How far `subtree_text` walks before giving up**, nodes. `every_target_is_big_enough_or_spaced`'s own
+/// bound, kept here so a malformed tree cannot hang this sweep: a gooey button's words are one node down.
+const SUBTREE_BUDGET: usize = 512;
+
+/// **The first text drawn anywhere under `at`**, depth first in child order — the way
+/// `every_target_is_big_enough_or_spaced::targets` names a target.
+///
+/// `world.get::<Text>(e)` on the button itself answers `""`: gooey draws a button's words in a child, so
+/// every name built from the node alone was empty and `wanting.iter().filter(|w| w.starts_with(name))`
+/// could never match the strip. Naming it by its subtree is what makes the "not among the failures" half
+/// of the assertion live.
+fn subtree_text(at: Entity, children_of: &BTreeMap<Entity, Vec<Entity>>, texts: &BTreeMap<Entity, String>) -> String {
+    let mut stack = vec![at];
+    let mut seen = 0usize;
+    while let Some(node) = stack.pop() {
+        seen += 1;
+        if seen > SUBTREE_BUDGET {
+            break;
+        }
+        if let Some(text) = texts.get(&node) {
+            return text.clone();
+        }
+        stack.extend(children_of.get(&node).into_iter().flatten().rev().copied());
+    }
+    String::new()
+}
+
 /// **Every target on screen**, collected the way the audit collects them: each node with gooey's
-/// `TabIndex`, its rect in logical pixels, named by the words drawn in it.
+/// `TabIndex`, its rect in logical pixels, named by the first words drawn anywhere under it in child order.
 fn targets(app: &mut App) -> Vec<Target> {
     let world = app.world_mut();
     let mut query = world.query_filtered::<(Entity, &ComputedNode, &UiGlobalTransform), With<bevy::input_focus::tab_navigation::TabIndex>>();
     let found: Vec<(Entity, ComputedNode, UiGlobalTransform)> = query.iter(world).map(|(e, n, t)| (e, *n, *t)).collect();
+    // **The texts and the child order, in one pass**: `Children` is the order the node spawned, so a node
+    // with several text children is named by the first the button drew and not by whichever one the
+    // archetype tables happened to list first.
+    let mut children_of: BTreeMap<Entity, Vec<Entity>> = BTreeMap::new();
+    let mut texts: BTreeMap<Entity, String> = BTreeMap::new();
+    let mut names = world.query::<(Entity, Option<&Children>, Option<&Text>)>();
+    for (e, children, text) in names.iter(world) {
+        if let Some(children) = children {
+            children_of.entry(e).or_default().extend(children.iter().collect::<Vec<Entity>>());
+        }
+        // **A keycap is not the label**, the same exclusion the audit makes: a chord drawn beside a word
+        // would name the control `Cmd+Z`.
+        if let Some(text) = text
+            && world.get::<bevy_gooey::ChordText>(e).is_none()
+        {
+            texts.insert(e, text.0.clone());
+        }
+    }
     found
         .into_iter()
+        // **A node with no size is not drawn, so it is not a target**, the audit's own filter: a control
+        // inside a folded panel or a closed menu measures 0 x 0, and counting them would report every
+        // one of them as a failure and drown the strip's own name in the list.
+        .filter(|(_, node, _)| {
+            let size = node.size();
+            size.x > 0.0 && size.y > 0.0
+        })
         .map(|(e, node, at)| {
             let size = node.size() * node.inverse_scale_factor();
             let centre = at.translation;
-            let label = world.get::<Text>(e).map(|t| t.0.trim().to_owned()).filter(|t| !t.is_empty()).unwrap_or_default();
-            Target { name: label, x: centre.x - size.x * 0.5, y: centre.y - size.y * 0.5, w: size.x, h: size.y }
+            Target { name: subtree_text(e, &children_of, &texts).trim().to_owned(), x: centre.x - size.x * 0.5, y: centre.y - size.y * 0.5, w: size.x, h: size.y }
         })
         .collect()
 }
@@ -153,14 +205,20 @@ fn the_strips_look_and_undo_are_targets_the_audit_can_hit() {
         let wanting = failures(&all);
         for (name, rect) in &buttons {
             assert!(rect.2 >= 24.0 && rect.3 >= 24.0, "the strip's {name} is {}x{} px at {size:?}, under the 24 px target the audit holds", rect.2, rect.3);
-            let named: Vec<&String> = wanting.iter().filter(|w| w.starts_with(name.as_str())).collect();
-            assert!(named.is_empty(), "the strip's {name} is among the audit's failures at {size:?}: {named:?} (all failures: {wanting:?})");
-        }
-        // **And it is in the sweep at all**: a control the audit never sees is the defect this test
-        // exists for, so the strip's rects are in the collected targets and not only in a private query.
-        for (_, rect) in &buttons {
-            let seen = all.iter().any(|t| (t.x - rect.0).abs() < 1.0 && (t.y - rect.1).abs() < 1.0 && (t.w - rect.2).abs() < 1.0 && (t.h - rect.3).abs() < 1.0);
-            assert!(seen, "the strip's control at {rect:?} is not among the targets the audit collects at {size:?}");
+            // **The target standing where the strip's control is**, which is how the audit sees it — a
+            // control the audit never collects is the defect this test exists for, so the strip's rects
+            // are in the sweep and not only in a private query.
+            let seen = all.iter().find(|t| (t.x - rect.0).abs() < 1.0 && (t.y - rect.1).abs() < 1.0 && (t.w - rect.2).abs() < 1.0 && (t.h - rect.3).abs() < 1.0);
+            let seen = seen.unwrap_or_else(|| panic!("the strip's {name} at {rect:?} is not among the targets the audit collects at {size:?}"));
+            // **Named by the words it draws.** gooey draws a button's words in a child, so a name read
+            // from the button node alone is `""` and the failure filter below can never match the strip:
+            // that is what made this test's second half inert.
+            assert_eq!(seen.name, *name, "the strip's {name} at {rect:?} is named by the words it draws, so the audit's failure list can match it, at {size:?}");
+            // **Not among the failures, by its exact name and size** — the audit writes
+            // `<name> (<w> x <h> px)`, so the whole string is compared and a prefix cannot match
+            // another control whose words begin the same way.
+            let mine = format!("{} ({} x {} px)", seen.name, seen.w.round(), seen.h.round());
+            assert!(!wanting.contains(&mine), "the strip's {name} is among the audit's failures at {size:?}: {mine:?} (all failures: {wanting:?})");
         }
     }
 }

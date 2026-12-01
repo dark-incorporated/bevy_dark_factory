@@ -130,12 +130,14 @@ impl Plugin for InspectorPlugin {
 /// budget — enough for the morning's work on one wall and short enough to read without scrolling.
 pub const HISTORY_STRIP_ROWS: usize = 7;
 
-/// **How tall a strip row's controls are**, in logical pixels: the skin's `bar_h` token, which is the
-/// editor's own target height for a button (`docs/ui/target-allow.yaml` lists the chips that are 23 px,
-/// and this strip's controls must not join them). NS-23 adds two targets per row, so they are the skin's
-/// size rather than a bare `button(..)` at whatever gooey defaults to.
+/// **How tall a strip row's controls are**, in logical pixels: the skin's `bar_h` token, but never under
+/// `bevy_gooey::MIN_TARGET_PX` (24 px, WCAG 2.2 SC 2.5.8).
+///
+/// The bar's height and the target floor are two facts, and the strip is a target: a sheet that shrinks
+/// `bar_h` under the floor would reopen the defect NS-23 fixed (`docs/ui/target-allow.yaml` lists the
+/// chips that are 23 px), so the floor is a *floor* and not a coincidence of the skin.
 fn history_button_h() -> f32 {
-    crate::style::metrics().layout.bar_h
+    crate::style::metrics().layout.bar_h.max(bevy_gooey::MIN_TARGET_PX)
 }
 
 /// **One row of the strip**: what the log said about one line, in the words a person reads.
