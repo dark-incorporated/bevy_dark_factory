@@ -291,6 +291,9 @@ fn sync_note_cards(
                 bevy_gooey::placed(UiRect::all(Val::Auto)),
                 bevy_gooey::FocusRegion::navigate(),
                 GlobalZIndex(crate::style::metrics().z.balloon),
+                // **Over the art, and counted against it** (NS-25, #727): a pill stands on the map at its
+                // note's anchor, so `rects.art_share_net` subtracts it from the art's share.
+                crate::chrome::Floats,
                 NotePill { id: id.clone() },
                 bevy::prelude::AccessibleLabel::new(name),
             ));
@@ -326,6 +329,8 @@ fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, im
     // component and Bevy refuses the whole bundle, so the card's layer is gooey's.
     let mut card = commands.spawn((
         bevy_gooey::popover(pill, bevy_gooey::Placement::Below),
+        // **Over the art, and counted against it** (NS-25, #727): the card opens at its pill on the map.
+        crate::chrome::Floats,
         NoteCard(id.to_owned()),
     ));
     card.with_children(|p| {

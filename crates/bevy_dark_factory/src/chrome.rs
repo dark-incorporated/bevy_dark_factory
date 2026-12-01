@@ -1044,6 +1044,18 @@ pub struct Frame {
 #[reflect(Component)]
 pub struct ViewportSlot;
 
+/// **This node is drawn out of the flow, over the viewport** (NS-25, #727): the Art control once Look floats it
+/// out of the folded status band, the one Night Shift cue, a note's pill and the card it opens, and every later
+/// overlay. A node in the frame's flow takes its room from the layout; these take it from the *art*, which is why
+/// `blueprint/state`'s `rects.art_share_net` subtracts what they cover.
+///
+/// **A marker rather than a list of the types**: the share is one number over whatever floats, so an overlay that
+/// forgets to carry it is a number that flatters the art — and a reader of one new overlay has one line to add,
+/// here at its spawn, rather than a second place that decides what the art is worth.
+#[derive(Component, Reflect, Default)]
+#[reflect(Component)]
+pub struct Floats;
+
 #[derive(Component)]
 pub struct ShellSplit;
 

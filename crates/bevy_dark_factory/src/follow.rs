@@ -1487,6 +1487,10 @@ fn draw_the_look_chip(
     let mut root = commands.spawn((
         LookChipNode,
         CueState(chip.cue),
+        // **Over the art, and counted against it** (NS-25, #727): the cue is one of the chips
+        // `rects.art_share_net` subtracts, because it stands in the corner of the map and covers what the
+        // person is drawing there.
+        crate::chrome::Floats,
         // The cue stands over the viewport rather than in a flow, which is what "over the viewport" means: placed at the viewport's corner (the system keeps `PlacedAt` on it),
         // its words and its state's buttons in a line, a chip's inset and corner (the sheet's `.chrome-chip`).
         bevy_gooey::placed(UiRect { left: Val::Px(home.x), top: Val::Px(home.y), ..UiRect::all(Val::Auto) }),
