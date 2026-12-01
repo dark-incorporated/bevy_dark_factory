@@ -295,8 +295,10 @@ fn sync_note_cards(
                 // note's anchor, so `rects.art_share_net` subtracts it from the art's share.
                 crate::chrome::Floats,
                 // **The floating backing** (NS-26, #728): `placed` already makes this a `Role::Chip`; these classes are
-                // the sheet's inset and its opaque fill, so the glyph a person clicks is read against the sheet's
-                // surface and not against whatever the map draws behind it.
+                // the sheet's inset and its opaque fill. **The glyph inside is a `bevy_gooey::button`**, which the skin
+                // paints with its own `surface_raised`, so what the class buys the glyph is a plate behind that button:
+                // the button's own words are judged against the button's fill, and the chip the person sees them
+                // through is this pill's.
                 bevy_gooey::StyleClass::of("chrome-chip chrome-float"),
                 NotePill { id: id.clone() },
                 bevy::prelude::AccessibleLabel::new(name),

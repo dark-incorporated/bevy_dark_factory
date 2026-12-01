@@ -100,6 +100,9 @@ fn spawn(mut commands: Commands, frame: Res<crate::chrome::Frame>) {
             bevy_gooey::Shape { radius: Some(bevy_gooey::Radius::Full), ..default() },
             BackgroundColor(crate::chrome::ink().panel_bg.with_alpha(0.72)),
             GlobalZIndex(crate::style::metrics().z.compass),
+            // **Over the art, and counted against it** (NS-25, #727): the gizmo stands in the viewport's corner, so
+            // `rects.art_share_net` subtracts it.
+            crate::chrome::Floats,
             // A readout that eats clicks is a readout that steals the corner of the map underneath it — the rule `spawn_cost_readout` states: `placed` is `Pickable::IGNORE`.
             Compass,
         ))

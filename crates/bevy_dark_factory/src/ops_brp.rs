@@ -4216,7 +4216,10 @@ impl Plugin for OpsBridgePlugin {
                 "blueprint/state",
                 "What the editor is holding right now: the open map and its bounds, how many \
                  pieces it has, what is armed, what is selected, which workspace and panel are open, and \
-                 what the editor last said, and which placements are pinned and why. A read. \
+                 what the editor last said, and which placements are pinned and why. rects holds the \
+                 viewport and the window in logical px, art_share (the viewport's area over the \
+                 window's, what the status band's Art control shows) and art_share_net (that area less \
+                 the union of every chip drawn out of the flow over the viewport, clipped to it). A read. \
                  The screen, the workspace and the panel are three different answers and each is said \
                  once: screen is what is on screen (launcher, loading, project or editor); ui.workspace \
                  is which workspace is open, or null before one is; ui.panels are the panels that \

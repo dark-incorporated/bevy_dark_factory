@@ -454,6 +454,8 @@ fn spawn_the_profile(mut commands: Commands, frame: Res<chrome::Frame>) {
             bevy_gooey::BorderPx(bevy_gooey::Sides::all(crate::style::metrics().layout.edge_w)),
             bevy_gooey::InkFollow,
             bevy_gooey::ShownFollow::closed(),
+            // **Over the art, and counted against it** (NS-25, #727): the profile stands over the viewport.
+            crate::chrome::Floats,
             BackgroundColor(chrome::ink().panel_bg),
             BorderColor::all(chrome::ink().key),
             ProfileOverlay,

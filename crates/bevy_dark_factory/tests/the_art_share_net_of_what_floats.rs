@@ -158,8 +158,14 @@ fn a_change_waits(app: &mut App) {
     );
 }
 
-/// **The union of the rects, clipped to `within`**, in logical px — the same measure `art_share_net` takes,
-/// written out here so the test does not agree with the implementation by calling it.
+/// **The union of the rects, clipped to `within`**, in logical px — computed a *different way* from
+/// `ops_brp::covered_area`, so a clipping bug in the implementation cannot be mirrored here.
+///
+/// The implementation compresses coordinates into a grid. This counts a **raster**: it walks the rects' own
+/// x-strips and, inside each, merges their y-intervals (sort, then sweep, adding only the part past what the
+/// previous interval already reached) and multiplies the strip's width by the merged height. So one side is a
+/// grid of cells each tested against every rect's centre, and the other is a one-dimensional interval union per
+/// strip; they agree on a correct area and disagree on a wrong one.
 fn covered(within: Rect, rects: &[Rect]) -> f32 {
     let clipped: Vec<Rect> = rects
         .iter()
@@ -170,28 +176,57 @@ fn covered(within: Rect, rects: &[Rect]) -> f32 {
         return 0.0;
     }
     let mut xs: Vec<f32> = clipped.iter().flat_map(|r| [r.min.x, r.max.x]).collect();
-    let mut ys: Vec<f32> = clipped.iter().flat_map(|r| [r.min.y, r.max.y]).collect();
     xs.sort_by(f32::total_cmp);
     xs.dedup();
-    ys.sort_by(f32::total_cmp);
     let mut area = 0.0;
     for pair in xs.windows(2) {
         let (x0, x1) = (pair[0], pair[1]);
-        for row in ys.windows(2) {
-            let (y0, y1) = (row[0], row[1]);
-            let centre = Vec2::new((x0 + x1) * 0.5, (y0 + y1) * 0.5);
-            if clipped.iter().any(|r| r.contains(centre)) {
-                area += (x1 - x0) * (y1 - y0);
+        let width = x1 - x0;
+        if width <= 0.0 {
+            continue;
+        }
+        // The y-intervals of every rect that spans this strip, merged.
+        let mut spans: Vec<(f32, f32)> = clipped
+            .iter()
+            .filter(|r| r.min.x <= x0 && r.max.x >= x1)
+            .map(|r| (r.min.y, r.max.y))
+            .collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut merged = 0.0;
+        let mut reach = f32::NEG_INFINITY;
+        for (lo, hi) in spans {
+            let from = lo.max(reach);
+            if hi > from {
+                merged += hi - from;
+                reach = hi;
             }
         }
+        area += width * merged;
     }
     area
 }
 
-/// **In Look, the net share is the region share less the chips over the art** — the Art control floated out of
-/// the band and the cue, which is exactly the case #727 names.
+/// **Every laid-out `Floats` node with an area**, as a rect in the units `rects` reports — the same set the state
+/// subtracts, read here from the entities rather than from the number under test.
+fn floats(app: &mut App) -> Vec<Rect> {
+    let marked: Vec<Entity> = {
+        let world = app.world_mut();
+        let mut q = world.query_filtered::<Entity, With<bevy_dark_factory::chrome::Floats>>();
+        q.iter(world).collect()
+    };
+    marked
+        .into_iter()
+        .filter(|e| app.world().get::<Visibility>(*e).is_none_or(|v| *v != Visibility::Hidden))
+        .filter_map(|e| node_rect(app, e))
+        .collect()
+}
+
+/// **In Look, the net share is the region share less everything floating over the art** — the Art control floated out
+/// of the band and the cue, which is the case #727 names, and the compass and the toast layer, which the issue's
+/// "every node drawn out of flow over the viewport" also covers. The set is read from the markers, so the test does
+/// not pin a count of chips that a later overlay would change.
 #[test]
-fn in_look_the_net_share_is_the_region_share_less_the_two_chips() {
+fn in_look_the_net_share_is_the_region_share_less_the_floating_chips() {
     let root = room("net_look");
     let mut app = editor(&root);
     a_change_waits(&mut app);
@@ -203,26 +238,23 @@ fn in_look_the_net_share_is_the_region_share_less_the_two_chips() {
 
     let viewport = rect_of(&rects["viewport"]);
     let window = rect_of(&rects["window"]);
+    // **The two chips the issue names are among them**, and each is laid out inside the art.
     let art = the_one::<ArtShare>(&mut app).expect("the Art control stands in Look");
     let cue = the_one::<LookChipNode>(&mut app).expect("the cue stands with a change waiting");
-    let chips: Vec<Rect> = [art, cue].into_iter().filter_map(|entity| node_rect(&app, entity)).collect();
-    assert_eq!(chips.len(), 2, "both chips are laid out: the Art control and the cue");
-    for chip in &chips {
-        assert!(
-            {
-                let cut = viewport.intersect(*chip);
-                cut.width() > 0.0 && cut.height() > 0.0
-            },
-            "a chip over the art is inside the viewport: {chip:?} in {viewport:?}"
-        );
+    for (what, entity) in [("the Art control", art), ("the cue", cue)] {
+        let r = node_rect(&app, entity).unwrap_or_else(|| panic!("{what} is laid out"));
+        let cut = viewport.intersect(r);
+        assert!(cut.width() > 0.0 && cut.height() > 0.0, "{what} draws over the art: {r:?} in {viewport:?}");
     }
+    let over_the_art = floats(&mut app);
+    assert!(over_the_art.len() >= 2, "at least the Art control and the cue float: {over_the_art:?}");
 
-    let net_expected = (f64::from(viewport.width() * viewport.height()) - f64::from(covered(viewport, &chips)))
+    let net_expected = (f64::from(viewport.width() * viewport.height()) - f64::from(covered(viewport, &over_the_art)))
         / f64::from(window.width() * window.height());
     assert!(
         (net - net_expected).abs() < SHARE_EPSILON,
-        "`art_share_net` is {net} and the art less the two chips' own area is {net_expected} \
-         (region {region}, chips {chips:?}, viewport {viewport:?}, window {window:?}): {rects}"
+        "`art_share_net` is {net} and the art less every floating chip's union is {net_expected} \
+         (region {region}, chips {over_the_art:?}, viewport {viewport:?}, window {window:?}): {rects}"
     );
     assert!(
         net < region - SHARE_EPSILON,
@@ -230,11 +262,40 @@ fn in_look_the_net_share_is_the_region_share_less_the_two_chips() {
     );
 }
 
-/// **In Work with nothing floating, the two shares are equal** — the net is the region when the frame's flow
-/// holds everything, which is what makes the number a measurement of the chips and not a second opinion on
-/// the layout.
+/// **With nothing floating, the two shares are one number** — at the function, which is where "nothing floats" is a
+/// state the sheet can have: `the_rects(viewport, window)` is the no-overlay form, and `art_share_net` equals
+/// `art_share` there because the union of no rects is 0.
+///
+/// **The editor itself always floats the compass** (and, when a change waits, the cue), so an app-level "nothing
+/// floating" does not exist — which is exactly why the sweep in `the_shell_keeps_its_floors_at_every_window.rs` found
+/// the compass unmarked. The app-level test beside this one pins what *does* float in Work.
 #[test]
-fn in_work_with_nothing_floating_the_two_shares_are_equal() {
+fn the_rects_with_nothing_floating_report_one_share() {
+    use bevy_dark_factory::ops_brp::{NodeRect, the_rects, the_rects_floating};
+    let viewport = NodeRect { x: 485.0, y: 153.0, w: 810.0, h: 638.0 };
+    let window = NodeRect { x: 0.0, y: 0.0, w: 1600.0, h: 1000.0 };
+    let plain = the_rects(Some(viewport), Some(window));
+    let none = the_rects_floating(Some(viewport), Some(window), &[]);
+    assert_eq!(plain, none, "`the_rects` is `the_rects_floating` with no overlays: {plain} against {none}");
+    assert_eq!(
+        plain["art_share"], plain["art_share_net"],
+        "nothing floats, so the art less nothing is the art: {plain}"
+    );
+    // **And a chip over the viewport lowers the net and leaves the region alone**, the half that makes the pair useful.
+    let chip = NodeRect { x: 1000.0, y: 200.0, w: 100.0, h: 50.0 };
+    let with = the_rects_floating(Some(viewport), Some(window), &[chip]);
+    assert_eq!(with["art_share"], plain["art_share"], "the region's share does not move for an overlay: {with}");
+    let (region, net) = (with["art_share"].as_f64().unwrap(), with["art_share_net"].as_f64().unwrap());
+    assert!(
+        (region - net - (100.0 * 50.0) / 1_600_000.0).abs() < 1e-6,
+        "the net is the region less the chip's area over the window's: {region} and {net} in {with}"
+    );
+}
+
+/// **In Work, the net share is the region's less what permanently floats** — the compass, which every workspace draws
+/// in the viewport's corner — and the marker is on nothing conditional.
+#[test]
+fn in_work_the_net_is_the_region_less_the_compass() {
     let root = room("net_work");
     let mut app = editor(&root);
     for _ in 0..6 {
@@ -245,13 +306,19 @@ fn in_work_with_nothing_floating_the_two_shares_are_equal() {
     let rects = state_rects(&mut app);
     let region = number(&rects, "art_share").unwrap_or_else(|| panic!("`art_share` is a number: {rects}"));
     let net = number(&rects, "art_share_net").unwrap_or_else(|| panic!("`art_share_net` is a number: {rects}"));
-    assert_eq!(net, region, "nothing floats over the art in Work, so the two shares are one number: {rects}");
-
-    // **And nothing carries the marker**, which is the fact the equality rests on.
-    let world = app.world_mut();
-    let mut floats = world.query_filtered::<Entity, With<bevy_dark_factory::chrome::Floats>>();
-    let floating: Vec<Entity> = floats.iter(world).collect();
-    assert!(floating.is_empty(), "Work floats nothing over the art, and {floating:?} say it does");
+    let viewport = rect_of(&rects["viewport"]);
+    let window = rect_of(&rects["window"]);
+    let floating = floats(&mut app);
+    let expected = (f64::from(viewport.width() * viewport.height()) - f64::from(covered(viewport, &floating)))
+        / f64::from(window.width() * window.height());
+    assert!(
+        (net - expected).abs() < SHARE_EPSILON,
+        "Work's net is the region less what floats there ({floating:?}): {net} against {expected}, where the region \
+         is {region}"
+    );
+    // **Something does float**, and the test says so rather than assuming: with nothing over the art this pair would
+    // be equal and the assertion above would be trivial.
+    assert!(!floating.is_empty(), "the compass stands in the viewport's corner in every workspace");
 }
 
 /// **The net number is `None` exactly when the region's is**: the two readings are missing together, so a

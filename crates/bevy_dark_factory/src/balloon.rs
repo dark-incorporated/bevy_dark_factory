@@ -115,6 +115,9 @@ pub fn show_balloon(
         bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(WIDTH)), ..default() },
         bevy_gooey::Spacing { padding: bevy_gooey::Sides::all(crate::chrome::STEP_ROW), ..default() },
         GlobalZIndex(crate::style::metrics().z.balloon),
+        // **Over the art, and counted against it** (NS-25, #727): a balloon is anchored to a projected piece, so it is
+        // drawn over the map.
+        crate::chrome::Floats,
     ));
 }
 

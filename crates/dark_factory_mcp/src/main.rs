@@ -1209,7 +1209,12 @@ impl Blueprint {
                        rects holds viewport and window, each [x, y, w, h]: the top-left corner and the \
                        size in logical px, null before the first layout; and art_share, the art's share \
                        of the window: the viewport's w*h over the window's, from 0 to 1, null until both \
-                       are laid out, and the number the status band's Art control shows. \
+                       are laid out, and the number the status band's Art control shows; and art_share_net, \
+                       the art left after subtracting the union of every chip drawn out of the flow over \
+                       the viewport (the floated Art control, the Night Shift cue, a note's pill and card, \
+                       the compass, a balloon, the toast layer, the journal, the console, the profile and a \
+                       snip), clipped to the viewport and over the window's area, from 0 to 1, null exactly \
+                       when art_share is. \
                        standards checks the project's standards.yaml (beside kits.yaml), re-read on \
                        every call: breaches (piece, rule, dim, found metres, why below_min, above_max, \
                        not_multiple_of or unmeasured, bound), idle, the rules no piece is covered by, \

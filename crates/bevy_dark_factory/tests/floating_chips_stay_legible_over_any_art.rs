@@ -1,14 +1,19 @@
 //! **Every floating chip stays legible over bright and dark art** (NS-26, #728).
 //!
-//! The chips marked [`crate::chrome::Floats`] (#727) are drawn over whatever the map shows. Nothing held their text to a
-//! contrast ratio, so a chip whose backing was thinned, or a chip whose words were set in a dim tone, could fail on a
-//! bright map and pass on a dark one — and nothing would say so.
+//! The chips marked [`bevy_dark_factory::chrome::Floats`] (#727) are drawn over whatever the map shows. Nothing held
+//! their text to a contrast ratio, so a chip whose backing was thinned, or whose words were set in a dim tone, could
+//! fail on a bright map and pass on a dark one — and nothing would say so.
 //!
 //! **The test composites, it does not photograph.** For each floating node with text, the chip's own `BackgroundColor`
 //! (alpha included) is laid over pure black and over pure white, and each `TextColor` under it is held to WCAG 2.1's
 //! 4.5:1 for text under 18 pt — which all of the editor's type is (`src/style/editor.yaml`, `metrics.type`: the largest
 //! role is `title` at 15 px). No GPU, no capture, no clutter metric: a composite of the colours the layout actually
 //! carries is the whole question, and it answers for both extremes at once.
+//!
+//! **Look and Work, and every state of the one cue.** The Proposal asks for both views, and the cue has three states
+//! that a single case would never reach: `follow_the_chip` gives Asks priority over Refused over Changed, so a shell
+//! with a question waiting draws Asks and nothing else. Each state is staged in its own cell and the drawn chip's own
+//! words are read back before its colours are judged.
 //!
 //! Sources: Harrison, Kurtenbach and Vicente 1995 (`10.1145/215585.215669`) — picking from a half-transparent palette
 //! was in most conditions about as fast as from an opaque one, and a highly transparent palette failed outright; Cauz,
@@ -20,24 +25,28 @@
 //! is a tenth opaque and shows the cue reported by name — which is the case the issue names.
 
 use bevy::prelude::*;
+use bevy::time::TimeUpdateStrategy;
+use bevy::window::{PrimaryWindow, Window, WindowResolution};
+
+use bevy_dark_factory::ops::Source;
 
 use bevy_dark_factory::chrome::Floats;
-use bevy_dark_factory::follow::LookChipNode;
+use bevy_dark_factory::follow::{LookChipNode, ASK_WORDS_MAX};
 use bevy_dark_factory::note_card::{NoteCard, NotePill};
-use bevy_dark_factory::shell_view::ArtShare;
-use bevy_dark_factory::style::metrics;
+use bevy_dark_factory::shell_view::{ArtShare, ShellView};
 
 use crate::fixtures;
 use crate::settle_support;
 
-/// **WCAG 2.1 SC 1.4.3's floor for normal-size text**: 4.5:1. Every role of the editor's type is under 18 pt
-/// (`metrics.type.title` is 15 px at 100%), so the large-text exemption (3:1) never applies here.
+/// **WCAG 2.1 SC 1.4.3's floor for normal-size text**: 4.5:1, read from the ratio `bevy_gooey` computes for the same
+/// question (`bevy_gooey::contrast_ratio`, which `src/ui.rs` already uses). Every role of the editor's type is under
+/// 18 pt (`metrics.type.title` is 15 px at 100%), so the large-text exemption (3:1) never applies here.
 const MIN_TEXT_CONTRAST: f32 = 4.5;
 
-/// How many frames a layout takes to settle after a door or a view change.
+/// How many frames a layout takes to settle after a door, a view change or an overlay.
 const SETTLE_FRAMES: usize = 12;
 
-/// The window the chips are measured in: the issue's reference size.
+/// The window the chips are measured in: the issue's reference size, in logical px at scale factor 1.0.
 const WINDOW: (u32, u32) = (1600, 1000);
 
 fn room(tag: &str) -> std::path::PathBuf {
@@ -48,83 +57,45 @@ fn room(tag: &str) -> std::path::PathBuf {
         .build("m")
 }
 
-/// An editor whose art is drawn, with the project's sheet as the running one.
+/// An editor whose art is drawn, in the window the issue names (logical px at scale 1.0, so the fit's own growth is
+/// what it is on a person's screen).
 fn editor(root: &std::path::Path) -> App {
     let mut app = bevy_dark_factory::harness::build_headless(root, "m", None).unwrap_or_else(|e| panic!("the fixture project must open: {e}"));
-    let scale = metrics().layout.ui_scale;
-    bevy_dark_factory::harness::resize_surface(&mut app, (WINDOW.0 as f32 * scale) as u32, (WINDOW.1 as f32 * scale) as u32)
-        .unwrap_or_else(|e| panic!("{e}"));
+    // **The agent's door**, which is where the pause is enforced.
+    app.add_plugins(bevy_debugger_bevy::DebuggerPlugin::default());
+    app.add_plugins(bevy_dark_factory::ops_brp::OpsBridgePlugin);
+    // **A clock a fade can finish on.** A headless app steps as fast as it can, so `time.delta_secs()` is microseconds
+    // and a toast's 0.3 s fade would need thousands of frames; a fixed frame makes the fade land in the settling
+    // frames, which is what a person's 60 Hz screen does.
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / 30.0)));
+    let window = app
+        .world_mut()
+        .spawn((
+            Window { resolution: WindowResolution::new(WINDOW.0, WINDOW.1), ..default() },
+            PrimaryWindow,
+        ))
+        .id();
+    let mut window_ref = app.world_mut().get_mut::<Window>(window).expect("the window just spawned");
+    window_ref.resolution.set_scale_factor_override(Some(1.0));
+    bevy_dark_factory::harness::resize_surface(&mut app, WINDOW.0, WINDOW.1).unwrap_or_else(|e| panic!("{e}"));
     for _ in 0..SETTLE_FRAMES {
         app.update();
     }
     app
 }
 
-/// **The colour a reader sees, as sRGB with straight alpha**, from a Bevy colour.
+/// **The colour a reader sees, as straight-alpha sRGB**, from a Bevy colour.
 fn srgb(colour: Color) -> [f32; 4] {
     let s = Srgba::from(colour);
     [s.red, s.green, s.blue, s.alpha]
 }
 
-/// **`under` composited over `behind`** (both straight-alpha sRGB), the formula WCAG's own contrast tooling uses for a
-/// translucent layer: the alphas combine, and the colours are weighted by them.
-fn over(under: [f32; 4], behind: [f32; 3]) -> [f32; 3] {
-    let a = under[3];
-    let mix = |u: f32, b: f32| u * a + b * (1.0 - a);
-    [mix(under[0], behind[0]), mix(under[1], behind[1]), mix(under[2], behind[2])]
-}
-
-/// **WCAG 2.1's relative luminance** of an opaque sRGB colour: the linearisation the standard states, 0..=1.
-fn luminance(rgb: [f32; 3]) -> f32 {
-    let channel = |c: f32| if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
-    0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2])
-}
-
-/// **WCAG 2.1's contrast ratio** of two opaque sRGB colours: `(L1 + 0.05) / (L2 + 0.05)`, the lighter over the darker.
-fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let (la, lb) = (luminance(a), luminance(b));
-    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
-    (hi + 0.05) / (lo + 0.05)
-}
-
-/// **A chip's name**, as a person says it: its words, or the marker it carries.
-fn name_of(app: &App, entity: Entity) -> String {
-    if let Some(label) = app.world().get::<AccessibleLabel>(entity) {
-        return label.0.clone();
-    }
-    let text = app.world().get::<Text>(entity).map(|t| t.0.clone()).unwrap_or_default();
-    if app.world().get::<NoteCard>(entity).is_some() {
-        return format!("the note card `{}`", app.world().get::<NoteCard>(entity).map(|c| c.0.clone()).unwrap_or_default());
-    }
-    if app.world().get::<NotePill>(entity).is_some() {
-        return format!("the note pill `{}`", app.world().get::<NotePill>(entity).map(|p| p.id.clone()).unwrap_or_default());
-    }
-    if app.world().get::<LookChipNode>(entity).is_some() {
-        return format!("the Night Shift cue (`{text}`)");
-    }
-    if app.world().get::<ArtShare>(entity).is_some() {
-        return format!("the Art control (`{text}`)");
-    }
-    format!("the floating chip `{text}`")
-}
-
-/// **The fill a node is drawn with**: its `BackgroundColor`, or `None` when it has none or paints nothing.
-///
-/// **A transparent fill is no plate.** `apply_skin` gives every role a `BackgroundColor`, and a text node's role draws
-/// none — so a text's component reads `[0, 0, 0, 0]`. Taking that for a backing would composite the words over black
-/// and report a chip whose own plate is nowhere near them.
-fn fill_of(app: &App, entity: Entity) -> Option<[f32; 4]> {
-    app.world().get::<BackgroundColor>(entity).map(|b| srgb(b.0)).filter(|fill| fill[3] > 0.0)
-}
-
 /// **One word the test judges**: the node drawing it, its ink, and the plate it stands on (`None` is the art itself).
 type Word = (Entity, [f32; 4], Option<[f32; 4]>);
 
-/// **Every text colour a node draws, with the fill its words stand on**, walking its subtree.
-///
-/// **The nearest fill above a text is its backing**: a chip's own fill, and a button inside the chip its own (the
-/// skin gives a submit button the accent, which is a plate of its own). Reading every descendant against the chip's fill
-/// would judge a button's words against a plate they are not drawn on.
+/// **The nearest fill above a text is its backing**, walking the subtree: a chip's own fill, and a button inside the
+/// chip its own (the skin gives a submit button the accent, a plate of its own). Reading every descendant against the
+/// chip's fill would judge a button's words against a plate they are not drawn on.
 fn text_colours(app: &App, entity: Entity, inherited: Option<[f32; 4]>, out: &mut Vec<Word>) {
     let fill = fill_of(app, entity).or(inherited);
     if let Some(text) = app.world().get::<TextColor>(entity)
@@ -139,199 +110,465 @@ fn text_colours(app: &App, entity: Entity, inherited: Option<[f32; 4]>, out: &mu
     }
 }
 
-/// **The one thing the test refuses**: a colour that is under [`MIN_TEXT_CONTRAST`] on *either* extreme. The ratio is
-/// the worse of the two composites, because a chip has to be read over both a bright map and a dark one.
+/// **The fill a node is drawn with**: its `BackgroundColor`, or `None` when it has none or paints nothing.
+///
+/// **A transparent fill is no plate.** `apply_skin` gives every role a `BackgroundColor`, and a text node's role draws
+/// none — so a text's component reads `[0, 0, 0, 0]`. Taking that for a backing would composite the words over black
+/// and report a chip whose own plate is nowhere near them.
+fn fill_of(app: &App, entity: Entity) -> Option<[f32; 4]> {
+    app.world().get::<BackgroundColor>(entity).map(|b| srgb(b.0)).filter(|fill| fill[3] > 0.0)
+}
+
+/// **The one thing the test refuses**: a colour under [`MIN_TEXT_CONTRAST`] on *either* extreme. The ratio is the worse
+/// of the two composites, because a chip has to be read over both a bright map and a dark one.
 ///
 /// **The words are compared with what they stand on, not with the art.** WCAG's ratio is between a text colour and its
 /// background: the background is the chip's own fill composited over the art (the fill's alpha is the only way the art
-/// reaches the words), and the foreground is the words' colour composited over that background.
+/// reaches the words), and the foreground is the words' colour over that background. Both compositing and the ratio are
+/// `bevy_gooey`'s (`composite`, `contrast_ratio`), which is also what the editor's own theme check uses, so there is one
+/// answer to the question rather than two.
 fn worst_contrast(fill: Option<[f32; 4]>, ink: [f32; 4]) -> f32 {
+    let under = |art: [f32; 3]| match fill {
+        Some(fill) => bevy_gooey::composite([fill[0], fill[1], fill[2]], fill[3], art),
+        None => art,
+    };
     let ratio = |art: [f32; 3]| {
-        let background = match fill {
-            Some(fill) => over(fill, art),
-            None => art,
-        };
-        contrast(over(ink, background), background)
+        let background = under(art);
+        let foreground = bevy_gooey::composite([ink[0], ink[1], ink[2]], ink[3], background);
+        bevy_gooey::contrast_ratio(foreground, background)
     };
     ratio([0.0; 3]).min(ratio([1.0; 3]))
 }
 
-/// **Every floating chip's every word, over black and over white** — the whole test's assertion, so the lever and the
-/// sweep read one rule.
-fn report(app: &mut App) -> Vec<(String, f32)> {
+/// **The chips a person reads**: the Art control, a note's pill and its card, and the one Night Shift cue — by the
+/// marker each carries, so a new overlay that draws words is judged without this file knowing it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Art,
+    Pill,
+    Card,
+    Cue,
+}
+
+fn kind_of(app: &App, entity: Entity) -> Option<Kind> {
+    if app.world().get::<ArtShare>(entity).is_some() {
+        return Some(Kind::Art);
+    }
+    if app.world().get::<NotePill>(entity).is_some() {
+        return Some(Kind::Pill);
+    }
+    if app.world().get::<NoteCard>(entity).is_some() {
+        return Some(Kind::Card);
+    }
+    if app.world().get::<LookChipNode>(entity).is_some() {
+        return Some(Kind::Cue);
+    }
+    None
+}
+
+/// **A chip's name**, as a person says it.
+fn name_of(app: &App, chip: Entity) -> String {
+    if let Some(text) = app.world().get::<Text>(chip)
+        && !text.0.trim().is_empty()
+    {
+        return format!("“{text}”", text = text.0.chars().take(40).collect::<String>());
+    }
+    match kind_of(app, chip) {
+        Some(Kind::Card) => format!("the note card `{}`", app.world().get::<NoteCard>(chip).map(|c| c.0.clone()).unwrap_or_default()),
+        Some(Kind::Pill) => format!("the note pill `{}`", app.world().get::<NotePill>(chip).map(|p| p.id.clone()).unwrap_or_default()),
+        Some(Kind::Cue) => "the Night Shift cue".to_owned(),
+        Some(Kind::Art) => "the Art control".to_owned(),
+        None => format!("the floating chip {chip:?}"),
+    }
+}
+
+/// **Every floating chip's every word, over black and over white**, with the kind of chip it was found on. A `Word`
+/// whose ink is under the floor, or a kind with no word at all, is the failure this is for.
+struct Judged {
+    /// `(chip name, kind, the word, its worst ratio)`.
+    words: Vec<(String, Kind, String, f32)>,
+}
+
+impl Judged {
+    /// **The words a kind contributed**, so a kind that drew none fails rather than passing on an empty set.
+    fn count(&self, kind: Kind) -> usize {
+        self.words.iter().filter(|(_, k, _, _)| *k == kind).count()
+    }
+
+    /// Every word under [`MIN_TEXT_CONTRAST`], as sentences, and — when `require_all` — any kind that drew none.
+    fn failures(&self, require_all: bool) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .words
+            .iter()
+            .filter(|(_, _, _, ratio)| *ratio < MIN_TEXT_CONTRAST)
+            .map(|(chip, _, word, ratio)| format!("{chip} — “{word}”: {ratio:.2}:1"))
+            .collect();
+        // **A kind with no judged word fails too**: a card whose body is empty, or a chip whose only text is
+        // whitespace, is a chip nobody can read, and "no words" must not read as "nothing wrong".
+        if require_all {
+        for (kind, name) in [
+            (Kind::Art, "the Art control"),
+            (Kind::Pill, "a note's pill"),
+            (Kind::Card, "a note's card"),
+            (Kind::Cue, "the Night Shift cue"),
+        ] {
+            if self.count(kind) == 0 {
+                out.push(format!("{name} drew no text the test could judge, so its legibility is unproven"));
+            }
+        }
+        }
+        out
+    }
+}
+
+/// **A chip read once its fade has finished.** `bevy_gooey` fades a toast in, and its settled alpha is the skin's
+/// `fade()` — 0.40 here, not 1.0, because the toast's ground is a surface mixed toward the background so a refusal is
+/// read without covering the whole map. A census taken mid-fade judges the words at a transient alpha and reports a
+/// refusal nobody could read for the wrong reason. So this waits for the alpha to **stop changing**: two consecutive
+/// frames with the same colour on every floating node is what "settled" means here, whatever the number it settles on.
+fn settle_the_fades(app: &mut App) {
+    let alphas = |app: &mut App| -> Vec<(Entity, f32)> {
+        let floats: Vec<Entity> = {
+            let world = app.world_mut();
+            let mut q = world.query_filtered::<Entity, With<Floats>>();
+            q.iter(world).collect()
+        };
+        floats
+            .into_iter()
+            .map(|e| (e, app.world().get::<BackgroundColor>(e).map_or(1.0, |b| srgb(b.0)[3])))
+            .collect()
+    };
+    // **The wait is on the maximum, not on "stopped"**: `toast_alpha` rises over `fade_seconds` and then holds, so the
+    // frame a toast is raised can read the same for two frames and then rise again. Requiring every alpha to have
+    // reached 1 is the settled state (or, for a skin that states a faded ground, to have stopped rising for enough
+    // frames that it is at its hold).
+    let mut peak: Vec<(Entity, f32)> = alphas(app);
+    let mut still = 0;
+    for _ in 0..SETTLE_FRAMES * 8 {
+        app.update();
+        let now = alphas(app);
+        if now.iter().all(|(_, a)| *a >= 0.999) {
+            return;
+        }
+        if now
+            .iter()
+            .zip(&peak)
+            .all(|((_, a), (_, p))| *a <= *p + f32::EPSILON)
+        {
+            still += 1;
+            if still >= 3 {
+                // **A ground that settles below opaque is the skin's choice** (`held_fade`), and the ratio is judged at
+                // whatever it settled on: the chip is at rest, which is what a person reads.
+                return;
+            }
+        } else {
+            still = 0;
+        }
+        peak = now;
+    }
+    panic!("a floating chip's colour never stopped rising, so its words cannot be judged");
+}
+
+/// **The census**: every `Floats` node the person can see, its words, and the worst of the two composites.
+fn judge(app: &mut App) -> Judged {
+    settle_the_fades(app);
     let floats: Vec<Entity> = {
         let world = app.world_mut();
         let mut q = world.query_filtered::<Entity, With<Floats>>();
         q.iter(world).collect()
     };
-    let mut out = Vec::new();
+    let mut words = Vec::new();
     for chip in floats {
+        if app.world().get::<Visibility>(chip).is_some_and(|v| *v == Visibility::Hidden) {
+            continue;
+        }
+        if app.world().get::<Node>(chip).is_some_and(|n| n.display == Display::None) {
+            continue;
+        }
         let mut colours = Vec::new();
         text_colours(app, chip, None, &mut colours);
         for (holder, ink, fill) in colours {
-            let worst = worst_contrast(fill, ink);
-            let name = if app.world().get::<Text>(holder).is_some_and(|t| !t.0.trim().is_empty()) {
-                format!("{} — “{}”", name_of(app, chip), app.world().get::<Text>(holder).map(|t| t.0.clone()).unwrap_or_default())
-            } else {
-                name_of(app, holder)
-            };
-            out.push((name, worst));
+            let text = app.world().get::<Text>(holder).map(|t| t.0.clone()).unwrap_or_default();
+            let word: String = text.chars().take(40).collect();
+            words.push((name_of(app, chip), kind_of(app, chip).unwrap_or(Kind::Art), word, worst_contrast(fill, ink)));
         }
-        // A chip with no text at all (a note's pill, whose glyph is a button's label) is still held: its subtree's
-        // words are the glyph, and the loop above found them.
     }
-    out
+    Judged { words }
 }
 
-/// **The shell with every kind of floating chip present**: Look (so the Art control floats out of the folded band),
-/// a change waiting (so the cue stands in its Changed state), a note with a question (so a pill stands and its card
-/// opens).
-fn all_the_chips(app: &mut App) {
-    // **The person's setting, so the follow does not clear the change**: with Follow the agent on the chip is
-    // shown and put away in the same breath.
-    let settings = app.world().resource::<bevy_dark_factory::project::Project>().project_dir.join("editor.yaml");
-    std::fs::write(&settings, "{version: 1, follow_agent: false}").expect("editor.yaml");
-    settle_support::until(app, "the editor to read Follow the agent off", |app| {
-        !app.world().resource::<bevy_dark_factory::settings::EditorSettings>().follow_agent
-    });
-    app.world_mut().resource_mut::<bevy_dark_factory::shell_view::ShellView>().zen = true;
-    for _ in 0..SETTLE_FRAMES {
+/// **A piece placed on the map**, which the follow holds as a change waiting while Follow the agent is off. The wait is
+/// the follow's own idle window (`follow::FOLLOW_IDLE_S`): before it, the change is still the frame's request and the
+/// chip says nothing yet.
+fn a_change_waits(app: &mut App) {
+    // **Through the agent's own door**, which is what queues a follow (`ops::dispatch` alone changes the map and asks
+    // the camera nothing).
+    apply(app, "placement_add", serde_json::json!({"piece": "site/wall", "at": [3.5, 3.5]}));
+    let frames = ((bevy_dark_factory::follow::FOLLOW_IDLE_S + 0.5) / (1.0 / 30.0)).ceil() as usize;
+    for _ in 0..frames {
         app.update();
     }
 }
 
-/// **An agent's question on a note**, so the cue's Asks state and a pill and a card stand: through the ops registry,
-/// as `one_night_shift_cue_in_look.rs` does it.
+/// **An agent's note and its question**, so a pill and a card stand and the cue's Asks state is drawn.
 fn an_agents_question(app: &mut App) {
     use blueprint_model::notes::{Anchor, Subject};
-    use bevy_dark_factory::ops::{self, Applied, Ctx};
-    let mut c = Ctx {
-        project: Some(app.world().resource::<bevy_dark_factory::project::Project>().clone()),
-        open: app.world().get_resource::<bevy_dark_factory::project::OpenMap>().cloned(),
-        session: "test".to_owned(),
-        ..Ctx::default()
-    };
-    let run = |c: &mut Ctx, op: &str, params: serde_json::Value| {
-        match ops::dispatch(c, op, &params) {
-            Ok(Applied::Done { .. }) => {}
-            Ok(Applied::Refused(e)) | Err(e) => panic!("{op} was refused: {}", e.0),
-        }
-    };
     let anchor = Anchor::change(Subject::Placement("site/wall@0".to_owned()));
-    run(&mut c, "note_add", serde_json::json!({"anchors": [anchor], "text": "make the wall taller"}));
-    run(&mut c, "note_send", serde_json::json!({}));
-    run(&mut c, "note_claim", serde_json::json!({"id": "n1", "agent": "omp"}));
+    run(app, "note_add", serde_json::json!({"anchors": [anchor], "text": "make the wall taller"}), Source::Human);
+    run(app, "note_send", serde_json::json!({}), Source::Human);
+    run(app, "note_claim", serde_json::json!({"id": "n1", "agent": "omp"}), Source::Agent);
     run(
-        &mut c,
+        app,
         "note_ask",
         serde_json::json!({"id": "n1", "agent": "omp", "question": "Shall I widen the wall by one cell?"}),
+        Source::Agent,
     );
-    if let Some(open) = c.open.take() {
-        *app.world_mut().resource_mut::<bevy_dark_factory::project::OpenMap>() = open;
-    }
-    // The person opens the note's card, so a card is among the floating chips.
     app.world_mut().resource_mut::<bevy_dark_factory::note_card::NoteCards>().open("n1");
     for _ in 0..SETTLE_FRAMES {
         app.update();
     }
 }
 
-/// **Every floating chip is at least 4.5:1 over both pure black and pure white**, which is every art a map can draw
-/// at the extreme: a chip that passes here passes over any tone between the two.
+/// An operation through the registry, with the map written back.
+fn run(app: &mut App, op: &str, params: serde_json::Value, source: Source) {
+    use bevy_dark_factory::ops::{self, Applied, Ctx};
+    let mut c = Ctx {
+        project: Some(app.world().resource::<bevy_dark_factory::project::Project>().clone()),
+        open: app.world().get_resource::<bevy_dark_factory::project::OpenMap>().cloned(),
+        session: "test".to_owned(),
+        source,
+        ..Ctx::default()
+    };
+    match ops::dispatch(&mut c, op, &params) {
+        Ok(Applied::Done { .. }) => {}
+        Ok(Applied::Refused(e)) | Err(e) => panic!("{op} was refused: {}", e.0),
+    }
+    if let Some(open) = c.open.take() {
+        *app.world_mut().resource_mut::<bevy_dark_factory::project::OpenMap>() = open;
+    }
+}
+
+/// **The person's own switch** (`night_shift::toggle_the_pause`), as the View menu's row sets it.
+fn pause_writes(app: &mut App) {
+    let row = {
+        let world = app.world_mut();
+        world
+            .query_filtered::<Entity, With<bevy_dark_factory::night_shift::PauseItem>>()
+            .single(world)
+            .expect("the View menu carries one Pause agent writes row")
+    };
+    app.world_mut().commands().trigger(bevy_gooey::ValueChange { source: row, value: true, is_final: true });
+    for _ in 0..SETTLE_FRAMES {
+        app.update();
+    }
+}
+
+/// An operation applied through `blueprint/operation_apply`, the door the follow listens to.
+fn apply(app: &mut App, op: &str, parameters: serde_json::Value) -> serde_json::Value {
+    use bevy::remote::RemoteMethods;
+    let Some(bevy::remote::RemoteMethodSystemId::Instant(id)) =
+        app.world().resource::<RemoteMethods>().get("blueprint/operation_apply").cloned()
+    else {
+        panic!("no method `blueprint/operation_apply` is registered");
+    };
+    app.world_mut()
+        .run_system_with(id, Some(serde_json::json!({"operation": op, "parameters": parameters, "dry_run": false})))
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+/// **A write the pause refuses**, through the door an agent's call takes (`blueprint/operation_apply`, which is where
+/// the pause is enforced — `ops::dispatch` on its own knows nothing of the switch).
+fn a_refused_write(app: &mut App) {
+    use bevy::remote::RemoteMethods;
+    let Some(bevy::remote::RemoteMethodSystemId::Instant(id)) =
+        app.world().resource::<RemoteMethods>().get("blueprint/operation_apply").cloned()
+    else {
+        panic!("no method `blueprint/operation_apply` is registered");
+    };
+    let answer = app
+        .world_mut()
+        .run_system_with(
+            id,
+            Some(serde_json::json!({
+                "operation": "placement_add",
+                "parameters": {"piece": "site/wall", "at": [6.5, 6.5]},
+                "dry_run": false,
+            })),
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(answer["outcome"], "refused", "the pause must refuse an agent's write for Refused to be drawn: {answer}");
+    for _ in 0..SETTLE_FRAMES {
+        app.update();
+    }
+}
+
+/// **The drawn cue's own words**, from the chip's `Text` child — what the person sees rather than the resource.
+fn cue_words(app: &mut App) -> Option<String> {
+    let chip = {
+        let world = app.world_mut();
+        let mut q = world.query_filtered::<Entity, With<LookChipNode>>();
+        q.iter(world).next()
+    }?;
+    let kids = app.world().get::<Children>(chip)?.to_vec();
+    kids.into_iter().find_map(|kid| app.world().get::<Text>(kid).map(|t| t.0.clone()))
+}
+
+/// **Switch Follow the agent off in the project's own settings**, so a change waiting is not shown and put away in the
+/// same breath, and the chip is read where it is drawn.
+fn follow_off(app: &mut App) {
+    let settings = app.world().resource::<bevy_dark_factory::project::Project>().project_dir.join("editor.yaml");
+    std::fs::write(&settings, "{version: 1, follow_agent: false}").expect("editor.yaml");
+    settle_support::until(app, "the editor to read Follow the agent off", |app| {
+        !app.world().resource::<bevy_dark_factory::settings::EditorSettings>().follow_agent
+    });
+}
+
+/// **Look**, the state the Art control's press sets, and **Work** its other half — both are laid out and judged.
+fn in_look(app: &mut App, look: bool) {
+    app.world_mut().resource_mut::<ShellView>().zen = look;
+    for _ in 0..SETTLE_FRAMES {
+        app.update();
+    }
+    assert_eq!(app.world().resource::<ShellView>().zen, look, "the test needs the view it asked for");
+}
+
+/// **Every floating chip is at least 4.5:1 over both pure black and pure white**, in Look and in Work, with a note's
+/// pill and card standing.
 #[test]
 fn floating_chips_stay_legible_over_any_art() {
     let root = room("any_art");
     let mut app = editor(&root);
+    follow_off(&mut app);
     an_agents_question(&mut app);
-    all_the_chips(&mut app);
-
-    // **The chips the test must have seen**: the Art control, the cue, a pill and a card — four kinds, which is what
-    // "every kind of floating chip" means.
-    let (mut art, mut cue, mut pill, mut card) = (false, false, false, false);
+    // **Look first**: the Art control only floats there, and the four kinds have to exist before a view is judged.
+    in_look(&mut app, true);
+    // **The four kinds are there**, which the report's own count then holds per kind.
     {
-        let world = app.world_mut();
-        for (entity, _) in {
+        let floats: Vec<Entity> = {
+            let world = app.world_mut();
             let mut q = world.query_filtered::<Entity, With<Floats>>();
-            q.iter(world).map(|e| (e, ())).collect::<Vec<_>>()
-        } {
-            art |= world.get::<ArtShare>(entity).is_some();
-            cue |= world.get::<LookChipNode>(entity).is_some();
-            pill |= world.get::<NotePill>(entity).is_some();
-            card |= world.get::<NoteCard>(entity).is_some();
+            q.iter(world).collect()
+        };
+        let (mut art, mut cue, mut pill, mut card) = (false, false, false, false);
+        for chip in floats {
+            match kind_of(&app, chip) {
+                Some(Kind::Art) => art = true,
+                Some(Kind::Cue) => cue = true,
+                Some(Kind::Pill) => pill = true,
+                Some(Kind::Card) => card = true,
+                None => {}
+            }
         }
+        assert!(art, "the Art control floats in Look");
+        assert!(cue, "the cue stands with a question waiting");
+        assert!(pill, "the note has a pill on the map");
+        assert!(card, "the note's card is open at its pill");
     }
-    assert!(art, "the Art control floats in Look");
-    assert!(cue, "the cue stands with a question waiting");
-    assert!(pill, "the note has a pill on the map");
-    assert!(card, "the note's card is open at its pill");
+    // **Both views**, each judged on its own layout.
+    for look in [true, false] {
+        in_look(&mut app, look);
+        let judged = judge(&mut app);
+        assert!(
+            judged.words.len() >= 4,
+            "the {} census judged {} words, which cannot be every kind: {:?}",
+            if look { "Look" } else { "Work" },
+            judged.words.len(),
+            judged.words
+        );
+        let failures = judged.failures(true);
+        assert!(
+            failures.is_empty(),
+            "{} floating word(s) fail in {} — under {MIN_TEXT_CONTRAST}:1 over black or white art, or a kind with no \
+             word at all: {failures:?}",
+            failures.len(),
+            if look { "Look" } else { "Work" }
+        );
+    }
+}
 
-    let found = report(&mut app);
-    assert!(!found.is_empty(), "the floating chips draw words, and the test reads them");
-    let mut bad: Vec<String> = Vec::new();
-    for (what, ratio) in &found {
-        if *ratio < MIN_TEXT_CONTRAST {
-            bad.push(format!("{what}: {ratio:.2}:1"));
-        }
-    }
-    assert!(
-        bad.is_empty(),
-        "{} of {} floating words are under {MIN_TEXT_CONTRAST}:1 over black or white art: {bad:?}",
-        bad.len(),
-        found.len()
-    );
-    for (what, ratio) in &found {
-        assert!(ratio.is_finite(), "{what}: the ratio is {ratio}");
-    }
+/// **Each of the cue's three states is drawn and judged in its own cell**, and **the chip's own words say which state
+/// it is in** before any colour is read: `follow_the_chip` gives Asks priority, so one shell can only draw one of them.
+#[test]
+fn every_state_of_the_cue_is_legible() {
+    // **Asks**: a note's question waiting, which is the most urgent state.
+    let root = room("states_asks");
+    let mut app = editor(&root);
+    follow_off(&mut app);
+    an_agents_question(&mut app);
+    in_look(&mut app, true);
+    let said = cue_words(&mut app).expect("the asking cue stands in Look");
+    assert!(said.starts_with("Asks:"), "the cue is in its Asks state, and says: {said:?}");
+    assert!(said.chars().count() <= ASK_WORDS_MAX + "Asks: …".chars().count(), "the question is cut to the chip: {said:?}");
+    let judged = judge(&mut app);
+    assert!(judged.count(Kind::Cue) > 0, "the asking cue draws words: {:?}", judged.words);
+    assert!(judged.failures(false).is_empty(), "the Asks cue fails: {:?}", judged.failures(false));
+
+    // **Refused**: the pause on, and one agent write turned away.
+    let root = room("states_refused");
+    let mut app = editor(&root);
+    follow_off(&mut app);
+    pause_writes(&mut app);
+    a_refused_write(&mut app);
+    in_look(&mut app, true);
+    let said = cue_words(&mut app).expect("the refusing cue stands in Look");
+    assert!(said.starts_with("Refused:"), "the cue is in its Refused state, and says: {said:?}");
+    let judged = judge(&mut app);
+    assert!(judged.count(Kind::Cue) > 0, "the refusing cue draws words: {:?}", judged.words);
+    assert!(judged.failures(false).is_empty(), "the Refused cue fails: {:?}", judged.failures(false));
+
+    // **Changed**: a change waiting, no question and no pause.
+    let root = room("states_changed");
+    let mut app = editor(&root);
+    follow_off(&mut app);
+    a_change_waits(&mut app);
+    in_look(&mut app, true);
+    let said = cue_words(&mut app).expect("the changed cue stands in Look");
+    assert!(!said.starts_with("Asks:") && !said.starts_with("Refused:"), "the cue is in its Changed state, and says: {said:?}");
+    assert!(said.contains("Look"), "the Changed state carries its Look button's clause: {said:?}");
+    let judged = judge(&mut app);
+    assert!(judged.count(Kind::Cue) > 0, "the changed cue draws words: {:?}", judged.words);
+    assert!(judged.failures(false).is_empty(), "the Changed cue fails: {:?}", judged.failures(false));
 }
 
 /// **The floor is the sheet's, and thinning it is caught and names the cue** — the lever the issue asks for: a copied
 /// sheet with the floating backing at a tenth opaque, and the report says *the Night Shift cue*, by name.
 #[test]
 fn a_thinned_backing_is_caught_and_names_its_chip() {
+    // **A checkout whose sheet thins the backing to a tenth**, over its own fixture: a note is claimed once (the file
+    // holds `claimed by omp until <time>`), so the agent's path cannot run twice on one project.
     let root = room("thinned");
-    let mut app = editor(&root);
-    an_agents_question(&mut app);
-    all_the_chips(&mut app);
-
-    // **The shipped sheet passes first**, so the lever's own run says the difference is the sheet.
-    let shipped = report(&mut app);
-    assert!(
-        shipped.iter().all(|(_, ratio)| *ratio >= MIN_TEXT_CONTRAST),
-        "the shipped sheet's chips are legible: {shipped:?}"
-    );
-    let cue_before = shipped
-        .iter()
-        .find(|(what, _)| what.contains("Night Shift cue"))
-        .map(|(_, ratio)| *ratio)
-        .expect("the cue's own words are in the report");
-
-    // A checkout whose sheet thins the backing to a tenth — over its **own** fixture, because a note is claimed once
-    // (the file holds `claimed by omp until <time>`), and re-running the agent's path on the same project is refused.
-    let thinned_root = room("thinned_sheet");
-    let checkout = checkout(&thinned_root);
-    let mut thinned = editor(&thinned_root);
+    let checkout = checkout(&root);
+    let mut thinned = editor(&root);
     thinned.insert_resource(bevy_dark_factory::settings::UserSettingsFile(checkout.join("settings.yaml")));
     settle_support::until(&mut thinned, "the copied sheet to reach the running rules", |app| {
         app.world().resource::<bevy_gooey::StyleSheet>().rules.0.iter().any(|r| r.selector.text() == ".chrome-float")
     });
+    follow_off(&mut thinned);
     an_agents_question(&mut thinned);
-    all_the_chips(&mut thinned);
-    let found = report(&mut thinned);
-    let cue = found
+    in_look(&mut thinned, true);
+
+    let said = cue_words(&mut thinned).expect("the asking cue stands");
+    assert!(said.starts_with("Asks:"), "the lever's cell is the Asks state, and says: {said:?}");
+    let judged = judge(&mut thinned);
+    let cue = judged
+        .words
         .iter()
-        .find(|(what, _)| what.contains("Night Shift cue"))
-        .map(|(_, ratio)| *ratio)
-        .unwrap_or_else(|| panic!("the cue is one of the floating chips: {found:?}"));
+        .filter(|(_, kind, _, _)| *kind == Kind::Cue)
+        .map(|(_, _, _, ratio)| *ratio)
+        .fold(f32::INFINITY, f32::min);
+    assert!(cue.is_finite(), "the cue's own words are in the report: {:?}", judged.words);
     assert!(
         cue < MIN_TEXT_CONTRAST,
-        "a tenth-opaque backing leaves the cue at {cue:.2}:1 and the floor is {MIN_TEXT_CONTRAST} \
-         (the shipped sheet gives {cue_before:.2}:1)"
+        "a tenth-opaque backing leaves the cue at {cue:.2}:1 and the floor is {MIN_TEXT_CONTRAST}"
     );
+    // **The failure names the cue**, which is what a person reading a red run needs.
+    let failures = judged.failures(false);
     assert!(
-        found.iter().any(|(what, ratio)| what.contains("Night Shift cue") && *ratio < MIN_TEXT_CONTRAST),
-        "the failure names the cue by name: {found:?}"
+        failures.iter().any(|line| line.contains("Night Shift cue")),
+        "the failure names the cue by name: {failures:?}"
     );
-    eprintln!("LEVER: the cue reads {cue_before:.2}:1 on the shipped sheet and {cue:.2}:1 with a tenth-opaque backing");
+    eprintln!("LEVER: the cue reads {cue:.2}:1 with a tenth-opaque backing, and: {failures:?}");
 }
 
 /// **A settings file in a copied checkout** whose `.chrome-float` rule paints `#1a1a1a` at alpha 0.1.
@@ -346,8 +583,11 @@ fn checkout(root: &std::path::Path) -> std::path::PathBuf {
         shipped.contains("\".chrome-float\": {background: !Surface 3}"),
         "this lever edits the floating backing, so it must find it as written"
     );
-    std::fs::write(style.join("editor.yaml"), shipped.replace(".chrome-float\": {background: !Surface 3}", ".chrome-float\": {background: !Color \"#1a1a1a1a\"}"))
-        .expect("the base sheet, with the backing thinned");
+    std::fs::write(
+        style.join("editor.yaml"),
+        shipped.replace(".chrome-float\": {background: !Surface 3}", ".chrome-float\": {background: !Color \"#1a1a1a1a\"}"),
+    )
+    .expect("the base sheet, with the backing thinned");
     std::fs::write(checkout.join("settings.yaml"), format!("version: 1\neditor_source: {}\n", checkout.display()))
         .expect("a settings file");
     checkout
@@ -358,15 +598,22 @@ fn checkout(root: &std::path::Path) -> std::path::PathBuf {
 /// under-checking.
 #[test]
 fn every_floating_word_is_under_the_large_text_exemption() {
-    let type_metrics = metrics().r#type;
-    let largest = [type_metrics.title, type_metrics.tab, type_metrics.body, type_metrics.heading, type_metrics.label, type_metrics.control, type_metrics.hint]
-        .into_iter()
-        .fold(0.0_f32, f32::max);
+    let type_metrics = bevy_dark_factory::style::metrics().r#type;
+    let largest = [
+        type_metrics.title,
+        type_metrics.tab,
+        type_metrics.body,
+        type_metrics.heading,
+        type_metrics.label,
+        type_metrics.control,
+        type_metrics.hint,
+    ]
+    .into_iter()
+    .fold(0.0_f32, f32::max);
     // 18 pt is 24 CSS px at the CSS 96/72 ratio; the sheet states px at the person's 100% text.
     assert!(
         largest < 24.0,
         "the largest role is {largest} px, which is at or past 18 pt: the 3:1 large-text floor would apply and this \
          file would be over-strict"
     );
-
 }
