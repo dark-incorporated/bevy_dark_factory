@@ -14144,7 +14144,7 @@ fn undo(
     // refused undo is a refusal, not a spent one, so the author sees why and the stack is as it was
     // (B-026). Only a stranded entry is dropped, because the map moved and there is nothing to put back.
     let kept = op.clone();
-    match apply(commands, assets, project, &mut *open, state, placed, transforms, op) {
+    match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::CMD_Z) {
         Reversal::Done(inverse) => {
             state.settle();
             state.redo.push(inverse);
@@ -14174,7 +14174,7 @@ fn redo(
     // so a redo could never be repeated. Redo moves an entry between the stacks; it does not author
     // anything.
     let kept = op.clone();
-    match apply(commands, assets, project, &mut *open, state, placed, transforms, op) {
+    match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::CMD_SHIFT_Z) {
         Reversal::Done(inverse) => {
             state.settle();
             state.undo.push(inverse);
@@ -14215,7 +14215,7 @@ fn jump(
         };
         let Some(op) = op else { break };
         let kept = op.clone();
-        match apply(commands, assets, project, &mut *open, state, placed, transforms, op) {
+        match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::HISTORY_STRIP) {
             Reversal::Done(inverse) => {
                 state.settle();
                 applied.push(inverse);
@@ -14277,6 +14277,7 @@ fn apply(
     placed: &Query<(Entity, &Placement)>,
     transforms: &Query<&Transform>,
     op: Undo,
+    undo_route: &str,
 ) -> Reversal {
     let inverse = match op {
         Undo::Added { count } => {
@@ -14381,7 +14382,7 @@ fn apply(
             let mut inverses = Vec::with_capacity(ops.len());
             let mut stranded = false;
             for op in ops {
-                match apply(commands, assets, project, &mut *open, state, placed, transforms, op) {
+                match apply(commands, assets, project, &mut *open, state, placed, transforms, op, undo_route) {
                     Reversal::Done(inv) => inverses.push(inv),
                     Reversal::Refused => {}
                     // A sub-op that moved the map and could not draw it still moved it.
@@ -14509,7 +14510,7 @@ fn apply(
                 session: crate::ops::session_id(),
                 proposal: None,
             };
-            let undone = crate::ops::undo(&mut ctx, Some(&line));
+            let undone = crate::ops::undo_by(&mut ctx, Some(&line), undo_route);
             if let Some(fresh) = ctx.open.take() {
                 *open = fresh;
             }
@@ -14561,7 +14562,7 @@ fn apply(
                 session: crate::ops::session_id(),
                 proposal: None,
             };
-            let undone = crate::ops::undo(&mut ctx, Some(&line));
+            let undone = crate::ops::undo_by(&mut ctx, Some(&line), undo_route);
             if let Some(fresh) = ctx.open.take() {
                 *open = fresh;
             }
@@ -14617,7 +14618,7 @@ fn apply(
                 session: crate::ops::session_id(),
                 proposal: None,
             };
-            let undone = crate::ops::undo(&mut ctx, Some(&line));
+            let undone = crate::ops::undo_by(&mut ctx, Some(&line), undo_route);
             if let Some(fresh) = ctx.open.take() {
                 *open = fresh;
             }

@@ -70,6 +70,10 @@ pub struct Presented {
     /// **The pieces the covered operations replaced** (#443), one sentence each ([`replacements`]): a replacement is a piece the person
     /// loses, so it is listed as one beside the steps and never left to read as an addition.
     pub replaced: Vec<String>,
+    /// **The ids it cited that a person or an agent has since taken back** (#738, UX-07), each with `{id, by, route}`
+    /// ([`crate::ops::standing`]). The card leaves them off its steps and names them as taken back, so a person
+    /// reads two steps where three were laid, and an agent resuming reads which of its changes are gone.
+    pub taken_back: Vec<serde_json::Value>,
 }
 
 /// **How the person answered a hand-back in the AGENT block.** Set by its buttons, taken by `answer_presentation`.
@@ -139,6 +143,7 @@ pub fn body_with_followed(
     steps: &[String],
     replaced: &[String],
     followed: &[crate::style_followed::Followed],
+    taken_back: &[serde_json::Value],
 ) -> String {
     let mut out = String::new();
     out.push_str(&params.summary);
@@ -149,6 +154,21 @@ pub fn body_with_followed(
         out.push_str("Steps:\n");
         for line in steps {
             out.push_str(&format!("• {line}\n"));
+        }
+    }
+    // **A change that was taken back is named as one** (#738, UX-07): the person checking the turn has to see that
+    // one of the steps they were going to check is gone, and who took it back. Zhuang et al. (2026,
+    // 10.48550/arXiv.2608.14380) — an agent resuming without knowing what was rewound builds on work that is gone.
+    if !taken_back.is_empty() {
+        out.push_str("Taken back:\n");
+        for standing in taken_back {
+            let id = standing.get("id").and_then(|v| v.as_str()).unwrap_or("a change");
+            let by = standing.get("by").and_then(|v| v.as_str()).unwrap_or("someone");
+            let route = standing.get("route").and_then(|v| v.as_str());
+            match route {
+                Some(route) => out.push_str(&format!("• `{id}` taken back by {by}, {route}\n")),
+                None => out.push_str(&format!("• `{id}` taken back by {by}\n")),
+            }
         }
     }
     // **A replacement is named as one** (#443), under the steps that mention it, because the person reading "replaced" in a step has to
@@ -955,7 +975,7 @@ fn answer_presentation(
     let mut undone = 0usize;
     let mut stopped: Option<String> = None;
     for id in presented.operation_ids.iter().rev() {
-        match undo_logged(project, open, state, id) {
+        match undo_logged(project, open, state, id, crate::ops::route::HAND_BACK) {
             Ok(()) => undone += 1,
             Err(why) => {
                 stopped = Some(why);
@@ -1012,6 +1032,7 @@ pub(crate) fn undo_logged(
     open: &mut crate::project::OpenMap,
     state: &mut crate::editor::EditorState,
     id: &str,
+    undo_route: &str,
 ) -> Result<(), String> {
     let mut ctx = crate::ops::Ctx {
         project: Some(project.clone()),
@@ -1020,7 +1041,7 @@ pub(crate) fn undo_logged(
         session: crate::ops::session_id(),
         ..crate::ops::Ctx::default()
     };
-    let result = crate::ops::undo(&mut ctx, Some(id));
+    let result = crate::ops::undo_by(&mut ctx, Some(id), undo_route);
     if let Some(fresh) = ctx.open.take() {
         *open = fresh;
     }
