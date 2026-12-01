@@ -494,10 +494,11 @@ pub struct LogParams {
     /// **How many entries at most**, 1 to 200. The default is 50, which is a screenful.
     #[serde(default = "fifty")]
     pub limit: usize,
-    /// **One thing's own history** (#712): a placement id, a cell `[x, z]`, or a region
-    /// `[x0, z0, x1, z1]` in map metres. The answer is the lines whose footprint touched it, oldest
-    /// first, each with its source, the note it was written under and that note's text. Absent reads
-    /// the flat list. A thing no line touched answers with no lines, which is an answer.
+    /// **One thing's own history** (#712): a placement id, **a project file path**, a cell `[x, z]`, or
+    /// a region `[x0, z0, x1, z1]` in map metres. The answer is the lines whose footprint touched it,
+    /// oldest first, each with its source, the note it was written under and that note's text. A piece
+    /// that has since been removed still answers with its lines, because the removal is part of its past.
+    /// Absent reads the flat list. A place no line touched answers with no lines, which is an answer.
     #[serde(default)]
     pub object: Option<Value>,
 }
@@ -2387,9 +2388,9 @@ impl Blueprint {
                        whether a person or an agent did it. Read it to see what has been done to \
                        this project. A refusal is not logged, so a line here is a line about a \
                        change that happened. An undo is a new line naming the line it undoes. \
-                       Pass `object` (a placement id, a cell or a region) for one thing's own \
-                       history: the lines whose footprint touched it, oldest first, each with its \
-                       source, the note it was written under and that note's text.",
+                       Pass `object` (a placement id, a project file path, a cell or a region) for \
+                       one thing's own history: the lines whose footprint touched it, oldest first, \
+                       each with its source, the note it was written under and that note's text.",
         annotations(
             title = "Read the operation log",
             read_only_hint = true,

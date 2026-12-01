@@ -3415,23 +3415,6 @@ fn oplog_read(
     if let Some(object) = p.object.as_ref() {
         let asked = crate::oplog_index::Object::parse(object)
             .ok_or_else(|| format!("`object` is a placement id, a file path, a cell `[x, z]` or a region `[x0, z0, x1, z1]`, not {object}. Nothing was read."))?;
-        // **A placement must be on the map.** The others name places, and a place nothing touched is an
-        // empty history rather than a mistake.
-        if let crate::oplog_index::Object::Placement(id) = &asked {
-            let known = project
-                .open_map_name
-                .as_deref()
-                .and_then(|name| std::fs::read_to_string(project.maps_dir.join(blueprint_model::naming::map_file_name(name))).ok())
-                .and_then(|text| blueprint_model::map::Map::parse(&text).ok())
-                .is_some_and(|map| map.placements.iter().any(|row| &row.id == id));
-            if !known {
-                return Ok(json!({
-                    "object": object,
-                    "outcome": "refused",
-                    "refusal": format!("no piece `{id}` is on the open map, so it has no history. blueprint_state lists what is. Nothing was read."),
-                }));
-            }
-        }
         let mut fresh;
         let own = match index {
             Some(i) => i.into_inner(),
@@ -3440,6 +3423,26 @@ fn oplog_read(
                 &mut fresh
             }
         };
+        // **A placement is refused only when neither the map nor any line names it** (#712's review,
+        // item 1): a removed piece's history is the reason a person asks about it, and its lines — the
+        // removal, the moves before it, the put-back after — are still in the log. An id a stamp's or a
+        // composition's expansion made is on the map, so it is known here too. The map and the lines
+        // are the two places a piece can be named; a place names no row and an empty answer is honest.
+        if let crate::oplog_index::Object::Placement(id) = &asked {
+            let on_the_map = project
+                .open_map_name
+                .as_deref()
+                .and_then(|name| std::fs::read_to_string(project.maps_dir.join(blueprint_model::naming::map_file_name(name))).ok())
+                .and_then(|text| blueprint_model::map::Map::parse(&text).ok())
+                .is_some_and(|map| map.placements.iter().any(|row| &row.id == id));
+            if !on_the_map && !own.names(&project, id).map_err(|r| r.0)? {
+                return Ok(json!({
+                    "object": object,
+                    "outcome": "refused",
+                    "refusal": format!("no piece `{id}` is on the open map or named by any line of the log, so it has no history. blueprint_state lists what is on the map. Nothing was read."),
+                }));
+            }
+        }
         let entries = own.history_of(&project, &asked).map_err(|r| r.0)?;
         // **The notes read once**, not once per line: a hundred-line history is one file's text.
         let notes = crate::oplog_index::notes_of(&project);

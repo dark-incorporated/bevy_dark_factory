@@ -162,3 +162,55 @@ fn an_id_the_map_lacks_is_refused_not_answered_empty() {
     let why = refused["refusal"].as_str().unwrap_or_else(|| panic!("{refused}"));
     assert!(why.contains("site/nothing@99"), "the refusal names the id: {why}");
 }
+
+/// **A removed piece keeps its history** (#712's review, item 1).
+///
+/// The query refused a placement id that was not on the open map — but a removal is exactly the line a
+/// person wants after a piece is gone, and the log still names it: the placement, the move, the removal,
+/// the put-back. So an id is refused only when it is on neither the map nor any line. An id that exists
+/// only through a stamp's expansion is on the map, so it is known here too.
+#[test]
+fn a_removed_piece_answers_its_history_and_an_id_nothing_named_is_refused() {
+    let mut app = editor("a_removed_piece_keeps_its_history");
+    let a = app.world().resource::<bevy_dark_factory::project::OpenMap>().map.placements[0].id.clone();
+    let (placed, removed) = {
+        use bevy_dark_factory::ops::{self, Applied, Ctx, Source};
+        let mut run = |op: &str, params: serde_json::Value| {
+            let mut agent = Ctx {
+                project: Some(app.world().resource::<bevy_dark_factory::project::Project>().clone()),
+                open: Some(app.world().resource::<bevy_dark_factory::project::OpenMap>().clone()),
+                session: "agent".to_owned(),
+                source: Source::Human,
+                ..Ctx::default()
+            };
+            let done = match ops::dispatch(&mut agent, op, &params) {
+                Ok(Applied::Done { operation_id, .. }) => operation_id,
+                other => panic!("{op}: {other:?}"),
+            };
+            app.world_mut().resource_mut::<bevy_dark_factory::project::OpenMap>().map = agent.open.expect("the map").map;
+            done
+        };
+        let placed = run("placement_move", json!({"id": a, "by": [0.5, 0.0]}));
+        let removed = run("placement_remove", json!({"id": a}));
+        (placed, removed)
+    };
+    assert!(!app.world().resource::<bevy_dark_factory::project::OpenMap>().map.placements.iter().any(|p| p.id == a), "the piece is gone from the map");
+
+    // **Its history is still its own**: the move, then the removal, in order.
+    let answer = history(&mut app, json!(a));
+    assert_eq!(answer["outcome"], serde_json::Value::Null, "a removed piece is answered, not refused: {answer}");
+    let ops: Vec<(&str, &str)> = answer["entries"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{answer}"))
+        .iter()
+        .filter_map(|e| Some((e["operation_id"].as_str()?, e["op"].as_str()?)))
+        .collect();
+    let ids: Vec<&str> = ops.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, vec![placed.as_str(), removed.as_str()], "the move and the removal, in order: {answer}");
+    assert_eq!(ops.iter().map(|(_, op)| *op).collect::<Vec<_>>(), vec!["placement_move", "placement_remove"]);
+
+    // **An id nothing ever named is refused, with its name.**
+    let refused = history(&mut app, json!("site/wall@404"));
+    assert_eq!(refused["outcome"], json!("refused"), "an id on neither the map nor any line is refused: {refused}");
+    assert!(refused["refusal"].as_str().is_some_and(|w| w.contains("site/wall@404")), "{refused}");
+}

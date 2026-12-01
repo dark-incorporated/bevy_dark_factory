@@ -105,6 +105,17 @@ impl FootprintIndex {
         Ok(self.lines.iter().filter(move |l| object.touches(l, &at)).map(|l| l.line.clone()).collect())
     }
 
+    /// **Whether any line of the log names this placement**, whether it is still on the map or not.
+    ///
+    /// **A removed piece's history is exactly what a person asks for after it is gone** (#712's review,
+    /// item 1): "what happened to `wall@3`" is answered by the lines that moved it, by the removal, and
+    /// by the put-back, and refusing the id because the map no longer holds it hides the whole reason
+    /// it is gone. So a query refuses an id only when it is on neither the map nor any line.
+    pub fn names(&mut self, project: &crate::project::Project, id: &str) -> Result<bool, crate::ops::Refusal> {
+        self.rebuild_if_moved(project, &Object::Placement(id.to_owned()))?;
+        Ok(self.lines.iter().any(|l| l.placements.iter().any(|p| p == id)))
+    }
+
     /// **What stands in the way of undoing one line**, under the caller's own footprint guard: the
     /// first later change still in effect that touched the same ground, or whose ground the log does
     /// not record at all.
@@ -120,11 +131,15 @@ impl FootprintIndex {
     /// **The same line is never its own blocker**, and a line already taken back is not either: only
     /// lines newer than this one and still in effect can be overwritten.
     pub fn blocking_later(&mut self, project: &crate::project::Project, line_id: &str) -> Result<Option<(String, String)>, crate::ops::Refusal> {
-        self.rebuild_if_moved(project, &Object::Placement(String::new()))?;
+        // **The rebuild's refusal names the id asked about**, not an empty one: the object is what a
+        // damaged log's sentence is about.
+        self.rebuild_if_moved(project, &Object::Placement(line_id.to_owned()))?;
         let Some(at) = self.lines.iter().position(|l| l.line.operation_id == line_id) else {
             return Ok(None);
         };
-        let mine = &self.lines[at];
+        // **`get`, not an index**: the `position` above proves it, but library code has no panicking
+        // index even where it is proved.
+        let Some(mine) = self.lines.get(at) else { return Ok(None) };
         // **This line's own ground**, as the map says it stands: a placement's cell is read from the map
         // now, because the index holds ids and the map holds where they are.
         let where_at = placement_cells(project);
@@ -358,16 +373,6 @@ fn index_line(e: &crate::ops::Entry, kit: &str) -> Indexed {
             for a in anchors {
                 if let Some(p) = a.pointer("/subject/placement").and_then(Value::as_str) {
                     placements.push(p.to_owned());
-                }
-            }
-        }
-        if let Some(restore) = v.get("restore").and_then(Value::as_array) {
-            // A terrain cell index is row-major over the field; the log does not carry the field's
-            // width, so the index alone names no cell. **The cells are read from the after-text**,
-            // which is the whole field the line wrote ([`terrain_cells`]).
-            for entry in restore {
-                if let Some(i) = entry.as_u64() {
-                    cells.push((i as i32, 0));
                 }
             }
         }
