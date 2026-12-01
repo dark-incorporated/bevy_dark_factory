@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-11-30
 
+- **ns19-declare** `637a5928` A note's claim declares what its turn will touch, and the resolve says which pieces it touched without saying so *No clip: visible, not yet recorded: fleet worker*
 - **ns22ns23-review-fixes** A stamped piece's history is asked and not refused, the strip's target sweep names its controls by their words, and the strip's controls stand on gooey's 24 px floor rather than the skin's bar height *No clip: the query's own behaviour and a headless layout measurement; proved by a_stamped_pieces_history_is_asked_not_refused, the_strips_controls_are_targets_the_audit_can_hit and history_button_h*
 - **ns23-strip-targets** `8ccf773f` The history strip's Look and Undo are the skin's target height, and a new sweep holds the strip to the 24 px rule at both window sizes *No clip: a target size; proved by the_strips_controls_are_targets_the_audit_can_hit*
 - **ns22-oplog-removed-piece** `849b3ccc` A removed piece answers its own history, and a project file path is a thing blueprint_read_oplog can be asked about *No clip: an API and a query; proved by an_objects_history_asks_four_ways*
