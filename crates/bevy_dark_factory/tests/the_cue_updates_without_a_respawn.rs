@@ -3,7 +3,7 @@
 //! The first version wrote the sentence onto the node that carries `LookChipNode`, which holds no `Text`
 //! — the words are a child, because the row also holds the state's buttons. So a cue that stayed in one
 //! state kept its first sentence for ever: a second refused write still read `Refused: 1 write while
-//! paused`, and a Changed cue that gained a queued change never said `(+N more)`.
+//! paused`, and a Changed cue that gained a queued change never said how many changes wait.
 //!
 //! The acceptance test only read the words after a spawn, which is why the defect passed it. These read
 //! the **drawn** `Text`, found through `ChildOf` from the cue's root, and never respawn in between.
@@ -149,8 +149,7 @@ fn a_queued_change_rewrites_the_cues_counted_words() {
     }
     let first = cue(&mut app).expect("a held change puts the cue up");
     let before = drawn(&mut app, first).expect("the cue draws its sentence");
-    assert!(before.ends_with(" — Look"), "the Changed words offer Look: {before:?}");
-    assert!(!before.contains("more"), "one change waiting names no count: {before:?}");
+    assert_eq!(before, "1 change since you looked — Look", "one change waiting names the count: {before:?}");
 
     // **A second change arrives behind it**: same state, same node, and the words must say how many wait.
     agent_add(&mut app, [14.0, 12.0]);
@@ -160,7 +159,11 @@ fn a_queued_change_rewrites_the_cues_counted_words() {
     let second = cue(&mut app).expect("the cue is still up");
     assert_eq!(second, first, "the test needs one node across both changes");
     let after = drawn(&mut app, second).expect("the cue draws its sentence");
-    assert!(after.contains("(+1 more)"), "the drawn words did not follow the queued change: {after:?}");
+    assert_eq!(
+        after, "2 changes since you looked — Look",
+        "the drawn words did not follow the second change: {after:?}"
+    );
+    assert_eq!(app.world().resource::<LookChip>().cue, Cue::Changed, "the state is still Changed");
 }
 
 #[test]
