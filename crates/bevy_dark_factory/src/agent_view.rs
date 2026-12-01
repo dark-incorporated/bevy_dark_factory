@@ -530,7 +530,7 @@ fn on_undo(
 ) {
     let Ok(AgentChangeUndo(id)) = undos.get(activate.entity) else { return };
     let (Some(project), Some(open), Some(state)) = (project.as_mut(), open.as_mut(), state.as_mut()) else { return };
-    match crate::present::undo_logged(project, open, state, id) {
+    match crate::present::undo_logged(project, open, state, id, crate::ops::route::AGENT_ROW) {
         Ok(()) => state.status.note(format!("took back the agent's change `{id}`")),
         Err(why) => state.status.problem(why),
     }

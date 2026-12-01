@@ -412,6 +412,9 @@ door_state![
     // **Which note's card is open, and which the person shut** (#708): both are ids of *this map's*
     // `.notes.yaml`, so another map must not inherit them.
     crate::note_card::NoteCards,
+    // **The dwell card's clock** (#740): it is where *this map's* pointer has rested, over *this map's*
+    // piece, so another map must not inherit a half-paid dwell.
+    crate::note_card::Dwell,
     // **The outliner's eye** (UI-51, #237): it holds ids of *this map's* placements, so another map's rows
     // must not inherit them.
     crate::outliner::Eyes,
@@ -874,6 +877,8 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::editor::NotesFilter", Ownership::Workspace),
     // **The open and shut cards name rows of this map's notes file** (#708), like the selection beside it.
     ("bevy_dark_factory::note_card::NoteCards", Ownership::Workspace),
+    // **`Workspace`, like `NoteCards`**: a dwell on one map's piece is not a dwell on another's.
+    ("bevy_dark_factory::note_card::Dwell", Ownership::Workspace),
     // **The eye of the outliner** (UI-51, #237): the pieces a person hid are rows of the map that was open.
     ("bevy_dark_factory::outliner::Eyes", Ownership::Workspace),
     // **The outliner's locks** (UI-51, #237): ids of this map's placements, like the eye.
@@ -1007,6 +1012,14 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // a door change does not make the next refusal news again, and the count it is compared with
     // (`night_shift::PauseRefusals`) is the one pause's, not a door's.
     ("bevy_dark_factory::follow::HiddenRefusal", Ownership::Session),
+    // **The view lease store is the session's** (UX-13, #742): the eye it leases is the workspace's and
+    // the section cut is the session's, and `view_lease::prune_the_leases` is what ends a surface lease
+    // when the workspace's eye goes. Making this `Workspace` would end the cut's lease with a door
+    // change, which is not what its owner does.
+    ("bevy_dark_factory::view_lease::ViewLeases", Ownership::Session),
+    // **How far the ViewChanged state was put away**, by the store's serial: the same rule the Refused
+    // state's Hide follows (`follow::HiddenRefusal`), so it is the session's too.
+    ("bevy_dark_factory::view_lease::PutAwayView", Ownership::Session),
     // **`Session`, and by the chip's own rule**: the cursor it is measured from is where this sitting's
     // person has read to, in the log of the project they have open. It is keyed by the project root and
     // read off disk when that root changes, so a door change neither empties it nor points it at the

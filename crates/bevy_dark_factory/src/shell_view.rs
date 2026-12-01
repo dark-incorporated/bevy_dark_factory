@@ -131,11 +131,16 @@ impl Plugin for ShellViewPlugin {
 ///
 /// **Zen mode gives the terminal's keyboard back**, or the keys that move the camera would go on
 /// reaching a shell nobody can see.
+// One per thing the press must ask — the keys, whose hands pressed them (UX-13, #742), the gate, the
+// spelling of the chord, the focus it gives back, the view it moves and the toast it raises — exactly
+// as `follow::take_the_follow_request` takes one per resource.
+#[allow(clippy::too_many_arguments)]
 fn toggle_on_the_chords(
     keys: Res<ButtonInput<KeyCode>>,
     live: Res<Live>,
     confirm: Res<Confirm>,
     bindings: Res<bevy_gooey::BindingSettings>,
+    hands: Option<Res<crate::hands::Hands>>,
     mut focus: ResMut<crate::terminal_pane::TerminalFocus>,
     mut view: ResMut<ShellView>,
     mut commands: Commands,
@@ -155,24 +160,47 @@ fn toggle_on_the_chords(
         view.left_hidden = !view.left_hidden;
     }
     if zen {
-        look_or_work(&mut view, &mut focus, &bindings, &mut commands);
+        look_or_work(&mut view, &mut focus, &bindings, &mut commands, by_an_agent(hands.as_deref()));
     }
+}
+
+/// **Whose hands asked for this**: the frame's own answer (`crate::hands::Hands`), so a `shell.zen` the
+/// Night Shift ran says so and a person's key does not. `Hands` marks the frame a chord went down in and
+/// the one after, so an agent's press read in `Update` is still the agent's.
+fn by_an_agent(hands: Option<&crate::hands::Hands>) -> bool {
+    hands.is_some_and(|hands| hands.source() == crate::ops::Source::Agent)
 }
 
 /// **Look, or back to Work** (#669): Zen mode begun or ended, as `shell.zen`'s chord and the status band's
 /// `Art` control both ask — one function, so the two doors cannot disagree about what a press does.
 ///
 /// **Look is Zen** (the owner, 2026-11-27: *"two states, Work and Look … Both map onto `ShellView { left_hidden,
-/// zen }`"*): both side docks, the chrome bar, the toolbar, the panel tab row and the status band go, and the art
+/// zen }"*): both side docks, the chrome bar, the toolbar, the panel tab row and the status band go, and the art
 /// gets the window. **Work is the layout the person had**, so `left_hidden` is not touched and a second press
 /// gives back exactly what the first took. Look gives the terminal's keyboard back, or the keys that move the
 /// camera would go on reaching a shell nobody can see.
-fn look_or_work(view: &mut ShellView, focus: &mut crate::terminal_pane::TerminalFocus, bindings: &bevy_gooey::BindingSettings, commands: &mut Commands) {
+///
+/// **The toast says whose the press was** (UX-13, #742): a shell folded by the Night Shift is a change the
+/// person did not make, and the status note that would say so is inside the part Zen folds. So an agent's
+/// press names the agent in the toast, and a person's — chord, `Art` control or menu row — says what it
+/// always said.
+fn look_or_work(
+    view: &mut ShellView,
+    focus: &mut crate::terminal_pane::TerminalFocus,
+    bindings: &bevy_gooey::BindingSettings,
+    commands: &mut Commands,
+    by_an_agent: bool,
+) {
     view.zen = !view.zen;
     if view.zen {
         focus.release();
         let zen_chord = crate::chords::chord(crate::chords::Fixed::ShellZen);
-        commands.spawn(bevy_gooey::toast(format!("Zen mode: {} brings the editor back", bindings.chord(zen_chord))));
+        let toast = if by_an_agent {
+            format!("{} turned Zen on: {} brings the editor back", crate::follow::THE_AGENT, bindings.chord(zen_chord))
+        } else {
+            format!("Zen mode: {} brings the editor back", bindings.chord(zen_chord))
+        };
+        commands.spawn(bevy_gooey::toast(toast));
     }
 }
 
@@ -668,7 +696,9 @@ fn the_art_share_flips_the_view(
         return;
     }
     click.propagate(false);
-    look_or_work(&mut view, &mut focus, &bindings, &mut commands);
+    // **A click on the control is a person's**, so the toast says what it always said: `Hands` marks an
+    // agent's chord and its injected cursor, and an `Activate` from this control is neither.
+    look_or_work(&mut view, &mut focus, &bindings, &mut commands, false);
 }
 
 /// **In Look the control floats on the window's root, in Work it stands in the band where it was** (#669).

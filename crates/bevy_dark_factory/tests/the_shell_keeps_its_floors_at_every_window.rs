@@ -235,28 +235,24 @@ fn measure(app: &mut App, asked: (u32, u32), workspace: Workspace, look_now: boo
     Cell { workspace, asked, look: look_now, interface, window, viewport, body, dock_shows, dock_demand, must_be_inside, anchor }
 }
 
-/// **The cells where the shipped sheet does not pay `viewport_min_w`, measured — the defect is issue #733**, and
-/// **emptying this table is that issue's acceptance**: when the docks' share is fixed every cell pays the reserve and
-/// these four rows are deleted. Each entry is (the logical window, interface size, viewport the cell measured, the
-/// workspace), and [`not_paid`] matches a cell exactly, so a second window that stops paying the reserve fails the sweep
-/// instead of joining this list.
+/// **The cells where the shipped sheet does not pay `viewport_min_w`, measured — empty since #733.** Each entry is (the
+/// logical window, interface size, viewport the cell measured, the workspace), and [`not_paid`] matches a cell exactly,
+/// so a window that stops paying the reserve fails the sweep instead of joining this list.
 ///
-/// **Why they are at 1024 x 640**: `chrome::fit_docks_to_the_window` scales both panels by one fraction whose floor is
-/// `dock_min_w / min(preferred)`. The left panel prefers 380 px and the right 264, so the fraction is 0.6 for both: the
-/// left dock keeps 228 px where its own floor is 158, and the map is left 381.7 px (Map, Kit, Animation) and 409.2 px
-/// (Design) of the 420 px reserve. The sheet's `viewport_min_w` doc calls itself "a reserve, not a guarantee", and that
-/// is exactly what this is: true of the code, and still a number a person's `Art NN%` is short by at the smallest window
-/// the sheet is built for. A per-side floor was measured during the fix and moves the map to 415 px and still misses,
-/// because the panels' margins are in the row too — the arithmetic is #733's.
-const NOT_PAID: [((u32, u32), f32, &str, f32); 4] = [
-    ((1024, 640), 1.0, "Map", 381.7),
-    ((1024, 640), 1.0, "Kit", 381.7),
-    ((1024, 640), 1.0, "Animation", 381.7),
-    ((1024, 640), 1.0, "Design", 409.2),
-];
+/// **The four rows #733 deleted**: `chrome::fit_docks_to_the_window` used to scale both panels by one fraction whose
+/// floor was `dock_min_w / min(preferred)`. The left panel preferred 380 px and the right 264, so the fraction was 0.6
+/// for both: the left dock kept 228 px where its own floor was 158, and the map was left 381.7 px (Map, Kit,
+/// Animation) and 409.2 px (Design) of the 420 px reserve at 1024 x 640. Each dock now gives way to its own floor, and
+/// the sweep holds the reserve at every cell — `the_map_keeps_its_reserve_at_the_smallest_window.rs` reads the same
+/// four doors at the same window.
+///
+/// The table stays, and so does [`not_paid`], so a cell the sweep cannot pay is named the same way next time, with its
+/// measured width, rather than a clause that hides it.
+const NOT_PAID: &[((u32, u32), f32, &str, f32)] = &[];
 
 /// **Is this the cell [`NOT_PAID`] names?** The logical window, the interface size, the workspace and the measured
-/// viewport all have to match, so a cell that drifts fails rather than hiding.
+/// viewport all have to match, so a cell that drifts fails rather than hiding. Empty since #733, so today no cell is
+/// excused; kept so the next unpaid cell is named by measurement.
 fn not_paid(cell: &Cell) -> bool {
     NOT_PAID.iter().any(|(window, interface, workspace, viewport)| {
         (cell.interface - interface).abs() < f32::EPSILON
@@ -278,9 +274,9 @@ fn check(cell: &Cell) -> Result<(), String> {
     // **unless the workspace's panel takes the centre** (that panel is the body and there is no viewport).
     //
     // **Unconditional at interface 1.0.** The sheet states the reserve the map is owed before either dock gets more
-    // than its floor, and at 100% a person has asked for nothing that would let the shell spend it elsewhere. The four
-    // cells where the shipped sheet does not pay it are named by measurement in [`NOT_PAID`] — a defect reported to the
-    // owner, not a clause that hides it: every other 1.0 cell must pay the reserve or this sweep fails.
+    // than its floor, and at 100% a person has asked for nothing that would let the shell spend it elsewhere. Since
+    // #733 every 1.0 cell pays the reserve: each dock gives way to its own floor, so [`NOT_PAID`] names nothing and a
+    // cell that misses the reserve fails the sweep.
     //
     // **At 200% the sheet's own sentence holds**: *"A reserve, not a guarantee: a window too narrow for it and two
     // floors gives the docks their floors and the viewport the remainder"* (`LayoutMetrics::viewport_min_w`). There the
@@ -363,6 +359,7 @@ fn check(cell: &Cell) -> Result<(), String> {
 
 /// **The sweep**: every workspace in Work at each window, and the Map in Look at each window, then the reference
 /// window at 200%. **Every cell the sweep names is counted**, so a sweep that quietly visited fewer windows fails.
+/// **No cell is excused**: [`NOT_PAID`] is empty since #733, so the 420-px reserve holds at every cell at 100%.
 #[test]
 fn the_shell_keeps_its_floors_at_every_window() {
     let mut table: Vec<String> = Vec::new();
@@ -439,9 +436,10 @@ fn the_shell_keeps_its_floors_at_every_window() {
 /// sweep's own [`check`] on the raised-sheet cell and reads the failure it returns**, so what is proved is the rule
 /// the sweep asserts and not a second copy of its arithmetic.
 ///
-/// **1600 x 1000 and not the smallest window**, because the smallest cell is the one [`NOT_PAID`] names: it does not
-/// pay the shipped 420-px reserve either, so it cannot tell a raised floor from the sheet's own. A window that pays
-/// the shipped reserve and not the raised one is the lever.
+/// **1600 x 1000 and not the smallest window**: the smallest cell pays the shipped reserve since #733 (it is the one
+/// that used not to, named until then by [`NOT_PAID`]), so this lever's window is chosen for being the one the sweep
+/// already proves with the shipped sheet, which is what lets the raised floor be the only difference. A window that
+/// pays the shipped reserve and not the raised one is the lever.
 #[test]
 fn the_floor_is_the_sheets_and_the_sweep_can_see_it_broken() {
     let window = WINDOWS[2];
