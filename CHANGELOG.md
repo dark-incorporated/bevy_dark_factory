@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **tell-the-agent-what-a-person-took-back** `1c258a5f1e` An agent is told which of its own changes a person took back *No clip: visible, not yet recorded: fleet worker*
 - **ux733-map-reserve** `63efb9c7` Each dock gives way to its own floor, so the map keeps its 420 px reserve at the smallest window on Map, Kit, Animation and Design *No clip: visible, not yet recorded: fleet worker*
 - **fix-717-rust-analyzer-refusal** `9f8668f8` The push gate refuses at once, naming the install command, when rust-analyzer is missing *No clip: gate only; no editor behaviour changed; proved by the hook's own check block run with an empty RUSTUP_HOME*
 - **ux01-fleet-deploy** `f2c71b92` /fleet-deploy places every worker, task and heavy job on a host with a free slot, and each shows in Herdr *No clip: tooling only; proved by tools/loop/fleet/test_deploy.py*
