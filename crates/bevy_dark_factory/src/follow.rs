@@ -600,11 +600,18 @@ pub enum Ask {
     HandBack,
 }
 
-/// **How long the Refused state hides for after the person presses Hide** (NS-15, #723): until the next
-/// refusal, which is the count the person hid plus one. No timer: a refusal is the news, and a timer
-/// would bring back a chip saying nothing new.
+/// **How far the Refused state was put away after the person pressed Hide** (NS-15, #723): until the
+/// next refusal, which is the refusal serial the person hid plus one. No timer: a refusal is the news,
+/// and a timer would bring back a cue saying nothing new.
+///
+/// **The serial, not the pause's count.** `PauseRefusals::count` starts again at zero when the person
+/// turns the pause on, so a hidden count of 2 would hide a fresh pause's single refusal for ever. The
+/// serial only grows, so a pause that begins after a Hide is always above it and the cue comes back.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HiddenRefusal(pub u32);
+pub struct HiddenRefusal {
+    /// The `PauseRefusals::refusals` serial the person put the Refused state away at.
+    pub serial: u32,
+}
 
 /// **The most of a question the Asks state shows**, characters: the cue is a mark in the corner of the
 /// art, and a paragraph in it covers the thing the person is drawing. The note's own card carries it whole.
@@ -1330,10 +1337,13 @@ fn follow_the_chip(
         }
         return;
     }
-    // **Refused second**: only while the pause is on, and only past what the person hid.
-    let count = refused.as_deref().map_or(0, |r| r.0);
-    if pause.as_deref().is_some_and(|p| p.0) && count > hidden.0 {
-        let want = LookChip::refusing(count);
+    // **Refused second**: only while the pause is on, and only past the serial the person hid. The
+    // serial is `refusals`, which only grows, so a later pause begins its count again without ever
+    // reaching a number the person has already put away (`Hide` at 2, pause off, pause on, one
+    // refusal must show).
+    let serial = refused.as_deref().map_or(0, |r| r.refusals);
+    if pause.as_deref().is_some_and(|p| p.0) && serial > hidden.serial {
+        let want = LookChip::refusing(refused.as_deref().map_or(0, crate::night_shift::PauseRefusals::count));
         if *chip != want {
             *chip = want;
         }
@@ -1403,9 +1413,9 @@ pub fn hide_the_refusal(activate: On<bevy_gooey::Activate>, buttons: Query<(), W
     if !buttons.contains(activate.entity) {
         return;
     }
-    let at = refused.as_deref().map_or(0, |r| r.0);
-    if hidden.0 != at {
-        hidden.0 = at;
+    let at = refused.as_deref().map_or(0, |r| r.refusals);
+    if hidden.serial != at {
+        hidden.serial = at;
     }
 }
 
@@ -1436,7 +1446,7 @@ fn draw_the_look_chip(
     // **Where the map is drawn**, from the node the camera renders into — the same rect
     // `view::drive` asks of a wheel, read the other way round.
     viewport: Option<Single<(&ComputedNode, &UiGlobalTransform), With<crate::chrome::ViewportSlot>>>,
-    mut nodes: Query<(Entity, &CueState, &mut bevy_gooey::PlacedAt)>,
+    mut nodes: Query<(Entity, &CueState, &mut bevy_gooey::PlacedAt, &Children)>,
     mut words: Query<&mut Text>,
 ) {
     // **Nothing to say, or no map to say it about: the cue goes.**
@@ -1456,7 +1466,7 @@ fn draw_the_look_chip(
         Vec2::new(at.x + CHIP_INSET, at.y + CHIP_INSET)
     });
 
-    if let Some((entity, state, mut style)) = nodes.iter_mut().next() {
+    if let Some((entity, state, mut style, children)) = nodes.iter_mut().next() {
         // **A state change rebuilds**: its buttons are the state's own, so a cue that kept the old
         // buttons would offer Look over a question.
         if state.0 == chip.cue {
@@ -1470,10 +1480,16 @@ fn draw_the_look_chip(
             if style.0.top != top {
                 style.0.top = top;
             }
-            if let Ok(mut text) = words.get_mut(entity)
-                && text.0 != sentence
-            {
-                text.0 = sentence.to_owned();
+            // **The words are the child's**, not the root's: `LookChipNode` is the placed row and
+            // carries no `Text`, so writing here (as the first version did) left a cue that stayed in
+            // one state saying its first sentence for ever — a second refusal still read
+            // `Refused: 1 write while paused`.
+            for kid in children.iter() {
+                if let Ok(mut text) = words.get_mut(kid)
+                    && text.0 != sentence
+                {
+                    text.0 = sentence.to_owned();
+                }
             }
             return;
         }
