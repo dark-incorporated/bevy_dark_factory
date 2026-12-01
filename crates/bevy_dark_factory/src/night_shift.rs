@@ -57,8 +57,35 @@ pub struct AgentPause(pub bool);
 /// different question from the one an agent asks — *is this refusal new, or am I retrying into the same
 /// wall?* **It is the state's to say and nothing else's**: an agent reads it from
 /// `blueprint_state.agent_writes.refused`, and a person's switch is the only thing that resets it.
+///
+/// **The count is per pause, so it counts down from the start of the app**: `refusals` only grows and
+/// the count is the difference from [`PauseRefusals::pause_at`], the serial the pause began at.
+/// Turning the pause on moves that mark to the serial, so the count reads zero and a number already
+/// shown to a person (the cue's Hide, NS-15 #723) cannot be reached again by a later, shorter pause.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PauseRefusals(pub u32);
+pub struct PauseRefusals {
+    /// How many writes every pause this sitting has refused, and how the count is made.
+    pub refusals: u32,
+    /// The `refusals` the current pause began at: the count is what came after it.
+    pub pause_at: u32,
+}
+
+impl PauseRefusals {
+    /// **How many writes the pause standing now has refused**: zero after the switch was turned on.
+    pub fn count(&self) -> u32 {
+        self.refusals.saturating_sub(self.pause_at)
+    }
+
+    /// **A write was turned away**: this pause's count goes up by one.
+    pub fn refuse_one(&mut self) {
+        self.refusals = self.refusals.saturating_add(1);
+    }
+
+    /// **The pause began**: what it has refused reads zero from here.
+    pub fn pause_began(&mut self) {
+        self.pause_at = self.refusals;
+    }
+}
 
 /// The View ▸ Pause agent writes row.
 #[derive(Component)]
@@ -522,7 +549,7 @@ pub fn toggle_the_pause(change: On<ValueChange<bool>>, mut pause: ResMut<AgentPa
     if pause.0 != change.value {
         pause.0 = change.value;
         if pause.0 {
-            refused.0 = 0;
+            refused.pause_began();
         }
     }
 }

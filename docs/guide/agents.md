@@ -357,7 +357,7 @@ Your own edits are not affected, and the pause is not saved: the next session st
 | State | Words | Buttons |
 |---|---|---|
 | Asks | `Asks: <the question's first 60 characters>` | **Answer** opens the note's card, or asks a held hand-back now |
-| Refused | `Refused: <n> writes while paused` | **Resume writes** turns the pause off; **Hide** puts it away until the next refusal |
+| Refused | `Refused: <n> writes while paused`, `<n>` this pause's own count | **Resume writes** turns the pause off; **Hide** puts it away until the next refusal — so a later pause that begins its count again still shows its first refusal |
 | Changed | the change's own words, `— Look` | **Look** shows the oldest change now |
 
 None of the three buttons is a registered operation: `Resume writes` is your switch, `Answer` is you answering, and no agent can reach either. The cue is absent when it has nothing to say, and nothing in it animates.

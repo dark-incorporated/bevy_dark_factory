@@ -32,7 +32,7 @@ use blueprint_model::notes::{Anchor, Subject};
 use bevy_dark_factory::follow::{AnswerButton, LookChip, LookChipNode, ResumeWritesButton};
 use bevy_dark_factory::harness;
 use bevy_dark_factory::night_shift::PauseItem;
-use bevy_dark_factory::note_card::{NoteCard, NoteCards};
+use bevy_dark_factory::note_card::NoteCards;
 use bevy_dark_factory::ops::{self, Applied, Ctx, Source};
 use bevy_dark_factory::project::{OpenMap, Project};
 use bevy_dark_factory::shell_view::ShellView;
@@ -294,5 +294,4 @@ fn the_cues_button_stands_at_the_target_floor() {
         measured.min_element() >= bevy_gooey::MIN_TARGET_PX - 0.5,
         "the cue is {measured:?}, under the 24 px target floor"
     );
-    let _ = NoteCard(String::new());
 }
