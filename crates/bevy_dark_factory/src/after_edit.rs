@@ -202,6 +202,11 @@ fn queue_after_edit(
             // **What the note each line was stamped with declared** (#714, NS-19): read here, where the
             // log is in hand and the line's own `note` says which note, and kept for the runner. A turn's
             // promise is asked of the picture that turn produced, and every line of it names one note.
+            //
+            // **Read at the frame the line is queued, not at the write**: a claim's history changes only
+            // between frames (the door's dispatch is one call, and the note is written once), so the note
+            // as this system reads it is the note as it stood when the write landed. A frame is the
+            // granularity the whole queue works at (`seen` is a sequence, not a timestamp).
             if let Some(declared) = declared.as_mut()
                 && let Some(open) = open
                 && let Ok(notes) = blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(&open.map_path))
@@ -382,9 +387,13 @@ impl Default for Reports {
 #[derive(Resource, Default, Debug)]
 pub struct ShotWait {
     next: u64,
-    /// The edits a ticket is for, **the statements the turn declared** (#714, NS-19), and how long they
-    /// have waited.
-    waiting: BTreeMap<u64, (Vec<AgentEdit>, Vec<String>, u32)>,
+    /// The edits a ticket is for, and how long they have waited.
+    ///
+    /// **Nothing about the turn's declaration is held here** (#714 review, item 3): this is the picture
+    /// path, and what a turn promised is read by the runner from the queue's per-line record at the moment
+    /// it runs (`DeclaredForTurns::for_edits`), so a second copy kept beside the ticket would be a value
+    /// nothing reads.
+    waiting: BTreeMap<u64, (Vec<AgentEdit>, u32)>,
 }
 
 /// Frames a screenshot may take before the operations waiting on it are asked about without it.
@@ -392,37 +401,25 @@ pub const SHOT_FRAMES: u32 = 180;
 
 impl ShotWait {
     /// Hold `edits` until their picture lands. Returns the ticket the picture will carry.
+    /// Hold `edits` until their picture lands. Returns the ticket the picture will carry.
     pub fn hold(&mut self, edits: Vec<AgentEdit>) -> u64 {
-        self.hold_with(edits, Vec::new())
-    }
-
-    /// **[`Self::hold`], with the statements the turn declared** (#714, NS-19), carried with the edits:
-    /// a promise is about the turn the picture is of. Private, so what a caller holds stays the shape
-    /// `deliver` answers in and there is one way to release a ticket.
-    fn hold_with(&mut self, edits: Vec<AgentEdit>, declared: Vec<String>) -> u64 {
         let id = self.next;
         self.next += 1;
-        self.waiting.insert(id, (edits, declared, 0));
+        self.waiting.insert(id, (edits, 0));
         id
     }
 
     /// The picture for `ticket` landed: the operations it was for, or none when it already timed out.
     pub fn deliver(&mut self, ticket: u64) -> Option<Vec<AgentEdit>> {
-        self.waiting.remove(&ticket).map(|(edits, _, _)| edits)
-    }
-
-    /// The statements the turn declared, for a ticket whose edits are taken by [`Self::deliver`]. Both
-    /// read the same entry, so a caller releases a ticket once and answers with both halves.
-    pub fn declared_of(&mut self, ticket: u64) -> Vec<String> {
-        self.waiting.get(&ticket).map(|(_, declared, _)| declared.clone()).unwrap_or_default()
+        self.waiting.remove(&ticket).map(|(edits, _)| edits)
     }
 
     /// One frame passes. Returns what has waited [`SHOT_FRAMES`] and is now released without a picture.
     pub fn tick(&mut self) -> Vec<Vec<AgentEdit>> {
-        for (_, _, f) in self.waiting.values_mut() {
+        for (_, f) in self.waiting.values_mut() {
             *f += 1;
         }
-        let late: Vec<u64> = self.waiting.iter().filter(|(_, (_, _, f))| *f >= SHOT_FRAMES).map(|(id, _)| *id).collect();
+        let late: Vec<u64> = self.waiting.iter().filter(|(_, (_, f))| *f >= SHOT_FRAMES).map(|(id, _)| *id).collect();
         late.into_iter().filter_map(|id| self.deliver(id)).collect()
     }
 }
@@ -639,7 +636,7 @@ fn start_checks(
     };
     // **The promise travels with the picture** (#714, NS-19): the wait may take frames, so the statements
     // are held beside the edits rather than re-read by a later system with no turn to read.
-    let ticket = wait.hold_with(edits, declared);
+    let ticket = wait.hold(edits);
     commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(
         move |shot: On<bevy::render::view::screenshot::ScreenshotCaptured>| {
             let mut pictures = Pictures { view: png_data_url(&shot.image), ..Default::default() };

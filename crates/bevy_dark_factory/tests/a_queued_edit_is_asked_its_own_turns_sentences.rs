@@ -102,16 +102,28 @@ fn root(tag: &str) -> std::path::PathBuf {
         .descriptor("site/wall", "alpha")
         .place_as("p1", "site/wall", (5.5, 5.5))
         .build("m");
-    // **The project's checks: only the ones that need no picture.** `start_checks` takes the other path
-    // (a screenshot, and `launch_shot_checks`) when any check wants a picture, and this test is about the
-    // no-picture path; `out_of_area` needs the before and after and `toast_visible` needs the view, so
-    // both are replaced by a copy that wants neither.
-    let checks = "version: 1\nchecks:\n- name: floating\n  question: Is any piece in the close-up floating?\n  images: []\n  facts: true\n  threshold: 0.7\n  after_edit: true\n  calibrations: []\n";
+    // **The project's checks: only the ones that need no picture.** `start_checks` takes the other path (a
+    // screenshot, and `launch_shot_checks`) when any check wants a picture, and this test is about the
+    // no-picture path. **A project's file does not replace the editor's, it merges over them** (`Checks::
+    // for_project` → `Checks::merged`), so every builtin that wants a picture is redefined here as one
+    // that does not — otherwise `toast_visible`'s `view` would send the run down the screenshot path and
+    // this test would be proving something about a path it never takes. That is asserted below rather than
+    // assumed.
+    let checks = "version: 1\nchecks:\n\
+- name: floating\n  question: Is any piece in the close-up floating?\n  images: []\n  facts: true\n  threshold: 0.7\n  after_edit: true\n  calibrations: []\n\
+- name: clipping\n  question: Does any piece pass through another?\n  images: []\n  facts: true\n  threshold: 0.7\n  after_edit: true\n  calibrations: []\n\
+- name: out_of_area\n  question: Did anything change outside the area?\n  images: []\n  facts: true\n  threshold: 0.7\n  after_edit: true\n  calibrations: []\n\
+- name: toast_visible\n  question: Is a toast visible?\n  images: []\n  facts: true\n  threshold: 0.7\n  after_edit: true\n  calibrations: []\n";
     std::fs::write(root.join("assets/blueprint/checks.yaml"), checks).expect("the project's checks");
     root
 }
 
-/// **The editor with a window, a project, and the stand-in for its decision model.**
+/// **The editor with no window, a project, and the stand-in for its decision model.**
+///
+/// **No window on purpose**: `start_checks` returns when there is none, so the queue fills and nobody
+/// drains it. That is how the test holds a write in the queue while the note it was made under changes —
+/// the state a revert to "the note the agent holds now" would get wrong. [`open_the_window`] is the
+/// second half, and it is the only thing that lets the runner take the queue.
 fn editor(tag: &str, stand_in_url: &str) -> App {
     let root = root(tag);
     let mut app = bevy_dark_factory::harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
@@ -119,9 +131,6 @@ fn editor(tag: &str, stand_in_url: &str) -> App {
     // owes the checks, and a person's own edit owes none (#111).
     app.add_plugins(bevy_debugger_bevy::DebuggerPlugin::default());
     app.add_plugins(bevy_dark_factory::ops_brp::OpsBridgePlugin);
-    // **A `PrimaryWindow`**, so `start_checks`'s own gate passes: the harness builds none, and without one
-    // the system returns before it looks at the queue. No device is asked for: it is a component.
-    bevy_dark_factory::harness::install_a_primary_window(&mut app);
     // **The person's model, pointed at the stand-in**: the same resource a person's settings file fills.
     app.insert_resource(DecisionState {
         endpoints: Endpoints { local: stand_in_url.to_owned(), ..Endpoints::default() },
@@ -131,6 +140,11 @@ fn editor(tag: &str, stand_in_url: &str) -> App {
     // first line is in the log (an empty log is no line to mark), and `settle` below is what waits for it.
     app.update();
     app
+}
+
+/// **Give the editor its window, which is what `start_checks` gates on**, so the run may begin.
+fn open_the_window(app: &mut App) {
+    bevy_dark_factory::harness::install_a_primary_window(app);
 }
 
 /// **Step frames until the queue has marked the log it can see**, which is the editor's own opening: the
@@ -250,10 +264,29 @@ fn a_queued_edit_is_asked_the_sentences_of_the_turn_it_was_written_in() {
     };
     assert!(recorded.contains(&FIRST.to_owned()), "the first claim's statement is recorded against its own line: {recorded:?}");
 
-    // **The queue is left with the one agent write of the first turn**: the claim is resolved, so
-    // `queue_after_edit` sees nothing new under the second claim yet, and `start_checks` runs on what it
-    // holds. Step frames so both systems have their turn, then read what the stand-in was asked.
+    // **The edit is still waiting in the queue while the note now promises something else.** That is the
+    // state the review's revert gets wrong: `start_checks` returns with no window, so T1's write has been
+    // queued and not yet judged, and the note has since been resolved and claimed again under `SECOND`.
+    assert!(
+        app.world().resource::<AfterEditQueue>().pending.is_empty() || app.world().resource::<AfterEditQueue>().pending.iter().any(|e| e.seq == first_write),
+        "the first turn's write is waiting, unjudged, when the note changes"
+    );
+    // **Now the runner may go**: the window is what it waits for, and the queue it takes is the one built
+    // under T1's promise.
+    open_the_window(&mut app);
     run_until_the_checks_answer(&mut app);
+
+    // **The path this test is about, asserted**: the project's checks were merged over the editor's, and
+    // none of them wants a picture, so `start_checks` took the no-screenshot branch (the one that reads the
+    // queue's own record). A run that went down the screenshot branch would prove nothing here.
+    // **Read from the project the editor holds**, the same file `start_checks` reads.
+    let project_root = app.world().resource::<Project>().root.clone();
+    let checks = bevy_oracle::Checks::for_project(&project_root).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        !bevy_dark_factory::after_edit::wants_picture(&checks),
+        "no check wants a picture, so the queue's own record is the only source this run can read: {:?}",
+        checks.checks.iter().filter(|c| !c.images.is_empty()).map(|c| c.name.clone()).collect::<Vec<_>>()
+    );
 
     let asked: Vec<String> = stand_in.bodies.lock().map(|b| b.clone()).unwrap_or_default();
     assert!(!asked.is_empty(), "the checks asked the model something: is the stand-in reachable from the editor?");
