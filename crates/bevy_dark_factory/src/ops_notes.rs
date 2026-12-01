@@ -1455,14 +1455,17 @@ impl NoteWiden {
             summary = format!("took back the widening of note {id}");
             inverse = json!({"restore": widened});
         } else {
-            let id = p.id.clone().ok_or_else(|| Refusal::new("note_widen names the note by `id`. Nothing was changed."))?;
+            // **Whose verb it is, first** (#713 review): an agent's call is refused for being an agent,
+            // whether or not it filled in `id` — told about a missing parameter it would think a
+            // corrected call was worth sending, and the answer it needs is that a person widens a note.
             if ctx.source == crate::ops::Source::Agent {
-                return Err(Refusal::new(format!(
-                    "note_widen is the person's: a person widens a note to the things the fence named, so an \
-                     agent cannot widen the one it holds. Ask with note_ask and say what you need beside \
-                     note {id}. Nothing was changed."
-                )));
+                return Err(Refusal::new(
+                    "note_widen is the person's: a person widens a note to the things a fence refusal named, \
+                     so an agent cannot widen the one it holds. Ask with note_ask and say what you need \
+                     beside the note. Nothing was changed.",
+                ));
             }
+            let id = p.id.clone().ok_or_else(|| Refusal::new("note_widen names the note by `id`. Nothing was changed."))?;
             // **Each named piece must stand on this map**: a widening to an id nothing carries would
             // leave the note pointing at a thing nobody can work, and the fence would keep refusing.
             let mut pieces = Vec::with_capacity(p.pieces.len());
@@ -1475,7 +1478,12 @@ impl NoteWiden {
                 };
                 pieces.push(notes::Outside { id: piece.clone(), cell: (cell(placed.at.0), cell(placed.at.1)) });
             }
-            let before = notes.get(&id).cloned();
+            // **The note as it stands now**, read before the widening so Cmd+Z has something true to put
+            // back: a note that is gone or done is refused here, by name, rather than by the
+            // unserialisable inverse an `Option` arm would have written.
+            let before = notes.get(&id).cloned().ok_or_else(|| {
+                Refusal::new(format!("the notes file has no note {id}, so nothing was widened. Nothing was changed."))
+            })?;
             let added = notes.widen(&id, pieces).map_err(Refusal::new)?;
             let count = added.len();
             summary = format!(
@@ -1483,10 +1491,7 @@ impl NoteWiden {
                 if count == 1 { "" } else { "s" },
                 added.join(", ")
             );
-            inverse = match before {
-                Some(note) => json!({"restore": note}),
-                None => json!({}),
-            };
+            inverse = json!({"restore": before});
         }
         if !write {
             return Ok(None);
@@ -1522,17 +1527,28 @@ impl Operation for NoteWiden {
     fn only_as_undo(&self, params: &serde_json::Value) -> bool {
         params.get("restore").is_some()
     }
+    /// **The schema says what the reader accepts** (#713 review): the operation reads `id` and `pieces`
+    /// for a widening, and `restore` for its undo — the inverse the log carries, which Cmd+Z dispatches
+    /// and which names the note inside itself. A `required` list of the widening's two would describe a
+    /// call that has neither an undo's shape nor the undo the operation answers with.
     fn schema(&self) -> serde_json::Value {
         json!({
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "pieces"],
+            "oneOf": [
+                {"required": ["id", "pieces"]},
+                {"required": ["restore"]}
+            ],
             "description": "Widen a standing note to pieces a fence refusal named, so the write it refused lands. The person's verb: an agent's call is refused.",
             "properties": {
-                "id": {"type": "string", "description": "The note to widen."},
+                "id": {"type": "string", "description": "The note to widen. Omitted only by the undo, which names the note in `restore`."},
                 "pieces": {
-                    "type": "array", "minItems": 1, "items": {"type": "string"},
-                    "description": "The pieces the note now covers, by id as the map names them. Each becomes a change anchor."
+                    "type": "array", "items": {"type": "string"},
+                    "description": "The pieces the note now covers, by id as the map names them. Each becomes a change anchor. Required with `id`."
+                },
+                "restore": {
+                    "type": "object",
+                    "description": "Undo only: the note as it stood before the widening, put back whole. Dispatched by Cmd+Z; never sent by hand."
                 }
             }
         })

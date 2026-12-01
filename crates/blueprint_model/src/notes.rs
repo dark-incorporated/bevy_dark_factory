@@ -336,6 +336,24 @@ pub struct Outside {
     pub cell: (i32, i32),
 }
 
+/// **How many of a refusal's outside pieces are named by id**, the rest counted. A stamp or a run can
+/// put forty pieces past the note, and forty ids in one sentence is the agent's context and the status
+/// line spent on names nobody reads to the end; the count is the fact, and the ids are the example.
+/// The number is [`LARGE_CHANGE`], the size at which a change already has to be asked about.
+pub const OUTSIDE_NAMED: usize = LARGE_CHANGE;
+
+/// **The outside pieces as one sentence names them**: each id, up to [`OUTSIDE_NAMED`], then the count
+/// of the rest. A list that fits is the whole list, so a refusal about one piece reads as one name.
+fn named(outside: &[Outside]) -> String {
+    let shown: Vec<&str> = outside.iter().take(OUTSIDE_NAMED).map(|o| o.id.as_str()).collect();
+    let rest = outside.len().saturating_sub(shown.len());
+    if rest == 0 {
+        shown.join(", ")
+    } else {
+        format!("{} and {rest} more", shown.join(", "))
+    }
+}
+
 /// What the holder records when it resolves a note.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resolution {
@@ -1103,12 +1121,11 @@ impl Notes {
             let outside = if change.outside.is_empty() {
                 String::new()
             } else {
-                let names: Vec<&str> = change.outside.iter().map(|o| o.id.as_str()).collect();
+                let count = change.outside.len();
                 format!(
-                    " It touches {} thing{} outside it: {}. A person widens the note to them with note_widen.",
-                    names.len(),
-                    if names.len() == 1 { "" } else { "s" },
-                    names.join(", ")
+                    " It touches {count} thing{} outside it: {}. A person widens the note to them with note_widen.",
+                    if count == 1 { "" } else { "s" },
+                    named(&change.outside)
                 )
             };
             return Err(format!(
@@ -1125,12 +1142,11 @@ impl Notes {
             if change.outside.is_empty() {
                 why.push("it touches the margin around the area".to_owned());
             } else {
-                let names: Vec<&str> = change.outside.iter().map(|o| o.id.as_str()).collect();
+                let count = change.outside.len();
                 why.push(format!(
-                    "it touches the margin around the area, on {} thing{} outside it: {}",
-                    names.len(),
-                    if names.len() == 1 { "" } else { "s" },
-                    names.join(", ")
+                    "it touches the margin around the area, on {count} thing{} outside it: {}",
+                    if count == 1 { "" } else { "s" },
+                    named(&change.outside)
                 ));
             }
         }
