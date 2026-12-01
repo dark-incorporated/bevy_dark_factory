@@ -151,7 +151,11 @@ impl Plugin for NoteCardPlugin {
         app.init_resource::<NoteCards>()
             .add_systems(
                 Update,
-                (sync_note_cards, place_note_markers)
+                // **After the view that holds the notes** (UX-12, #741): `sync_notes_view` reads the notes
+                // file, and without an order the pill's sync could run first and see the notes of the render
+                // before — a pill that arrives one render after its note, which is the latency
+                // `every_transient_overlay_appears_in_the_first_frame_after_its_cause` bounds.
+                (sync_note_cards.after(crate::notes_view::sync_notes_view), place_note_markers)
                     .chain()
                     .run_if(in_state(crate::screen::Screen::Editor)),
             )
@@ -571,15 +575,18 @@ fn place_note_markers(
         let count = standing.entry(key).or_insert(0);
         let step = *count as f32;
         *count += 1;
-        if node.size() == Vec2::ZERO {
-            hide(&mut shown);
-            continue;
-        }
         let Ok(point) = cam.world_to_viewport(cam_tf, Vec3::new(ox + x, oy + PILL_LIFT_M, oz + z)) else {
             hide(&mut shown);
             continue;
         };
-        let half = node.size() * node.inverse_scale_factor() * 0.5;
+        // **A pill's box before the layout has measured it is the one it declares** (UX-12, #741): the
+        // [`PILL_PX`] square its button asks for. Waiting for the measurement made the pill a render late
+        // in the frame its note arrived — `every_transient_overlay_appears_in_the_first_frame_after_its_cause`
+        // measured it at two renders — and a pill that is not there on the render its note lands is a mark
+        // the person has to wait for. The skin's own inset may make the drawn box a pixel or two wider,
+        // and the next frame's measurement refines the place to it.
+        let measured = node.size() * node.inverse_scale_factor();
+        let half = if measured == Vec2::ZERO { Vec2::splat(PILL_PX * 0.5) } else { measured * 0.5 };
         // **Snapped to whole pixels**: a pill placed at a fraction of a pixel is measured with a
         // fraction in its own size, so the next placement moves it and the one after moves it back —
         // a pill that shakes by half a pixel forever. A whole pixel is where a box belongs anyway.
