@@ -1089,7 +1089,7 @@ impl NoteUndoWork {
     /// is a redo, and the log refuses a change while a newer one in the same scope is still in effect.
     fn put_the_walk_back(ctx: &mut Ctx, walked: &[String]) -> Result<(), Refusal> {
         for op in walked.iter().rev() {
-            crate::ops::undo(ctx, Some(op))?;
+            crate::ops::undo_under_its_own_guard(ctx, op)?;
         }
         Ok(())
     }
@@ -1142,7 +1142,9 @@ impl NoteUndoWork {
                 // replay through the plain dispatch would leave lines the note does not own, and the
                 // next Undo this note would find nothing to walk.
                 let applied = match p.id.as_deref() {
-                    Some(note) => crate::ops::dispatch_noted(ctx, &line.op, &line.params, note),
+                    // **The agent's own entrance, so a re-made line carries the note it re-makes** (#704):
+                    // the lease is held again by the time a redo runs, and `dispatch_for_agent` reads it.
+                    Some(_note) => crate::ops::dispatch_for_agent(ctx, &line.op, &line.params),
                     None => crate::ops::dispatch(ctx, &line.op, &line.params),
                 };
                 if !matches!(applied, Ok(crate::ops::Applied::Done { .. })) {
@@ -1177,7 +1179,10 @@ impl NoteUndoWork {
             // refusal is returned, so a refused walk changed nothing, as every other refusal does.
             let mut walked: Vec<String> = Vec::with_capacity(ids.len());
             for op in &ids {
-                match crate::ops::undo(ctx, Some(op)) {
+                // **The plan's footprint check is this walk's guard** (#704): a line the check cleared
+                // is taken back under it, not under `undo`'s map-wide newer-change guard, which would
+                // refuse the note's work because a person placed something far away afterwards.
+                match crate::ops::undo_under_its_own_guard(ctx, op) {
                     Ok((_, crate::ops::Applied::Done { .. })) => walked.push(op.clone()),
                     Ok((_, crate::ops::Applied::Refused(e))) => {
                         Self::put_the_walk_back(ctx, &walked)?;

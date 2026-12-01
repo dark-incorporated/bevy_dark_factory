@@ -8781,7 +8781,32 @@ pub const UI_ENTRY_POINTS: &[(&str, &str)] = &[
 /// **And the log is written here, once**, so an operation cannot be applied without being
 /// recorded — which is what makes the log a source of truth rather than a report.
 pub fn dispatch(ctx: &mut Ctx, name: &str, params: &serde_json::Value) -> Result<Applied, Refusal> {
+    // **The stamp is the agent door's, and no other entrance's** (#703): a person's line carries no note
+    // whatever an agent holds on the map, so the finding is not in this shared function. An agent's
+    // line, and a line an agent's walk re-dispatches for itself, come through [`dispatch_noted`].
     dispatch_as(ctx, name, params, None, When::Once, None)
+}
+
+/// **Whether a line's work belongs to a note, read from the lease and never from the call** (#703).
+///
+/// **A note's own bookkeeping carries none**: resolving, asking, keeping and undoing a note are the
+/// agent talking about its work under the lease it already holds, not the work itself, and undoing a
+/// `note_resolve` would put the note back to `Claimed`, so a walk that began with it would never
+/// reach the map.
+fn stamp(ctx: &Ctx, name: &str) -> Option<String> {
+    (!name.starts_with("note_"))
+        .then(|| crate::ops_notes::held_note(ctx).map(|(id, _)| id))
+        .flatten()
+}
+
+/// **[`dispatch`] as the agent's own write**, with the note its lease holds stamped on the line.
+///
+/// **One entrance for every one of the agent's writes and its own walk's**, so a line that re-makes a
+/// note's work is stamped like the line it re-makes. A person's door and the editor's own calls take
+/// [`dispatch`] and carry no note.
+pub fn dispatch_for_agent(ctx: &mut Ctx, name: &str, params: &serde_json::Value) -> Result<Applied, Refusal> {
+    let note = stamp(ctx, name);
+    dispatch_as(ctx, name, params, None, When::Once, note.as_deref())
 }
 
 /// **[`dispatch`] for the agent's door, with the note the calling agent holds stamped on the line**
@@ -8794,6 +8819,7 @@ pub fn dispatch(ctx: &mut Ctx, name: &str, params: &serde_json::Value) -> Result
 pub fn dispatch_noted(ctx: &mut Ctx, name: &str, params: &serde_json::Value, note: &str) -> Result<Applied, Refusal> {
     dispatch_as(ctx, name, params, None, When::Once, Some(note))
 }
+
 
 /// **Apply an operation a held key is repeating, and change the same state without a second log line.**
 ///
@@ -9038,6 +9064,32 @@ pub(crate) fn chains_of<'a>(lines: impl IntoIterator<Item = &'a Entry>) -> Chain
 ///   something changed it outside the log (a hand-edited file the watcher adopted, the menu, or a
 ///   different map open), and the undo is refused, naming what differs.
 pub fn undo_target(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusal> {
+    undo_target_under(ctx, target, NewerChanges::Block)
+}
+
+/// **Whether an undo gives way to a newer change, or stands on its own guard** (#704).
+///
+/// **The two guards [`undo_target`] names are map-wide**, because a person's Cmd+Z and the hand-back's
+/// Undo all mean *put the map back as it was before this line*, and a newer line anywhere in the same
+/// scope would be overwritten by that. **A note's walk is a different question**: it has already asked
+/// [`notes::undo_blocker`] whether any later change touched *the ground the note's work made*, and that
+/// footprint check is what a note's all-or-nothing walk is for. So the walk says [`StandsOnFootprints`]
+/// and the two callers cannot disagree about which guard is in force — there is one function, and one
+/// named argument.
+///
+/// [`StandsOnFootprints`]: NewerChanges::StandsOnFootprints
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewerChanges {
+    /// **A change still in effect that is newer than this line refuses the undo**, named: the default,
+    /// and what every caller but a note's walk takes.
+    Block,
+    /// **The caller has its own, narrower guard** (a note's walk: [`notes::undo_blocker`] over the
+    /// footprints the note's work made), so a newer change somewhere else does not refuse this line:
+    /// the inverse puts back only what this very line changed, and a change elsewhere survives it.
+    StandsOnFootprints,
+}
+
+fn undo_target_under(ctx: &Ctx, target: Option<&str>, newer: NewerChanges) -> Result<UndoPlan, Refusal> {
     use std::collections::HashMap;
     let Some(project) = ctx.project.as_ref() else {
         return Err(Refusal::new(
@@ -9190,11 +9242,16 @@ pub fn undo_target(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusal>
         Some(_) => "the map".to_owned(),
         None => format!("`{}`", piece_of(line).unwrap_or_else(|| "the library".to_owned())),
     };
-    if let Some(blocker) = in_effect
-        .iter()
-        .filter(|c| **c != chain && newest[*c] > newest[chain] && same_scope(&lines[newest[*c]]))
-        .map(|c| &lines[newest[c]])
-        .max_by_key(|l| l.seq)
+    let newer_blocks = newer == NewerChanges::Block;
+    if let Some(blocker) = newer_blocks
+        .then(|| {
+            in_effect
+                .iter()
+                .filter(|c| **c != chain && newest[*c] > newest[chain] && same_scope(&lines[newest[*c]]))
+                .map(|c| &lines[newest[c]])
+                .max_by_key(|l| l.seq)
+        })
+        .flatten()
     {
         return Err(Refusal::new(format!(
             "`{}` ({} by {:?}) changed {} after `{}`, so putting the old values back would \
@@ -9216,6 +9273,31 @@ pub fn undo_target(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusal>
     };
     // **Guard 2: the state is what the line left, or something changed it since.**
     //
+    // **A note's walk stands on its own footprint check instead** (#704): its inverse puts back only
+    // the ground the line it undoes made, so neither a newer line elsewhere nor a hand edit there is
+    // overwritten by it. Both guards are skipped together, because they answer one question — *is the
+    // whole map as this line left it* — and the walk's caller has already asked the narrower one.
+    if !newer_blocks {
+        let Some(inverse) = line.inverse.clone() else {
+            return Err(Refusal::new(format!(
+                "`{}` recorded no inverse (it was logged before undo existed), so it cannot be taken \
+                 back from the log.",
+                line.operation_id
+            )));
+        };
+        let plan = UndoPlan {
+            change: chain.to_owned(),
+            line: line.clone(),
+            inverse,
+            restores: !in_effect.contains(chain),
+        };
+        // **A put-back still lands among the pieces where they stand** (#500): the guard is about rows
+        // moving, not about the map being untouched, so it holds for a note's walk too.
+        if let Some(refusal) = moved_under_a_put_back(ctx, &plan, &lines, &Chains { chain_of, in_effect, newest }) {
+            return Err(refusal);
+        }
+        return Ok(plan);
+    }
     // **Compared on the keys `state_of` reports, on both sides.** The right side is the map now; the
     // left is the logged `after`, and that carries fields the projection does not — a fill's
     // `truncated`, a rename's `path`. Comparing the whole logged `after` against a projection
@@ -9395,6 +9477,28 @@ pub fn undo(ctx: &mut Ctx, target: Option<&str>) -> Result<(UndoPlan, Applied), 
     let plan = undo_target(ctx, target)?;
     // **The put-back keeps the note the change was made under**, read from the log and not from the
     // caller: a note's own undo stays on the note's chain, so "undo this note" finds it again.
+    let note = plan.line.note.clone();
+    let applied = dispatch_as(
+        ctx,
+        &plan.line.op,
+        &plan.inverse,
+        Some(&plan.line.operation_id),
+        When::Once,
+        note.as_deref(),
+    )?;
+    Ok((plan, applied))
+}
+
+/// **Take one line back under the caller's own guard** (#704): the walk of a note's stamped lines.
+///
+/// **The same undo as [`undo`], with [`NewerChanges::StandsOnFootprints`].** The caller has already
+/// decided that no later change touched the ground this line made ([`notes::undo_blocker`]); this
+/// function still refuses a line that is not in effect, out of order, or whose own inverse the log
+/// cannot give. **What it does not do is refuse the line because a change elsewhere is newer**, or
+/// because the whole map is not as the line left it — the inverse puts back only this line's ground,
+/// and a piece a person placed far away is not on it.
+pub fn undo_under_its_own_guard(ctx: &mut Ctx, target: &str) -> Result<(UndoPlan, Applied), Refusal> {
+    let plan = undo_target_under(ctx, Some(target), NewerChanges::StandsOnFootprints)?;
     let note = plan.line.note.clone();
     let applied = dispatch_as(
         ctx,
