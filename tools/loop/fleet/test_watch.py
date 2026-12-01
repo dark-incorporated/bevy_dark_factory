@@ -166,11 +166,13 @@ class WatchTest(unittest.TestCase):
         self.proc = None
         return code, out
 
-    def test_three_agent_not_found_answers_report_the_lane_dead(self):
-        self.start([GONE] * 3)
+    def test_three_agent_not_found_polls_report_the_lane_dead(self):
+        self.start([GONE])
         code, out = self.finish()
         self.assertEqual(out, "DEAD big uxkit\n")
         self.assertEqual(code, 0)
+        # Three polls, not two and not four: GONE_POLLS is the threshold this asks about.
+        self.assertEqual(self.count(self.calls), 3)
 
     def test_two_agent_not_found_answers_then_a_revision_are_not_dead(self):
         self.start([GONE, GONE, GOOD, HANG])
@@ -216,15 +218,28 @@ class WatchTest(unittest.TestCase):
         code, out = self.finish()
         self.assertEqual(out, "STALL big uxkit\n")
         self.assertEqual(code, 0)
+        # Two polls reach the sixth unchanged one, and not a third.
+        self.assertEqual(self.count(self.calls), 2)
 
     def test_a_fleet_result_suppresses_every_line(self):
-        (self.results / "result-uxkit.md").write_text("FLEET-RESULT uxkit FINISHED abc\n")
-        (self.mgr / "seen.txt").write_text("big uxkit FLEET-RESULT uxkit FINISHED abc\n")
+        # Both kinds of line, ISSUE first: the suppression reads the whole block, not only its first line.
+        (self.results / "result-uxkit.md").write_text("FLEET-ISSUE 1 DONE abc\nFLEET-RESULT uxkit FINISHED abc\n")
+        (self.mgr / "seen.txt").write_text("big uxkit FLEET-ISSUE 1 DONE abc\n"
+                                           "big uxkit FLEET-RESULT uxkit FINISHED abc\n")
         self.start([HANG])
         self.wait_for(lambda: self.count(self.ssh_calls) >= 2, "two polls of a reported worker")
         self.assertEqual(self.count(self.calls), 0)
         self.assertEqual(sorted(path.name for path in self.revs.iterdir()) if self.revs.exists() else [], [])
         self.assertEqual(self.stop(), "")
+
+    def test_a_result_only_line_is_seen_in_a_multi_line_block(self):
+        # The other side of the same question: an unseen FLEET-RESULT below a seen FLEET-ISSUE is still news.
+        (self.results / "result-uxkit.md").write_text("FLEET-ISSUE 1 DONE abc\nFLEET-RESULT uxkit FINISHED abc\n")
+        (self.mgr / "seen.txt").write_text("big uxkit FLEET-ISSUE 1 DONE abc\n")
+        self.start([HANG])
+        code, out = self.finish()
+        self.assertEqual(out, "big uxkit FLEET-RESULT uxkit FINISHED abc\n")
+        self.assertEqual(code, 0)
 
     def test_an_unseen_result_line_is_printed(self):
         (self.results / "result-uxkit.md").write_text("FLEET-RESULT uxkit FINISHED abc\n")
