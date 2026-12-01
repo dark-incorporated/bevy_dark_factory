@@ -27,9 +27,7 @@ use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 
 use bevy_dark_factory::editor::lock_on_placement;
-use bevy_dark_factory::inspector_view::{
-    HISTORY_STRIP_ROWS, HistoryRow, InspectorHistoryLook, InspectorHistoryUndo, history_rows_of,
-};
+use bevy_dark_factory::inspector_view::{HISTORY_STRIP_ROWS, HistoryStripRow, InspectorHistoryLook, InspectorHistoryUndo};
 use bevy_dark_factory::project::OpenMap;
 use serde_json::{Value, json};
 
@@ -97,6 +95,40 @@ fn select(app: &mut App, id: &str) {
     }
 }
 
+/// **The rows the strip drew**, top to bottom, read from the nodes themselves: the one reader of what a
+/// person sees, so a strip that spawned the buttons and not the words fails the test above.
+///
+/// **The order is the block's own child order**: a row's place is where its own top-level entry under
+/// `PoseBlock` stands, so the list is what the eye reads and not what the entity allocator happened to
+/// hand out.
+fn drawn_rows(app: &mut App) -> Vec<String> {
+    let block = {
+        let world = app.world_mut();
+        let mut q = world.query_filtered::<Entity, With<bevy_dark_factory::inspector_view::PoseBlock>>();
+        q.iter(world).next()
+    };
+    let Some(block) = block else { return Vec::new() };
+    let mut found: Vec<(usize, String)> = Vec::new();
+    let world = app.world_mut();
+    let mut rows = world.query::<(Entity, &HistoryStripRow)>();
+    for (e, _) in rows.iter(world) {
+        let Some(text) = world.get::<Text>(e) else { continue };
+        // Walk up until the ancestor whose parent is the block, then take that ancestor's place.
+        let mut at = e;
+        let mut place = usize::MAX;
+        while let Some(parent) = world.get::<ChildOf>(at).map(|p| p.parent()) {
+            if parent == block {
+                place = world.get::<Children>(block).and_then(|c| c.iter().position(|x| x == at)).unwrap_or(usize::MAX);
+                break;
+            }
+            at = parent;
+        }
+        found.push((place, text.0.clone()));
+    }
+    found.sort_by_key(|(place, _)| *place);
+    found.into_iter().map(|(_, t)| t).collect()
+}
+
 #[test]
 fn a_selected_objects_strip_lists_its_own_changes() {
     let mut app = editor("a_selected_objects_strip");
@@ -119,20 +151,26 @@ fn a_selected_objects_strip_lists_its_own_changes() {
     let moved_b = apply(&mut app, "placement_move", json!({"id": b, "by": [0.0, 0.5]}));
     assert_eq!(moved_b["outcome"], "applied", "{moved_b}");
 
-    // **Select `A`**, and the strip is the newest rows of `A`'s own history, from the one query.
+    // **Select `A`**, and the strip's drawn rows are the newest rows of `A`'s own history, from the one
+    // query. The rows are read from the **nodes the strip spawned**, not from a second reader: a strip
+    // that drew the buttons and no words would fail here.
     select(&mut app, &a);
-    let rows: Vec<HistoryRow> = history_rows_of(app.world_mut(), &a);
+    let drawn = drawn_rows(&mut app);
     let expected: Vec<Value> = history(&mut app, &a).into_iter().rev().take(HISTORY_STRIP_ROWS).collect();
-    assert_eq!(rows.len(), expected.len().min(HISTORY_STRIP_ROWS), "the strip is the query's newest rows: {rows:#?}");
-    for (row, line) in rows.iter().zip(&expected) {
-        assert_eq!(row.operation_id, line["operation_id"].as_str().unwrap_or_default(), "same lines in the same order: {row:?} vs {line}");
-        assert_eq!(row.actor, line["source"].as_str().unwrap_or_default(), "the actor is the line's own source: {row:?} vs {line}");
-        assert_eq!(row.note.as_deref(), line["note"].as_str(), "the note the line was written under: {row:?} vs {line}");
+    assert_eq!(drawn.len(), expected.len().min(HISTORY_STRIP_ROWS), "the strip draws one row per line: {drawn:#?}");
+    for (text, line) in drawn.iter().zip(&expected) {
+        let actor = line["source"].as_str().unwrap_or_default();
+        assert!(text.starts_with(actor), "each row begins with the line's own actor (`{actor}`): {text}");
+        let result = line["result"].as_str().unwrap_or_default();
+        assert!(text.contains(result), "each row carries the line's own one-line result (`{result}`): {text}");
+        match line["note"].as_str() {
+            Some(note) => assert!(text.contains(&format!("under note {note}")), "the note the line was written under: {text}"),
+            None => assert!(!text.contains("under note"), "a line under no note names none: {text}"),
+        }
     }
-    // **A row says what it did and which note caused it**, in words a person reads.
-    let newest = rows.first().unwrap_or_else(|| panic!("A has a history"));
-    assert!(newest.result.contains("site/wall"), "the row's one line names what it did: {newest:?}");
-    assert_eq!(newest.note.as_deref(), Some("n1"), "the agent's move names the note: {newest:?}");
+    // **The agent's move is a row, and it names the note that caused it.**
+    let newest = drawn.first().unwrap_or_else(|| panic!("A has a history"));
+    assert!(newest.contains("placement_move") && newest.contains("under note n1"), "the agent's move names the note: {newest}");
 
     // **Undo on the agent's move takes exactly that one change back**: `A` is where it was, and `B`
     // keeps the note's change.
@@ -157,12 +195,14 @@ fn a_selected_objects_strip_lists_its_own_changes() {
 
     // **The strip redraws with the undo in it**, so the person sees what they did: the undo wrote its
     // own line through the same log, so `A`'s history is one row longer and the newest is the person's.
-    let after: Vec<HistoryRow> = history_rows_of(app.world_mut(), &a);
-    eprintln!("ROWS BEFORE {} AFTER {}: {after:#?}", rows.len(), after.len());
-    assert!(after.len() > rows.len(), "the undo's own line joined A's history: {after:#?}");
+    for _ in 0..SETTLE {
+        app.update();
+    }
+    let after = drawn_rows(&mut app);
+    assert_eq!(after.len(), drawn.len() + 1, "the undo's own line joined A's history: {after:#?}");
     let newest = after.first().unwrap_or_else(|| panic!("A has a history"));
-    assert_eq!(newest.actor, "human", "the person undid it: {newest:?}");
-    assert_eq!(newest.operation, "placement_move", "and the line names the operation it put back: {newest:?}");
+    assert!(newest.starts_with("human"), "the person undid it: {newest}");
+    assert!(newest.contains("placement_move"), "and the row names the operation it put back: {newest}");
 }
 
 /// **A Look on a row asks for a frame of what that row touched**, the same request the Agent

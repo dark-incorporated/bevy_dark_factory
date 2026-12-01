@@ -148,10 +148,6 @@ pub struct HistoryRow {
     pub params: serde_json::Value,
 }
 
-/// **The strip's heading and rows**, under the pose block.
-#[derive(Component)]
-pub struct HistoryBlock;
-
 /// **One row's text**, found by name in a test that reads what is on screen.
 #[derive(Component)]
 pub struct HistoryStripRow;
@@ -162,6 +158,10 @@ pub struct HistoryStripRow;
 pub struct InspectorHistoryLook {
     pub operation: String,
     pub params: serde_json::Value,
+    /// **The row's own words**, which the follow's chip says when it goes there and a refusal quotes:
+    /// a Look that carried none read "went to the agent's change: " with nothing after the colon, and a
+    /// person's own row was called the agent's.
+    pub text: String,
 }
 
 /// **Undo on one row**: takes that one change back through the log.
@@ -170,42 +170,14 @@ pub struct InspectorHistoryUndo {
     pub operation_id: String,
 }
 
-/// **The history of the piece selected on the open map**, newest first, at most [`HISTORY_STRIP_ROWS`]
-/// — the query of #712 asked for one placement, so the strip and `blueprint_read_oplog {object}` cannot
-/// disagree about what touched a wall.
+/// **Draw the strip when the selection, its history or the block moved**, and only then: the rows are
+/// compared first, so a settled selection costs one index look and no rebuild. The strip is a child of
+/// the pose block ([`PoseBlock`]), which is up while something is selected and stands at the top of the
+/// panel.
 ///
-/// **Read from the index, not the file**, so a selected piece's strip costs one `metadata` call a frame
-/// while the log does not move. A log that does not read answers no rows and is named on the status line
-/// by the view that owns the verdict (`oplog_view`), rather than refusing inside a frame.
-pub fn history_rows_of(world: &mut World, id: &str) -> Vec<HistoryRow> {
-    let Some(project) = world.get_resource::<Project>().cloned() else { return Vec::new() };
-    let asked = crate::oplog_index::Object::Placement(id.to_owned());
-    let mut index = crate::oplog_index::FootprintIndex::default();
-    let Ok(entries) = index.history_of(&project, &asked) else { return Vec::new() };
-    entries
-        .iter()
-        .rev()
-        .take(HISTORY_STRIP_ROWS)
-        .map(|e| HistoryRow {
-            operation_id: e.operation_id.clone(),
-            operation: e.op.clone(),
-            actor: match e.source {
-                crate::ops::Source::Human => "human".to_owned(),
-                crate::ops::Source::Agent => "agent".to_owned(),
-            },
-            result: match e.result.as_deref().filter(|r| !r.is_empty()) {
-                Some(result) => format!("{}: {result}", e.op),
-                None => e.op.clone(),
-            },
-            note: e.note.clone(),
-            params: e.params.clone(),
-        })
-        .collect()
-}
-
-/// **Draw the strip when the selection or its history moved**, and only then: the rows are compared
-/// first, so a settled selection costs one index look and no rebuild. The strip is a child of the pose
-/// block ([`PoseBlock`]), which is up while something is selected and stands at the top of the panel.
+/// **The drawn state is keyed by the block entity**, not by the piece alone: a workspace switch rebuilds
+/// the Map door, so the block a person comes back to is a new one with no rows, and a key of the piece
+/// alone would leave that fresh block with its heading and nothing under it until the history moved.
 #[allow(clippy::too_many_arguments)]
 fn draw_the_history(
     mut commands: Commands,
@@ -213,7 +185,7 @@ fn draw_the_history(
     lock: Option<Res<TargetLock>>,
     selection: Option<Res<Selection>>,
     project: Option<Res<Project>>,
-    mut index: Option<ResMut<crate::oplog_index::FootprintIndex>>,
+    mut index: ResMut<crate::oplog_index::FootprintIndex>,
     blocks: Query<Entity, With<PoseBlock>>,
     rows: Query<Entity, With<HistoryStripRow>>,
     mut drawn: Local<DrawnHistory>,
@@ -228,15 +200,8 @@ fn draw_the_history(
         drawn.what = None;
         return;
     };
+    let Some(block) = blocks.iter().next() else { return };
     let asked = crate::oplog_index::Object::Placement(primary.clone());
-    let mut fresh;
-    let index: &mut crate::oplog_index::FootprintIndex = match index.as_deref_mut() {
-        Some(i) => i,
-        None => {
-            fresh = crate::oplog_index::FootprintIndex::default();
-            &mut fresh
-        }
-    };
     let Ok(entries) = index.history_of(&project, &asked) else { return };
     let want: Vec<HistoryRow> = entries
         .iter()
@@ -257,15 +222,14 @@ fn draw_the_history(
             params: e.params.clone(),
         })
         .collect();
-    if drawn.what.as_ref() == Some(&(primary.clone(), want.clone())) {
+    if drawn.what.as_ref() == Some(&(block, primary.clone(), want.clone())) {
         return;
     }
-    drawn.what = Some((primary.clone(), want.clone()));
+    drawn.what = Some((block, primary.clone(), want.clone()));
     // **The rows only**: the heading stays, so the block does not blink when the log grows.
     for row in &rows {
         commands.entity(row).despawn();
     }
-    let Some(block) = blocks.iter().next() else { return };
     commands.entity(block).with_children(|block| {
         if want.is_empty() {
             crate::chrome::row_value(block, "Nothing has changed this yet", crate::chrome::ink().dim, HistoryStripRow);
@@ -282,7 +246,11 @@ fn draw_the_history(
                     });
                     r.spawn((
                         bevy_gooey::button("Look"),
-                        InspectorHistoryLook { operation: row.operation.clone(), params: row.params.clone() },
+                        InspectorHistoryLook {
+                            operation: row.operation.clone(),
+                            params: row.params.clone(),
+                            text: row.result.clone(),
+                        },
                     ));
                     r.spawn((bevy_gooey::button("Undo"), InspectorHistoryUndo { operation_id: row.operation_id.clone() }));
                 });
@@ -290,10 +258,11 @@ fn draw_the_history(
     });
 }
 
-/// What the strip last drew: the piece and its rows, so a frame that changed neither rebuilds nothing.
+/// What the strip last drew: **the block it drew into**, the piece and its rows, so a frame that changed
+/// none of them rebuilds nothing and a rebuilt block is drawn into afresh.
 #[derive(Default)]
 struct DrawnHistory {
-    what: Option<(String, Vec<HistoryRow>)>,
+    what: Option<(Entity, String, Vec<HistoryRow>)>,
 }
 
 /// **Look on a row** asks the same frame the Agent workspace's Look does, by handing the row's own
@@ -304,7 +273,7 @@ fn on_history_look(activate: On<bevy_gooey::Activate>, looks: Query<&InspectorHi
     pending.ask(crate::agent_view::AgentChangeLook {
         operation: look.operation.clone(),
         params: look.params.clone(),
-        text: String::new(),
+        text: look.text.clone(),
     });
     // The Map is where the frame is drawn; the pending Look survives the switch (a `Session` resource).
 }

@@ -155,3 +155,97 @@ fn an_objects_history_is_the_lines_that_touched_it() {
     assert_eq!(last["op"], "placement_move", "{last}");
     assert!(last.get("note").is_none_or(Value::is_null), "a person holds no note, so their line carries none: {last}");
 }
+
+/// **A line that touched two objects is in each one's history once, and an undone line's order says
+/// which way round it stands** (#712's review, item 7).
+///
+/// **One line, two histories.** `placement_move` carries pieces riding on the one that was dragged, so
+/// one line names two ids; both pieces' histories hold that one line, once each — not twice, and not
+/// only the dragged one.
+///
+/// **What an undone line is.** The issue does not say whether an undone line is left out or shown with
+/// its undo, so this picks the one the editor's undo stack already keeps (E-076): **both lines are
+/// shown, in the order they were written** — the change, then the undo that took it back — because a
+/// history that hid the undo would say a piece is where the change put it when it is not, and the pair
+/// is what lets a person read what happened. That is this test's decision, and the code says it.
+#[test]
+fn a_line_that_touched_two_objects_is_in_both_histories_and_an_undo_keeps_its_order() {
+    // **A desk and a lamp riding on it**, so one `placement_move` of the desk carries both.
+    // **The host is the first placement, `bed@0`**, so the lamp rides on the id the fixture minted.
+    let root = fixtures::Fixture::new("a_line_touching_two")
+        .descriptor("bed", "alpha")
+        .descriptor("lamp_tall", "alpha")
+        .place("bed", (20.5, 20.5))
+        .place_on("lamp_tall", "bed@0", (0.5, 0.0))
+        .side(32.0)
+        .build("m");
+    let mut app = bevy_dark_factory::harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
+    app.add_plugins(bevy_debugger_bevy::DebuggerPlugin::default());
+    app.add_plugins(bevy_dark_factory::ops_brp::OpsBridgePlugin);
+    for _ in 0..8 {
+        app.update();
+    }
+    let (a, b) = {
+        let open = app.world().resource::<bevy_dark_factory::project::OpenMap>();
+        let mut ids: Vec<String> = open.map.placements.iter().map(|p| p.id.clone()).collect();
+        ids.sort();
+        let host = open.map.placements.iter().find(|p| p.descriptor.ends_with("bed")).map(|p| p.id.clone()).unwrap_or_else(|| ids[0].clone());
+        let rider = open.map.placements.iter().find(|p| p.id != host).map(|p| p.id.clone()).unwrap_or_else(|| ids[1].clone());
+        (host, rider)
+    };
+
+    // **One move of the host**, which names both pieces in its own record.
+    {
+        use bevy_dark_factory::ops::{self, Applied, Ctx, Source};
+        let mut agent = Ctx {
+            project: Some(app.world().resource::<bevy_dark_factory::project::Project>().clone()),
+            open: Some(app.world().resource::<bevy_dark_factory::project::OpenMap>().clone()),
+            session: "agent".to_owned(),
+            source: Source::Human,
+            ..Ctx::default()
+        };
+        match ops::dispatch(&mut agent, "placement_move", &json!({"id": a, "by": [0.5, 0.0]})) {
+            Ok(Applied::Done { .. }) => {}
+            other => panic!("the move: {other:?}"),
+        }
+        app.world_mut().resource_mut::<bevy_dark_factory::project::OpenMap>().map = agent.open.expect("the map").map;
+    }
+    let moved = app.world().resource::<bevy_dark_factory::project::OpenMap>().map.placements.iter().find(|p| p.id == b).map(|p| p.at);
+    assert!(moved.is_some(), "the rider is on the map");
+
+    // **The one move is in both histories, once each.**
+    let on_a: Vec<Value> = history(&mut app, &a);
+    let on_b: Vec<Value> = history(&mut app, &b);
+    let a_moves: Vec<&str> = on_a.iter().filter(|e| e["op"] == "placement_move").filter_map(|e| e["operation_id"].as_str()).collect();
+    let b_moves: Vec<&str> = on_b.iter().filter(|e| e["op"] == "placement_move").filter_map(|e| e["operation_id"].as_str()).collect();
+    assert_eq!(a_moves.len(), 1, "the host's history holds the move once: {on_a:?}");
+    assert_eq!(b_moves, a_moves, "and the rider's history holds the same one line: {on_b:?}");
+
+    // **An undo of it**, written by the person, and both histories show the pair in order: the change,
+    // then the undo that took it back.
+    {
+        use bevy_dark_factory::ops::{self, Applied, Ctx, Source};
+        let mut person = Ctx {
+            project: Some(app.world().resource::<bevy_dark_factory::project::Project>().clone()),
+            open: Some(app.world().resource::<bevy_dark_factory::project::OpenMap>().clone()),
+            session: "person".to_owned(),
+            source: Source::Human,
+            ..Ctx::default()
+        };
+        let line = a_moves[0].to_owned();
+        match ops::undo(&mut person, Some(&line)) {
+            Ok((_, Applied::Done { .. })) => {}
+            other => panic!("the undo: {other:?}"),
+        }
+        app.world_mut().resource_mut::<bevy_dark_factory::project::OpenMap>().map = person.open.expect("the map").map;
+    }
+    let after: Vec<Value> = history(&mut app, &a);
+    let last_two: Vec<(&str, &str)> = after
+        .iter()
+        .filter(|e| e["op"] == "placement_move")
+        .filter_map(|e| Some((e["operation_id"].as_str()?, e["undoes"].as_str().unwrap_or(""))))
+        .collect();
+    assert_eq!(last_two.len(), 2, "the change and its undo are both in the history: {after:?}");
+    assert!(last_two[0].1.is_empty(), "the change comes first, and undoes nothing");
+    assert_eq!(last_two[1].1, a_moves[0], "the undo comes after it, and names the line it took back");
+}

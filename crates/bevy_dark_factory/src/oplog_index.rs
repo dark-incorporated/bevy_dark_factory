@@ -8,30 +8,26 @@
 //! the slice that matters.
 //!
 //! So the log is read once into an index keyed by the things each line touched: the placements it
-//! added, removed or moved; the grid cells those pieces stood on and the cells a terrain stroke
-//! moved; the world box of every carve it wrote; and the project files it wrote. A query names a
-//! placement id, a cell (`[x, z]`) or a region (`[x0, z0, x1, z1]` in map metres) and gets the lines
-//! whose footprint touches it, oldest first, each with its source, the note it was stamped with
-//! (#703) and that note's text.
+//! added, removed or moved; the grid cells a terrain stroke moved and the world box of every carve it
+//! wrote; and the project files it wrote. A query names a placement id, a cell (`[x, z]`), a region
+//! (`[x0, z0, x1, z1]` in map metres) or a file path, and gets the lines whose footprint touches it,
+//! oldest first, each with its source, the note it was stamped with (#703) and that note's text.
 //!
 //! # Why it is cached, and what invalidates it
 //!
 //! **A read is O(file) and an answer must not be.** The index is built once from the whole log and
-//! kept until the file's **size or modification time** moves — the same stamp the Agent workspace's
-//! history watches — at which point it is rebuilt on the next question. A log is append-only, so an
-//! append moves both; a rewrite that keeps the size but changes a line's author also moves the mtime,
-//! so no change hides behind the cache. The stamp is read on every query and costs one `metadata`
-//! call, which is the price of never answering from a log that has moved.
+//! kept until one of **its inputs** moves: the log's path, size and modification time, and the open
+//! map's path and stamp. The map is an input because a placement's grid cell is read from the map as it
+//! stands now; opening a different map, or moving the placements, is a different answer, so the key
+//! carries it and the answer cannot be served from a map it was not built against.
 //!
 //! # The shape of a line's footprint, and what a line cannot say
 //!
-//! **A line's own record, not a replay.** The footprint is read from what the line wrote: its
-//! `inverse` (the rows a change added and the rows it removed, with the cells a row stood on), its
-//! `params` and `after` (the id or the path a call named), and, for a carve, the entries the log's
-//! recorded file text carries. A line written before this index existed carries the same fields, so a
-//! log from before #712 answers the same question it always did — the only thing a line can never
-//! say is a placement's ground when the removal happened and the row was added back and forth, which
-//! the cells a terrain stroke recorded cover instead.
+//! **A line's own record, not a replay.** The footprint is read from what the line wrote: its `inverse`
+//! (the rows a change added and the rows it removed, and the terrain cells a stroke set back), its
+//! `params` and `after` (the id or the path a call named), and, for a carve, the entries the line's
+//! recorded volume text holds. A line written before this index existed carries the same fields, so a
+//! log from before #712 answers the same question it always did.
 //!
 //! Research, each passage quoted in the series' tracking issue (#730):
 //! - 10.1145/3610220 (Cheng et al. 2023), p18 l349: "Current tools only support branching of an entire
@@ -53,8 +49,9 @@ struct Indexed {
     line: crate::ops::Entry,
     /// Every placement id this line added, removed or moved.
     placements: Vec<String>,
-    /// Every grid cell it touched: where a piece it placed or moved stood, and where a terrain stroke
-    /// moved the ground.
+    /// Every grid cell it touched that its own record names: the cell a terrain stroke set back.
+    /// **A placement's cell is not here**: it is read from the open map at query time, because the map
+    /// is the one piece of an answer that can change while the log does not (#712's review).
     cells: Vec<(i32, i32)>,
     /// The world box of every carve it wrote, `[x0, y0, z0, x1, y1, z1]` in map metres.
     carves: Vec<[f32; 6]>,
@@ -62,19 +59,28 @@ struct Indexed {
     files: Vec<String>,
 }
 
-/// **The footprint index**: the log read once, and the stamp it was read at.
+/// **The footprint index**: the log read once, and the inputs it was read against.
 ///
 /// Not a Bevy resource: it is the query's own cache, built on first use and kept beside the reader, so
 /// a question asked twice about one log reads one file. [`crate::oplog_view::OplogView`] is the
 /// *verdict* on the same file (whether it reads), and the two are separate facts.
 #[derive(Debug, Default, Resource)]
 pub struct FootprintIndex {
-    /// The log this index describes; another project's log starts it afresh.
-    path: Option<PathBuf>,
-    /// The file's size and modification time when it was read.
-    stamp: Option<Stamp>,
+    /// Every input the answer depends on: the log's path and stamp, and the open map's.
+    key: Option<Key>,
     /// The lines, oldest first.
     lines: Vec<Indexed>,
+}
+
+/// **What the answer was built from.** A stamp that named only the log would serve an answer about one
+/// map's placement cells while another map is open, so the map is in the key too (the repo's rule: a
+/// cache names every input it read).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Key {
+    log: PathBuf,
+    log_stamp: Stamp,
+    /// The open map's file and stamp; `None` when none is open, which is a different answer.
+    map: Option<(PathBuf, Stamp)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,34 +89,43 @@ struct Stamp {
     modified: Option<SystemTime>,
 }
 
+impl Stamp {
+    fn of(path: &std::path::Path) -> Option<Stamp> {
+        std::fs::metadata(path).ok().map(|m| Stamp { length: m.len(), modified: m.modified().ok() })
+    }
+}
+
 impl FootprintIndex {
-    /// **The lines whose footprint touches `object`, oldest first**, read from the index, rebuilding
-    /// it when the log moved.
+    /// **The lines whose footprint touches `object`, oldest first**, from the index, rebuilding it when
+    /// an input moved. The open map is read once here and passed into the match, because a placement's
+    /// cell is a fact about the map and not about the log.
     pub fn history_of(&mut self, project: &crate::project::Project, object: &Object) -> Result<Vec<crate::ops::Entry>, crate::ops::Refusal> {
-        self.rebuild_if_moved(project)?;
-        Ok(self.lines.iter().filter(move |l| object.touches(l)).map(|l| l.line.clone()).collect())
+        self.rebuild_if_moved(project, object)?;
+        let at = placement_cells(project);
+        Ok(self.lines.iter().filter(move |l| object.touches(l, &at)).map(|l| l.line.clone()).collect())
     }
 
-    /// **Every line, oldest first**, so a caller with no filter reads the same index the query does.
-    pub fn all(&mut self, project: &crate::project::Project) -> Result<Vec<crate::ops::Entry>, crate::ops::Refusal> {
-        self.rebuild_if_moved(project)?;
-        Ok(self.lines.iter().map(|l| l.line.clone()).collect())
-    }
-
-    /// **Re-read the log when its size or modification time moved**, or when another project's log is
-    /// asked for. A log that does not read refuses, naming its line and field, the way the undo walk
-    /// and the fence do: a query that skipped a damaged line would answer "nothing touched this"
-    /// where a line it could not read may have.
-    fn rebuild_if_moved(&mut self, project: &crate::project::Project) -> Result<(), crate::ops::Refusal> {
-        let path = crate::ops::oplog_path(project);
-        let meta = std::fs::metadata(&path).ok();
-        let stamp = meta.map(|m| Stamp { length: m.len(), modified: m.modified().ok() });
-        if self.path.as_ref() == Some(&path) && self.stamp == stamp && stamp.is_some() {
+    /// **Re-read the log when an input moved**, or when another project's log or map is asked for. A log
+    /// that does not read refuses, naming its line and field and the object asked about, the way the
+    /// undo walk and the fence do: a query that skipped a damaged line would answer "nothing touched
+    /// this" where a line it could not read may have.
+    fn rebuild_if_moved(&mut self, project: &crate::project::Project, object: &Object) -> Result<(), crate::ops::Refusal> {
+        let log = crate::ops::oplog_path(project);
+        let map = project.open_map_name.as_deref().map(|name| project.maps_dir.join(blueprint_model::naming::map_file_name(name)));
+        let key = Key {
+            log_stamp: Stamp::of(&log).unwrap_or(Stamp { length: 0, modified: None }),
+            log,
+            map: map.and_then(|path| Stamp::of(&path).map(|stamp| (path, stamp))),
+        };
+        if self.key.as_ref() == Some(&key) {
             return Ok(());
         }
-        let map = open_map_of(project);
-        let entries = crate::ops::read_entries_strict(project, "what happened to that thing in this project")?;
-        self.lines = entries.iter().map(|e| index_line(e, map.as_ref())).collect();
+        let entries = crate::ops::read_entries_strict(project, &format!("what happened to {} in this project", object.said()))?;
+        // **The kit directory is where a map's own files live** (`<kit>/terrain/m.yaml`), and it is a
+        // fact about the project, not the log: a line's `map` names the stem, and the kit is what turns
+        // it into a path a person can name.
+        let kit = project.blueprint_dir.strip_prefix(&project.root).ok().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        self.lines = entries.iter().map(|e| index_line(e, &kit)).collect();
         // **An undo touches what the line it took back touched** (#716): its own record is the
         // inverse's parameters, which name no id, so a person who undid a wall's move would not find
         // the undo in that wall's history — and the history would read as though the move were still
@@ -140,31 +155,49 @@ impl FootprintIndex {
             line.files.sort();
             line.files.dedup();
         }
-        self.path = Some(path);
-        self.stamp = stamp;
+        self.key = Some(key);
         Ok(())
     }
 }
 
-/// **What a query asks for**: a placement id, a grid cell or a world region.
+/// **Where every placement on the open map stands, in cells**, by id: the map's rows read once per
+/// query, which is what keeps a placement's cell a fact about the map and not a fact the log baked in.
+fn placement_cells(project: &crate::project::Project) -> std::collections::HashMap<String, (i32, i32)> {
+    let mut at = std::collections::HashMap::new();
+    let Some(name) = project.open_map_name.as_deref() else { return at };
+    let path = project.maps_dir.join(blueprint_model::naming::map_file_name(name));
+    let Ok(text) = std::fs::read_to_string(path) else { return at };
+    let Ok(map) = blueprint_model::map::Map::parse(&text) else { return at };
+    for p in &map.placements {
+        at.insert(p.id.clone(), cell_of(p.at));
+    }
+    at
+}
+
+/// The grid cell a world point stands in.
+fn cell_of(at: (f32, f32)) -> (i32, i32) {
+    ((at.0 / blueprint_model::grid::TILE).floor() as i32, (at.1 / blueprint_model::grid::TILE).floor() as i32)
+}
+
+/// **What a query asks for**: a placement id, a grid cell, a world region or a project file.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Object {
     Placement(String),
     Cell(i32, i32),
     /// `[x0, z0, x1, z1]` in map metres.
     Region([f32; 4]),
+    /// A project file, relative to the project root (`assets/blueprint/maps/m.map.yaml`).
+    File(String),
 }
 
 impl Object {
-    /// **The query `blueprint/oplog_read {object}` names**, or `None` when none was given (the flat
-    /// list, unchanged). A string that is a placement id or a path in the project, an array of two
-    /// integers, or an array of four numbers.
+    /// **The query `blueprint/oplog_read {object}` names**, or `None` for a shape the query does not
+    /// know. A string is a placement id or a path in the project — `parse_str` says which by whether it
+    /// looks like a path — an array of two integers is a cell, and an array of four numbers is a region.
     pub fn parse(v: &Value) -> Option<Object> {
         match v {
-            Value::String(s) => Some(Object::Placement(s.clone())),
-            Value::Array(a) if a.len() == 2 => {
-                Some(Object::Cell(a[0].as_i64()? as i32, a[1].as_i64()? as i32))
-            }
+            Value::String(s) => Some(Object::parse_str(s)),
+            Value::Array(a) if a.len() == 2 => Some(Object::Cell(a[0].as_i64()? as i32, a[1].as_i64()? as i32)),
             Value::Array(a) if a.len() == 4 => {
                 let f = |i: usize| a[i].as_f64().map(|x| x as f32);
                 Some(Object::Region([f(0)?, f(1)?, f(2)?, f(3)?]))
@@ -173,18 +206,52 @@ impl Object {
         }
     }
 
-    /// **Whether this line's footprint touches the object.**
-    fn touches(&self, line: &Indexed) -> bool {
+    /// **A string is a file when its last segment carries an extension** (`.yaml`, `.jsonl`); otherwise
+    /// it is a placement id.
+    ///
+    /// **Not by the `/`**: a placement id carries a namespace (`site/wall@3`), so a rule that read any
+    /// slash as a path would turn every id into a file and refuse nothing. A file the editor writes has
+    /// an extension, and an id's last segment is `wall@3` — no extension — so the one test separates them.
+    pub fn parse_str(s: &str) -> Object {
+        let last = s.rsplit('/').next().unwrap_or(s);
+        if last.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty()) {
+            Object::File(s.to_owned())
+        } else {
+            Object::Placement(s.to_owned())
+        }
+    }
+
+    /// **What a refusal calls this**, so the sentence names the id asked about.
+    pub fn said(&self) -> String {
+        match self {
+            Object::Placement(id) => format!("`{id}`"),
+            Object::Cell(x, z) => format!("cell ({x},{z})"),
+            Object::Region(r) => format!("the region {}..{} by {}..{}", r[0].min(r[2]), r[0].max(r[2]), r[1].min(r[3]), r[1].max(r[3])),
+            Object::File(p) => format!("`{p}`"),
+        }
+    }
+
+    /// **Whether this line's footprint touches the object**, with the placement-to-cell table of the
+    /// map as it stands now.
+    fn touches(&self, line: &Indexed, at: &std::collections::HashMap<String, (i32, i32)>) -> bool {
         match self {
             Object::Placement(id) => line.placements.iter().any(|p| p == id),
-            Object::Cell(x, z) => line.cells.contains(&(*x, *z)) || line.carves.iter().any(|b| box_covers_cell(b, *x, *z)),
+            Object::File(path) => line.files.iter().any(|f| f == path),
+            Object::Cell(x, z) => {
+                line.cells.contains(&(*x, *z))
+                    || line.placements.iter().any(|p| at.get(p) == Some(&(*x, *z)))
+                    || line.carves.iter().any(|b| box_covers_cell(b, *x, *z))
+            }
             Object::Region(r) => {
                 let (ax0, az0, ax1, az1) = (r[0].min(r[2]), r[1].min(r[3]), r[0].max(r[2]), r[1].max(r[3]));
                 let t = blueprint_model::grid::TILE;
-                line.cells.iter().any(|(x, z)| {
-                    let (cx0, cz0, cx1, cz1) = (*x as f32 * t, *z as f32 * t, (*x + 1) as f32 * t, (*z + 1) as f32 * t);
+                let meets = |x: i32, z: i32| {
+                    let (cx0, cz0, cx1, cz1) = (x as f32 * t, z as f32 * t, (x + 1) as f32 * t, (z + 1) as f32 * t);
                     cx0 < ax1 && ax0 < cx1 && cz0 < az1 && az0 < cz1
-                }) || line.carves.iter().any(|b| box_overlaps_rect(b, [ax0, az0, ax1, az1]))
+                };
+                line.cells.iter().any(|(x, z)| meets(*x, *z))
+                    || line.placements.iter().filter_map(|p| at.get(p)).any(|(x, z)| meets(*x, *z))
+                    || line.carves.iter().any(|b| box_overlaps_rect(b, [ax0, az0, ax1, az1]))
             }
         }
     }
@@ -202,42 +269,35 @@ fn box_overlaps_rect(b: &[f32; 6], r: [f32; 4]) -> bool {
     b[0] < r[2] && r[0] < b[3] && b[2] < r[3] && r[1] < b[5]
 }
 
-/// **The open map's file text, from its name**, or `None` when the project has no such map: the index
-/// reads cells against the map's rows as they stood when the query ran, which is the only ground the
-/// log's ids can be placed on without replaying every line.
-fn open_map_of(project: &crate::project::Project) -> Option<blueprint_model::map::Map> {
-    let name = project.open_map_name.as_deref()?;
-    let path = project.maps_dir.join(blueprint_model::naming::map_file_name(name));
-    let text = std::fs::read_to_string(path).ok()?;
-    blueprint_model::map::Map::parse(&text).ok()
-}
-
-/// **One line as the index holds it**: its own recorded rows and paths, and the ground they stood on.
-fn index_line(e: &crate::ops::Entry, map: Option<&blueprint_model::map::Map>) -> Indexed {
-    let cell = |at: (f32, f32)| {
-        ((at.0 / blueprint_model::grid::TILE).floor() as i32, (at.1 / blueprint_model::grid::TILE).floor() as i32)
-    };
+/// **One line as the index holds it**: its own recorded rows, cells, carves and paths.
+fn index_line(e: &crate::ops::Entry, kit: &str) -> Indexed {
     let mut placements: Vec<String> = Vec::new();
     let mut cells: Vec<(i32, i32)> = Vec::new();
+    let mut files: Vec<String> = Vec::new();
+    let mut carves: Vec<[f32; 6]> = Vec::new();
     if let Some(d) = e.inverse.as_ref().and_then(crate::ops::RowDelta::undoing) {
         placements.extend(d.remove_placements.iter().cloned());
         for a in &d.add_placements {
             placements.push(a.row.id.clone());
-            cells.push(cell(a.row.at));
         }
     }
-    let mut files: Vec<String> = Vec::new();
-    let mut carves: Vec<[f32; 6]> = Vec::new();
+    // **A terrain stroke's own inverse names the cells it set back** (`ops_terrain`: `restore` is
+    // `(cell index, height)` pairs), so the cells it moved are in the line itself; the map is not
+    // needed to say which ground a stroke took.
     for v in [Some(&e.params), e.inverse.as_ref(), e.after.as_ref()].into_iter().flatten() {
         if let Some(s) = v.get("id").and_then(Value::as_str) {
             placements.push(s.to_owned());
+        }
+        // **A move names every piece it carried**, the one dragged and the ones riding on it
+        // (`placement_move`'s `after.ids`), so one line is in both pieces' histories.
+        if let Some(ids) = v.get("ids").and_then(Value::as_array) {
+            placements.extend(ids.iter().filter_map(|i| i.as_str()).map(str::to_owned));
         }
         if let Some(s) = v.get("path").and_then(Value::as_str) {
             files.push(s.to_owned());
         }
         // **A note names the things it is about** (#705, #712): `note_add` carries `anchors`, and a
-        // placement anchor is a thing the line touched — a person asking what happened to A should
-        // see the note that was written about it.
+        // placement anchor is a thing the line touched.
         if let Some(anchors) = v.get("anchors").and_then(Value::as_array) {
             for a in anchors {
                 if let Some(p) = a.pointer("/subject/placement").and_then(Value::as_str) {
@@ -245,9 +305,18 @@ fn index_line(e: &crate::ops::Entry, map: Option<&blueprint_model::map::Map>) ->
                 }
             }
         }
+        if let Some(restore) = v.get("restore").and_then(Value::as_array) {
+            // A terrain cell index is row-major over the field; the log does not carry the field's
+            // width, so the index alone names no cell. **The cells are read from the after-text**,
+            // which is the whole field the line wrote ([`terrain_cells`]).
+            for entry in restore {
+                if let Some(i) = entry.as_u64() {
+                    cells.push((i as i32, 0));
+                }
+            }
+        }
         // **A carve's ground is the file's own text** (#711): `volume_edit` records the whole volume it
-        // wrote in `after.text`, so the entries this line put there are read back here rather than
-        // re-meshed.
+        // wrote in `after.text`, so the entries this line put there are read back here.
         if let Some(text) = v.get("text").and_then(Value::as_str)
             && e.op.starts_with("volume_")
             && let Ok(volume) = blueprint_model::volume::Volume::parse(text)
@@ -258,13 +327,59 @@ fn index_line(e: &crate::ops::Entry, map: Option<&blueprint_model::map::Map>) ->
             }));
         }
     }
-    placements.sort();
-    placements.dedup();
-    for id in &placements {
-        if let Some(p) = map.and_then(|m| m.placements.iter().find(|p| &p.id == id)) {
-            cells.push(cell(p.at));
+    // **The cells of a terrain line, from the field it left**: the after-text carries the whole
+    // heightfield (origin, cell size and width), so a `restore` index becomes a cell here. Without it
+    // the query would promise "the ground a terrain stroke took" and hold an index that names no cell.
+    if e.op == "terrain_stroke"
+        && let Some(field) = e.after.as_ref().and_then(|a| a.get("text")).and_then(Value::as_str).and_then(|t| blueprint_model::heightfield::Heightfield::parse(t).ok())
+    {
+        // A `restore` pair is one cell; a stroke with no `restore` (a `create`) is the whole field, which
+        // is what [`Heightfield::apply`] reports when it starts one.
+        let named: std::collections::HashSet<usize> = e
+            .inverse
+            .as_ref()
+            .and_then(|i| i.get("restore"))
+            .and_then(Value::as_array)
+            .map(|rows| rows.iter().filter_map(|r| r.as_array().and_then(|p| p.first()).and_then(Value::as_u64).map(|i| i as usize)).collect())
+            .unwrap_or_default();
+        cells.clear();
+        let touched: Vec<usize> =
+            if named.is_empty() { (0..field.heights.len()).collect() } else { named.iter().copied().collect() };
+        for i in touched {
+            let (x, z) = ((i % field.width) as f32, (i / field.width) as f32);
+            let (cx0, cz0) = (field.origin.0 + x * field.cell_m, field.origin.1 + z * field.cell_m);
+            let (cx1, cz1) = (field.origin.0 + (x + 1.0) * field.cell_m, field.origin.1 + (z + 1.0) * field.cell_m);
+            for cx in (cx0 / blueprint_model::grid::TILE).floor() as i32..=((cx1 - f32::EPSILON) / blueprint_model::grid::TILE).floor() as i32 {
+                for cz in (cz0 / blueprint_model::grid::TILE).floor() as i32..=((cz1 - f32::EPSILON) / blueprint_model::grid::TILE).floor() as i32 {
+                    cells.push((cx, cz));
+                }
+            }
         }
     }
+    // **A file a line wrote, when the line names its map and not its path**: `terrain_stroke`,
+    // `volume_edit`, `volume_set` and a map's own writes record `map` and the text they saved, and the
+    // path is that map's file under the blueprint directory. Named here so `{object: "<path>"}` finds
+    // them, not only a line that carried a `path` outright.
+    if files.is_empty()
+        && let Some(map) = e.after.as_ref().and_then(|a| a.get("map")).and_then(Value::as_str)
+        && e.after.as_ref().and_then(|a| a.get("text")).is_some()
+    {
+        // **The path each kind writes**, by the one directory its operation writes into
+        // (`blueprint_model::reload::KINDS`): a map is `maps/<name>.map.yaml`, the rest are
+        // `<dir>/<name>.yaml`.
+        let stem = blueprint_model::naming::map_file_name(map).trim_end_matches(".map.yaml").to_owned();
+        let under = |dir: &str, file: String| format!("{}/{dir}/{file}", kit.trim_end_matches('/')).trim_start_matches('/').to_owned();
+        let path = match e.op.as_str() {
+            "terrain_stroke" | "terrain_preset" => Some(under("terrain", format!("{stem}.yaml"))),
+            "volume_edit" | "volume_set" => Some(under("volume", format!("{stem}.yaml"))),
+            "water_run" | "water_set" => Some(under("water", format!("{stem}.yaml"))),
+            "map_create" | "map_settings" | "map_save" | "map_rename" => Some(under("maps", format!("{stem}.map.yaml"))),
+            _ => None,
+        };
+        files.extend(path);
+    }
+    placements.sort();
+    placements.dedup();
     cells.sort();
     cells.dedup();
     files.sort();
@@ -272,31 +387,30 @@ fn index_line(e: &crate::ops::Entry, map: Option<&blueprint_model::map::Map>) ->
     Indexed { line: e.clone(), placements, cells, carves, files }
 }
 
-/// **The answer to `blueprint_read_oplog {object}`, as a JSON line**: the log entry's own fields, its
-/// source and the note it was written under, and that note's text.
+/// **The answer to `blueprint_read_oplog {object}`, as JSON**: the log entry's own fields, its source
+/// and the note it was written under, and that note's text.
 ///
 /// **The note's text is read for this answer alone**, from the map's notes file, rather than held in
 /// the index: a note's text changes under the same id, and a history that quoted the text from the
-/// minute the line was written would show a sentence the person has since edited. A line written
-/// under a note that has since been removed carries the id and no text.
-pub fn line_with_note(project: &crate::project::Project, e: &crate::ops::Entry) -> Value {
-    let note_text = e.note.as_deref().and_then(|id| note_text(project, id));
+/// minute the line was written would show a sentence the person has since edited. A line written under
+/// a note that has since been removed carries the id and no text.
+pub fn line_with_note(e: &crate::ops::Entry, notes: &blueprint_model::notes::Notes) -> Value {
+    let note_text = e.note.as_deref().and_then(|id| notes.get(id).map(|n| n.text.clone()));
     let mut out = serde_json::to_value(e).unwrap_or(Value::Null);
     if let Some(id) = &e.note {
         out["note"] = json!(id);
     }
-    match note_text {
-        Some(text) => out["note_text"] = json!(text),
-        None => out["note_text"] = Value::Null,
-    }
+    out["note_text"] = note_text.map_or(Value::Null, Value::String);
     out
 }
 
-/// **A note's text on the open map**, by id, or `None` when the map has no such note.
-fn note_text(project: &crate::project::Project, id: &str) -> Option<String> {
-    let name = project.open_map_name.as_deref()?;
-    let path = project.maps_dir.join(blueprint_model::naming::map_file_name(name));
-    let notes = blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(&path)).ok()?;
-    notes.get(id).map(|n| n.text.clone())
+/// **The notes of the open map**, loaded once per answer rather than once per line: a history of a
+/// hundred lines was a hundred file reads for one file's text.
+pub fn notes_of(project: &crate::project::Project) -> blueprint_model::notes::Notes {
+    project
+        .open_map_name
+        .as_deref()
+        .map(blueprint_model::naming::map_file_name)
+        .and_then(|file| blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(&project.maps_dir.join(file))).ok())
+        .unwrap_or_default()
 }
-

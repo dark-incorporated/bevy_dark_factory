@@ -151,6 +151,7 @@ mod the_migrate_command_line;
 mod a_refused_project_offers_to_migrate_itself;
 mod a_project_with_a_ron_file_is_refused_at_open;
 mod an_old_users_files_are_converted_once;
+mod an_objects_history_asks_four_ways;
 mod an_objects_history_is_the_lines_that_touched_it;
 mod an_oplog_line_of_another_version_is_refused;
 mod an_unbuilt_workspace_is_refused_with_its_reason;

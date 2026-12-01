@@ -3400,12 +3400,19 @@ fn rows_refusal(
 /// so — the brief's rule for a result that hits its cap.
 ///
 /// **`object` is the other question, and it is answered from the footprint index.** A placement id, a
-/// cell or a region names the lines whose footprint touches it, each with its source, the note it was
-/// written under (#703) and that note's text — so "who moved this wall, and why" is one call and not a
-/// page of parameters. The index is read once per log and kept until the file's size or modification
-/// time moves, which is why a history is a slice of a cached parse and not a second read of the file.
-/// A question about a thing no line touched is an empty list, which is an answer; the flat list has no
-/// cap to narrow with, because the filter is the cap.
+/// cell, a region or a project file names the lines whose footprint touches it, each with its source,
+/// the note it was written under (#703) and that note's text — so "who moved this wall, and why" is one
+/// call and not a page of parameters. The index is read once per log and per open map and kept until
+/// either moves, so a history is a slice of a cached parse and not a second read of the file.
+///
+/// **A history is paged like the flat list**, because a region over a busy map is the whole log's worth
+/// of lines: `since_seq` and `limit` mean the same thing here (counted in the filtered list), the answer
+/// carries the same `next_seq` cursor and `how_to_narrow`, and `total` is how many matched.
+///
+/// **A placement id that is not on the map is refused by name**, the way `frame_view` refuses an id it
+/// cannot find: an empty list cannot be told from a real thing nothing touched. A cell, a region or a
+/// file names a place rather than a row, so nothing can be checked about it and an empty answer is
+/// honest.
 fn oplog_read(
     In(p): In<LogParams>,
     project: Option<ResMut<crate::project::Project>>,
@@ -3418,7 +3425,24 @@ fn oplog_read(
     // caller that passed the wrong id can see it answered about nothing rather than a short list.
     if let Some(object) = p.object.as_ref() {
         let asked = crate::oplog_index::Object::parse(object)
-            .ok_or_else(|| format!("`object` is a placement id, a cell `[x, z]` or a region `[x0, z0, x1, z1]`, not {object}. Nothing was read."))?;
+            .ok_or_else(|| format!("`object` is a placement id, a file path, a cell `[x, z]` or a region `[x0, z0, x1, z1]`, not {object}. Nothing was read."))?;
+        // **A placement must be on the map.** The others name places, and a place nothing touched is an
+        // empty history rather than a mistake.
+        if let crate::oplog_index::Object::Placement(id) = &asked {
+            let known = project
+                .open_map_name
+                .as_deref()
+                .and_then(|name| std::fs::read_to_string(project.maps_dir.join(blueprint_model::naming::map_file_name(name))).ok())
+                .and_then(|text| blueprint_model::map::Map::parse(&text).ok())
+                .is_some_and(|map| map.placements.iter().any(|row| &row.id == id));
+            if !known {
+                return Ok(json!({
+                    "object": object,
+                    "outcome": "refused",
+                    "refusal": format!("no piece `{id}` is on the open map, so it has no history. blueprint_state lists what is. Nothing was read."),
+                }));
+            }
+        }
         let mut fresh;
         let own = match index {
             Some(i) => i.into_inner(),
@@ -3428,12 +3452,20 @@ fn oplog_read(
             }
         };
         let entries = own.history_of(&project, &asked).map_err(|r| r.0)?;
-        let lines: Vec<Value> = entries.iter().map(|e| crate::oplog_index::line_with_note(&project, e)).collect();
+        // **The notes read once**, not once per line: a hundred-line history is one file's text.
+        let notes = crate::oplog_index::notes_of(&project);
+        let total = entries.len() as u64;
+        let from = (p.since_seq as usize).min(entries.len());
+        let take = p.limit.clamp(1, 200);
+        let end = (from + take).min(entries.len());
+        let lines: Vec<Value> = entries[from..end].iter().map(|e| crate::oplog_index::line_with_note(e, &notes)).collect();
+        let next = (end < entries.len()).then_some(end as u64);
         return Ok(json!({
             "object": object,
             "entries": lines,
-            "total": lines.len(),
-            "next_seq": Value::Null,
+            "total": total,
+            "next_seq": next,
+            "how_to_narrow": next.map(|n| format!("pass since_seq={n} to read the rest")),
         }));
     }
     let path = ops::oplog_path(&project);
