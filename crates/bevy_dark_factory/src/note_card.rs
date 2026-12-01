@@ -32,8 +32,9 @@
 //!
 //! **Anchored to the box, never to the pointer.** An overlay that followed the mouse would be a second
 //! thing to read while the hand moves; a box's card stays where the piece is. That is `popover`'s own
-//! rule on the note path, reused rather than re-derived: the anchor is a [`DwellAnchor`] whose own
-//! `Node` is written from the piece's projected box, and the card is its `Placement::Below` child.
+//! rule on the note path, reused rather than re-derived: the anchor is a [`DwellAnchor`], a
+//! `bevy_gooey::placed` node whose `PlacedAt` and `Sizing` carry the piece's projected box, and the
+//! card is its `Placement::Below` child.
 //!
 //! **A transient, spawned on demand and taken down the frame the pointer moves**, not a hidden card
 //! kept around — `follow.rs`'s reveal-on-demand pattern, and the reason the cache below compares the
@@ -815,27 +816,23 @@ struct DwellShown {
 
 /// **Spawn the anchor on the piece's box and the card under it.**
 fn spawn_the_dwell_card(commands: &mut Commands, viewport: Entity, card: &DwellShown) {
-    // **The piece's own box, written here each rebuild**: `HostGeometry` tells the skin to leave these
-    // four numbers alone (a `PlacedAt` it would rewrite every restyle), and the box is invisible — a
-    // popover hangs from it, and nothing is drawn in it.
+    // **The piece's own box in gooey's own terms** (#740): `placed_at` is the one layout path for a
+    // node at a pixel place of its host — absolute at its `PlacedAt`, `Pickable::IGNORE` by the crate's
+    // own rule — and `Sizing` carries the width and the fixed height. **No `HostGeometry`**: that marker
+    // tells the skin to leave the node's geometry alone, and here gooey is the one that writes all four
+    // numbers, as it does for a note's pill. The box is invisible — a popover hangs from it and nothing
+    // is drawn in it.
     let anchor = commands
         .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(card.left),
-                top: Val::Px(card.top),
-                width: Val::Px(card.width),
+            bevy_gooey::placed_at(card.left, card.top),
+            bevy_gooey::Sizing {
+                width: Some(bevy_gooey::Extent::Px(card.width)),
                 // **Clear of any height** rather than the piece's own: the box exists to hang a popover
                 // from, and a header two metres up would otherwise hang the card two metres under its
                 // anchor's bottom edge, off the bottom of the map.
-                height: Val::Px(MIN_DWELL_BOX_PX),
+                height: Some(bevy_gooey::Extent::Px(MIN_DWELL_BOX_PX)),
                 ..default()
             },
-            bevy_gooey::HostGeometry,
-            // **The card takes no pointer** (#740), and the anchor is the card's own box: a plain `Node`
-            // grabs picks by default, so without this the box would swallow the click that places the
-            // next piece under it. `placed`, which a note's pill uses, sets the same thing.
-            bevy::picking::Pickable::IGNORE,
             // **Over the art, and counted against it** (NS-25, #727): a card stands on the map, so
             // `rects.art_share_net` subtracts it from the art's share, as the pills and the note card are.
             crate::chrome::Floats,
