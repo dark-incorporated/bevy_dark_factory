@@ -158,8 +158,9 @@ rules:
   # but a highly transparent one failed (Harrison, Kurtenbach and Vicente 1995, 10.1145/215585.215669), and the lower the
   # contrast the larger the type must be (Cauz, Clarinval and Dumas 2024, 10.1007/s10055-024-00949-6), which a chip's
   # 10-11 px type has no room to answer. So the backing is the sheet's `surface_raised` at full alpha, on the one class
-  # every chip over the map carries — the Night Shift cue and a note's pill — and the WCAG 4.5:1 a reader needs is a fact
-  # of this file rather than a property of the map behind it.
+  # every chip over the map carries — the Night Shift cue and a note's pill — and the 4.5:1 it is held to is this repository's
+  # own rule, stricter than WCAG 1.4.3, which exempts text that is part of a picture; `tests/floating_chips_stay_legible_over_any_art.rs`
+  # checks it against pure black and pure white, not against the map behind the chip.
   ".chrome-float": {background: !Surface 3}
   # A list row (`chrome::row_shape`, gooey's `Role::ListRow`): the chip's inset, and its border is the selection
   # rail alone, two lines on the left that the role lights in the accent while the row is selected, none elsewhere.
