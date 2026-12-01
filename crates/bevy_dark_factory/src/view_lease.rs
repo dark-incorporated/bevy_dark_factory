@@ -333,17 +333,43 @@ mod tests {
         assert!(leases.is_empty(), "a plane or surface the agent itself put back owes the person nothing");
     }
 
+    /// **The section plane is leased in both directions, and an agent's own give-back is owed to nobody.**
+    ///
+    /// Three cases, each with its own store, because they are three different histories of one field:
+    /// a plane taken away, a plane placed, and a plane placed then taken away again. The third is the
+    /// rule `an_agents_own_give_back_leases_nothing` states for surfaces, and this is where it costs a
+    /// real number: the value ended where it first stood, so there is nothing to give back.
     #[test]
     fn the_cut_is_a_lease_in_both_directions() {
-        let mut leases = ViewLeases::default();
-        leases.record_cut(Some(31.0), Some(31.0));
-        assert!(leases.is_empty(), "a plane placed where it already stood is no change");
-        leases.record_cut(None, Some(31.0));
-        assert_eq!(leases.cut().map(CutLease::set), Some(Some(31.0)), "an agent's plane is leased");
-        assert_eq!(leases.cut_was(), Some(None), "and the camera's own range is what it replaced");
-        leases.record_cut(Some(31.0), None);
-        assert_eq!(leases.cut().map(CutLease::set), Some(None), "the camera's range put back is a change too");
-        assert_eq!(leases.cut_was(), Some(Some(31.0)), "and the plane that stood is what the press gives back");
+        // A plane placed where it already stood is no change, in either direction.
+        let mut unmoved = ViewLeases::default();
+        unmoved.record_cut(Some(31.0), Some(31.0));
+        assert!(unmoved.is_empty(), "a plane placed where it already stood is no change");
+        unmoved.record_cut(None, None);
+        assert!(unmoved.is_empty(), "and neither is the camera's own range put back where it already was");
+
+        // **A: the person's plane stands at 31 m, and the agent removes it.**
+        let mut removed = ViewLeases::default();
+        removed.record_cut(Some(31.0), None);
+        assert_eq!(removed.cut().map(CutLease::set), Some(None), "the agent set `no plane`, and that is the value");
+        assert_eq!(removed.cut_was(), Some(Some(31.0)), "and the plane that stood is what the press gives back");
+
+        // **B: no plane stands, and the agent places one at 31 m.**
+        let mut placed = ViewLeases::default();
+        placed.record_cut(None, Some(31.0));
+        assert_eq!(placed.cut().map(CutLease::set), Some(Some(31.0)), "an agent's plane is the value");
+        assert_eq!(placed.cut_was(), Some(None), "and the camera's own range is what it replaced");
+
+        // **C: the agent places a plane and then removes it**: the value ended where it first stood.
+        let mut placed_and_removed = ViewLeases::default();
+        placed_and_removed.record_cut(None, Some(31.0));
+        assert!(!placed_and_removed.is_empty(), "the plane is leased while it stands");
+        placed_and_removed.record_cut(Some(31.0), None);
+        assert!(
+            placed_and_removed.is_empty(),
+            "an agent that put back the plane it placed owes the person nothing, exactly as it owes \
+             nothing for a surface it showed again"
+        );
     }
 
     #[test]
