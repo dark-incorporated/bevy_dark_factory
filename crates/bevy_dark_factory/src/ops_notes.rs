@@ -141,7 +141,7 @@ impl AddParams {
         json!({
             "type": "object",
             "additionalProperties": false,
-            "description": "Leave a draft note on one or more anchors of the map (a piece, a cell, a region or a style area), each a Change to work or a Like to match, for an agent to work.",
+            "description": "Leave a draft note on one or more anchors (a placement, a cell, a region, a style area or a library piece), each a Change to work or a Like to match, for an agent to work.",
             "required": ["text", "anchors"],
             "properties": {
                 "anchors": {
@@ -151,12 +151,13 @@ impl AddParams {
                         "type": "object", "additionalProperties": false, "required": ["subject", "role"],
                         "properties": {
                             "subject": {
-                                "description": "One of `{placement: id}`, `{cell: [x, z]}`, `{region: {rect: [x0, z0, x1, z1]}}` in map metres, or `{style_area: path}`.",
+                                "description": "One of `{placement: id}`, `{cell: [x, z]}`, `{region: {rect: [x0, z0, x1, z1]}}` in map metres, `{style_area: path}`, or `{library_piece: id}` for a piece in the kit.",
                                 "oneOf": [
                                     {"type": "object", "additionalProperties": false, "required": ["placement"], "properties": {"placement": {"type": "string"}}},
                                     {"type": "object", "additionalProperties": false, "required": ["cell"], "properties": {"cell": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}}},
                                     {"type": "object", "additionalProperties": false, "required": ["region"], "properties": {"region": {"type": "object", "additionalProperties": false, "required": ["rect"], "properties": {"rect": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}}}}},
-                                    {"type": "object", "additionalProperties": false, "required": ["style_area"], "properties": {"style_area": {"type": "string"}}}
+                                    {"type": "object", "additionalProperties": false, "required": ["style_area"], "properties": {"style_area": {"type": "string"}}},
+                                    {"type": "object", "additionalProperties": false, "required": ["library_piece"], "properties": {"library_piece": {"type": "string", "description": "The library piece's id, as the Kit's shelf and `library.yaml` name it."}}}
                                 ]
                             },
                             "role": {"type": "string", "enum": ["change", "like"], "description": "`change` is the thing to act on; `like` is the model the person is matching, read and never written."}
@@ -1114,7 +1115,15 @@ pub(crate) fn footprint(e: &crate::ops::Entry, map: &blueprint_model::map::Map) 
     }
     cells.sort();
     cells.dedup();
-    notes::Footprint { op: e.operation_id.clone(), placements: ids, cells }
+    // **The library piece it wrote, by the one scope key** (#732): the same `id` `undo_target` scopes a
+    // library change by, asked only of the operations that write a piece, so a placement's `id` is never
+    // read as a piece's.
+    let pieces: Vec<String> = crate::ops::writes_a_library_piece(&e.operation_id)
+        .then(|| crate::ops::scope_key(&e.operation_id, e.after.as_ref()))
+        .flatten()
+        .into_iter()
+        .collect();
+    notes::Footprint { op: e.operation_id.clone(), placements: ids, cells, pieces }
 }
 
 fn state_with_rows(ctx: &Ctx) -> Option<serde_json::Value> {
@@ -2139,6 +2148,16 @@ pub fn fence_refusal_naming(
     // `other` with nothing looked at — the hole #706 closed for the `agent` field. Every volume file
     // the trial wrote is compared with the real one, so whatever map a call named is measured.
     change.carves = carves_written(&project.blueprint_dir, &blueprint_dir);
+    // **The library pieces the trial wrote** (#732), read from the outcome the way the log will record it:
+    // `piece_set_note`'s `after` names its piece, and a library write changes no map row, so without this
+    // the change would be an empty one and the fence would wave it through. Asked only of the operations
+    // that write a piece, so a placement's id is never taken for one.
+    if let Ok(outcome) = &ran
+        && crate::ops::writes_a_library_piece(op)
+        && let Some(piece) = crate::ops::scope_key(op, outcome.after.as_ref())
+    {
+        change.library_pieces.push(piece);
+    }
     let _ = std::fs::remove_dir_all(&scratch_root);
     ran.ok()?;
     if change == notes::Change::default() {
