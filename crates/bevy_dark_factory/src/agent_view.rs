@@ -73,6 +73,11 @@ pub struct AgentChangeLook {
     pub params: Value,
     /// The change in words, which the follow's chip says when it goes there.
     pub text: String,
+    /// **The line's own `seq`** (NS-16, #724), so a Look that lands moves the watermark to this change
+    /// and the cue stops counting it. `None` for a row that is not one logged change (a person's own
+    /// history row still names its line, so this is the change's; it stays `Option` because a Look is
+    /// also asked for by surfaces that hold no log line at all).
+    pub seq: Option<u64>,
 }
 
 /// **The Undo button of a history row**, carrying the id of the change it takes back (NV-10, #387). The inverse is the one the log recorded, run
@@ -99,6 +104,9 @@ pub struct Change {
     pub text: String,
     /// **The operation's id in the log**, which is what an undo names (`operation_undo`'s own key).
     pub operation_id: String,
+    /// **The line's own `seq`** (NS-16, #724): what a Look that lands on this change moves the
+    /// watermark to.
+    pub seq: u64,
 }
 
 /// What the history last looked at, so the log is read when it moved and the column is rebuilt when its rows did.
@@ -119,6 +127,7 @@ pub struct AgentViewPlugin;
 impl Plugin for AgentViewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PendingLook>()
+            .init_resource::<UnseenCache>()
             .add_systems(OnEnter(Screen::Editor), spawn_agent_panel.run_if(Workspace::agent_is_open).after(FrameSystems))
             .add_systems(Update, draw_the_history.run_if(in_state(Screen::Editor)).run_if(Workspace::agent_is_open))
             // Runs in every workspace: the Look is carried out on the Map, after it has been left for.
@@ -142,6 +151,7 @@ fn agent_changes_of(entries: &[crate::ops::Entry], count: usize) -> Vec<Change> 
         .map(|e| Change {
             operation: e.op.clone(),
             operation_id: e.operation_id.clone(),
+            seq: e.seq,
             params: e.params.clone(),
             text: match e.result.as_deref().filter(|r| !r.is_empty()) {
                 Some(result) => format!("{}: {result}", e.op),
@@ -168,6 +178,131 @@ fn tail_entries(path: &std::path::Path) -> Option<(Vec<crate::ops::Entry>, bool)
     }
     let entries = lines.filter_map(|line| serde_json::from_str::<crate::ops::Entry>(line).ok()).collect();
     Some((entries, start > 0))
+}
+
+/// **Every agent change from the cursor `seen` on, oldest first, from the log's last [`TAIL_BYTES`]**
+/// (NS-16, #724).
+///
+/// `None` means the tail does not reach back to `seen`, so the count it answers is a floor rather than
+/// the whole of it: the caller says `at least N` rather than a number it does not have.
+///
+/// **Oldest first**, because these are the changes a Look walks: the person missed them in the order the
+/// Night Shift made them.
+pub fn unseen_agent_changes(root: &std::path::Path, seen: u64) -> Unseen {
+    OPLOG_READS.fetch_add(1, Ordering::Relaxed);
+    let path = crate::ops::oplog_path_at(root);
+    let (entries, cut) = match tail_entries(&path) {
+        Some(read) => read,
+        // **No window at all**: the whole log, which is every change there is.
+        None => (crate::ops::read_entries(&path), false),
+    };
+    // **The oldest line the window holds**, which is what says whether the cursor is inside it: a window
+    // that begins after `seen` is missing lines the person has not been shown, so its count is a floor.
+    // An empty window that was cut is unknown for the same reason.
+    let oldest = entries.first().map(|e| e.seq);
+    let complete = !cut || oldest.is_some_and(|oldest| oldest <= seen);
+    let undone: HashSet<&str> = entries.iter().filter_map(|e| e.undoes.as_deref()).collect();
+    let unseen: Vec<Change> = entries
+        .iter()
+        .filter(|e| {
+            e.source == crate::ops::Source::Agent
+                && e.outcome == "applied"
+                && e.undoes.is_none()
+                && !undone.contains(e.operation_id.as_str())
+        })
+        // **`>= seen`**: `seen` is the cursor [`crate::looked::Looked`] keeps — the first line the
+        // person has not been shown — not the last one they were.
+        .filter(|e| e.seq >= seen)
+        .map(|e| Change {
+            operation: e.op.clone(),
+            operation_id: e.operation_id.clone(),
+            seq: e.seq,
+            params: e.params.clone(),
+            text: match e.result.as_deref().filter(|r| !r.is_empty()) {
+                Some(result) => format!("{}: {result}", e.op),
+                None => e.op.clone(),
+            },
+        })
+        .collect();
+    Unseen { changes: unseen, complete }
+}
+
+/// **The cue's last read of the operation log**, filtered to what a Look can actually show (NS-16, #724).
+///
+/// **The count is drawn every frame and the log changes rarely**, so the read is kept: keyed by the log's
+/// own length and mtime, exactly as [`draw_the_history`]'s `Watch` is, plus the cursor asked with. Without
+/// it the cue re-read the tail on every frame — measured, 60 reads in 60 frames of a log that did not
+/// change, which is the ratchet `the_agent_workspace_holds_the_night_shift` holds.
+///
+/// **A change with nothing on the map to frame is not counted.** A note's claim, ask or release is shown
+/// by its card and by the cue's own Asks state (#723); terrain, a carve and a style page are shown by the
+/// panel that holds them. The cue's Look could not walk to any of them, so counting them would leave a
+/// number that three presses never clear — the issue's "a change with nothing to frame is named in the cue
+/// for one step, and the watermark passes it", answered as: it is never counted, because the surface that
+/// shows it is not the cue.
+#[derive(Resource, Default, Debug)]
+pub struct UnseenCache {
+    seen: Option<Seen>,
+    changes: Vec<Change>,
+    complete: bool,
+}
+
+/// **What an answer was for**: the project, the file's shape, and the cursor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Seen {
+    root: PathBuf,
+    length: Option<u64>,
+    modified: Option<std::time::SystemTime>,
+    seq: u64,
+}
+
+impl UnseenCache {
+    /// **The changes a Look can walk to**, oldest first, read only when the file or the cursor moved.
+    pub fn current(&mut self, root: &std::path::Path, seq: u64, open: Option<&crate::project::OpenMap>) -> &[Change] {
+        let path = crate::ops::oplog_path_at(root);
+        let meta = std::fs::metadata(&path).ok();
+        let key = Seen {
+            root: root.to_owned(),
+            length: meta.as_ref().map(std::fs::Metadata::len),
+            modified: meta.and_then(|m| m.modified().ok()),
+            seq,
+        };
+        if self.seen.as_ref() != Some(&key) {
+            let unseen = unseen_agent_changes(root, seq);
+            // **Asked of the operation itself**, through the one function the preview and the reveal
+            // already use, so the cue's count and the walk cannot disagree about what there is to see.
+            let ctx = crate::ops::Ctx { project: None, open: open.cloned(), source: crate::ops::Source::Human, ..crate::ops::Ctx::default() };
+            let registry = crate::ops::registry();
+            self.changes = unseen
+                .changes
+                .into_iter()
+                .filter(|change| match registry.iter().find(|op| op.name() == change.operation) {
+                    Some(op) => crate::follow::request_of(&crate::ops::preview_shows(&ctx, op.as_ref(), &change.params)).is_some(),
+                    None => true,
+                })
+                .collect();
+            self.complete = unseen.complete;
+            self.seen = Some(key);
+        }
+        &self.changes
+    }
+
+    /// **Whether the read reached back to the cursor**, so the count is a number and not a floor.
+    pub fn complete(&self) -> bool {
+        self.complete
+    }
+}
+
+/// **What the log holds after a watermark**, and whether that is all of it (NS-16, #724).
+///
+/// `complete` is false when the window read stops after the watermark, so `changes.len()` is a floor:
+/// the cue says `at least N` rather than a number the read does not have.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Unseen {
+    /// The agent's applied, not-undone changes after the watermark, oldest first.
+    pub changes: Vec<Change>,
+    /// Whether the read reached back to the watermark, so `changes` is every one of them.
+    pub complete: bool,
 }
 
 /// **The agent's last `count` applied changes, newest first**, from the project's operation log. Counts as one read.
@@ -288,7 +423,7 @@ fn draw_the_history(
                     });
                     r.spawn((
                         bevy_gooey::button("Look"),
-                        AgentChangeLook { operation: row.operation.clone(), params: row.params.clone(), text: row.text.clone() },
+                        AgentChangeLook { operation: row.operation.clone(), params: row.params.clone(), text: row.text.clone(), seq: Some(row.seq) },
                     ));
                     r.spawn((bevy_gooey::button("Undo this"), AgentChangeUndo(row.operation_id.clone())));
                 });
@@ -444,7 +579,13 @@ fn finish_the_look(
     following.look_now();
     // **The row's own words**, which for a person's own change are the person's: a chip that said "the
     // agent's change" over a row a person made was wrong about who did it (#716's review).
-    following.request_named(request, look.text.clone());
+    //
+    // **A row that is a log line carries its `seq`** (NS-16, #724): the camera landing on it is the
+    // person seeing it, and the watermark moves so the cue stops counting it.
+    match look.seq {
+        Some(seq) => following.request_at(request, look.text.clone(), seq),
+        None => following.request_named(request, look.text.clone()),
+    }
     pending.0 = None;
 }
 

@@ -358,9 +358,13 @@ Your own edits are not affected, and the pause is not saved: the next session st
 |---|---|---|
 | Asks | `Asks: <the question's first 60 characters>` | **Answer** opens the note's card, or asks a held hand-back now |
 | Refused | `Refused: <n> writes while paused`, `<n>` this pause's own count | **Resume writes** turns the pause off; **Hide** puts it away until the next refusal — so a later pause that begins its count again still shows its first refusal |
-| Changed | the change's own words, `— Look` | **Look** shows the oldest change now |
+| Changed | `<n> change(s) since you looked`, `— Look`, or `at least <n>` when more changes sit past the log's last 64 KiB | **Look** frames the oldest change the Night Shift made that you have not been shown |
 
 None of the three buttons is a registered operation: `Resume writes` is your switch, `Answer` is you answering, and no agent can reach either. The cue is absent when it has nothing to say, and nothing in it animates.
+
+**The count survives your hands on the view.** Dragging, orbiting or scrolling cancels the camera's own moves, but it does not throw the changes away: the number is measured from `looked.yaml`, the last change you were shown, not from the camera's queue. So three pieces placed while you were dragging are `3 changes since you looked` when you let go. **Shift+Cmd+L** (or the cue's **Look**) frames them one press at a time, oldest first, and the number falls by one with each; when it reaches zero the cue goes. A change with nothing on the map to frame — a note's claim, a terrain carve, a style page — is not counted: the surface that shows it is its own (the Asks state, the Design workspace, the World panel), and the cue's Look could never walk to it.
+
+**`looked.yaml`** sits in the project's session directory beside `session.yaml` and holds one number: the oldest change you have not been shown. It is written when a view lands on a change and when you press **Look**, and it is read again on the next launch, so the count is not reset by closing the editor.
 
 ## See what the agent did, and take it back
 

@@ -299,6 +299,10 @@ fn on_history_look(activate: On<bevy_gooey::Activate>, looks: Query<&InspectorHi
         operation: look.operation.clone(),
         params: look.params.clone(),
         text: look.text.clone(),
+        // **The strip's rows are history rows with no log line of their own** (NS-16, #724): the reveal
+        // and the follow still show the change, and a Look from here moves no watermark, so a count the
+        // person is reading on the map is not spent by a row the Map never showed.
+        seq: None,
     });
     // The Map is where the frame is drawn; the pending Look survives the switch (a `Session` resource).
 }

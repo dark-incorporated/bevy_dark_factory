@@ -131,7 +131,9 @@ tab, `Cmd/Ctrl+Shift+T` reopens the last one closed, and `Ctrl+Tab` (with Shift,
   always the open map, and nothing else chooses it.
 - **Session state is the person's, not the project's.** The open tabs are saved in
   `<data_dir>/Blueprint/projects/<hash of root>/session.yaml`, so committing a project never commits
-  somebody's tabs, and they come back when the project is opened again.
+  somebody's tabs, and they come back when the project is opened again. `looked.yaml` sits beside it: the
+  oldest of the Night Shift's changes this person has not been shown, which is what the one cue's
+  `<n> changes since you looked` counts (NS-16, #724).
 - **A tab whose thing no longer exists** (a file deleted outside the editor) closes, and the status line
   names it.
 
