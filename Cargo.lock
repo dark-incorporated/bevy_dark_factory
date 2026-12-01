@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "bevy_dark_factory"
-version = "0.8.9"
+version = "0.9.0"
 dependencies = [
  "accesskit",
  "alacritty_terminal",
