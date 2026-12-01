@@ -299,6 +299,11 @@ fn pressing_the_cards_yes_writes_the_answer_at_the_note() {
         note.history
     );
 
+    // **And the receipt said so**, not a toast: the card is the answer, the line is the receipt, and a
+    // person who pressed Yes needs to see their own word land.
+    let said = app.world().resource::<EditorState>().status.line().to_owned();
+    assert!(said.contains("answered") && said.contains("n1"), "the receipt names the note it answered: {said:?}");
+
     // **And the log has the line**, which is what an agent reads to go on.
     let project = app.world().resource::<Project>().clone();
     let entries = ops::read_entries_strict(&project, "which operations the answer was").unwrap_or_else(|e| panic!("{}", e.0));
@@ -319,11 +324,4 @@ fn the_card_names_the_note_it_is_about() {
     zen(&mut app);
     let named = app.world_mut().query::<&NoteCard>().iter(app.world()).next().map(|c| c.0.clone());
     assert_eq!(named.as_deref(), Some("n1"), "the card is the one for note n1");
-    // **And the status line said so**, not a toast: the card is the answer, the line is the receipt.
-    let state = app.world().resource::<EditorState>();
-    let said = state.status.line().to_owned();
-    assert!(
-        said.contains("answered") && said.contains("n1"),
-        "the receipt names the note it answered: {said:?}"
-    );
 }
