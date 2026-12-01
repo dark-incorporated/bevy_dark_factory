@@ -417,7 +417,8 @@ fn finish_the_look(
     let (Some(mut revealing), Some(mut following), Some(mut state)) = (revealing, following, state) else { return };
     let ctx = crate::ops::Ctx { project: project.as_deref().cloned(), open: open.as_deref().cloned(), source: crate::ops::Source::Human, ..crate::ops::Ctx::default() };
     let Some(op) = crate::ops::registry().into_iter().find(|op| op.name() == look.operation) else {
-        state.status.problem(format!("the agent's change `{}` is not an operation this editor knows, so there is no page to show it on", look.operation));
+        // **Whoever made the line**, since the strip's Look reaches this for a person's own row too.
+        state.status.problem(format!("the change `{}` is not an operation this editor knows, so there is no page to show it on", look.operation));
         pending.0 = None;
         return;
     };

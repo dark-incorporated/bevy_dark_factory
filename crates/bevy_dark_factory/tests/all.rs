@@ -102,6 +102,7 @@ mod the_notes_view_follows_the_project_index;
 mod the_operation_index_is_compact;
 mod the_oplog_view_follows_the_project_index;
 mod the_plots_legend_wraps_inside_its_panel;
+mod the_strips_controls_are_targets_the_audit_can_hit;
 mod the_world_sections_text_is_at_the_type_scales_sizes;
 mod the_self_test_cards_rows_each_carry_an_led;
 mod the_terminal_agent_row_follows_its_state_in_place;

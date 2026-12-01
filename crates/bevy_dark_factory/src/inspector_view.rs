@@ -130,6 +130,14 @@ impl Plugin for InspectorPlugin {
 /// budget — enough for the morning's work on one wall and short enough to read without scrolling.
 pub const HISTORY_STRIP_ROWS: usize = 7;
 
+/// **How tall a strip row's controls are**, in logical pixels: the skin's `bar_h` token, which is the
+/// editor's own target height for a button (`docs/ui/target-allow.yaml` lists the chips that are 23 px,
+/// and this strip's controls must not join them). NS-23 adds two targets per row, so they are the skin's
+/// size rather than a bare `button(..)` at whatever gooey defaults to.
+fn history_button_h() -> f32 {
+    crate::style::metrics().layout.bar_h
+}
+
 /// **One row of the strip**: what the log said about one line, in the words a person reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryRow {
@@ -244,15 +252,27 @@ fn draw_the_history(
                         };
                         crate::chrome::row_value(col, line, crate::chrome::ink().text, HistoryStripRow);
                     });
+                    // **The skin's target height**, so the audit sees them at `bar_h` and not at
+                    // gooey's default: NS-23 adds two targets a row and neither may be under 24 px.
+                    let sized = bevy_gooey::Sizing {
+                        width: None,
+                        height: Some(bevy_gooey::Extent::Px(history_button_h())),
+                        ..default()
+                    };
                     r.spawn((
                         bevy_gooey::button("Look"),
+                        sized,
                         InspectorHistoryLook {
                             operation: row.operation.clone(),
                             params: row.params.clone(),
                             text: row.result.clone(),
                         },
                     ));
-                    r.spawn((bevy_gooey::button("Undo"), InspectorHistoryUndo { operation_id: row.operation_id.clone() }));
+                    r.spawn((
+                        bevy_gooey::button("Undo"),
+                        sized,
+                        InspectorHistoryUndo { operation_id: row.operation_id.clone() },
+                    ));
                 });
         }
     });
