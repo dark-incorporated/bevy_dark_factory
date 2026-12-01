@@ -583,10 +583,20 @@ fn next_press_words(view: ShellView) -> &'static str {
 /// **The control, spawned at the status band's end** by `chrome::spawn_status_band`, after the hint: the band is
 /// where the editor says what the whole shell is doing, and the hint's key badge settles to the hint's left, so
 /// nothing is drawn over it. A chip, as the band's `Terminal` label is: one click is its gesture.
+///
+/// **The chip never gives way and never wraps** (NS-25, #727). It is the band's last item, and at 1024 x 640 the
+/// hint beside it is long enough that a shrinking chip wrapped `Art NN%` onto two lines: a 24-px target became 38 px
+/// tall and hung 3.7 px below the window, which is `the_shell_keeps_its_floors_at_every_window`'s third rule failing.
+/// The hint is the item with room to give (it is prose), so the chip keeps its words' width and the hint wraps first.
 pub fn spawn_the_art_share(band: &mut ChildSpawnerCommands) {
     let ink = crate::chrome::ink();
     crate::chrome::chip(band, ArtShare, &art_share_words(None), crate::chrome::text::CONTROL, ink.text, ink.bar_bg, ink.panel_edge)
-        .insert((Name::new("art share"), bevy_gooey::Tooltip::new(next_press_words(ShellView::default()))));
+        .insert((
+            Name::new("art share"),
+            // `flex_shrink: 0`: the chip's width is its words', so the row squeezes the hint instead.
+            bevy_gooey::TextFlow { shrink: Some(0.0), ..default() },
+            bevy_gooey::Tooltip::new(next_press_words(ShellView::default())),
+        ));
 }
 
 /// **The label follows the measurement, and the hover and the accessible name follow the view.** Measured only
@@ -608,7 +618,9 @@ fn paint_the_art_share(
     if !(moved || fresh || view.is_changed()) {
         return;
     }
-    let (viewport, window) = crate::ops_brp::measure_rects(rects.iter());
+    let (viewport, window) = crate::ops_brp::measure_rects(
+        rects.iter().map(|(node, at, is_viewport, has_parent, _, _)| (node, at, is_viewport, has_parent)),
+    );
     let words = art_share_words(crate::ops_brp::art_share(viewport, window));
     let next = next_press_words(*view);
     let tip = format!("{next} — {}", crate::terminal_pane::chord_words(&crate::chords::chord(crate::chords::Fixed::ShellZen)));
@@ -655,6 +667,7 @@ fn float_the_art_share(
     frame: Option<Res<Frame>>,
     mut controls: Query<(Entity, &ChildOf, &mut Node), With<ArtShare>>,
     children: Query<&Children>,
+    floats: Query<(), With<crate::chrome::Floats>>,
     mut home: Local<usize>,
     mut commands: Commands,
 ) {
@@ -679,6 +692,16 @@ fn float_the_art_share(
             node.position_type = PositionType::Relative;
             node.right = Val::Auto;
             node.bottom = Val::Auto;
+        }
+        // **The marker follows the view, not the control** (NS-25, #727): in Work the control is a chip in the
+        // band's flow, which takes no art; in Look it is drawn out of the flow over the map, and
+        // `rects.art_share_net` subtracts it. Written only on a change, like the geometry above.
+        if look != floats.contains(control) {
+            if look {
+                commands.entity(control).insert(crate::chrome::Floats);
+            } else {
+                commands.entity(control).remove::<crate::chrome::Floats>();
+            }
         }
     }
 }

@@ -779,11 +779,27 @@ pub struct NodeRect {
 /// layout, so a caller can tell "not laid out yet" from "zero". `art_share` is [`art_share`] of the two —
 /// the number the status band's `Art` control reads (`shell_view::ArtShare`), so the label and the state
 /// cannot disagree.
+///
+/// **A caller with no overlays known** reads this form, which is [`the_rects_floating`] with none: the two
+/// rects and their share, and `art_share_net` equal to `art_share` because nothing floats. The editor itself
+/// always has something that might float, so it reads that form with its [`crate::chrome::Floats`] nodes.
 pub fn the_rects(viewport: Option<NodeRect>, window: Option<NodeRect>) -> serde_json::Value {
+    the_rects_floating(viewport, window, &[])
+}
+
+/// **[`the_rects`], with what floats over the art** (NS-25, #727): the same two rects and `art_share`, plus
+/// `art_share_net` — [`art_share_net`] of the three. Exact, because the net is the union of the floating
+/// rects by coordinate compression, not a sum that counts an overlap twice.
+pub fn the_rects_floating(viewport: Option<NodeRect>, window: Option<NodeRect>, floating: &[NodeRect]) -> serde_json::Value {
     let at = |r: Option<NodeRect>| {
         r.map_or(serde_json::Value::Null, |r| json!([r.x, r.y, r.w, r.h]))
     };
-    json!({"viewport": at(viewport), "window": at(window), "art_share": art_share(viewport, window)})
+    json!({
+        "viewport": at(viewport),
+        "window": at(window),
+        "art_share": art_share(viewport, window),
+        "art_share_net": art_share_net(viewport, window, floating),
+    })
 }
 
 /// **The art's share of the window** (#669): the viewport's area over the window's, a fraction from 0
@@ -794,14 +810,109 @@ pub fn art_share(viewport: Option<NodeRect>, window: Option<NodeRect>) -> Option
     (whole > 0.0).then(|| viewport.w * viewport.h / whole)
 }
 
+/// **The art's share of the window net of what floats over it** (NS-25, #727): the viewport's area less the
+/// union of `floating` clipped to the viewport, over the window's. It is `None` exactly when [`art_share`] is,
+/// so the two readings are missing together and neither is ever a silent `0`.
+///
+/// **The union, not a sum.** Two chips over one another cover the art once; a sum would report the art smaller
+/// than the person sees it, and the overlap is exactly the case a sweep over windows and overlay states meets.
+/// The union is exact by coordinate compression: every rect's clipped edges become a grid, and each cell is
+/// counted once when any rect covers its centre.
+///
+/// Jiang, Du, Lutteroth and Stuerzlinger 2019 ([10.1145/3290605.3300643](https://doi.org/10.1145/3290605.3300643))
+/// is why an overlay is an order in which widgets are given up, and Gajos, Weld and Wobbrock 2010
+/// ([10.1016/j.artint.2010.05.005](https://doi.org/10.1016/j.artint.2010.05.005)) why the sizes are chosen
+/// rather than generated: the number this reports is what those choices cost the art.
+pub fn art_share_net(viewport: Option<NodeRect>, window: Option<NodeRect>, floating: &[NodeRect]) -> Option<f32> {
+    art_share(viewport, window)?;
+    let (viewport, window) = (viewport?, window?);
+    let covered = covered_area(viewport, floating);
+    Some((viewport.w * viewport.h - covered).max(0.0) / (window.w * window.h))
+}
+
+/// **How much of `viewport` the `floating` rects cover between them**, in the same logical px: their union,
+/// clipped to the viewport, by coordinate compression.
+///
+/// A rect with no area covers nothing; one wholly outside the viewport is dropped before the grid is built, so
+/// a chip parked off the art costs the grid nothing.
+fn covered_area(viewport: NodeRect, floating: &[NodeRect]) -> f32 {
+    // **Clipped to the viewport first**: what a chip covers outside the art is not art.
+    let (left, top) = (viewport.x, viewport.y);
+    let (right, bottom) = (viewport.x + viewport.w, viewport.y + viewport.h);
+    let clipped: Vec<(f32, f32, f32, f32)> = floating
+        .iter()
+        .filter(|r| r.w > 0.0 && r.h > 0.0)
+        .map(|r| {
+            (
+                r.x.max(left),
+                r.y.max(top),
+                (r.x + r.w).min(right),
+                (r.y + r.h).min(bottom),
+            )
+        })
+        .filter(|(x0, y0, x1, y1)| x1 > x0 && y1 > y0)
+        .collect();
+    if clipped.is_empty() {
+        return 0.0;
+    }
+    // **The grid the rects' own edges cut**: between two adjacent edges every rect is either wholly over a
+    // cell or not over it at all, so one centre decides the cell.
+    let mut xs: Vec<f32> = clipped.iter().flat_map(|(x0, _, x1, _)| [*x0, *x1]).collect();
+    let mut ys: Vec<f32> = clipped.iter().flat_map(|(_, y0, _, y1)| [*y0, *y1]).collect();
+    xs.sort_by(f32::total_cmp);
+    xs.dedup();
+    ys.sort_by(f32::total_cmp);
+    ys.dedup();
+    let mut area = 0.0;
+    for pair in xs.windows(2) {
+        let (x0, x1) = (pair[0], pair[1]);
+        if x1 <= x0 {
+            continue;
+        }
+        let cx = (x0 + x1) * 0.5;
+        for row in ys.windows(2) {
+            let (y0, y1) = (row[0], row[1]);
+            if y1 <= y0 {
+                continue;
+            }
+            let cy = (y0 + y1) * 0.5;
+            if clipped.iter().any(|(x0, y0, x1, y1)| cx > *x0 && cx < *x1 && cy > *y0 && cy < *y1) {
+                area += (x1 - x0) * (y1 - y0);
+            }
+        }
+    }
+    area
+}
+
 /// **What [`measure_rects`] reads of a node**: its layout, where it is drawn, whether it is the viewport, and
-/// whether it has a parent — `blueprint/state` and the status band's `Art` control query exactly this.
+/// whether it has a parent — `blueprint/state` and the status band's `Art` control query exactly this. The
+/// last field is whether the node draws **out of the flow over the artwork** ([`crate::chrome::Floats`], NS-25,
+/// #727), which `rects.art_share_net` subtracts from the art.
 pub type RectNode = (
     &'static ComputedNode,
     &'static bevy::ui::UiGlobalTransform,
     Has<crate::chrome::ViewportSlot>,
     Has<ChildOf>,
+    Has<crate::chrome::Floats>,
+    Option<&'static bevy::prelude::InheritedVisibility>,
 );
+
+/// **What floats over the art, as rects** (NS-25, #727): every laid-out [`crate::chrome::Floats`] node the person
+/// can see, in the same logical px as [`measure_rects`]'s two, so [`art_share_net`] subtracts like from like.
+///
+/// **A node nobody can see is not floating.** A chip that lays out to nothing covers no art, and neither does a
+/// pill `note_card::place_note_markers` has hidden because its anchor does not project — the two ways a marker
+/// stays in the tree while drawing nothing. Both are dropped here, so a hidden chip never flatters the art.
+pub fn measure_floating<'a>(
+    nodes: impl IntoIterator<Item = (&'a ComputedNode, &'a bevy::ui::UiGlobalTransform, bool, bool)>,
+) -> Vec<NodeRect> {
+    nodes
+        .into_iter()
+        .filter(|(_, _, floats, shown)| *floats && *shown)
+        .map(|(node, at, _, _)| node_rect(node, at))
+        .filter(|r| r.w > 0.0 && r.h > 0.0)
+        .collect()
+}
 
 /// **Find the two rects among the laid-out nodes** (#665): the node marked [`crate::chrome::ViewportSlot`],
 /// and the largest UI root — a node with no parent — by area. One function for `blueprint/state` and the
@@ -1408,7 +1519,15 @@ fn editor_state(
     // **The viewport is the marked node; the window is the widest unmarked one** ([`measure_rects`], the
     // function the status band's `Art` control reads too, #669). Computed here rather than inside `json!`:
     // that macro's parser reads a `>` in a type annotation as a comparison and refuses the whole object (#665).
-    let (viewport_rect, window_rect) = measure_rects(rects.iter());
+    let (viewport_rect, window_rect) = measure_rects(
+        rects.iter().map(|(node, at, is_viewport, has_parent, _, _)| (node, at, is_viewport, has_parent)),
+    );
+    // **What floats over the art** (NS-25, #727): the chips the person reads over the map, subtracted from the
+    // share the `Art` label reports. Only what is drawn counts: a hidden pill or a chip laid out to nothing
+    // covers no art.
+    let floating = measure_floating(
+        rects.iter().map(|(node, at, _, _, floats, shown)| (node, at, floats, shown.is_none_or(|shown| shown.get()))),
+    );
     let workbench = screen.as_ref().is_some_and(|s| *s.get() == crate::screen::Screen::Editor);
     // **The agent's presentation, and the person's answer to it** (S1.7). `None` until an agent
     // presents something; then an object whose `answer` is `null` while the question is up. This is
@@ -1710,7 +1829,7 @@ fn editor_state(
         // *"is the art most of the screen"* had to `world.query` for `Camera` and `ComputedNode`
         // to find out, which is the gap this closes. Logical px, from the laid-out nodes; `None`
         // before the first layout, so a caller can tell "not laid out yet" from "zero".
-        "rects": the_rects(viewport_rect, window_rect),
+        "rects": the_rects_floating(viewport_rect, window_rect, &floating),
         // **The game's verdict on the last reload** (S3.5): null, "pending", or {ok, message, at_unix_ms}.
         "game": game.as_deref().map_or(Value::Null, |g| g.state_json(open.as_ref().map(|o| o.map_path.as_path()))),
         // **The editor's own verdicts** on the files it watches and draws (#200, H3): `{ok, seq, kinds}`,
@@ -4099,7 +4218,10 @@ impl Plugin for OpsBridgePlugin {
                 "blueprint/state",
                 "What the editor is holding right now: the open map and its bounds, how many \
                  pieces it has, what is armed, what is selected, which workspace and panel are open, and \
-                 what the editor last said, and which placements are pinned and why. A read. \
+                 what the editor last said, and which placements are pinned and why. rects holds the \
+                 viewport and the window in logical px, art_share (the viewport's area over the \
+                 window's, what the status band's Art control shows) and art_share_net (that area less \
+                 the union of every chip drawn out of the flow over the viewport, clipped to it). A read. \
                  The screen, the workspace and the panel are three different answers and each is said \
                  once: screen is what is on screen (launcher, loading, project or editor); ui.workspace \
                  is which workspace is open, or null before one is; ui.panels are the panels that \

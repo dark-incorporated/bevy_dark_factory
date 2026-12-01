@@ -453,6 +453,9 @@ fn spawn_the_console(mut commands: Commands, frame: Res<chrome::Frame>) {
             bevy_gooey::ShownFollow::closed(),
             BackgroundColor(chrome::ink().panel_bg),
             BorderColor::all(chrome::ink().key),
+            // **Over the art, and counted against it** (NS-25, #727): the console stands over the viewport, hidden until
+            // its chord and laid out to nothing while it is closed.
+            crate::chrome::Floats,
             ConsoleOverlay,
             Hovered::default(),
         ))

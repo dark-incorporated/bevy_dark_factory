@@ -328,6 +328,16 @@ fn sync_note_cards(
                 bevy_gooey::placed(UiRect::all(Val::Auto)),
                 bevy_gooey::FocusRegion::navigate(),
                 GlobalZIndex(crate::style::metrics().z.balloon),
+                // **Over the art, and counted against it** (NS-25, #727): a pill stands on the map at its
+                // note's anchor, so `rects.art_share_net` subtracts it from the art's share.
+                crate::chrome::Floats,
+                // **The floating backing and nothing else** (NS-26, #728): `placed` already makes this a `Role::Chip`
+                // and `.chrome-float` gives it the sheet's opaque fill. **Not `.chrome-chip`**, which is a text chip's
+                // inset: the pill is a 24 px square that must stay exactly the button's size, and the padding that class
+                // adds grew the box enough to fail `a_note_in_the_docks_band_keeps_its_pill` at a note 14 px inside the
+                // slot's edge. The glyph inside is a `bevy_gooey::button` the skin paints with its own
+                // `surface_raised`, so its words are judged against that button's fill.
+                bevy_gooey::StyleClass::of("chrome-float"),
                 NotePill { id: id.clone() },
                 bevy::prelude::AccessibleLabel::new(name),
             ));
@@ -363,6 +373,8 @@ fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, im
     // component and Bevy refuses the whole bundle, so the card's layer is gooey's.
     let mut card = commands.spawn((
         bevy_gooey::popover(pill, bevy_gooey::Placement::Below),
+        // **Over the art, and counted against it** (NS-25, #727): the card opens at its pill on the map.
+        crate::chrome::Floats,
         NoteCard(id.to_owned()),
     ));
     card.with_children(|p| {

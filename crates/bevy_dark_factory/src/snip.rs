@@ -486,6 +486,9 @@ pub fn snip_overlay(
             bevy_gooey::InkOverride { edge: Some(chrome::ink().accent), ..default() },
             BorderColor::all(chrome::ink().accent),
             BackgroundColor(chrome::ink().snip_wash),
+            // **Over the art, and counted against it** (NS-25, #727): the drag rectangle and its note ride the pointer
+            // over the map.
+            crate::chrome::Floats,
         ))
         .with_children(|p| {
             p.spawn((

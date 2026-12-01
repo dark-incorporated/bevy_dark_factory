@@ -1748,19 +1748,24 @@ fn draw_the_look_chip(
         commands.entity(entity).despawn();
     }
     let class = match chip.cue {
-        Cue::Changed => "chrome-chip follow-look-chip night-cue-changed",
-        Cue::Asks => "chrome-chip follow-look-chip night-cue-asks",
-        Cue::Refused => "chrome-chip follow-look-chip night-cue-refused",
+        Cue::Changed => "chrome-chip chrome-float follow-look-chip night-cue-changed",
+        Cue::Asks => "chrome-chip chrome-float follow-look-chip night-cue-asks",
+        Cue::Refused => "chrome-chip chrome-float follow-look-chip night-cue-refused",
     };
     let mut root = commands.spawn((
         LookChipNode,
         CueState(chip.cue),
+        // **Over the art, and counted against it** (NS-25, #727): the cue is one of the chips
+        // `rects.art_share_net` subtracts, because it stands in the corner of the map and covers what the
+        // person is drawing there.
+        crate::chrome::Floats,
         // The cue stands over the viewport rather than in a flow, which is what "over the viewport" means: placed at the viewport's corner (the system keeps `PlacedAt` on it),
         // its words and its state's buttons in a line, a chip's inset and corner (the sheet's `.chrome-chip`).
         bevy_gooey::placed(UiRect { left: Val::Px(home.x), top: Val::Px(home.y), ..UiRect::all(Val::Auto) }),
         bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), align: Some(AlignItems::Center), ..default() },
         bevy_gooey::StyleClass::of(class),
-        BackgroundColor(crate::chrome::ink().panel_bg),
+        // **The chip's role comes from `placed`** (NS-26, #728): `placed` is already a `Role::Chip`, and `.chrome-float`
+        // states the opaque backing its words are measured against.
         GlobalZIndex(crate::style::metrics().z.compass),
     ));
     root.with_children(|chip_node| {
@@ -1793,8 +1798,10 @@ fn draw_the_look_chip(
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CueState(pub Cue);
 
-/// How far in from the viewport's top-left corner the chip stands, pixels.
-const CHIP_INSET: f32 = 12.0;
+/// **How far in from the viewport's top-left corner the cue stands**, logical px. Public because the anchor is a
+/// fact about the shell a reader checks — `tests/the_shell_keeps_its_floors_at_every_window.rs` holds the cue's
+/// corner inside the window at every size (NS-25, #727).
+pub const CHIP_INSET: f32 = 12.0;
 
 /// **The map-space box a frame resolved to**, so two follows can be told apart by where they go
 /// rather than by which request raised them.

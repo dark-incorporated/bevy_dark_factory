@@ -153,6 +153,14 @@ rules:
   ".night-cue-changed": {border: {all: 1.0}}
   ".night-cue-asks": {border: {all: 2.0}}
   ".night-cue-refused": {border: {all: 2.0}}
+  # **A chip drawn over the art is opaque** (NS-26, #728). Text over a translucent plate is text over whatever the map
+  # happens to show: picking from a 50%-transparent palette was in most conditions about as fast as from an opaque one,
+  # but a highly transparent one failed (Harrison, Kurtenbach and Vicente 1995, 10.1145/215585.215669), and the lower the
+  # contrast the larger the type must be (Cauz, Clarinval and Dumas 2024, 10.1007/s10055-024-00949-6), which a chip's
+  # 10-11 px type has no room to answer. So the backing is the sheet's `surface_raised` at full alpha, on the one class
+  # every chip over the map carries — the Night Shift cue and a note's pill — and the WCAG 4.5:1 a reader needs is a fact
+  # of this file rather than a property of the map behind it.
+  ".chrome-float": {background: !Surface 3}
   # A list row (`chrome::row_shape`, gooey's `Role::ListRow`): the chip's inset, and its border is the selection
   # rail alone, two lines on the left that the role lights in the accent while the row is selected, none elsewhere.
   ".chrome-row": {padding: {x: !Px 6, y: !Step 0}, radius: !Step 0, border: {all: 0.0, left: 2.0}}

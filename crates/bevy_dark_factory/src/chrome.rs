@@ -1044,6 +1044,18 @@ pub struct Frame {
 #[reflect(Component)]
 pub struct ViewportSlot;
 
+/// **This node is drawn out of the flow, over the viewport** (NS-25, #727): the Art control once Look floats it
+/// out of the folded status band, the one Night Shift cue, a note's pill and the card it opens, and every later
+/// overlay. A node in the frame's flow takes its room from the layout; these take it from the *art*, which is why
+/// `blueprint/state`'s `rects.art_share_net` subtracts what they cover.
+///
+/// **A marker rather than a list of the types**: the share is one number over whatever floats, so an overlay that
+/// forgets to carry it is a number that flatters the art — and a reader of one new overlay has one line to add,
+/// here at its spawn, rather than a second place that decides what the art is worth.
+#[derive(Component, Reflect, Default)]
+#[reflect(Component)]
+pub struct Floats;
+
 #[derive(Component)]
 pub struct ShellSplit;
 
@@ -1270,6 +1282,14 @@ fn fit_docks_to_the_window(
     // **No panel narrower than the floor**, which binds hardest on the *narrowest* side: the two
     // sides scale by one fraction, so the fraction that keeps the smaller panel at `dock_min_w` is
     // the one that keeps both usable.
+    //
+    // **Measured (NS-25, #727): this shared fraction is why the map misses its reserve at the sheet's smallest
+    // window.** With the left panel preferring 380 and the right 264 the fraction is 0.6 for both, so the left dock
+    // keeps 228 px where its own floor is 158 and the map is left 381.7 px of `viewport_min_w`'s 420 at 1024 x 640
+    // (853 design px). Changing it to a per-side floor moves the map to 415 px and still misses, because the panels'
+    // margins are also in the row. **Fixing it is #733's**, which owns this arithmetic: the four cells it affects are
+    // named in `tests/the_shell_keeps_its_floors_at_every_window.rs`'s `NOT_PAID` with these numbers, and that list's
+    // entries are deleted when #733 lands.
     let floor_fraction = layout.dock_min_w() / sides.iter().copied().fold(f32::INFINITY, f32::min);
     let squeeze = squeeze.max(floor_fraction.min(1.0));
 
@@ -2117,6 +2137,9 @@ pub fn problem_toast(mut commands: Commands, frame: Res<Frame>) {
             bevy_gooey::RowLayout { justify: Some(JustifyContent::Center), ..default() },
             bevy_gooey::Shown(false),
             ToastLayer,
+            // **Over the art, and counted against it** (NS-25, #727): the toast layer is a strip across the top of the
+            // viewport, out of the frame's flow.
+            crate::chrome::Floats,
         ))
         .add_child(stack)
         .insert(ChildOf(frame.viewport));
@@ -2189,6 +2212,9 @@ pub fn notifications_overlay(mut commands: Commands, frame: Res<Frame>) {
             BorderColor::all(ink().key),
             NotificationsOverlay,
             Hovered::default(),
+            // **Over the art, and counted against it** (NS-25, #727): the journal stands over the viewport, hidden
+            // until `Cmd+E` and laid out to nothing while it is closed.
+            crate::chrome::Floats,
         ))
         // `placed` is `Pickable::IGNORE`; the journal is the opposite (see above), so it is put back over it.
         .insert(Pickable::default())
