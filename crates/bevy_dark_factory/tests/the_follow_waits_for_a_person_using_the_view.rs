@@ -237,8 +237,8 @@ fn a_person_working_holds_the_follow_and_the_chip_names_what_it_waits_to_show() 
         .sentence()
         .unwrap_or_else(|| panic!("the look chip says nothing while a change waits to be shown"));
     assert!(
-        chip.contains("bed") && chip.contains(bevy_dark_factory::follow::THE_AGENT),
-        "the chip does not name what the Night Shift changed: {chip:?}"
+        chip.contains("1 change since you looked"),
+        "the chip does not say how many changes wait for the person to look: {chip:?}"
     );
     assert!(
         app.world().resource::<Following>().pending() > 0,
