@@ -229,9 +229,34 @@ fn a_notes_ask_is_the_one_line_the_card_reports_and_is_not_counted() {
         app.update();
     }
 
-    // **The cue leads with Asks**, which is the card's own report, and no count stands beside it.
+    // **The cue leads with Asks**, which is the card's own report.
     let said = drawn(&mut app).expect("the asking cue stands");
     assert!(said.starts_with("Asks:"), "the ask's own state is what the cue shows: {said:?}");
-    assert!(!said.contains("since you looked"), "the ask is counted beside its own card: {said:?}");
+
+    // **And neither the claim nor the ask is a change to count**: Asks outranks Changed, so the drawn chip
+    // cannot prove this one. The unseen list is what the count is made of, and the next Look would walk it.
+    let root = app.world().resource::<bevy_dark_factory::project::Project>().root.clone();
+    let unseen = bevy_dark_factory::agent_view::unseen_agent_changes(&root, 0);
+    let counted: Vec<&str> = unseen
+        .changes
+        .iter()
+        .filter(|change| {
+            let op = bevy_dark_factory::ops::Ctx::default();
+            bevy_dark_factory::ops::registry()
+                .into_iter()
+                .find(|candidate| candidate.name() == change.operation)
+                .is_some_and(|op_ref| bevy_dark_factory::follow::counted_by_the_cue(&op, op_ref.as_ref(), change))
+        })
+        .map(|change| change.operation.as_str())
+        .collect();
+    assert!(
+        !counted.iter().any(|name| *name == "note_ask" || *name == "note_claim"),
+        "the note's ask and the claim that opened its card are counted here: {counted:?}"
+    );
+    assert!(
+        unseen.changes.iter().any(|change| change.operation == "note_ask"),
+        "the ask is not in the agent's unseen list at all, so this test measured nothing: {:?}",
+        unseen.changes.iter().map(|c| c.operation.clone()).collect::<Vec<_>>()
+    );
     assert_eq!(app.world().resource::<Looked>().seq(), 0, "nothing has been looked at, so no count was ever earned");
 }

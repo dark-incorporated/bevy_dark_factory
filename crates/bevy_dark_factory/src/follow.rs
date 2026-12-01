@@ -866,7 +866,7 @@ fn look_at_what_is_unseen(
     }
 }
 
-/// **The note turn whose whole effect is the Asks cue and the card, and nothing else** (NS-16, #724).
+/// **The note lines whose whole effect is the Asks cue and the card, and nothing else** (NS-16, #724).
 ///
 /// **This is the one exception to the count, and it is a name list, not a `Shown::Note` test.** A note
 /// operation's `shows` is its note's page whatever the turn did, so the page cannot tell "the agent asked
@@ -876,9 +876,12 @@ fn look_at_what_is_unseen(
 /// keeps the exception as small as its reason: everything else is counted, including every note line that
 /// writes the map and every line that ends the note.
 ///
+/// **`note_claim` is here** because the claim is the card's own state — the note's row says `claimed` and the
+/// card opens on it — so a note an agent picked up would otherwise leave a count standing on the card that
+/// reports exactly that. It writes nothing to the map.
+///
 /// **`note_answer` is not here even though it answers the ask**: it is the person's line, never the agent's,
 /// and the count only ever sees agent lines (`agent_view::unseen_agent_changes`).
-pub const THE_CARDS_OWN_LINES: &[&str] = &["note_ask"];
 
 /// **Whether the cue counts this change** (NS-16, #724).
 ///
