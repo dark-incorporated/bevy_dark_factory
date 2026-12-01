@@ -584,21 +584,34 @@ fn next_press_words(view: ShellView) -> &'static str {
 /// where the editor says what the whole shell is doing, and the hint's key badge settles to the hint's left, so
 /// nothing is drawn over it. A chip, as the band's `Terminal` label is: one click is its gesture.
 ///
-/// **The chip never gives way and never wraps** (NS-25, #727). It is the band's last item, and at 1024 x 640 the
-/// hint beside it is long enough that a shrinking chip wrapped `Art NN%` onto two lines: a 24-px target became 38 px
-/// tall and hung 3.7 px below the window, which is `the_shell_keeps_its_floors_at_every_window`'s third rule failing.
-/// The hint is the item with room to give (it is prose), so the chip keeps its words' width and the hint wraps first.
+/// **The chip may be squeezed, and its own word may not wrap** (NS-25, #727). It is the band's last item, and at
+/// 1024 x 640 the hint beside it is long enough that a shrinking chip wrapped `Art NN%` onto two lines: a 24-px
+/// target became 38 px tall and hung 3.7 px below the window, which is `the_shell_keeps_its_floors_at_every_window`'s
+/// third rule failing. Taking the wrap off alone was worse: a chip that refuses to shrink kept its full width, the row
+/// squeezed the hint instead, and at text size 3.0 the band's prose wrapped to fourteen lines and pushed the
+/// terminal's Invoke button 30 px below the window (`the_leds_word_is_the_size_of_the_text_beside_it` measured it).
+/// So the chip gives way (`TextFlow { shrink: 1.0 }`) **and** its word stays on one line, clipping at the chip's own
+/// width. `chrome::chip` leaves every other chip's word wrapping as it was (#494): a chip narrows by breaking there,
+/// which is what the terminal tabs and the console pills are laid out for. Only this chip, whose words are two and
+/// whose row is a fixed-height band, needs the break off.
 pub fn spawn_the_art_share(band: &mut ChildSpawnerCommands) {
     let ink = crate::chrome::ink();
-    crate::chrome::chip(band, ArtShare, &art_share_words(None), crate::chrome::text::CONTROL, ink.text, ink.bar_bg, ink.panel_edge)
-        .insert((
-            Name::new("art share"),
-            // **The chip may be squeezed; its word may not wrap** (see `chrome::chip`): a chip that refuses to
-            // shrink at all took the room from the hint and, at text size 3.0, wrapped the band's prose to fourteen
-            // lines and pushed the terminal's Invoke button outside the window.
-            bevy_gooey::TextFlow { shrink: Some(1.0), ..default() },
-            bevy_gooey::Tooltip::new(next_press_words(ShellView::default())),
-        ));
+    let mut chip = crate::chrome::chip(band, ArtShare, &art_share_words(None), crate::chrome::text::CONTROL, ink.text, ink.bar_bg, ink.panel_edge);
+    // Queued after `chrome::chip`'s own command, so the word it rewrote exists by the time this runs.
+    let id = chip.id();
+    chip.commands().queue(move |world: &mut World| {
+        let kids: Vec<Entity> = world.get::<Children>(id).map(|kids| kids.iter().collect()).unwrap_or_default();
+        if let Some(words) = kids.into_iter().find(|kid| world.get::<Text>(*kid).is_some())
+            && let Ok(mut words) = world.get_entity_mut(words)
+        {
+            words.insert(TextLayout::default().with_no_wrap());
+        }
+    });
+    chip.insert((
+        Name::new("art share"),
+        bevy_gooey::TextFlow { shrink: Some(1.0), ..default() },
+        bevy_gooey::Tooltip::new(next_press_words(ShellView::default())),
+    ));
 }
 
 /// **The label follows the measurement, and the hover and the accessible name follow the view.** Measured only
