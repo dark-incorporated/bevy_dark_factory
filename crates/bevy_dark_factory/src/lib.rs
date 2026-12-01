@@ -201,6 +201,7 @@ pub mod forest_view;
 pub mod ops_tree;
 pub mod ops_water;
 pub mod terrain_view;
+pub mod note_card;
 pub mod notes_view;
 pub mod checks_view;
 pub mod problems_view;

@@ -66,9 +66,9 @@ Or right-click the piece's row in the palette: its menu opens with Place, Mount 
 2. Type the note. **Enter** saves it as a draft, **Shift+Enter** adds a line, **Esc** leaves it unsaved.
 3. To send it, use the NOTES panel's **Send all drafts** in the INSPECTOR.
 
-**What you see:** The note's sign stands over its ground, white while it is a draft. The change is one `note_add` in the log, and Cmd+Z takes it back.
+**What you see:** The note's **pill** stands at its ground, over the object it is about, with one glyph for the state: `D` drafted, `O` sent to an agent, `C` held (an agent is working it), `?` waiting on your answer and `R` resolved. It is a whole target, not a speck: 24 px at least. **Press it** and the note's **card** opens under it — the text, the agent's assumptions, its question with **Yes** and **No**, the before and after pictures, and the buttons that stand for that state (**Claim**, **Renew**, **Stop**, **Keep**, **Undo this note**). The card takes no focus of its own, the viewport underneath stays live, a press anywhere else closes it, and **Zen mode keeps both the pills and the card**. The change is one `note_add` in the log, and Cmd+Z takes it back.
 
-To edit the text later: open the Map workspace's INSPECTOR and find **NOTES**. Every note is a row, with its buttons under it. Press **Edit**, type, and press Ctrl+Enter (Cmd+Enter on a Mac) or move to another field. The change is one `note_edit`, and Cmd+Z takes it back; text cleared away removes the note.
+To edit the text later: open the Map workspace's INSPECTOR and find **NOTES**. Every note is a row, with its buttons under it — **the rows are the index of the map's notes**, and a row's press frames the note's anchor and opens the same card there. Press **Edit**, type, and press Ctrl+Enter (Cmd+Enter on a Mac) or move to another field. The change is one `note_edit`, and Cmd+Z takes it back; text cleared away removes the note.
 
 **If it goes wrong:** Moving to another field saves too, so press Edit again to change it once more. A refused edit (the note is gone from the map) says why on the status line and writes nothing.
 

@@ -43,7 +43,7 @@ Rules:
 4. **Translate.** Map every line of the note onto bevy_blueprint, reusing what exists:
    - A change to project data becomes a registered operation in `crates/bevy_dark_factory/src/ops.rs` with both front ends. `tests/operations_have_two_front_ends.rs` enforces this.
    - A presentation or conversation element that changes no data becomes an `blueprint_*` MCP tool backed by an editor-side resource (the pattern of `blueprint_present` / `present.rs`).
-   - Anything the person sees is shown on an existing surface: `Status::problem` for refusals, `Status::note` for answers, the confirm modal (`confirm.rs`) for a yes/no, or a dock panel for a persistent feed. Name the surface in the note.
+   - Anything the person sees is shown on an existing surface: `Status::problem` for refusals, `Status::note` for answers, the confirm modal (`confirm.rs`) for a yes/no, **the note's anchored card (`note_card.rs`) for a question about a note's own work** (NS-12, #708), or a dock panel for a persistent feed. Name the surface in the note.
    - Undo goes through the oplog (`Undo::Inverse` or `Undo::Logged`).
    - Where Mixar's choice conflicts with a bevy_blueprint rule (refusal over degradation, problem versus note, one plugin per domain, data-driven with no rebuild), bevy_blueprint wins, and the note records the difference as `Differs:`.
 5. **Build** per the loop brief. The failing-first test asserts the behaviour from the note (what the person sees, or what the agent gets), **never a string Mixar uses**.

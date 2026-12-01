@@ -1693,13 +1693,14 @@ pub struct NoteRow {
 #[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
 pub struct SelectedNote(pub Option<String>);
 
-/// A lease button on a note row: which note, and which of `note_claim`, `note_renew`, `note_release`.
-#[derive(Component, Clone)]
-struct NoteLeaseButton {
-    id: String,
-    op: &'static str,
+/// **A lease button on a note**, in the Inspector's row or on the note's own card (#708): which note,
+/// and which of `note_claim`, `note_renew`, `note_release`.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct NoteLeaseButton {
+    pub id: String,
+    pub op: &'static str,
     /// What `note_ask`, `note_answer` and `note_resolve` carry as their text.
-    text: &'static str,
+    pub text: &'static str,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -3068,6 +3069,9 @@ impl Plugin for EditorPlugin {
             .init_resource::<TerrainEdit>()
             .init_resource::<CrowdEdit>()
             .init_resource::<crate::balloon::BalloonPreview>()
+            // **A note's pill at its anchor and the card that opens there** (#708): Zen keeps both,
+            // because the pill is a child of the viewport slot and the card is its popover.
+            .add_plugins(crate::note_card::NoteCardPlugin)
             .init_resource::<Folded>()
             // **Whether the Reload panel has news** (#662): the dock folds to its tab bar when it has
             // none, and this is the one walk that builds the lines deciding it.
@@ -7221,6 +7225,9 @@ fn on_notes_click(
     state: Option<ResMut<EditorState>>,
     rig: Option<ResMut<crate::view::Rig>>,
     cameras: Query<&Camera, With<MainCamera>>,
+    // **The note's card, which a row's press opens at the anchor** (#708): the Inspector's list is the
+    // index of the map's notes, so a press on a row goes where the note is and shows it there.
+    cards: Option<ResMut<crate::note_card::NoteCards>>,
 ) {
     let (Some(mut filter), Some(mut open), Some(mut state)) = (filter, open, state) else {
         return;
@@ -7313,6 +7320,12 @@ fn on_notes_click(
                 state.status.note(format!("framed note {} ({})", note.id, note.status()));
             }
             Err(why) => state.status.problem(why),
+        }
+        // **And its card opens at the anchor** (#708): the row is the index, the card is the note. The
+        // frame moves the camera onto the note and the pill is what the person then presses; opening
+        // it here is one press for one note rather than a press and a hunt.
+        if let Some(mut cards) = cards {
+            cards.open(&note.id);
         }
     }
 }

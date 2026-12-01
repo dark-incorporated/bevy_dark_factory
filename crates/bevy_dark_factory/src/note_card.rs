@@ -1,0 +1,434 @@
+//! **A note's pill at its anchor, and the card that opens there** (#708, NS-12).
+//!
+//! The Inspector's NOTES section is the *index* of an open map's notes; the note itself is a thing at
+//! a place on the map. Until this module the map-side mark was a gizmo rectangle that did nothing, so
+//! a Night Shift waiting on a question was seen only in that panel — and Zen mode folds the dock the
+//! panel lives in, which is exactly the state a person is in when they want the picture.
+//!
+//! So: **one pill per note, at the note's own anchor**, carrying a glyph for the state (draft, sent,
+//! held, asking, done), and **one card**, a `bevy_gooey` popover anchored to that pill, holding the
+//! note's text, the agent's assumptions, the question with Yes and No, the before and after, and the
+//! actions that stand for that state (Keep and Undo this note on a done note, Stop on a held one).
+//!
+//! **One door per action.** Every button on the card is an editor [`NoteLeaseButton`], so a press here
+//! and a press on the same word in the Inspector's row dispatch the same operation through
+//! [`crate::editor::on_notes_click`] — and an agent's `apply` is the third door, unchanged.
+//!
+//! **Not a toast, and not a modal.** The card is gooey's non-modal popover: it takes no focus of its
+//! own, a press outside closes it, and the viewport underneath is live. A pill is a 24 px target
+//! (WCAG 2.2 SC 2.5.8) and carries [`bevy_gooey::FocusRegion::navigate`], so `F6` reaches it and `Tab`
+//! walks into the card's buttons.
+//!
+//! **Zen keeps both**, because neither is a member of [`crate::shell_view`]'s `ZenParts`: the pill is a
+//! child of the viewport slot, which is the one thing Zen leaves.
+//!
+//! Research: Cao et al. 2025 (Jelly), [10.1145/3706598.3713285](https://doi.org/10.1145/3706598.3713285)
+//! — *"Clicking on an item opens a popup card … We choose the popup as a default form of revealing the
+//! details for in-situ inspection."* Dang et al. 2023 (Choice Over Control),
+//! [10.1145/3544548.3580969](https://doi.org/10.1145/3544548.3580969) — recognition over recall: the
+//! question and its answer are offered where the person is already looking.
+
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+use bevy::prelude::*;
+use bevy::ui::UiScale;
+use blueprint_model::notes::{Notes, State};
+
+use crate::editor::NoteLeaseButton;
+use crate::notes_view::NotesView;
+use crate::project::OpenMap;
+use crate::view::MainCamera;
+
+/// **The smallest a pill may be**, logical pixels: WCAG 2.2 SC 2.5.8's 24 px target.
+const PILL_PX: f32 = 24.0;
+
+/// How far above the note's ground the pill stands, metres: clear of a flat piece's top face.
+const PILL_LIFT_M: f32 = 0.25;
+
+/// **The review picture's box**, logical px: the Inspector's NOTES row draws its own before and after
+/// at this size, and the card is the same record where the work is.
+const REVIEW_THUMBNAIL_PX: Vec2 = Vec2::new(160.0, 120.0);
+
+/// **The glyph a state wears on its pill.** One character, so the pill is a target and not a label;
+/// the words are the card's and the pill's accessible name.
+const DRAFT_GLYPH: &str = "D";
+const SENT_GLYPH: &str = "O";
+const HELD_GLYPH: &str = "C";
+const ASKING_GLYPH: &str = "?";
+const DONE_GLYPH: &str = "R";
+
+/// **A note's pill on the map.** The node is the host a [`bevy_gooey::placed`] box is written into each
+/// frame by [`place_note_markers`]; the button that takes the press is its child.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct NotePill {
+    pub id: String,
+}
+
+/// The button inside a pill: the press that opens and closes the note's card.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct NotePillButton {
+    pub id: String,
+}
+
+/// **A note's card** — gooey's popover, a child of the note's pill. Its `.0` is the note it is about.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct NoteCard(pub String);
+
+/// The node drawing the note's standing question, so a reader (and a test) finds the words where the
+/// person sees them.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct NoteQuestion(pub String);
+
+/// **Which note's card is open, and which the person shut.** A note that has asked a question and whose
+/// card nobody has closed is open without being asked for: an agent's question is a thing to answer,
+/// and Zen is where a person looks.
+#[derive(Resource, Default, Debug)]
+pub struct NoteCards {
+    /// The note whose card the person opened, or `None` for "the rules decide".
+    open: Option<String>,
+    /// The question each note's card was closed over. A card shut on one question stays shut until the
+    /// agent asks a different one — answering it, or asking again, is news.
+    closed: std::collections::BTreeMap<String, String>,
+}
+
+impl NoteCards {
+    /// **The note whose card is open.** The person's own choice first; otherwise the first note whose
+    /// question stands and whose card nobody shut over exactly that question. Oldest note first, so a
+    /// settled map opens the same card every time.
+    pub fn open_of(&self, notes: &Notes) -> Option<String> {
+        if let Some(id) = &self.open
+            && notes.get(id).is_some()
+        {
+            return Some(id.clone());
+        }
+        notes
+            .notes
+            .iter()
+            .filter(|n| n.stands())
+            .find(|n| match n.pending_question() {
+                Some(question) => self.closed.get(&n.id) != Some(&question.to_owned()),
+                None => false,
+            })
+            .map(|n| n.id.clone())
+    }
+
+    /// The person opened `id`'s card: that is the one open, and a shut card of its own is forgotten.
+    pub fn open(&mut self, id: &str) {
+        self.open = Some(id.to_owned());
+        self.closed.remove(id);
+    }
+
+    /// The person closed `id`'s card with `question` standing on it.
+    pub fn close(&mut self, id: &str, question: Option<&str>) {
+        if self.open.as_deref() == Some(id) {
+            self.open = None;
+        }
+        match question {
+            Some(question) => {
+                self.closed.insert(id.to_owned(), question.to_owned());
+            }
+            None => {
+                self.closed.remove(id);
+            }
+        }
+    }
+
+    /// Pressing the pill of the note already open shuts it; any other note opens.
+    pub fn toggle(&mut self, id: &str, notes: &Notes) {
+        if self.open_of(notes).as_deref() == Some(id) {
+            self.close(id, notes.get(id).and_then(|n| n.pending_question()));
+        } else {
+            self.open(id);
+        }
+    }
+}
+
+pub struct NoteCardPlugin;
+
+impl Plugin for NoteCardPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<NoteCards>()
+            .add_systems(
+                Update,
+                (sync_note_cards, place_note_markers)
+                    .chain()
+                    .run_if(in_state(crate::screen::Screen::Editor)),
+            )
+            .add_observer(on_a_pill_press)
+            .add_observer(on_a_card_closed);
+    }
+}
+
+/// What the pills and the open card were built from, so a settled frame costs one comparison.
+type Shown = (Vec<PillKey>, Option<(String, CardKey)>);
+
+/// One pill's whole appearance: the note, and what its glyph says.
+type PillKey = (String, &'static str);
+
+/// One card's whole body. Rebuilt rather than patched, because every line of it is the note's.
+type CardKey = (&'static str, String, Option<String>, Vec<String>, Vec<String>);
+
+fn glyph(note: &blueprint_model::notes::Note) -> &'static str {
+    match &note.state {
+        State::Draft => DRAFT_GLYPH,
+        State::Open => SENT_GLYPH,
+        State::Claimed { .. } => match note.pending_question() {
+            Some(_) => ASKING_GLYPH,
+            None => HELD_GLYPH,
+        },
+        State::Resolved { .. } | State::Kept { .. } => DONE_GLYPH,
+    }
+}
+
+/// **Where a note stands, in the map's own metres**: the centre of the ground it was drawn on, else the
+/// pieces and cells it names. `None` for a note that names only things with no place on this map.
+pub fn anchor_point(note: &blueprint_model::notes::Note, map: &blueprint_model::map::Map) -> Option<(f32, f32)> {
+    if let Some(site) = &note.site {
+        let (x0, z0, x1, z1) = site.world;
+        return Some(((x0 + x1) * 0.5, (z0 + z1) * 0.5));
+    }
+    let tile = blueprint_model::grid::TILE;
+    let mut seen: Option<[f32; 4]> = None;
+    for anchor in note.change_anchors().chain(note.like_anchors()) {
+        let rect: Option<[f32; 4]> = match &anchor.subject {
+            blueprint_model::notes::Subject::Placement(id) => {
+                let placed = map.placements.iter().find(|p| &p.id == id)?;
+                Some([placed.at.0 - tile * 0.5, placed.at.1 - tile * 0.5, placed.at.0 + tile * 0.5, placed.at.1 + tile * 0.5])
+            }
+            other => other.rect(),
+        };
+        if let Some(rect) = rect {
+            seen = Some(seen.map_or(rect, |r: [f32; 4]| [r[0].min(rect[0]), r[1].min(rect[1]), r[2].max(rect[2]), r[3].max(rect[3])]));
+        }
+    }
+    seen.map(|r: [f32; 4]| ((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5))
+}
+
+/// **Build the pills and the open card, and take down what no longer stands.**
+///
+/// One pill per note the file holds, so a done note can still be read and kept from the map side, and a
+/// card only for the note [`NoteCards::open_of`] names.
+#[allow(clippy::too_many_arguments)]
+fn sync_note_cards(
+    mut commands: Commands,
+    view: Res<NotesView>,
+    frame: Option<Res<crate::chrome::Frame>>,
+    cards: Res<NoteCards>,
+    pills: Query<(Entity, &NotePill)>,
+    mut images: ResMut<Assets<Image>>,
+    mut shown: Local<Option<Shown>>,
+) {
+    let Some(frame) = frame else { return };
+    let notes = view.notes();
+    let open_id = cards.open_of(notes);
+    let want: Shown = (
+        notes.notes.iter().filter(|n| n.stands()).map(|n| (n.id.clone(), glyph(n))).collect(),
+        open_id.as_ref().and_then(|id| notes.get(id)).map(|n| {
+            let (assumptions, captures) = match &n.state {
+                State::Resolved { assumptions, captures, .. } | State::Kept { assumptions, captures, .. } => {
+                    (assumptions.clone(), captures.clone())
+                }
+                _ => (Vec::new(), Vec::new()),
+            };
+            (n.id.clone(), (n.status(), n.text.clone(), n.pending_question().map(str::to_owned), assumptions, captures))
+        }),
+    );
+    if shown.as_ref() == Some(&want) {
+        return;
+    }
+    *shown = Some(want.clone());
+    for (entity, _) in &pills {
+        commands.entity(entity).despawn();
+    }
+    let mut card_for: Option<Entity> = None;
+    commands.entity(frame.viewport).with_children(|host| {
+        for (id, glyph) in &want.0 {
+            let note = notes.get(id);
+            let name = note.map_or_else(|| format!("note {id}"), |n| format!("{} note {id}: {}", n.status(), n.text));
+            let mut pill = host.spawn((
+                // Placed by `place_note_markers` from the projection: this node's own left and top are
+                // written every time the camera moves.
+                // **Not `HostGeometry`**: gooey leaves geometry alone on a host-written node, which
+                // is the opposite of what a `PlacedAt` is for — the box's insets are gooey's to
+                // write from the value `place_note_markers` puts here each frame.
+                bevy_gooey::placed(UiRect::all(Val::Auto)),
+                bevy_gooey::FocusRegion::navigate(),
+                GlobalZIndex(crate::style::metrics().z.balloon),
+                NotePill { id: id.clone() },
+                bevy::prelude::AccessibleLabel::new(name),
+            ));
+            let pill_id = pill.id();
+            pill.with_children(|inner| {
+                inner.spawn((
+                    bevy_gooey::button(*glyph),
+                    bevy_gooey::Sizing { min_width: Some(bevy_gooey::Extent::Px(PILL_PX)), min_height: Some(bevy_gooey::Extent::Px(PILL_PX)), ..default() },
+                    NotePillButton { id: id.clone() },
+                ));
+            });
+            if let Some((card_id, _)) = &want.1
+                && card_id == id
+            {
+                card_for = Some(pill_id);
+            }
+        }
+    });
+    // **The card is a root, placed on its pill**: a popover's panel is a child of its anchor, and the
+    // anchor is a node this command buffer has not flushed yet, so the card is spawned after its host
+    // returns and parented to the resolved entity.
+    if let Some((card_id, key)) = &want.1
+        && let Some(pill) = card_for
+    {
+        spawn_card(&mut commands, pill, card_id, key, notes, &mut images);
+    }
+}
+
+/// **The card's body**, as a child of gooey's popover.
+fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, notes: &Notes, images: &mut Assets<Image>) {
+    let (status, text, question, assumptions, captures) = key;
+    let _ = notes;
+    // **`popover` brings its own `GlobalZIndex`** (#708): adding a second one is a duplicate
+    // component and Bevy refuses the whole bundle, so the card's layer is gooey's.
+    let mut card = commands.spawn((
+        bevy_gooey::popover(pill, bevy_gooey::Placement::Below),
+        NoteCard(id.to_owned()),
+    ));
+    card.with_children(|p| {
+        p.spawn((
+            Text::new(format!("{id} [{status}] {text}")),
+            TextColor(crate::chrome::ink().text),
+            crate::chrome::typed(crate::chrome::text::BODY),
+        ));
+        for line in assumptions {
+            p.spawn((
+                Text::new(format!("assumed: {line}")),
+                TextColor(crate::chrome::ink().dim),
+                crate::chrome::typed(crate::chrome::text::LABEL),
+            ));
+        }
+        if let Some(question) = question {
+            p.spawn((
+                NoteQuestion(question.clone()),
+                Text::new(question.clone()),
+                TextColor(crate::chrome::ink().accent),
+                crate::chrome::typed(crate::chrome::text::BODY),
+            ));
+            crate::chrome::wrapping_row(p, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center).with_children(|row| {
+                row.spawn((bevy_gooey::button("Yes"), NoteLeaseButton { id: id.to_owned(), op: "note_answer", text: "yes" }));
+                row.spawn((bevy_gooey::button("No"), NoteLeaseButton { id: id.to_owned(), op: "note_answer", text: "no" }));
+            });
+        }
+        // **The before and after**, drawn as pictures when the files decode — the same files the
+        // Inspector's row draws, read here the same way, at the same review size.
+        let loaded: Vec<Handle<Image>> = captures
+            .iter()
+            .filter_map(|path| {
+                let bytes = std::fs::read(path).ok()?;
+                let image = Image::from_buffer(
+                    &bytes,
+                    ImageType::Extension("png"),
+                    CompressedImageFormats::NONE,
+                    true,
+                    ImageSampler::default(),
+                    RenderAssetUsages::default(),
+                )
+                .ok()?;
+                Some(images.add(image))
+            })
+            .collect();
+        if !loaded.is_empty() {
+            p.spawn(bevy_gooey::row(0.0)).with_children(|row| {
+                for handle in loaded {
+                    row.spawn((
+                        bevy_gooey::sized(bevy_gooey::Sizing {
+                            width: Some(bevy_gooey::Extent::Px(REVIEW_THUMBNAIL_PX.x)),
+                            height: Some(bevy_gooey::Extent::Px(REVIEW_THUMBNAIL_PX.y)),
+                            ..default()
+                        }),
+                        ImageNode::new(handle),
+                    ));
+                }
+            });
+        } else {
+            for (label, path) in ["before", "after"].iter().zip(captures.iter()) {
+                p.spawn((
+                    Text::new(format!("{label}: {path}")),
+                    TextColor(crate::chrome::ink().dim),
+                    crate::chrome::typed(crate::chrome::text::LABEL),
+                ));
+            }
+        }
+        // **The actions of the state the note is in**, the same words the Inspector's row offers and
+        // the same dispatch behind them (`on_notes_click`).
+        let ops: &[(&'static str, &str)] = match *status {
+            "sent" => &[("note_claim", "Claim")],
+            "claimed" => match question {
+                Some(_) => &[("note_stop", "Stop")],
+                None => &[("note_renew", "Renew"), ("note_stop", "Stop")],
+            },
+            "done" => &[("note_keep", "Keep"), ("note_undo_work", "Undo this note")],
+            _ => &[],
+        };
+        if !ops.is_empty() {
+            crate::chrome::wrapping_row(p, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center).with_children(|row| {
+                for (op, label) in ops {
+                    row.spawn((bevy_gooey::button(*label), NoteLeaseButton { id: id.to_owned(), op, text: "" }));
+                }
+            });
+        }
+    });
+}
+
+/// **Put each pill's centre on its note's ground**, in the viewport's own pixels.
+///
+/// `world_to_viewport` answers in the window, relative to the camera's viewport rect, so the pill's own
+/// box — a child of the viewport slot — is that minus the rect's corner, and the box is placed by its
+/// top-left: the measured half of the pill is taken off, so the mark the person aimed at is the mark
+/// the pill covers. Written only when it moved: `PlacedAt` is change-detected and the skin writes the
+/// box from it.
+fn place_note_markers(
+    open_map: Res<OpenMap>,
+    view: Res<NotesView>,
+    ui_scale: Res<UiScale>,
+    camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
+    mut pills: Query<(&NotePill, &mut bevy_gooey::PlacedAt, &ComputedNode), Without<NotePillButton>>,
+) {
+    let Some(camera) = camera else { return };
+    let (cam, cam_tf) = *camera;
+    let Some(rect) = cam.logical_viewport_rect() else { return };
+    let scale = ui_scale.0.max(f32::EPSILON);
+    let (ox, oy, oz) = open_map.map.origin;
+    for (pill, mut at, node) in &mut pills {
+        // A node that has not been measured yet has no half to take off, and writing a guess would
+        // move the pill the frame it is measured.
+        if node.size() == Vec2::ZERO {
+            continue;
+        }
+        let Some(note) = view.notes().get(&pill.id) else { continue };
+        let Some((x, z)) = anchor_point(note, &open_map.map) else { continue };
+        let Ok(point) = cam.world_to_viewport(cam_tf, Vec3::new(ox + x, oy + PILL_LIFT_M, oz + z)) else { continue };
+        let half = node.size() * node.inverse_scale_factor() * 0.5;
+        // **Snapped to whole pixels**: a pill placed at a fraction of a pixel is measured with a
+        // fraction in its own size, so the next placement moves it and the one after moves it back —
+        // a pill that shakes by half a pixel forever. A whole pixel is where a box belongs anyway.
+        let local = ((point - rect.min) / scale - half).round();
+        let inset = UiRect { left: Val::Px(local.x), top: Val::Px(local.y), ..UiRect::all(Val::Auto) };
+        if at.0 != inset {
+            at.0 = inset;
+        }
+    }
+}
+
+/// **A press on a pill opens or shuts its card.** One word for the whole pill, so the box a person aims
+/// at is the thing that answers.
+fn on_a_pill_press(activate: On<bevy::ui_widgets::Activate>, buttons: Query<&NotePillButton>, view: Res<NotesView>, mut cards: ResMut<NoteCards>) {
+    let Ok(button) = buttons.get(activate.entity) else { return };
+    cards.toggle(&button.id, view.notes());
+}
+
+/// **A card the person shut stays shut** over the question it was showing. gooey sends one
+/// `PopoverClosed` for Escape and for a press outside; both are the person's word about this card.
+fn on_a_card_closed(closed: On<bevy_gooey::PopoverClosed>, cards_q: Query<&NoteCard>, view: Res<NotesView>, mut cards: ResMut<NoteCards>) {
+    let Ok(card) = cards_q.get(closed.entity) else { return };
+    let question = view.notes().get(&card.0).and_then(|n| n.pending_question()).map(str::to_owned);
+    cards.close(&card.0, question.as_deref());
+}
