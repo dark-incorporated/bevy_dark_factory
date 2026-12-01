@@ -42,13 +42,17 @@ def rows_all(**over):
 
 
 class FakeRunner:
-    """Stands in for every `ssh`, `hc`, `gh`, `git` and `launch.sh` call; records each one and answers from a table."""
+    """Stands in for every `ssh`, `hc`, `gh`, `git`, `herdr` and `launch.sh` call; records each one and answers."""
 
-    def __init__(self, hosts, launch_rc=0, launch_err=""):
+    def __init__(self, hosts, launch_rc=0, launch_err="", agent_gone=False, fail_close=False, live=(), fail_kill=False):
         self.hosts = hosts
         self.calls = []
         self.launch_rc = launch_rc
         self.launch_err = launch_err
+        self.agent_gone = agent_gone      # herdr no longer knows the agent: `agent get` exits 1
+        self.fail_close = fail_close      # `herdr ... tab close` exits 1
+        self.live = set(live)             # hc terminals that are still live: `hc rm` refuses until `hc kill`
+        self.fail_kill = fail_kill        # `hc kill` exits 1
 
     def run(self, argv, stdin=None, env=None, cwd=None):
         self.calls.append((list(argv), stdin, dict(env or {}), cwd))
@@ -71,11 +75,35 @@ class FakeRunner:
         if argv[0].endswith("launch.sh"):
             return subprocess.CompletedProcess(argv, self.launch_rc, "", self.launch_err)
         if argv[0] == "hc":
+            if argv[1] in ("rm", "kill") or argv[1] not in ("run",):
+                return self.hc_terminal(argv)
             host = argv[argv.index("--on") + 1]
             row = self.hosts[host]
             if row["herdr_ok"]:
                 return subprocess.CompletedProcess(argv, 0, "", "")
             return subprocess.CompletedProcess(argv, 1, "", "cannot save terminals: registry writer stopped")
+        if argv[0] == "herdr":
+            if argv[3:5] == ["agent", "get"]:
+                if self.agent_gone:
+                    return subprocess.CompletedProcess(argv, 1, "", f"no agent {argv[5]}")
+                return subprocess.CompletedProcess(
+                    argv, 0, json.dumps({"result": {"agent": {"tab_id": f"tab-{argv[5]}"}}}), "")
+            if argv[3:5] == ["tab", "close"]:
+                if self.fail_close:
+                    return subprocess.CompletedProcess(argv, 1, "", "tab close failed")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def hc_terminal(self, argv):
+        """`hc rm <machine>/<name>` refuses while the terminal is live; `hc kill` ends it."""
+        verb, ref = argv[1], argv[2]
+        if verb == "kill":
+            if self.fail_kill:
+                return subprocess.CompletedProcess(argv, 1, "", "hc kill failed")
+            self.live.discard(ref)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if ref in self.live:
+            return subprocess.CompletedProcess(argv, 1, "", f"{ref} is still live")
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     def launches(self):
@@ -116,6 +144,26 @@ class Scratch(unittest.TestCase):
         path = self.dir / name
         path.write_text(text)
         return path
+
+
+class ProbeUnits(Scratch):
+    """Director review round 2: `hosts` printed MiB (12523 for big) under a header that says GB."""
+
+    def test_ram_is_reported_in_gb_rounded_down(self):
+        probe = "cores 24\nram_total_gb 31\nram_avail_gb 12\nfree_gb 255\nbusy 1\nnames\n"
+        row = deploy.parse_probe(probe)
+        self.assertEqual((row["ram_total_gb"], row["ram_avail_gb"]), (31, 12))
+        self.assertLess(row["ram_avail_gb"], 16, "a 12.2 GiB answer must not read 12523")
+
+    def test_the_probe_script_divides_mib_down_to_gb(self):
+        fake = FakeRunner(rows_all(big=host_row(ram_total_gb=31, ram_avail_gb=12)))
+        probe = deploy.probe_host("big", fake)
+        self.assertEqual((probe["ram_total_gb"], probe["ram_avail_gb"]), (31, 12))
+        script = fake.calls[0][1]
+        # Linux kB -> GB and macOS bytes -> GB, both rounded down; the MiB step a "12.2 GiB" answer used is gone.
+        self.assertIn("/1048576", script)
+        self.assertIn("/1073741824", script)
+        self.assertNotIn("/1024)'", script)
 
 
 class SlotArithmetic(Scratch):
@@ -298,6 +346,75 @@ class ReapPatterns(Scratch):
         self.assertIn("branch -D fleet/alpha", script)
 
 
+class ReapEndsTheHerdrView(Scratch):
+    """Director review round 2: a reaped worker stayed live in the Herdr app (`wprobe` on big)."""
+
+    def reap(self, record, **fake_over):
+        path = self.lanes([record])
+        fake = FakeRunner(rows_all(), **fake_over)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            rc = deploy.main(["reap", str(path)], runner=fake)
+        return rc, fake, err.getvalue(), json.loads(path.read_text())["entries"][0]["state"]
+
+    def order(self, fake, needles):
+        """The index of the first call whose argv matches each needle; -1 means never called."""
+        seen = []
+        for argv, _stdin, _env, _cwd in fake.calls:
+            joined = " ".join(argv)
+            for i, needle in enumerate(needles):
+                if i not in seen and needle in joined:
+                    seen.append(i)
+        return seen
+
+    def test_a_lane_s_tab_is_closed_before_its_viewer_terminal_is_removed(self):
+        record = entry("probe", state="merged", host="big")
+        rc, fake, err, state = self.reap(record)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(state, "reaped")
+        got = self.order(fake, ["herdr --machine big agent get wprobe", "herdr --machine big tab close tab-wprobe",
+                                "hc rm big/wprobe"])
+        self.assertEqual(got, [0, 1, 2], [c[0] for c in fake.calls])
+
+    def test_a_live_viewer_terminal_is_killed_and_then_removed(self):
+        record = entry("probe", state="merged", host="big")
+        rc, fake, err, _state = self.reap(record, live={"big/wprobe"})
+        self.assertEqual(rc, 0, err)
+        joined = [" ".join(c[0]) for c in fake.calls]
+        self.assertIn("hc kill big/wprobe", joined)
+        self.assertGreater(joined.index("hc kill big/wprobe"), joined.index("hc rm big/wprobe"))
+
+    def test_a_job_ends_only_its_terminal_and_has_no_tab(self):
+        record = entry("beta", kind="job", state="finished", host="big")
+        rc, fake, err, state = self.reap(record)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(state, "reaped")
+        joined = [" ".join(c[0]) for c in fake.calls]
+        self.assertFalse([j for j in joined if "agent get" in j or "tab close" in j], joined)
+        self.assertIn("hc rm big/jbeta", joined)
+
+    def test_an_agent_herdr_no_longer_knows_is_not_an_error(self):
+        record = entry("probe", state="merged", host="big")
+        rc, fake, err, state = self.reap(record, agent_gone=True)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(state, "reaped")
+
+    def test_a_failed_tab_close_stops_the_reap_and_leaves_the_state(self):
+        record = entry("probe", state="merged", host="big")
+        rc, fake, err, state = self.reap(record, fail_close=True)
+        self.assertEqual(rc, 1, err)
+        self.assertIn("big", err)
+        self.assertIn("tab close", err)
+        self.assertIn("probe", err)
+        self.assertEqual(state, "merged")
+
+    def test_a_terminal_that_stays_live_stops_the_reap_and_leaves_the_state(self):
+        record = entry("probe", state="merged", host="big")
+        rc, fake, err, state = self.reap(record, live={"big/wprobe"}, fail_kill=True)
+        self.assertEqual(rc, 1, err)
+        self.assertIn("hc", err)
+        self.assertEqual(state, "merged")
+
+
 class ExtraParagraph(Scratch):
     def test_a_rule_after_an_extra_without_a_trailing_newline_starts_its_own_paragraph(self):
         """Director review #735: `text + rule` glued the rule to the extra file's last line."""
@@ -401,6 +518,22 @@ class TaskBrief(Scratch):
         self.assertEqual(proc.returncode, 2, proc.stderr)
 
 
+class OneHostList(unittest.TestCase):
+    """Director review round 2: launch.sh kept a second copy of the hosts deploy.py already lists."""
+
+    def test_launch_sh_keeps_no_list_of_the_fleet_s_hosts(self):
+        text = (HERE / "launch.sh").read_text()
+        self.assertNotIn("big|bmb|big_mac", text)
+        self.assertNotIn("unknown host:", text)
+
+    def test_the_cluster_name_check_is_kept(self):
+        env = dict(os.environ, FLEET_DEPLOY="1")
+        proc = subprocess.run(["bash", str(HERE / "launch.sh"), "big", "BadCase", "origin/main", "/dev/null"],
+                              capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("cluster must be lower-case letters only", proc.stderr)
+
+
 class JobLaunch(unittest.TestCase):
     """Director review #735 items 5 and 6: the job's command is a file on the host, and the marker is written there."""
 
@@ -449,8 +582,9 @@ exit 0
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         calls = self.rec.read_text()
         self.assertIn("ssh bmb printf '%s\\n' uxprobe > /tmp/fleet/brief-uxprobe.md", calls)
-        local = Path("/tmp/fleet/brief-uxprobe.md")
-        self.assertFalse(local.exists() and "printed by launch.sh" in local.read_text())
+        # The marker is only ever an ssh command: no local write and no scp carried a brief- file.
+        self.assertFalse([line for line in calls.splitlines()
+                          if line.startswith("scp") and "brief-" in line], calls)
 
     def test_the_command_travels_as_a_file_and_runs_from_it(self):
         proc, text = self.launch("bmb")
