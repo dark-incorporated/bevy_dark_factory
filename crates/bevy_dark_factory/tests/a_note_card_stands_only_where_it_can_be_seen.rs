@@ -160,13 +160,32 @@ fn a_done_note_keeps_its_pill_and_offers_keep_and_undo() {
     for _ in 0..8 {
         app.update();
     }
-    let ops: Vec<&'static str> = {
+    // **The buttons are the CARD's** (#708 review): the un-folded Inspector's NOTES row draws the same
+    // two words, so a query over the whole app would pass for a card that had lost both. Walk each
+    // button up to its card, as the sibling test does.
+    let card_of = |app: &mut App, button: Entity, card: Entity| -> bool {
         let world = app.world_mut();
-        let mut q = world.query::<&bevy_dark_factory::editor::NoteLeaseButton>();
-        q.iter(world).map(|b| b.op).collect()
+        let mut parents = world.query::<&ChildOf>();
+        let mut at = button;
+        for _ in 0..10 {
+            let Ok(parent) = parents.get(world, at) else { return false };
+            at = parent.parent();
+            if at == card {
+                return true;
+            }
+        }
+        false
     };
-    assert!(ops.contains(&"note_keep"), "the done card offers Keep: {ops:?}");
-    assert!(ops.contains(&"note_undo_work"), "the done card offers Undo this note: {ops:?}");
+    let (card, buttons): (Entity, Vec<(Entity, &'static str)>) = {
+        let world = app.world_mut();
+        let mut cards_q = world.query_filtered::<Entity, With<NoteCard>>();
+        let card = cards_q.iter(world).next().expect("the done note's card is on screen");
+        let mut q = world.query::<(Entity, &bevy_dark_factory::editor::NoteLeaseButton)>();
+        (card, q.iter(world).map(|(e, b)| (e, b.op)).collect())
+    };
+    let on_the_card: Vec<&'static str> = buttons.iter().filter(|(e, _)| card_of(&mut app, *e, card)).map(|(_, op)| *op).collect();
+    assert!(on_the_card.contains(&"note_keep"), "the done card itself offers Keep: {on_the_card:?}");
+    assert!(on_the_card.contains(&"note_undo_work"), "the done card itself offers Undo this note: {on_the_card:?}");
     let cards: usize = {
         let world = app.world_mut();
         let mut q = world.query_filtered::<Entity, With<NoteCard>>();

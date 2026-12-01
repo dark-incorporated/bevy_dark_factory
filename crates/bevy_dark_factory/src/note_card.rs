@@ -12,14 +12,14 @@
 //!
 //! **One door per action.** Every button on the card is an editor [`NoteLeaseButton`], so a press here
 //! and a press on the same word in the Inspector's row dispatch the same operation through
-//! [`crate::editor::on_notes_click`] — and an agent's `apply` is the third door, unchanged.
+//! `crate::editor::on_notes_click` — and an agent's `apply` is the third door, unchanged.
 //!
 //! **Not a toast, and not a modal.** The card is gooey's non-modal popover: it takes no focus of its
 //! own, a press outside closes it, and the viewport underneath is live. A pill is a 24 px target
 //! (WCAG 2.2 SC 2.5.8) and carries [`bevy_gooey::FocusRegion::navigate`], so `F6` reaches it and `Tab`
 //! walks into the card's buttons.
 //!
-//! **Zen keeps both**, because neither is a member of [`crate::shell_view`]'s `ZenParts`: the pill is a
+//! **Zen keeps both**, because neither is a member of `crate::shell_view`'s `ZenParts`: the pill is a
 //! child of the viewport slot, which is the one thing Zen leaves.
 //!
 //! Research: Cao et al. 2025 (Jelly), [10.1145/3706598.3713285](https://doi.org/10.1145/3706598.3713285)
@@ -59,7 +59,7 @@ const ASKING_GLYPH: &str = "?";
 const DONE_GLYPH: &str = "R";
 
 /// **A note's pill on the map.** The node is the host a [`bevy_gooey::placed`] box is written into each
-/// frame by [`place_note_markers`]; the button that takes the press is its child.
+/// frame by `place_note_markers`; the button that takes the press is its child.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct NotePill {
     pub id: String,
@@ -161,7 +161,13 @@ impl Plugin for NoteCardPlugin {
 }
 
 /// What the pills and the open card were built from, so a settled frame costs one comparison.
-type Shown = (Vec<PillKey>, Option<(String, CardKey)>);
+///
+/// **The viewport entity is part of it** (#708 review): the pills are children of `Frame::viewport`,
+/// and `Frame` is the one resource a workspace switch despawns rather than resets (`screen.rs`), so
+/// every switch builds a new frame and a new viewport. A cache naming only the notes would answer
+/// "already built" for a viewport whose pills were taken down with the old frame — the Night Shift's
+/// question unseen after a switch, the defect the pill exists to fix.
+type Shown = (Vec<PillKey>, Option<(String, CardKey)>, Entity);
 
 /// One pill's whole appearance: the note, and what its glyph says.
 type PillKey = (String, &'static str);
@@ -196,7 +202,11 @@ pub fn anchor_point(note: &blueprint_model::notes::Note, map: &blueprint_model::
     for anchor in note.change_anchors().chain(note.like_anchors()) {
         let rect: Option<[f32; 4]> = match &anchor.subject {
             blueprint_model::notes::Subject::Placement(id) => {
-                let placed = map.placements.iter().find(|p| &p.id == id)?;
+                // **One stale anchor does not lose the note** (#708 review): a piece the map no longer
+                // has is skipped — the note is still about the ground its other anchors name, and the
+                // map's own `Notes::dangling` reports the id. A `?` here hid the pill of a note whose
+                // one anchor outlived its piece, which is exactly when the person needs to see it.
+                let Some(placed) = map.placements.iter().find(|p| &p.id == id) else { continue };
                 Some([placed.at.0 - tile * 0.5, placed.at.1 - tile * 0.5, placed.at.0 + tile * 0.5, placed.at.1 + tile * 0.5])
             }
             other => other.rect(),
@@ -252,8 +262,15 @@ fn sync_note_cards(
             let outside = state.as_deref().map_or_else(Vec::new, |s| outside_pieces(n, &s.widening));
             (n.id.clone(), (n.status(), n.text.clone(), n.pending_question().map(str::to_owned), assumptions, captures, outside))
         }),
+        frame.viewport,
     );
-    if shown.as_ref() == Some(&want) {
+    // **Built for this viewport, and still standing.** Two halves, because either alone can lie: the
+    // viewport entity catches the switch (a new frame is a new viewport), and the pills' own presence
+    // catches a viewport entity that outlived its children — a despawned frame's slot reused, or pills
+    // swept by reachability without a door change. "Already built" must mean both.
+    let already = shown.as_ref().is_some_and(|built| built == &want)
+        && (want.0.is_empty() || pills.iter().next().is_some());
+    if already {
         return;
     }
     *shown = Some(want.clone());
@@ -399,7 +416,12 @@ fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, im
         // "I need the piece beside this one" is the person's, made where they are looking (Jelly,
         // 10.1145/3706598.3713285: *"Clicking on an item opens a popup card … revealing the details
         // for in-situ inspection"*).
-        if !outside.is_empty() {
+        //
+        // **Only on a note that still stands** (#713 review): a stop or a resolve ends the note, and
+        // `Notes::widen` refuses it — a refusal raised by the card's own button is the defect. The
+        // offer outlives the note otherwise, because the last refusal was recorded while it stood.
+        let stands = !matches!(*status, "done" | "kept");
+        if stands && !outside.is_empty() {
             let label = format!("Widen to {} thing{}", outside.len(), if outside.len() == 1 { "" } else { "s" });
             let pieces: Vec<String> = outside.clone();
             crate::chrome::wrapping_row(p, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center).with_children(|row| {
@@ -479,22 +501,27 @@ fn place_note_markers(
             hide(&mut shown);
             continue;
         };
+        let half = node.size() * node.inverse_scale_factor() * 0.5;
+        // **Snapped to whole pixels**: a pill placed at a fraction of a pixel is measured with a
+        // fraction in its own size, so the next placement moves it and the one after moves it back —
+        // a pill that shakes by half a pixel forever. A whole pixel is where a box belongs anyway.
+        //
+        // **The offset comes first, then the test** (#708 review): a second pill moved clear of the
+        // first can be the one that lands past the viewport's right edge, and testing the anchor's own
+        // point would leave it standing there as a live target aimed at nothing.
+        let local = ((point - rect.min) / scale - half).round() + Vec2::new(step * (2.0 * half.x + PILL_GAP_PX), 0.0);
         // **A note the viewport does not show has no pill** (#708 review): an orthographic projection
         // succeeds for ground the camera has panned away from, and the box would then be written at a
         // negative inset — a live target clipped at the viewport's edge, aimed at nothing. `Rect::contains`
         // is the same test `compose::place_labels` answers with "No projection, no label".
-        if !rect.contains(point) {
+        let box_rect = Rect::from_center_size(local + half, half * 2.0);
+        if !rect.contains(point) || !rect.contains(box_rect.min) || !rect.contains(box_rect.max) {
             hide(&mut shown);
             continue;
         }
         if *shown != Visibility::Inherited {
             *shown = Visibility::Inherited;
         }
-        let half = node.size() * node.inverse_scale_factor() * 0.5;
-        // **Snapped to whole pixels**: a pill placed at a fraction of a pixel is measured with a
-        // fraction in its own size, so the next placement moves it and the one after moves it back —
-        // a pill that shakes by half a pixel forever. A whole pixel is where a box belongs anyway.
-        let local = ((point - rect.min) / scale - half).round() + Vec2::new(step * (2.0 * half.x + PILL_GAP_PX), 0.0);
         let inset = UiRect { left: Val::Px(local.x), top: Val::Px(local.y), ..UiRect::all(Val::Auto) };
         if at.0 != inset {
             at.0 = inset;
@@ -504,15 +531,32 @@ fn place_note_markers(
 
 /// **A press on a pill opens or shuts its card.** One word for the whole pill, so the box a person aims
 /// at is the thing that answers.
-fn on_a_pill_press(activate: On<bevy::ui_widgets::Activate>, buttons: Query<&NotePillButton>, view: Res<NotesView>, mut cards: ResMut<NoteCards>) {
-    let Ok(button) = buttons.get(activate.entity) else { return };
+///
+/// **Every resource is an `Option`** (#708 review): this is a global observer, and a resource a door has
+/// not installed is a system Bevy 0.20 panics rather than skips. A press on a screen with no notes view
+/// is a press on nothing, so it does the one thing it can: nothing.
+fn on_a_pill_press(
+    activate: On<bevy::ui_widgets::Activate>,
+    buttons: Query<&NotePillButton>,
+    view: Option<Res<NotesView>>,
+    cards: Option<ResMut<NoteCards>>,
+) {
+    let (Ok(button), Some(view), Some(mut cards)) = (buttons.get(activate.entity), view, cards) else { return };
     cards.toggle(&button.id, view.notes());
 }
 
 /// **A card the person shut stays shut** over the question it was showing. gooey sends one
 /// `PopoverClosed` for Escape and for a press outside; both are the person's word about this card.
-fn on_a_card_closed(closed: On<bevy_gooey::PopoverClosed>, cards_q: Query<&NoteCard>, view: Res<NotesView>, mut cards: ResMut<NoteCards>) {
-    let Ok(card) = cards_q.get(closed.entity) else { return };
+///
+/// **Every resource is an `Option`**, for the same reason as [`on_a_pill_press`]: a global observer
+/// fires on every screen, and the cards it is about exist only where the editor does.
+fn on_a_card_closed(
+    closed: On<bevy_gooey::PopoverClosed>,
+    cards_q: Query<&NoteCard>,
+    view: Option<Res<NotesView>>,
+    cards: Option<ResMut<NoteCards>>,
+) {
+    let (Ok(card), Some(view), Some(mut cards)) = (cards_q.get(closed.entity), view, cards) else { return };
     let question = view.notes().get(&card.0).and_then(|n| n.pending_question()).map(str::to_owned);
     cards.close(&card.0, question.as_deref());
 }
