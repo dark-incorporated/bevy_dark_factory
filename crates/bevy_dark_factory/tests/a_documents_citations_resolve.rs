@@ -255,6 +255,7 @@ fn section_kinds() -> BTreeMap<&'static str, Vec<&'static str>> {
         ("Feedback reports about the project", vec![]),
         ("Feedback reports about the editor", vec![]),
         ("recent.yaml", vec![]),
+        ("looked.yaml", vec![]),
         ("editor.yaml and settings.yaml", vec!["editor_settings"]),
         ("The editor's style sheet", vec!["editor_style"]),
     ])
