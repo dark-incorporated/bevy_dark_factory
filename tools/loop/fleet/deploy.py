@@ -35,6 +35,12 @@ MODEL = "ollama-cloud/deepseek-v4.1-flash:1017"
 EDITOR = "dark-incorporated/bevy_dark_factory"
 DEFAULT_BASE = "origin/main"
 STATES = ("queued", "launched", "finished", "merged", "stopped", "reaped")
+# **The states in which an entry's work is on the integration branch**, by kind. A lane is merged onto it; a task or a job
+# is finished (its branch may then be merged too). A reap follows that state to free the host's disk and does not undo
+# the work, so a reaped entry is landed as well: on 2026-12-01 task `uxdocksmove` waited forever on lane `uxdocks`, which
+# was merged and then reaped.
+LANDED_STATES = {"lane": ("merged", "reaped"), "task": ("finished", "merged", "reaped"),
+                 "job": ("finished", "merged", "reaped")}
 KINDS = ("lane", "task", "job")
 # big's ad hoc cargo runs take a shared lock, so several may run together but wait behind a whole-suite predone.sh.
 BIG_HEAVY_LOCK = "/tmp/fleet/big-heavy.lock"
@@ -356,7 +362,7 @@ def cmd_up(lanes_path: str, runner: Runner, dry_run: bool = False) -> int:
     for record in doc["entries"]:
         if record["state"] != "queued":
             continue
-        if any(by_name(doc, need)["state"] != "merged" for need in record.get("needs") or []):
+        if any(not has_landed(by_name(doc, need)) for need in record.get("needs") or []):
             continue
         if record["light"]:
             host = pick_light_host(probes)
@@ -397,6 +403,14 @@ def cmd_up(lanes_path: str, runner: Runner, dry_run: bool = False) -> int:
 
 def by_name(doc: dict, name: str) -> dict:
     return next(record for record in doc["entries"] if record["name"] == name)
+
+
+def has_landed(record: dict) -> bool:
+    """Is this entry's work on the integration branch? The one rule `up` and `reap` both ask.
+
+    A `queued`, `launched` or `stopped` entry has not landed, so nothing may wait on it as done.
+    """
+    return record["state"] in LANDED_STATES[record["kind"]]
 
 
 def cmd_mark(lanes_path: str, name: str, state: str) -> int:
@@ -492,8 +506,8 @@ def cmd_reap(lanes_path: str, runner: Runner) -> int:
     path = Path(lanes_path)
     doc = load_lanes(path)
     for record in doc["entries"]:
-        done = record["state"] == "merged" if record["kind"] == "lane" else record["state"] in ("finished", "merged")
-        if not done or not record.get("host"):
+        # A landed entry still on a host is reaped; a second `reap` skips one already reaped, whose host entry is kept.
+        if not has_landed(record) or record["state"] == "reaped" or not record.get("host"):
             continue
         reap_remote(record, runner, record["host"])
         record["state"] = "reaped"

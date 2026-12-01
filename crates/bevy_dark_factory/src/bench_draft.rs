@@ -359,7 +359,7 @@ pub fn make(project: &Project, open: &OpenMap, handback: &HandBack) -> Result<Ma
         };
         // **Newest first**, because the map's state can only be rewound from its newest change backwards.
         for entry in applied.iter().rev() {
-            match ops::undo(&mut ctx, Some(&entry.operation_id)) {
+            match ops::undo_by(&mut ctx, Some(&entry.operation_id), ops::route::EDITOR) {
                 Ok((_, Applied::Done { .. })) => {}
                 Ok((_, Applied::Refused(why))) | Err(why) => {
                     return Err(format!(

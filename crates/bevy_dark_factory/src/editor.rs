@@ -3093,6 +3093,10 @@ impl Plugin for EditorPlugin {
         // registered here rather than inside `FollowPlugin` because the count outlives a camera: the cue
         // is drawn on every door, and the follow's own queue is cleared by a gesture.
         app.add_plugins((crate::follow::FollowPlugin, crate::reveal::RevealPlugin, crate::looked::LookedPlugin));
+        // **A view the Night Shift changed is a lease the person can end with one press** (UX-13, #742):
+        // the store beside the view values it describes, its two controls, and the one system that ends a
+        // lease whose value no longer stands.
+        app.add_plugins(crate::view_lease::ViewLeasePlugin);
         app.add_plugins(crate::piece_menu::PieceMenuPlugin);
         app.add_plugins(crate::palette_menu::PaletteMenuPlugin);
         app.add_plugins(crate::command_palette::CommandPalettePlugin);
@@ -3412,8 +3416,11 @@ impl Plugin for EditorPlugin {
                     // Nested for the same reason the pair below is: the tuple is at 20.
                     // `sense_under_cursor` is gated on the mode for `drive_target_marker`'s reason —
                     // it reads the MOUSE, which the census does not model, so context is not its
-                    // guard. Both touch `TargetLock`, so they are named together.
-                    (drive_target_marker, sense_under_cursor).run_if(in_map_mode),
+                    // guard. Both touch `TargetLock`, so they are named together — **and chained**,
+                    // because both now resolve the unlocked target: an unordered pair would let the
+                    // marker read the lock a frame before the resolver lapsed it, so the quad and the
+                    // card could name different pieces (#740).
+                    (sense_under_cursor, drive_target_marker).chain().run_if(in_map_mode),
                     hide_carried.run_if(in_map_mode),
                     // **Nested, because this tuple is at Bevy 0.20's cap of 20.** The pair is the
                     // two previews: one piece keyed by library index, and a whole set. Not folded
@@ -14261,7 +14268,7 @@ fn undo(
     // refused undo is a refusal, not a spent one, so the author sees why and the stack is as it was
     // (B-026). Only a stranded entry is dropped, because the map moved and there is nothing to put back.
     let kept = op.clone();
-    match apply(commands, assets, project, &mut *open, state, placed, transforms, op) {
+    match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::CMD_Z) {
         Reversal::Done(inverse) => {
             state.settle();
             state.redo.push(inverse);
@@ -14291,7 +14298,7 @@ fn redo(
     // so a redo could never be repeated. Redo moves an entry between the stacks; it does not author
     // anything.
     let kept = op.clone();
-    match apply(commands, assets, project, &mut *open, state, placed, transforms, op) {
+    match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::CMD_SHIFT_Z) {
         Reversal::Done(inverse) => {
             state.settle();
             state.undo.push(inverse);
@@ -14332,7 +14339,7 @@ fn jump(
         };
         let Some(op) = op else { break };
         let kept = op.clone();
-        match apply(commands, assets, project, &mut *open, state, placed, transforms, op) {
+        match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::HISTORY_STRIP) {
             Reversal::Done(inverse) => {
                 state.settle();
                 applied.push(inverse);
@@ -14394,6 +14401,7 @@ fn apply(
     placed: &Query<(Entity, &Placement)>,
     transforms: &Query<&Transform>,
     op: Undo,
+    undo_route: &str,
 ) -> Reversal {
     let inverse = match op {
         Undo::Added { count } => {
@@ -14498,7 +14506,7 @@ fn apply(
             let mut inverses = Vec::with_capacity(ops.len());
             let mut stranded = false;
             for op in ops {
-                match apply(commands, assets, project, &mut *open, state, placed, transforms, op) {
+                match apply(commands, assets, project, &mut *open, state, placed, transforms, op, undo_route) {
                     Reversal::Done(inv) => inverses.push(inv),
                     Reversal::Refused => {}
                     // A sub-op that moved the map and could not draw it still moved it.
@@ -14626,7 +14634,7 @@ fn apply(
                 session: crate::ops::session_id(),
                 proposal: None,
             };
-            let undone = crate::ops::undo(&mut ctx, Some(&line));
+            let undone = crate::ops::undo_by(&mut ctx, Some(&line), undo_route);
             if let Some(fresh) = ctx.open.take() {
                 *open = fresh;
             }
@@ -14678,7 +14686,7 @@ fn apply(
                 session: crate::ops::session_id(),
                 proposal: None,
             };
-            let undone = crate::ops::undo(&mut ctx, Some(&line));
+            let undone = crate::ops::undo_by(&mut ctx, Some(&line), undo_route);
             if let Some(fresh) = ctx.open.take() {
                 *open = fresh;
             }
@@ -14734,7 +14742,7 @@ fn apply(
                 session: crate::ops::session_id(),
                 proposal: None,
             };
-            let undone = crate::ops::undo(&mut ctx, Some(&line));
+            let undone = crate::ops::undo_by(&mut ctx, Some(&line), undo_route);
             if let Some(fresh) = ctx.open.take() {
                 *open = fresh;
             }
@@ -17729,10 +17737,14 @@ struct SenseReads<'w, 's> {
     ui_nodes: Query<'w, 's, (&'static bevy::ui::ComputedNode, &'static bevy::ui::UiGlobalTransform),
         With<Hovered>>,
     areas: Option<ResMut<'w, crate::design_areas::StyleAreas>>,
+    /// **The dwell card's clock** (#740), on the editor's own time, so a test steps it in frames.
+    dwell: ResMut<'w, crate::note_card::Dwell>,
+    time: Res<'w, Time>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
 }
 
 fn sense_under_cursor(
-    SenseReads { pointer, camera, project, open, mut lock, mut under, ui_nodes, areas }:
+    SenseReads { pointer, camera, project, open, mut lock, mut under, ui_nodes, areas, mut dwell, time, mouse }:
         SenseReads<'_, '_>,
 ) {
     let on_ui = crate::view::over_ui(
@@ -17761,8 +17773,11 @@ fn sense_under_cursor(
         }
         found
     });
-    let picked = under_cursor_target(&mut lock, *pointer, camera, &project, &open)
-        .and_then(|i| open.map.placements.get(i));
+    // **One pick per frame, and the card reads the same answer as the readout**: a card that made its
+    // own call would re-run the resolver against a lock it does not hold (`H`'s), and name a piece the
+    // verbs do not mean (#740).
+    let target = under_cursor_target(&mut lock, *pointer, camera, &project, &open);
+    let picked = target.and_then(|i| open.map.placements.get(i));
     // **The descriptor comes from the piece, through the same resolver every other question uses**,
     // because the layer a two-way placement took is only readable next to the mount that asked
     // (E-059). A piece the library has dropped answers `None` and the line keeps the words it had.
@@ -17772,6 +17787,17 @@ fn sense_under_cursor(
     if under.0 != want {
         under.0 = want;
     }
+    dwell.follow(
+        *pointer,
+        on_ui,
+        // **A gesture is a button held this frame**, which is the one shape every map tool has
+        // (`drive_place`, `drive_move`, `drive_removal`); a card does not outlive the first frame of it.
+        mouse.any_pressed([MouseButton::Left, MouseButton::Right, MouseButton::Middle]),
+        target,
+        &project,
+        &open,
+        &time,
+    );
 }
 
 /// **What the block says**, given whether the pointer is on a panel and what it is over.
@@ -17808,7 +17834,10 @@ pub fn under_readout(
 
 /// **A placed piece's name as a person reads it**: `coffee_table@3` is `Coffee table`. The `@3` says which
 /// of several of one kind an operation meant and the underscore is a file's spelling; neither is on the map.
-fn piece_name(id: &str) -> String {
+///
+/// `pub(crate)` because the dwell card names the same piece the UNDER readout does (#740), and a second
+/// spelling of a piece's name is the drift `keys.rs`'s one-chord rule exists to prevent.
+pub(crate) fn piece_name(id: &str) -> String {
     blueprint_model::naming::display_name(id.split('@').next().unwrap_or(id))
 }
 
@@ -17883,6 +17912,39 @@ pub(crate) fn under_cursor_target(
     ray_pick_seen(project, open, &ys, origin, dir, &|p| lock.is_unseen(&p.id))
 }
 
+/// **The stack of pieces whose footprint covers `at`**, bottom to top — the list `H` steps through, and
+/// the list the dwell card numbers (`crate::note_card`).
+///
+/// One function because two readouts of one stack must agree: the status line `H` writes and the card
+/// the pointer rests on both say "2 of 3", and a card that counted a different three would be believed
+/// about a piece `R` does not turn. Ordered by the resolved height, ids breaking ties, so the cycle is
+/// stable across presses and across the two readers.
+pub(crate) fn stack_under(project: &Project, open: &OpenMap, at: (f32, f32)) -> Vec<usize> {
+    let ys = heights(project, open).unwrap_or_default();
+    let mut stack: Vec<(usize, f32)> = open
+        .map
+        .placements
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| {
+            descriptor_of(&project.library, p)
+                .is_some_and(|d| blueprint_model::stack::covers(&d, p.at, p.yaw, at))
+        })
+        .map(|(i, _)| (i, ys.get(i).copied().unwrap_or(0.0)))
+        .collect();
+    // SORT-OK: editor-side pick, total by unique placement id tiebreak.
+    stack.sort_by(|a, b| {
+        a.1.partial_cmp(&b.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                open.map.placements[a.0]
+                    .id
+                    .cmp(&open.map.placements[b.0].id)
+            })
+    });
+    stack.into_iter().map(|(i, _)| i).collect()
+}
+
 /// **`H`: step the target through the stack under the cursor**, bottom to top, wrapping.
 ///
 /// Everyone whose footprint covers the cursor point is in the stack, ordered by resolved height
@@ -17911,43 +17973,22 @@ fn cycle_target(
         snap_point(project, at.0, SnapLevel::Tile),
         snap_point(project, at.1, SnapLevel::Tile),
     );
-    let ys = heights(project, open).unwrap_or_default();
-    let mut stack: Vec<(usize, f32)> = open
-        .map
-        .placements
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| {
-            descriptor_of(&project.library, p)
-                .is_some_and(|d| blueprint_model::stack::covers(&d, p.at, p.yaw, at))
-        })
-        .map(|(i, _)| (i, ys.get(i).copied().unwrap_or(0.0)))
-        .collect();
+    let stack = stack_under(project, open, at);
     if stack.is_empty() {
         lock.0 = None;
         state.status.note("nothing here to target".to_owned());
         return;
     }
-    // SORT-OK: editor-side pick, total by unique placement id tiebreak.
-    stack.sort_by(|a, b| {
-        a.1.partial_cmp(&b.1)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| {
-                open.map.placements[a.0]
-                    .id
-                    .cmp(&open.map.placements[b.0].id)
-            })
-    });
     // A press over the held cell steps up the stack; a press anywhere fresh starts at the bottom.
     let next = match &lock.0 {
         Some((id, held_cell)) if *held_cell == cell => stack
             .iter()
-            .position(|(i, _)| &open.map.placements[*i].id == id)
+            .position(|i| &open.map.placements[*i].id == id)
             .map(|p| (p + 1) % stack.len())
             .unwrap_or(0),
         _ => 0,
     };
-    let (index, _) = stack[next];
+    let index = stack[next];
     let id = open.map.placements[index].id.clone();
     state.status.note(format!(
         "targeting `{id}` ({} of {} here) — turn / tip / lift act on it, {} steps up, Esc releases",
@@ -17959,11 +18000,19 @@ fn cycle_target(
     lock.1 = false;
 }
 
-/// The gold quad under the locked target — and the lock's undertaker: a target that stopped
-/// resolving (deleted, undone) releases here rather than pointing at whatever inherits its name.
+/// The gold quad under the target — and the lock's undertaker: a target that stopped resolving
+/// (deleted, undone) releases here rather than pointing at whatever inherits its name.
+///
+/// **And the unlocked target is drawn too** (UX-11, #740): the issue names the gold marker as drawn for
+/// a *locked* target only, which left a person over a stack with no mark for the piece `R` would turn
+/// until `H` was pressed. The unlocked answer is the resolver's own nearest pick, so the quad stands on
+/// whatever `R` acts on whether or not `H` has been pressed — one answer, drawn in one place.
 fn drive_target_marker(
     project: Res<Project>,
     open: Res<OpenMap>,
+    pointer: Res<crate::view::Pointer>,
+    camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
+    over_ui: Res<crate::view::OverUi>,
     mut lock: ResMut<TargetLock>,
     mut marker: Query<(&mut Transform, &mut Visibility), With<TargetTile>>,
 ) {
@@ -17976,6 +18025,19 @@ fn drive_target_marker(
     if lock.0.is_some() && footprint.is_none() {
         lock.0 = None;
     }
+    // **The unlocked target, through the resolver the verbs use** — and only while nothing is locked,
+    // because a lock's own quad is what `H` promised to keep standing. A cursor on a panel names no
+    // piece, the same gate `sense_under_cursor` puts on the readout.
+    let footprint = footprint.or_else(|| {
+        if lock.0.is_some() || over_ui.0 {
+            return None;
+        }
+        let index = under_cursor_target(&mut lock, *pointer, camera, &project, &open)?;
+        let p = open.map.placements.get(index)?;
+        let d = descriptor_of(&project.library, p)?;
+        let (w, depth) = crate::fill::cell_extents(&d, p.yaw, p.tip);
+        Some((p.at, w, depth))
+    });
     for (mut tf, mut vis) in &mut marker {
         match footprint {
             Some((at, w, depth)) => {

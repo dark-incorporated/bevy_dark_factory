@@ -300,6 +300,8 @@ pub mod issue_compose;
 // File issue. `issue_compose` is the value and the filing; this is the panel that drives them.
 pub mod issue_compose_panel;
 pub mod view;
+// **A view the Night Shift changed is a lease the person can end with one press** (UX-13, #742).
+pub mod view_lease;
 pub mod workspace;
 pub mod watch;
 pub mod window_frame;

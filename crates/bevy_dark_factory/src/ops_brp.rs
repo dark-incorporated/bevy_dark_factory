@@ -1555,6 +1555,8 @@ fn editor_state(
             "followed": p.followed.iter().map(|f| json!({"path": f.path, "line": f.line})).collect::<Vec<_>>(),
             // **The pieces the turn replaced** (#443), one sentence each, so an agent reading its own hand-back sees a replacement as one.
             "replaced": p.replaced,
+            // **The ids it cited that have since been taken back** (#738, UX-07), each with who and by what.
+            "taken_back": p.taken_back,
         })
     });
     // **The pins, named by id and reason.** A pin is the one thing an agent cannot see in the state
@@ -1658,6 +1660,47 @@ fn editor_state(
             .and_then(|i| p.library.descriptors.get(i))
             .map(|d| d.id.clone()),
         _ => None,
+    };
+    // **Which of the agent's own changes a person took back** (#738, UX-07, research I4).
+    //
+    // **The ids it wrote in the open turn and in the last turn it presented**, and no cursor: Zhuang et al.
+    // (2026, 10.48550/arXiv.2608.14380) found that an agent resuming without the environment rewound keeps
+    // working on the discarded suffix's changes, so what it needs is the ids it can no longer build on. A
+    // per-session cursor would not survive an editor restart or several MCP servers, so the answer is read
+    // from the log every call — the log is the only record that outlives a session.
+    let standing = {
+        let mut ids: Vec<String> = presenting
+            .as_ref()
+            .and_then(|p| p.0.as_ref())
+            .map(|p| p.operation_ids.clone())
+            .unwrap_or_default();
+        if let Some(ledger) = turns.as_deref() {
+            for id in ledger.open_turn_ids() {
+                if !ids.iter().any(|known| known == &id) {
+                    ids.push(id);
+                }
+            }
+        }
+        let log = project.as_ref().map(|p| ops::read_entries(&ops::oplog_path(p))).unwrap_or_default();
+        let cited: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let by_person: Vec<Value> = ops::standing(&log, &cited)
+            .into_iter()
+            .filter(|s| !s.stands && s.by == Some(Source::Human))
+            .map(|s| json!({"id": s.id, "route": s.route}))
+            .collect();
+        // **A person, by a named control, or the sentence when the log does not say which**: an undo line written
+        // before the route was recorded still names the person, and the state says so rather than guessing Cmd+Z.
+        let why = match by_person.first().and_then(|s| s["route"].as_str()) {
+            Some(route) => format!("a person took {} of the agent's changes back, {route}; do not build on them", by_person.len()),
+            None if !by_person.is_empty() => format!("a person took {} of the agent's changes back; do not build on them", by_person.len()),
+            None => "no change of the agent's was taken back by a person".to_owned(),
+        };
+        json!({
+            "undone_by_person": by_person.iter().map(|s| s["id"].clone()).collect::<Vec<_>>(),
+            // **Each id with the route the undo recorded**, so an agent reads Cmd+Z beside the History strip's Undo.
+            "by_person": by_person,
+            "why": why,
+        })
     };
     // **What Cmd+Z and Cmd+Shift+Z would do**, named the way the INSPECTOR's UNDO and REDO rows name
     // them, so an agent and a person read the same words.
@@ -1771,6 +1814,9 @@ fn editor_state(
         // caption and whether its file is on this machine. It took the place of `references`.
         // **The headings of the page open in the file editor** (SG-04, #403): its path, and each heading's level, title and line.
         "file_outline": crate::file_outline::state_json(files.as_deref(), session.as_deref()),
+        // **Which of the agent's own changes a person took back** (#738, UX-07): the ids, the route that took
+        // each, and one sentence saying it. Empty with nothing taken back.
+        "standing": standing,
         "board": project.as_ref().map(|p| crate::ops_board::state_json(open.as_deref(), p.root.as_path())),
         // **The agent's plan for this map** (E-069): items with a status each, and a count per status.
         "plan": open.as_ref().map(|o| crate::ops_plan::state_json(o)),
@@ -3194,6 +3240,18 @@ fn operation_apply(
     }
 }
 
+/// **Who a [`crate::ops::Standing`] names, in words an agent and a person both read** (#738, UX-07).
+///
+/// **One spelling**, because the card and the agent's state answer the same question: `a person`, `an agent`, or
+/// `null` when the log recorded no source (a line written before the log recorded one).
+pub(crate) fn standing_who(source: Option<Source>) -> Option<&'static str> {
+    match source {
+        Some(Source::Human) => Some("a person"),
+        Some(Source::Agent) => Some("an agent"),
+        None => None,
+    }
+}
+
 /// **The answer to a refused operation** (UI-05): `refusal` is the sentence it always was, and
 /// `problem` is the [`blueprint_model::problem::Problem`] the toast and the journal row were
 /// printed from, with the `where`, `why` and `fix` the refusal has. An agent reads the same parts a
@@ -3315,7 +3373,7 @@ fn undo_by_id(p: UndoParams, person: bool, world: UndoWorld) -> Result<Value, St
         for id in ids.iter().rev() {
             let mut ctx = take(&project, &open);
             ctx.trust_file = gates.trust_file(state.as_deref().and_then(|s| s.trust.file.as_deref()));
-            let undone = ops::undo(&mut ctx, Some(id));
+            let undone = ops::undo_by(&mut ctx, Some(id), ops::route::AGENT_TURN);
             put_back(&mut project, &mut open, ctx);
             match undone {
                 Ok((plan, ops::Applied::Done { outcome, operation_id, entry, shown })) => {
@@ -3409,7 +3467,11 @@ fn undo_by_id(p: UndoParams, person: bool, world: UndoWorld) -> Result<Value, St
     ctx.trust_file = gates.trust_file(state.as_deref().and_then(|s| s.trust.file.as_deref()));
     let undone = match rows_refusal(state.as_deref(), &ctx, p.operation_id.as_deref()) {
         Some(refusal) => Err(refusal),
-        None => ops::undo(&mut ctx, p.operation_id.as_deref()),
+        None => ops::undo_by(
+            &mut ctx,
+            p.operation_id.as_deref(),
+            if person { ops::route::JOURNAL_ROW } else { ops::route::AGENT_BY_ID },
+        ),
     };
     // **The map goes back either way**, so a refused undo leaves the editor holding what it held.
     put_back(&mut project, &mut open, ctx);
@@ -3817,7 +3879,11 @@ pub struct SectionCutParams {
 ///
 /// **A view, not map data**, for `surface_hide`'s reason: no file is written, the map is not marked dirty and no
 /// operation log line is made.
-fn section_cut(In(p): In<SectionCutParams>, mut cut: Option<ResMut<crate::view::SectionCut>>) -> Result<Value, String> {
+fn section_cut(
+    In(p): In<SectionCutParams>,
+    mut cut: Option<ResMut<crate::view::SectionCut>>,
+    mut leases: Option<ResMut<crate::view_lease::ViewLeases>>,
+) -> Result<Value, String> {
     let Some(cut) = cut.as_deref_mut() else {
         return Err("the editor has no Map camera to cut, so nothing was changed.".to_owned());
     };
@@ -3825,6 +3891,12 @@ fn section_cut(In(p): In<SectionCutParams>, mut cut: Option<ResMut<crate::view::
         None => {
             let was = cut.metres();
             cut.clear();
+            // **A view change in either direction is a lease** (UX-13, #742): an agent that puts the
+            // camera's own range back has moved the view as much as one that places a plane, and the
+            // person can be owed either back.
+            if let Some(leases) = leases.as_deref_mut() {
+                leases.record_cut(was, None);
+            }
             Ok(json!({"cut_m": null, "was": was}))
         }
         Some(metres) => {
@@ -3836,6 +3908,9 @@ fn section_cut(In(p): In<SectionCutParams>, mut cut: Option<ResMut<crate::view::
             }
             let was = cut.metres();
             cut.set(metres);
+            if let Some(leases) = leases.as_deref_mut() {
+                leases.record_cut(was, Some(metres));
+            }
             Ok(json!({"cut_m": metres, "was": was}))
         }
     }
@@ -3853,7 +3928,11 @@ fn section_cut(In(p): In<SectionCutParams>, mut cut: Option<ResMut<crate::view::
 /// **The answer names what is hidden now**, so a caller reads back the view rather than trusting its own
 /// parameters; and it names `drawn_now`, so a caller that forgot to unhide is not left wondering why its
 /// next still is empty.
-fn surface_hide(In(p): In<SurfaceHideParams>, mut eyes: Option<ResMut<crate::outliner::Eyes>>) -> Result<Value, String> {
+fn surface_hide(
+    In(p): In<SurfaceHideParams>,
+    mut eyes: Option<ResMut<crate::outliner::Eyes>>,
+    mut leases: Option<ResMut<crate::view_lease::ViewLeases>>,
+) -> Result<Value, String> {
     let wrong: Vec<&str> = p.hide.iter().map(String::as_str).filter(|s| !crate::outliner::HIDABLE.contains(s)).collect();
     if let Some(bad) = wrong.first() {
         return Err(format!(
@@ -3867,6 +3946,11 @@ fn surface_hide(In(p): In<SurfaceHideParams>, mut eyes: Option<ResMut<crate::out
     // **What stood before**, so a caller that only meant to hide something for one picture (a still, a
     // decide check) puts the view back with the same call rather than guessing what it was.
     let was = eyes.hidden_surfaces();
+    // **And what stood for each surface this call moves**, taken before the write and kept whether a
+    // `replace` shows everything first or a list adds to it: the lease is what the person's one press
+    // gives back, and it is the state before *this* call rather than a value read off the answer.
+    let before: std::collections::BTreeMap<String, bool> =
+        crate::outliner::HIDABLE.iter().map(|s| ((*s).to_owned(), eyes.surface_hidden(s))).collect();
     if p.replace {
         for surface in crate::outliner::HIDABLE {
             eyes.set_surface(surface, false);
@@ -3877,6 +3961,14 @@ fn surface_hide(In(p): In<SurfaceHideParams>, mut eyes: Option<ResMut<crate::out
         if eyes.set_surface(surface, true) {
             hid.push(surface.clone());
         }
+    }
+    // **An agent's view change is a lease the person can end with one press** (UX-13, #742): the map's
+    // own surfaces are the view `surface_hide` moves, and a surface the person changed since stops
+    // being leased in `view_lease::prune_the_leases` rather than here.
+    if let Some(leases) = leases.as_deref_mut() {
+        let after: std::collections::BTreeMap<String, bool> =
+            crate::outliner::HIDABLE.iter().map(|s| ((*s).to_owned(), eyes.surface_hidden(s))).collect();
+        leases.record_surfaces(&before, &after);
     }
     let hidden = eyes.hidden_surfaces();
     Ok(json!({
@@ -4642,13 +4734,34 @@ fn editor_present(
     // **The steps are the log's own `result` lines**, never raw logs: that is the rule the Mixar beat
     // carries, and it is why the agent cites ids rather than describing what it did. The order is the
     // caller's, so the person reads the turn as the agent narrated it.
+    //
+    // **A change a person took back is not a step on the card, and the card says so** (#738, UX-07):
+    // an agent resuming after a Cmd+Z must not read its rewound work as done, and the person must not
+    // be told a change is there to check when it is gone (`crate::ops::standing`, the one rule).
+    let cited: Vec<&str> = p.operation_ids.iter().map(String::as_str).collect();
+    let taken_back: Vec<crate::ops::Standing> =
+        crate::ops::standing(&log, &cited).into_iter().filter(|s| !s.stands).collect();
+    let undone: std::collections::HashMap<&str, &crate::ops::Standing> =
+        taken_back.iter().map(|s| (s.id.as_str(), s)).collect();
     let steps: Vec<String> = p
         .operation_ids
         .iter()
+        .filter(|id| !undone.contains_key(id.as_str()))
         .filter_map(|id| {
             log.iter()
                 .find(|e| &e.operation_id == id)
                 .and_then(|e| e.result.clone())
+        })
+        .collect();
+    // **Who took each back, and through which route**, in the caller's order, for the answer and the card.
+    let taken_back_json: Vec<Value> = taken_back
+        .iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "by": standing_who(s.by),
+                "route": s.route,
+            })
         })
         .collect();
     // **A cited style line must be one the agent was served, and still says it** (SG-09, #408): refused with the entry and the reason, before anything is asked.
@@ -4662,7 +4775,7 @@ fn editor_present(
     };
     // **A replacement is listed as one** (#443): the pieces the covered operations took out, read from the log's own answers.
     let replaced = crate::present::replacements(&log, &p.operation_ids);
-    let body = crate::present::body_with_followed(&p, &steps, &replaced, &followed);
+    let body = crate::present::body_with_followed(&p, &steps, &replaced, &followed, &taken_back_json);
     // **With the AGENT block open and "Answer hand-backs here" on, the question is asked there**, beside the rest of what the
     // agent did; otherwise in the modal, as it always was. A block closed on a waiting question hands it to the modal.
     //
@@ -4744,6 +4857,7 @@ fn editor_present(
         held,
         followed,
         replaced,
+        taken_back: taken_back_json.clone(),
     });
     // **The question is asked now, or held for the person's gesture to end** (NS-08, #720). Held, nothing on
     // screen asks and `blueprint_state` says `held: true`; [`crate::present::ask_a_held_hand_back`] asks it on the
@@ -4777,6 +4891,10 @@ fn editor_present(
     Ok(json!({
         "presentation": id,
         "steps": steps.len(),
+        // **The ids the caller cited that no longer stand** (#738, UX-07): each with who took it back and through
+        // which control, so an agent that presented, or one that resumes and presents again, reads which of its
+        // own changes are gone rather than inferring it from a changed `undo_next`.
+        "taken_back": taken_back_json,
         // **Whether the question waits for the person's gesture to end** (NS-08, #720): `true` means nobody has
         // been asked yet, so the agent waits rather than presenting again.
         "held": held,

@@ -166,6 +166,19 @@ pub struct Entry {
     /// **The state this line left behind**, for the guard [`undo`] runs. See [`Outcome::after`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<serde_json::Value>,
+    /// **Which control took the change back**, on an undo line (#738, UX-07): `Cmd+Z`, the History
+    /// strip's Undo, an agent's undo by id, an undo for a note, and so on.
+    ///
+    /// **Recorded by the caller, because only the caller knows.** A person's Cmd+Z, the History
+    /// strip's Undo and a journal row's Undo all write the same shape of line — a human undo naming
+    /// another line — so an agent told *who* took its work back but not *by what* would still be
+    /// guessing at the one thing that tells it whether a person did it by hand or a note's walk did
+    /// it. [`standing`] reads this to answer "taken back by a person, Cmd+Z".
+    ///
+    /// **A line written before this field existed has none**, and reads as an undo whose route the
+    /// log does not say; guessing `Cmd+Z` would credit a person's press to the editor's keyboard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_route: Option<String>,
     /// **The note this write was made under** (#703, research I1's prerequisite P1).
     ///
     /// **The editor's own record, never the call's word.** It is set by the agent's door
@@ -9021,7 +9034,7 @@ pub fn dispatch(ctx: &mut Ctx, name: &str, params: &serde_json::Value) -> Result
     // **The stamp is the agent door's, and no other entrance's** (#703): a person's line carries no note
     // whatever an agent holds on the map, so the finding is not in this shared function. An agent's
     // line, and a line an agent's walk re-dispatches for itself, come through [`dispatch_noted`].
-    dispatch_as(ctx, name, params, None, When::Once, None)
+    dispatch_as(ctx, name, params, None, When::Once, None, None)
 }
 
 /// **Whether a line's work belongs to a note, read from the lease and never from the call** (#703).
@@ -9043,7 +9056,7 @@ fn stamp(ctx: &Ctx, name: &str) -> Option<String> {
 /// [`dispatch`] and carry no note.
 pub fn dispatch_for_agent(ctx: &mut Ctx, name: &str, params: &serde_json::Value) -> Result<Applied, Refusal> {
     let note = stamp(ctx, name);
-    dispatch_as(ctx, name, params, None, When::Once, note.as_deref())
+    dispatch_as(ctx, name, params, None, When::Once, note.as_deref(), None)
 }
 
 /// **[`dispatch`] for the agent's door, with the note the calling agent holds stamped on the line**
@@ -9054,7 +9067,7 @@ pub fn dispatch_for_agent(ctx: &mut Ctx, name: &str, params: &serde_json::Value)
 /// note it does not hold, and a line written with no lease carries none. That is why this is a
 /// separate entrance rather than a field on `parameters`.
 pub fn dispatch_noted(ctx: &mut Ctx, name: &str, params: &serde_json::Value, note: &str) -> Result<Applied, Refusal> {
-    dispatch_as(ctx, name, params, None, When::Once, Some(note))
+    dispatch_as(ctx, name, params, None, When::Once, Some(note), None)
 }
 
 
@@ -9070,7 +9083,7 @@ pub fn dispatch_noted(ctx: &mut Ctx, name: &str, params: &serde_json::Value, not
 /// the rules still live in one body. What is absent is the append, and with it the operation id: `Applied::Done`
 /// answers with an empty one, which is the honest answer for a change that has no line to cite.
 pub fn dispatch_repeat(ctx: &mut Ctx, name: &str, params: &serde_json::Value) -> Result<Applied, Refusal> {
-    dispatch_as(ctx, name, params, None, When::Repeating, None)
+    dispatch_as(ctx, name, params, None, When::Repeating, None, None)
 }
 
 /// **The refusal for a change only an undo may make**, the same wherever it is found: [`dispatch`]
@@ -9136,6 +9149,38 @@ enum When {
     Repeating,
 }
 
+/// **The control a person or an agent used to take a change back** (#738, UX-07), recorded on the
+/// undo's own line and read by [`standing`].
+///
+/// **Named once, spelled one way**, because an agent that resumes reads them and a person's card says
+/// them: `Cmd+Z` is the editor's key, `the History strip's Undo` is the strip's row, `a journal row's
+/// Undo` is the receipt's own Undo, and the agent's and a note's are named for the tool that ran them.
+pub mod route {
+    /// The person's own key, `Action::Undo` ([`crate::keys`]), on both doors.
+    pub const CMD_Z: &str = "Cmd+Z";
+    /// The person's other key, `Action::Redo`: it puts a change back, so an agent reads it as the
+    /// same person working the same stack.
+    pub const CMD_SHIFT_Z: &str = "Cmd+Shift+Z";
+    /// The History list's row click (`crate::editor::history_row_clicked` → `jump`).
+    pub const HISTORY_STRIP: &str = "the History strip's Undo";
+    /// The notice's Undo on a journal row (`crate::ops_brp::undo_logged_change`).
+    pub const JOURNAL_ROW: &str = "a journal row's Undo";
+    /// The hand-back's Undo all (`crate::present::answer_presentation`).
+    pub const HAND_BACK: &str = "the hand-back's Undo all";
+    /// The Agent workspace's own per-row Undo ([`crate::agent_view`], NV-10, #387).
+    pub const AGENT_ROW: &str = "the Agent workspace's Undo";
+    /// One change taken back by its id, through `blueprint/operation_undo`.
+    pub const AGENT_BY_ID: &str = "an agent's undo by id";
+    /// The whole presented turn taken back, through `blueprint/operation_undo` with `turn: true`.
+    pub const AGENT_TURN: &str = "an agent's undo of its last turn";
+    /// A note's all-or-nothing walk, by `note_undo_work` ([`crate::ops_notes`], #704).
+    pub const NOTE_WALK: &str = "a note's undo";
+    /// The Meshes tab's own history ([`crate::tiles`], cycle 9 gap 1).
+    pub const MESHES_TAB: &str = "the Meshes tab's Undo";
+    /// The hand-back's walk through a turn, made by the editor on the person's behalf (E-071's groups).
+    pub const EDITOR: &str = "the editor's own take-back";
+}
+
 fn dispatch_as(
     ctx: &mut Ctx,
     name: &str,
@@ -9143,6 +9188,7 @@ fn dispatch_as(
     undoes: Option<&str>,
     when: When,
     note: Option<&str>,
+    undo_route: Option<&str>,
 ) -> Result<Applied, Refusal> {
     let Some(op) = find(name) else {
         return Err(Refusal::new(format!(
@@ -9186,6 +9232,7 @@ fn dispatch_as(
         undoes: undoes.map(str::to_owned),
         inverse: outcome.inverse.clone(),
         after: outcome.after.clone(),
+        undo_route: undo_route.map(str::to_owned),
         note: note.map(str::to_owned),
     };
     // **A log that could not be written is a refusal, and the change does not stay.**
@@ -9198,7 +9245,7 @@ fn dispatch_as(
     // **A repeat changes the state and writes nothing**: the press that started the hold is the log's record of it, so
     // there is no line to append and no id to cite. The entry still describes the change; it just never reaches a file.
     if when == When::Once {
-        append(ctx, &mut entry).map_err(|e| take_back(ctx, &*op, &outcome, e))?;
+        append(ctx, &mut entry).map_err(|e| take_the_change_back(ctx, &*op, &outcome, e))?;
     }
     Ok(Applied::Done {
         outcome,
@@ -9215,7 +9262,7 @@ fn dispatch_as(
 /// then says the change was taken back. When there is no inverse, the refusal says either that
 /// nothing was changed (the operation changed nothing) or that the change is still in place, and
 /// it never claims the change was undone. A failed take-back also says the change is still in place.
-fn take_back(ctx: &mut Ctx, op: &dyn Operation, outcome: &Outcome, log_error: String) -> Refusal {
+fn take_the_change_back(ctx: &mut Ctx, op: &dyn Operation, outcome: &Outcome, log_error: String) -> Refusal {
     let Some(inverse) = outcome.inverse.as_ref() else {
         // **An operation that changed nothing has nothing to keep in place.** Saying "still in
         // place" would tell the author a change exists on the map when none does.
@@ -9305,6 +9352,67 @@ pub fn scope_key(op: &str, after: Option<&serde_json::Value>) -> Option<String> 
 /// `library_piece` in [`families`] is the list of them, and this is "was it one of those".
 pub fn writes_a_library_piece(name: &str) -> bool {
     fits(name, blueprint_model::notes::AnchorKind::LibraryPiece)
+}
+
+/// **What became of a change, as an agent needs to read it**: in effect, or taken back, and if taken
+/// back, by whom and through which control (#738, UX-07, research I4).
+///
+/// **One answer per id, from one pure rule**, so the card, the agent's session state and any later
+/// reader cannot disagree about whether a change stands. It is pure and reads only the log, so a
+/// preview, a resumed turn and a test all ask the same question the same way.
+///
+/// **Why an agent needs it.** After a person's Cmd+Z an agent that resumes sees only that the map
+/// changed; a hand-back it reads still lists the undone id, because the card's steps are each cited
+/// id's logged result. **Work built on a change that was rewound is work built on nothing.**
+/// Zhuang et al. (2026, 10.48550/arXiv.2608.14380) measured removing environment rewind as the
+/// largest degradation in a recovery harness, because the changes a discarded suffix introduced stay
+/// in place unless the agent is told; Yoon and Myers (2014, 10.1109/VLHCC.2014.6883030) measured
+/// 9.5% of backtracking as selective — the take-back an IDE's own undo could not do — which is
+/// exactly the take-back a person does by hand to an agent's turn and an agent cannot see.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Standing {
+    /// The id asked about.
+    pub id: String,
+    /// **Who took the change back**, when it is not in effect: the source of the newest undo line in
+    /// its chain. `None` when it stands, and `None` for a line of an older log that recorded no
+    /// source — never defaulted to a person, which would credit a press nobody made.
+    pub by: Option<Source>,
+    /// **Which control took it back**, as the undo line recorded it ([`Entry::undo_route`]).
+    pub route: Option<String>,
+    /// **Whether the change is in effect**, by the one rule `chains_of` applies to an undo.
+    pub stands: bool,
+}
+
+/// **What became of each of `ids`**: [`standing`] for one log, in the order asked.
+///
+/// **An id no line holds does not stand**, and its `by` is `None`: an agent citing an id the log
+/// never wrote has cited nothing, and saying "in effect" would be the answer that lets it build on
+/// a change that never happened. An undo line that is itself in effect counts as standing, exactly
+/// as `chains_of` treats it: it is the newest line of its chain, so it is that chain's state.
+pub fn standing(lines: &[Entry], ids: &[&str]) -> Vec<Standing> {
+    let chains = chains_of(lines.iter().filter(|e| e.outcome == "applied"));
+    // **The newest undo line of each chain**, by position, so the answer names the line that took the
+    // change back rather than some older one an undo-of-undo has since flipped again.
+    let newest_undo: std::collections::HashMap<&str, &Entry> = lines
+        .iter()
+        .filter(|e| e.outcome == "applied" && e.undoes.is_some())
+        .filter_map(|e| chains.chain_of.get(e.operation_id.as_str()).map(|chain| (*chain, e)))
+        .collect();
+    ids.iter()
+        .map(|id| {
+            let Some(chain) = chains.chain_of.get(*id).copied() else {
+                return Standing { id: (*id).to_owned(), by: None, route: None, stands: false };
+            };
+            let stands = chains.in_effect.contains(chain);
+            let undo = (!stands).then(|| newest_undo.get(chain).copied()).flatten();
+            Standing {
+                id: (*id).to_owned(),
+                by: undo.map(|e| e.source),
+                route: undo.and_then(|e| e.undo_route.clone()),
+                stands,
+            }
+        })
+        .collect()
 }
 
 /// **Which change an undo takes back, and the parameters that do it.**
@@ -9723,7 +9831,23 @@ fn moved_under_a_put_back(
 /// (plan, commit, the file written, a new log line) and the new line's `undoes` names the line it
 /// inverted. **Nothing is deleted from the log.**
 pub fn undo(ctx: &mut Ctx, target: Option<&str>) -> Result<(UndoPlan, Applied), Refusal> {
+    undo_by(ctx, target, route::CMD_Z)
+}
+
+/// **[`undo`], recording which control took the change back** (#738, UX-07).
+///
+/// **The route is the caller's, and it is the one thing the log cannot infer.** A person's Cmd+Z, the
+/// History strip's row, the hand-back's Undo all and an agent's own tool all write the same shape of
+/// line; [`standing`] reads this field to tell them apart, so an agent that resumes after a person's
+/// take-back reads "taken back by a person, Cmd+Z" rather than only that the map moved.
+pub fn undo_by(ctx: &mut Ctx, target: Option<&str>, undo_route: &str) -> Result<(UndoPlan, Applied), Refusal> {
     let plan = undo_target(ctx, target)?;
+    take_back(&mut *ctx, plan, undo_route)
+}
+
+/// **Dispatch a resolved plan's inverse, recording the route** — the one body [`undo_by`] and
+/// [`undo_under_its_own_guard`] share.
+fn take_back(ctx: &mut Ctx, plan: UndoPlan, undo_route: &str) -> Result<(UndoPlan, Applied), Refusal> {
     // **The put-back keeps the note the change was made under**, read from the log and not from the
     // caller: a note's own undo stays on the note's chain, so "undo this note" finds it again.
     let note = plan.line.note.clone();
@@ -9734,6 +9858,7 @@ pub fn undo(ctx: &mut Ctx, target: Option<&str>) -> Result<(UndoPlan, Applied), 
         Some(&plan.line.operation_id),
         When::Once,
         note.as_deref(),
+        Some(undo_route),
     )?;
     Ok((plan, applied))
 }
@@ -9747,17 +9872,14 @@ pub fn undo(ctx: &mut Ctx, target: Option<&str>) -> Result<(UndoPlan, Applied), 
 /// because the whole map is not as the line left it — the inverse puts back only this line's ground,
 /// and a piece a person placed far away is not on it.
 pub fn undo_under_its_own_guard(ctx: &mut Ctx, target: &str) -> Result<(UndoPlan, Applied), Refusal> {
+    undo_under_its_own_guard_by(ctx, target, route::NOTE_WALK)
+}
+
+/// **[`undo_under_its_own_guard`], recording which control took the change back** (#738, UX-07): a note's
+/// walk and the History strip's Undo both stand on a footprint guard and are told apart only by the route.
+pub fn undo_under_its_own_guard_by(ctx: &mut Ctx, target: &str, undo_route: &str) -> Result<(UndoPlan, Applied), Refusal> {
     let plan = undo_target_under(ctx, Some(target), NewerChanges::StandsOnFootprints)?;
-    let note = plan.line.note.clone();
-    let applied = dispatch_as(
-        ctx,
-        &plan.line.op,
-        &plan.inverse,
-        Some(&plan.line.operation_id),
-        When::Once,
-        note.as_deref(),
-    )?;
-    Ok((plan, applied))
+    take_back(ctx, plan, undo_route)
 }
 
 /// **Every line of the operation log, parsed** — or an empty list when there is no log yet.
