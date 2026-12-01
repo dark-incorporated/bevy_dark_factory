@@ -1398,6 +1398,179 @@ impl Operation for NoteStop {
     }
 }
 
+/// **What `note_widen` is asked** (#713): the note, and the pieces the person says it covers from now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WidenParams {
+    /// The note to widen. `None` only for the undo, which names the note inside [`Self::restore`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The pieces to add as Change anchors, by id as the map names them.
+    #[serde(default)]
+    pub pieces: Vec<String>,
+    /// Undo only: what the note's anchors and site were before the widening, put back whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore: Option<Box<Note>>,
+}
+
+/// **The person widens a note to the things a fence named** (#713).
+///
+/// A Night Shift that needs the piece beside the one the person pointed at has two bad answers today —
+/// stop, or write past the note — and the fence can only refuse. This is the third: the refusal names
+/// the pieces it overran, the note's card shows them, and the person's press adds exactly those as
+/// Change anchors. The next identical write lands, because the note now covers what it touches.
+///
+/// **The person's verb, refused at the agent's door.** An agent holds the note; a widening it could send
+/// itself would be a fence it lifts for itself, so the refusal lives in the operation and not in a
+/// door's own check — the same shape `note_stop` has (#707). The card's and the Inspector's doors are
+/// the person's and dispatch it as one.
+///
+/// Research: Chen et al. 2025, 10.1109/vr59515.2025.00045 — the scope a person pointed at is the scope,
+/// and the way past it is the person's. Horvitz 1999, 10.1145/302979.303030 — an agent defers rather than
+/// acting beyond what it was given.
+pub struct NoteWiden;
+
+impl NoteWiden {
+    fn apply(ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
+        let p: WidenParams = serde_json::from_value(params.clone())
+            .map_err(|e| bad_params("a note widened", "`id` and `pieces`", e))?;
+        let path = notes_path(ctx)?;
+        let Some(open) = ctx.open.as_ref() else {
+            return Err(Refusal::new("no map is open, so there is no note to widen. Nothing was changed."));
+        };
+        let mut notes = Notes::load(&path).map_err(Refusal::new)?;
+        let summary;
+        let inverse;
+        if let Some(restore) = &p.restore {
+            let at = notes
+                .notes
+                .iter()
+                .position(|n| n.id == restore.id)
+                .ok_or_else(|| Refusal::new(format!("note {} is gone, so the widening was not taken back.", restore.id)))?;
+            let id = restore.id.clone();
+            // **The redo is the widening itself**, so Cmd+Z on the undo puts it back: the inverse of
+            // this dispatch is the note as the undo found it.
+            let widened = notes.notes[at].clone();
+            notes.notes[at] = (**restore).clone();
+            summary = format!("took back the widening of note {id}");
+            inverse = json!({"restore": widened});
+        } else {
+            // **Whose verb it is, first** (#713 review): an agent's call is refused for being an agent,
+            // whether or not it filled in `id` — told about a missing parameter it would think a
+            // corrected call was worth sending, and the answer it needs is that a person widens a note.
+            if ctx.source == crate::ops::Source::Agent {
+                return Err(Refusal::new(
+                    "note_widen is the person's: a person widens a note to the things a fence refusal named, \
+                     so an agent cannot widen the one it holds. Ask with note_ask and say what you need \
+                     beside the note. Nothing was changed.",
+                ));
+            }
+            let id = p.id.clone().ok_or_else(|| Refusal::new("note_widen names the note by `id`. Nothing was changed."))?;
+            // **Each named piece must stand on this map**: a widening to an id nothing carries would
+            // leave the note pointing at a thing nobody can work, and the fence would keep refusing.
+            let mut pieces = Vec::with_capacity(p.pieces.len());
+            for piece in &p.pieces {
+                let cell = |v: f32| (v / blueprint_model::grid::TILE).floor() as i32;
+                let Some(placed) = open.map.placements.iter().find(|x| &x.id == piece) else {
+                    return Err(Refusal::new(format!(
+                        "the map has no placement {piece}, so note {id} was not widened. Nothing was changed."
+                    )));
+                };
+                pieces.push(notes::Outside { id: piece.clone(), cell: (cell(placed.at.0), cell(placed.at.1)) });
+            }
+            // **The note as it stands now**, read before the widening so Cmd+Z has something true to put
+            // back: a note that is gone or done is refused here, by name, rather than by the
+            // unserialisable inverse an `Option` arm would have written.
+            let before = notes.get(&id).cloned().ok_or_else(|| {
+                Refusal::new(format!("the notes file has no note {id}, so nothing was widened. Nothing was changed."))
+            })?;
+            let added = notes.widen(&id, pieces).map_err(Refusal::new)?;
+            let count = added.len();
+            summary = format!(
+                "widened note {id} to {count} thing{}: {}",
+                if count == 1 { "" } else { "s" },
+                added.join(", ")
+            );
+            inverse = json!({"restore": before});
+        }
+        if !write {
+            return Ok(None);
+        }
+        notes.save(&path).map_err(|e| Refusal::new(format!("the notes file refused the change, so nothing was written: {e}")))?;
+        announce_written(ctx, &path);
+        Ok(Some(Outcome {
+            summary,
+            affected: 1,
+            saved: true,
+            inverse: Some(inverse),
+            after: state_of_open(ctx),
+        }))
+    }
+}
+
+impl Operation for NoteWiden {
+    fn name(&self) -> &'static str {
+        "note_widen"
+    }
+    fn shows(&self, _ctx: &Ctx, params: &serde_json::Value) -> Shown {
+        match params.get("id").and_then(serde_json::Value::as_str) {
+            Some(id) => Shown::Note { id: id.to_owned() },
+            None => Shown::MapWhole,
+        }
+    }
+    fn writes(&self) -> &'static [&'static str] {
+        &["notes"]
+    }
+    fn undo(&self) -> Undo {
+        Undo::Inverse
+    }
+    fn only_as_undo(&self, params: &serde_json::Value) -> bool {
+        params.get("restore").is_some()
+    }
+    /// **The schema says what the reader accepts, and the top level says the ordinary call** (#713
+    /// review): a widening is `id` and `pieces`; the undo is `restore`, the inverse the log carries and
+    /// Cmd+Z dispatches, which names the note inside itself. **`required` is the ordinary call's**, so a
+    /// reader that builds an example from it (the help's own `sample`) offers a call the operation
+    /// accepts instead of `{}`. The undo form is `restore` alone, and the property's own description
+    /// says so; a branch list that named it would only be a second way for the two to disagree.
+    fn schema(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "pieces"],
+            "description": "Widen a standing note to pieces a fence refusal named, so the write it refused lands. The person's verb: an agent's call is refused.",
+            "properties": {
+                "id": {"type": "string", "description": "The note to widen."},
+                "pieces": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "The pieces the note now covers, by id as the map names them. Each becomes a change anchor."
+                },
+                "restore": {
+                    "type": "object",
+                    "description": "Undo only: the note as it stood before the widening, put back whole, in place of `id` and `pieces`. Dispatched by Cmd+Z; never sent by hand."
+                }
+            }
+        })
+    }
+    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
+        state_of_open(ctx)
+    }
+    fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
+        let mut scratch = Ctx {
+            open: ctx.open.clone(),
+            project: ctx.project.clone(),
+            root: ctx.root.clone(),
+            source: ctx.source,
+            ..Ctx::default()
+        };
+        Self::apply(&mut scratch, params, false)?;
+        Ok(params.clone())
+    }
+    fn commit(&self, ctx: &mut Ctx, params: &serde_json::Value) -> Result<Outcome, Refusal> {
+        Ok(Self::apply(ctx, params, true)?.expect("a write returns its outcome"))
+    }
+}
+
 /// **What an agent reads to work a note** (#715, NS-20): a bounded brief, built at the reading and never
 /// stored. [`crate::note_brief::of`] states what it holds and why — `focus`, `sentence`, `near`, `far` and
 /// the kinds in place of the kit's whole palette — and every list in it is capped by a constant, so the
@@ -1692,6 +1865,20 @@ fn agent_made_ids(ctx: &Ctx) -> Result<std::collections::HashSet<String>, crate:
 /// refuses is left to the real dispatch, which gives its own reason. An operation the trial cannot
 /// run safely (`UNTRIALLED`) is refused outright.
 pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Value) -> Option<String> {
+    fence_refusal_naming(ctx, agent, op, params).map(|(why, _)| why)
+}
+
+/// **[`fence_refusal`], and the pieces it found outside the note** (#713).
+///
+/// The card needs the ids, not only the sentence: *Widen to N things* names exactly what the refusal
+/// refused. Empty when the refusal was not about ground beyond the note — a Like anchor, a write the
+/// trial cannot measure, a question still waiting.
+pub fn fence_refusal_naming(
+    ctx: &Ctx,
+    agent: &str,
+    op: &str,
+    params: &serde_json::Value,
+) -> Option<(String, Vec<notes::Outside>)> {
     let open = ctx.open.as_ref()?;
     let project = ctx.project.as_ref()?;
     // **The note this agent holds**, if any: a note held by someone else is not this call's fence.
@@ -1708,10 +1895,13 @@ pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Valu
         // **A write the fence cannot try is a write it will not wave through.** The note is held, so
         // the agent is working within it; the only honest answer to a change no trial can measure is
         // to say so and change nothing.
-        return Some(format!(
-            "`{op}` cannot be checked against note {held} (it does not write ground the fence measures), \
-             so it was not done while you hold the note; hand the note back with note_release first, \
-             and the person will take the change up. Nothing was changed."
+        return Some((
+            format!(
+                "`{op}` cannot be checked against note {held} (it does not write ground the fence measures), \
+                 so it was not done while you hold the note; hand the note back with note_release first, \
+                 and the person will take the change up. Nothing was changed."
+            ),
+            Vec::new(),
         ));
     }
     let now = now_secs();
@@ -1723,7 +1913,10 @@ pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Valu
     // **A whole project skeleton, because `root`, `blueprint_dir` and the log are all asked for.**
     let blueprint_dir = scratch_root.join("assets/blueprint");
     if std::fs::create_dir_all(blueprint_dir.join("maps")).is_err() {
-        return Some(format!("the fence could not try `{op}` against note {held} (no scratch directory), so nothing was changed."));
+        return Some((
+            format!("the fence could not try `{op}` against note {held} (no scratch directory), so nothing was changed."),
+            Vec::new(),
+        ));
     }
     let mut trial_project = project.clone();
     trial_project.root = scratch_root.clone();
@@ -1776,7 +1969,7 @@ pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Valu
         Ok(ids) => ids,
         Err(refusal) => {
             let _ = std::fs::remove_dir_all(&scratch_root);
-            return Some(refusal.0);
+            return Some((refusal.0, Vec::new()));
         }
     };
     let Some(after) = after_open.as_ref() else {
@@ -1784,6 +1977,22 @@ pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Valu
         return None;
     };
     let mut change = measure(&open.map, &after.map, &agent_made);
+    // **The pieces the change touches that the note does not reach** (#713), named so the refusal can
+    // say *which* things stand outside rather than only where the rectangle ends. Read from the map
+    // after the trial's change, because a piece the change moved is at the place it moved to.
+    if let Some(reach) = notes.get(&held).and_then(|n| n.area_cells()) {
+        let cell = |v: f32| (v / blueprint_model::grid::TILE).floor() as i32;
+        change.outside = change
+            .placements
+            .iter()
+            .filter_map(|id| {
+                let placed = after.map.placements.iter().find(|p| &p.id == id)?;
+                let (x, z) = (cell(placed.at.0), cell(placed.at.1));
+                let inside = x >= reach.0 && z >= reach.1 && x <= reach.2 && z <= reach.3;
+                (!inside).then(|| notes::Outside { id: id.clone(), cell: (x, z) })
+            })
+            .collect();
+    }
     // **A terrain stroke changes no map row, so it is measured from the two fields** (#706's widened
     // scope, kept to the fence's one meaning: ground, not rows).
     if let Some(touched) = terrain_change(ctx, &blueprint_dir) {
@@ -1801,7 +2010,8 @@ pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Valu
     if change == notes::Change::default() {
         return None;
     }
-    notes.fence(&held, agent, &change).err()
+    let outside = change.outside.clone();
+    notes.fence(&held, agent, &change).err().map(|why| (why, outside))
 }
 
 /// **A file at `from` copied to `to`, whole.** A trial that reads the project's log must read the

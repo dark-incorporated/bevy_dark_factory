@@ -33,7 +33,7 @@ The answer is structural: **there is one way to change anything**, a typed opera
 
 ## 3. What it is made of
 
-About 405,000 lines of Rust (`find crates -name '*.rs' | xargs cat | wc -l` per crate: source, tests and examples) in 13 crates, 844 Rust files under `crates/*/tests/` (`ls crates/*/tests/*.rs | wc -l`), both as counted at `198b82ae`, **32 MCP tools**, and 145 entries in the operation registry (`ops::registry()`; 138 in a default build, because the family crates' operations are behind cargo features: `bevy_dark_factory --print-operations` lists the ones a build has).
+About 405,000 lines of Rust (`find crates -name '*.rs' | xargs cat | wc -l` per crate: source, tests and examples) in 13 crates, 844 Rust files under `crates/*/tests/` (`ls crates/*/tests/*.rs | wc -l`), both as counted at `198b82ae`, **32 MCP tools**, and 146 entries in the operation registry (`ops::registry()`; 139 in a default build, because the family crates' operations are behind cargo features: `bevy_dark_factory --print-operations` lists the ones a build has).
 
 | Crate | Lines (at `198b82ae`) | On crates.io | What it is |
 |---|---:|---|---|
@@ -126,7 +126,7 @@ This is the section to read if you are reading someone else's project.
 | | |
 |---|---|
 | Workspaces | 10 |
-| Operations | 145 in the registry, 138 in a default build |
+| Operations | 146 in the registry, 139 in a default build |
 | MCP tools | 31 |
 | Test files (at `198b82ae`) | 844 under `crates/*/tests/` |
 | Published | `bevy_blueprint`, `_core`, `_solver`, `_rng`, `_anim`, `_rhai` and `_snip` on crates.io; what `blueprint_model` 0.12 removed (the `references` module and `trust::GuideGrant`) is under "Upgrading from 0.11" in [its README](https://github.com/dark-incorporated/bevy_dark_factory/blob/main/crates/blueprint_model/README.md) |

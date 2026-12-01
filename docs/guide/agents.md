@@ -122,6 +122,7 @@ Goal: know what an agent can change, and what undoes each change.
 |---|---|---|
 | `map_set_settings` | Sets a map's origin, bounds, axis, bash, or note. `null` clears the bash or the note. | Puts the old settings back |
 | `note_stop` | **The person's**: ends a held note's work where it stands, keeping the operations stamped with it as the note's result so Keep and Undo this note act on the partial work. The agent's next write under it is refused, naming the note. An agent's own call is refused. | Puts the note back as it stood |
+| `note_widen` | **The person's**: adds pieces a fence refusal named outside a note as Change anchors, and grows the note's ground to where they stand, so the write that was refused lands. A refusal names the pieces and says `note_widen` is how they are added. An agent's own call is refused. | Puts the note's anchors and ground back |
 | `file_create` | Makes a project file, and its folder, holding `text`; `copy_from` duplicates another file byte for byte. A path already there is refused, so a create never overwrites. `text` defaults empty. | Takes the new file away |
 | `file_rename` | Renames a project file, keeping its extension when the new name carries none (`a.map.yaml` given `b` is `b.map.yaml`). A file another file of the project names is refused, naming it. | Renames it back |
 | `file_delete` | Deletes a project file, keeping its text in the log. Refused for a command file, for a file another file names (naming it), and for a map that places pieces (naming them). | Puts the file's text back, byte for byte |

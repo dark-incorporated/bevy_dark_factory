@@ -2645,7 +2645,14 @@ fn operation_apply(
     } else {
         crate::ops_notes::stopped_note(&read).or_else(|| {
             let (_, holder) = crate::ops_notes::held_note(&read)?;
-            crate::ops_notes::fence_refusal(&read, &holder, &p.operation, &p.parameters)
+            // **The pieces it named are kept for the card** (#713): *Widen to N things* offers the
+            // person exactly the ids the refusal refused, and a press adds them to the note.
+            let (why, outside) = crate::ops_notes::fence_refusal_naming(&read, &holder, &p.operation, &p.parameters)?;
+            let held = crate::ops_notes::held_note(&read).map(|(id, _)| id);
+            if let (Some(state), Some(id)) = (state.as_mut(), held) {
+                state.widening.record(&id, outside.iter().map(|o| o.id.clone()).collect());
+            }
+            Some(why)
         })
     };
     if let Some(why) = refusal {

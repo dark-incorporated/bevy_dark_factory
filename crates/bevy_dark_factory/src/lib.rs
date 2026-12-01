@@ -202,6 +202,7 @@ pub mod forest_view;
 pub mod ops_tree;
 pub mod ops_water;
 pub mod terrain_view;
+pub mod note_card;
 pub mod notes_view;
 // **The brief an agent works a note from** (#715, NS-20): bounded, built at the reading and never stored.
 pub mod note_brief;

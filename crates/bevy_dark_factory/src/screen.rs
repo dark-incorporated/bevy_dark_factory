@@ -409,6 +409,9 @@ door_state![
     // selection carried across a door would name a note the next map does not have.
     crate::editor::SelectedNote,
     crate::editor::NotesFilter,
+    // **Which note's card is open, and which the person shut** (#708): both are ids of *this map's*
+    // `.notes.yaml`, so another map must not inherit them.
+    crate::note_card::NoteCards,
     // **The outliner's eye** (UI-51, #237): it holds ids of *this map's* placements, so another map's rows
     // must not inherit them.
     crate::outliner::Eyes,
@@ -863,6 +866,8 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::editor::NoteBox", Ownership::Workspace),
     ("bevy_dark_factory::editor::SelectedNote", Ownership::Workspace),
     ("bevy_dark_factory::editor::NotesFilter", Ownership::Workspace),
+    // **The open and shut cards name rows of this map's notes file** (#708), like the selection beside it.
+    ("bevy_dark_factory::note_card::NoteCards", Ownership::Workspace),
     // **The eye of the outliner** (UI-51, #237): the pieces a person hid are rows of the map that was open.
     ("bevy_dark_factory::outliner::Eyes", Ownership::Workspace),
     // **The outliner's locks** (UI-51, #237): ids of this map's placements, like the eye.
