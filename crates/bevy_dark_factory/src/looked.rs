@@ -24,8 +24,8 @@
 //! Shift+Cmd+L. Not the count itself, and never a gesture: a person working the camera with the agent
 //! writing behind them is a person who has still not seen what it wrote.
 //!
-//! Research, quoted in the series' tracking issue (#730), from the diminutive-chrome study
-//! (`docs/research/2026-11-29-diminutive-ui-design-in-game-editor.md`, I7): Matthews 2006
+//! Research, quoted in the series' tracking issue (#730), from the diminutive-chrome study (the research page
+//! of 2026-11-29 in the owner's `.github` repository, I7): Matthews 2006
 //! ([10.1145/1142405.1142457](https://doi.org/10.1145/1142405.1142457)) found that task-relevant
 //! information gives the most benefit "and that task-relevant information plus change detection adds
 //! slightly more benefit"; Gutwin and Greenberg 2002
