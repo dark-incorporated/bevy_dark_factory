@@ -28,6 +28,12 @@ use bevy_dark_factory::project::Project;
 
 use crate::fixtures;
 
+/// **How long a settings edit takes to reach the running editor**, as `the_look_command_frames_the_change`
+/// counts it: the project index follows the file on its own thread, so the wait is real seconds and
+/// not frames.
+const HEARD_WITHIN: (usize, std::time::Duration) = (120, std::time::Duration::from_millis(25));
+const HEARD_PAUSE: std::time::Duration = std::time::Duration::from_millis(25);
+
 fn editor(tag: &str) -> App {
     let root = fixtures::Fixture::new(&format!("marked_{tag}_{}", std::process::id()))
         .side(32.0)
@@ -160,6 +166,54 @@ fn a_persons_later_edit_clears_the_mark() {
         marked(&app)
     );
     assert!(marked_in_the_state(&mut app).is_empty(), "the state still names it");
+}
+
+/// **5. A Look that lands on the piece clears its mark**, and the mark does not come back on the next
+/// pass over a log that has not moved.
+///
+/// **The Look is the editor's own command**, run through the agent's door as its chord would run it
+/// (`view.look_at_agent_change`): one route, so the mark's rule is not tested twice.
+#[test]
+fn a_look_that_lands_clears_the_mark() {
+    let mut app = editor("looked");
+    // **View ▸ Follow the agent off**, written where the editor reads it: with the follow on, the follow
+    // has already framed the change and there is nothing left for a Look to land on, so the case would
+    // prove nothing about Look.
+    let settings = app.world().resource::<Project>().project_dir.join("editor.yaml");
+    std::fs::write(&settings, "{version: 1, follow_agent: false}").expect("editor.yaml");
+    // **The project index is what carries a settings edit to the running editor**, and it runs on its
+    // own thread: the wait is real seconds, as `the_look_command_frames_the_change` waits.
+    for _ in 0..HEARD_WITHIN.0 {
+        if !app.world().resource::<bevy_dark_factory::settings::EditorSettings>().follow_agent {
+            break;
+        }
+        app.update();
+        std::thread::sleep(HEARD_PAUSE);
+    }
+    assert!(
+        !app.world().resource::<bevy_dark_factory::settings::EditorSettings>().follow_agent,
+        "the setting did not reach the running editor, so this would prove nothing about Look"
+    );
+    let added = apply(&mut app, "placement_add", json!({"piece": "bed", "at": [-4.0, -4.0]}));
+    assert_eq!(added["outcome"], json!("applied"), "{added}");
+    for _ in 0..4 {
+        app.update();
+    }
+    let placed = id_at(&app, (-4.0, -4.0));
+    assert_eq!(marked(&app), vec![placed.clone()], "the agent's placement is marked");
+
+    let ran = call(&mut app, "blueprint/run_command", json!({"id": "view.look_at_agent_change"}));
+    assert_eq!(ran["outcome"], json!("ran"), "the Look did not run: {ran}");
+    for _ in 0..240 {
+        app.update();
+    }
+    assert!(
+        marked(&app).is_empty(),
+        "the person looked at what the Night Shift did and the mark still stands: {:?}",
+        marked(&app)
+    );
+    let read = marked_in_the_state(&mut app);
+    assert!(read.is_empty(), "the state still names a piece the person has looked at: {read:?}");
 }
 
 /// **4. Nothing is a UI node**: `rects.art_share_net` is the same with and without marks.

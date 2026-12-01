@@ -62,6 +62,11 @@ pub struct Marked {
     /// Every input the answer was read against, so a frame that changes nothing costs one comparison
     /// rather than one pass over the log.
     key: Option<Key>,
+    /// **The pieces the person has looked at since the log was last read** (UX-31, #752): a Look that
+    /// landed on a piece says the person has seen it, and no line of the log says so. Held here, and
+    /// applied when the pass runs, so a mark stays down across the frames the log does not move.
+    /// Emptied by a door change with the rest of the resource.
+    seen: Vec<String>,
 }
 
 /// **What the answer was built from**: the log's own path, size and modification time, and the map's.
@@ -90,6 +95,25 @@ impl Marked {
         self.ids.iter().any(|m| m == id)
     }
 
+    /// **The person has looked at these**, so their marks come down (UX-31, #752).
+    ///
+    /// **Called where a Look lands**, and never where one is asked for: a request a gesture drops is a
+    /// change the person never saw, so clearing there would take the mark down for a look that did not
+    /// happen. **The key is dropped with it**, so the next pass over the log does not put the mark
+    /// straight back — the mark is a fact about this sitting's looking, and the log alone cannot say it.
+    pub fn saw(&mut self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        let before = self.ids.len();
+        self.ids.retain(|id| !ids.iter().any(|seen| seen == id));
+        if self.ids.len() != before {
+            // **The next read re-earns the list**: a key kept would serve the pre-look answer.
+            self.key = None;
+            self.seen.extend(ids.iter().cloned());
+        }
+    }
+
     /// **Read the mark from the log and the open map**, doing nothing when neither moved.
     ///
     /// **Public so a test can ask the rule directly** without a window, and so the system that draws
@@ -108,7 +132,14 @@ impl Marked {
             return;
         }
         self.key = Some(key);
-        self.ids = marked_by_the_log(project, open);
+        let by_the_log = marked_by_the_log(project, open);
+        // **A piece no longer the Night Shift's newest is forgotten**, so the list cannot grow for the
+        // life of the door with ids of a past the log has moved past: a person's own later edit makes
+        // their line the newest, and the piece is not marked by the log any more.
+        self.seen.retain(|seen| by_the_log.iter().any(|id| id == seen));
+        // **A piece the person has looked at is not marked**, however the log reads: the mark is about
+        // what they have seen, and only this editor knows that.
+        self.ids = by_the_log.into_iter().filter(|id| !self.seen.iter().any(|seen| seen == id)).collect();
     }
 }
 

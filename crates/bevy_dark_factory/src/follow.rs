@@ -1247,6 +1247,10 @@ fn take_the_follow_request(
     // **The watermark a landing moves** (NS-16, #724): the camera arriving on a change is the person
     // seeing it, so the count the cue shows is read from here rather than from the volatile queue.
     mut looked: Option<ResMut<crate::looked::Looked>>,
+    // **The mark a Look takes down** (UX-31, #752): the person pressed Look, so the pieces it framed
+    // are ones they asked to be shown. **Only a Look clears a mark** — a follow the editor raises on its
+    // own does not, because the person did not ask for it and may not have been watching.
+    mut marked: Option<ResMut<crate::marked::Marked>>,
 ) {
     let now = time.elapsed_secs_f64();
     // **The person's hands off the view for `FOLLOW_IDLE_S`**: the follow may move again. Cleared
@@ -1579,6 +1583,14 @@ fn take_the_follow_request(
     } else {
         following.outline = ids;
         following.outline_until = now + f64::from(FOLLOW_OUTLINE_S);
+    }
+    // **A Look that lands on a piece is the person having seen it** (UX-31, #752). The ring and the
+    // mark are read off the same set — the pieces this frame brings into view — so a Look clears exactly
+    // what it showed.
+    if looking
+        && let Some(marked) = marked.as_mut()
+    {
+        marked.saw(following.outlined());
     }
     // **The dwell starts now if a burst is waiting behind this one**, so the next change waits
     // [`FOLLOW_DWELL_S`] — and a lone change arms nothing.

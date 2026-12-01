@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ux-31-look-clears-the-mark** `7bfead95` A Look that lands on a marked piece takes its mark down, as the issue's per-piece seen rule asks *No clip: visible, not yet recorded: fleet worker*
 - **ux-30-framing-waits** `6bd2edf0` An agent's frame waits while the person is using the view, and blueprint_state says what their hands are doing *No clip: visible, not yet recorded: fleet worker*
 - **ux01-watch-dead** The fleet watcher reports a worker whose herdr agent no longer exists, instead of never noticing it *No clip: a fix inside the fleet tooling; proved by tools/loop/fleet/test_watch.py*
 - **ux08-turn-opens-into-steps** `6144d9ff` An agent's turn opens into its plan steps in the history and on the hand-back card, with your own edits marked inside it *For you: When the agent hands a result back, you can open its turn and read the plan it worked through, step by step, and see where your own changes fell in among them.* *No clip: visible, not yet recorded: fleet worker*
