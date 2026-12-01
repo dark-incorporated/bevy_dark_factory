@@ -4732,29 +4732,49 @@ fn editor_present(
             return Err(format!("`{id}` is not in the operation log"));
         }
     }
-    // **The steps are the log's own `result` lines**, never raw logs: that is the rule the Mixar beat
-    // carries, and it is why the agent cites ids rather than describing what it did. The order is the
-    // caller's, so the person reads the turn as the agent narrated it.
-    //
-    // **A change a person took back is not a step on the card, and the card says so** (#738, UX-07):
-    // an agent resuming after a Cmd+Z must not read its rewound work as done, and the person must not
-    // be told a change is there to check when it is gone (`crate::ops::standing`, the one rule).
+    // **The card's Steps are the plan the turn worked through** (UX-08, #739): the agent's own steps, in its own
+    // words, read off the turn's last `plan_set` and the ones before it — and under each, the operations that ran
+    // while the agent had marked that step. The history opens the same rows, so the two surfaces cannot disagree
+    // about what the turn did, and the operation rows are the log's own sentences, which is the level the log
+    // answers for.
+    let turn = crate::turn_steps::turn_from_log(&p.title, &p.summary, &p.operation_ids, &log);
+    let mut card_steps: Vec<crate::present::StepLines> = turn
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(i, step)| crate::present::StepLines {
+            step: step.label(),
+            lines: turn.lines_of(i).map(crate::turn_steps::TurnLine::label).collect(),
+        })
+        .collect();
+    // **An operation the plan named no step for is under a row that says so**, as the history draws it.
+    let without: Vec<String> = turn.lines_without_a_step().map(crate::turn_steps::TurnLine::label).collect();
+    if !without.is_empty() {
+        card_steps.push(crate::present::StepLines { step: crate::turn_steps::NO_STEP.to_owned(), lines: without });
+    }
+    // **The turn is given to the history here, and taken by `group_turn`** (UX-08, #739): the entries it groups are
+    // the stack's, and so are the person's own edits that fell between them, so the record is kept on the state
+    // the grouping happens on rather than passed in and back out.
+    if let Some(state) = state.as_deref_mut() {
+        state.set_turn(turn);
+    }
+    // **A change a person took back is named as one** (#738, UX-07): an agent resuming after a Cmd+Z must not read
+    // its rewound work as done, and the person must not be told a change is there to check when it is gone.
+    // `crate::ops::standing` is the one rule for whether a change is in effect, so this asks it rather than
+    // deciding again; a step row keeps the agent's word, and an operation that no longer stands says so on its own
+    // row in the history (`.taken back`), which is the level the log answers for.
     let cited: Vec<&str> = p.operation_ids.iter().map(String::as_str).collect();
     let taken_back: Vec<crate::ops::Standing> =
         crate::ops::standing(&log, &cited).into_iter().filter(|s| !s.stands).collect();
-    let undone: std::collections::HashMap<&str, &crate::ops::Standing> =
-        taken_back.iter().map(|s| (s.id.as_str(), s)).collect();
-    let steps: Vec<String> = p
+    // **Who took each back, and through which route**, in the caller's order, for the answer and the card.
+    // **How many of the cited changes still stand**, which is what `blueprint_present` has always answered and what
+    // #738's test pins: an agent reads it to know what of its turn a person kept.
+    let undone: std::collections::HashSet<&str> = taken_back.iter().map(|s| s.id.as_str()).collect();
+    let standing_steps: usize = p
         .operation_ids
         .iter()
-        .filter(|id| !undone.contains_key(id.as_str()))
-        .filter_map(|id| {
-            log.iter()
-                .find(|e| &e.operation_id == id)
-                .and_then(|e| e.result.clone())
-        })
-        .collect();
-    // **Who took each back, and through which route**, in the caller's order, for the answer and the card.
+        .filter(|id| !undone.contains(id.as_str()))
+        .count();
     let taken_back_json: Vec<Value> = taken_back
         .iter()
         .map(|s| {
@@ -4776,7 +4796,7 @@ fn editor_present(
     };
     // **A replacement is listed as one** (#443): the pieces the covered operations took out, read from the log's own answers.
     let replaced = crate::present::replacements(&log, &p.operation_ids);
-    let body = crate::present::body_with_followed(&p, &steps, &replaced, &followed, &taken_back_json);
+    let body = crate::present::body_with_followed(&p, &card_steps, &replaced, &followed, &taken_back_json);
     // **With the AGENT block open and "Answer hand-backs here" on, the question is asked there**, beside the rest of what the
     // agent did; otherwise in the modal, as it always was. A block closed on a waiting question hands it to the modal.
     //
@@ -4891,7 +4911,7 @@ fn editor_present(
         .unwrap_or(0);
     Ok(json!({
         "presentation": id,
-        "steps": steps.len(),
+        "steps": standing_steps,
         // **The ids the caller cited that no longer stand** (#738, UX-07): each with who took it back and through
         // which control, so an agent that presented, or one that resumes and presents again, reads which of its
         // own changes are gone rather than inferring it from a changed `undo_next`.
