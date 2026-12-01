@@ -20,7 +20,7 @@ use bevy::remote::{RemoteMethodSystemId, RemoteMethods};
 use bevy::time::TimeUpdateStrategy;
 
 use bevy_dark_factory::editor::lock_on_placement;
-use bevy_dark_factory::follow::{FOLLOW_EASE_S, LookChipNode};
+use bevy_dark_factory::follow::{FOLLOW_EASE_S, FOLLOW_IDLE_S, LookChipNode};
 use bevy_dark_factory::harness;
 use bevy_dark_factory::inspector_view::InspectorHistoryLook;
 use bevy_dark_factory::looked::Looked;
@@ -98,6 +98,45 @@ fn drawn(app: &mut App) -> Option<String> {
     Some(String::new())
 }
 
+/// **The number the cue counts**: the agent's changes after the watermark, read through the same cache
+/// the chip reads, so this is the cue's number and not a second reading of the log.
+fn unseen(app: &mut App) -> usize {
+    let (root, seq, open) = {
+        let world = app.world();
+        let project = world
+            .get_resource::<bevy_dark_factory::project::Project>()
+            .unwrap_or_else(|| panic!("the editor holds no project, so nothing is counted"));
+        let looked = world
+            .get_resource::<Looked>()
+            .unwrap_or_else(|| panic!("the editor holds no watermark, so nothing is counted"));
+        let open = world.get_resource::<OpenMap>().cloned();
+        (project.root.clone(), looked.seq(), open)
+    };
+    let mut cache = std::mem::take(&mut *app.world_mut().resource_mut::<bevy_dark_factory::agent_view::UnseenCache>());
+    let count = cache.current(&root, seq, open.as_ref()).changes.len();
+    app.world_mut().insert_resource(cache);
+    count
+}
+
+/// **The person reaches for the view and lets go**: a key down and up, which is what empties the
+/// follow's queue and holds it for [`FOLLOW_IDLE_S`] afterwards.
+fn gesture(app: &mut App) {
+    for state in [bevy::input::ButtonState::Pressed, bevy::input::ButtonState::Released] {
+        app.world_mut().write_message(bevy::input::keyboard::KeyboardInput {
+            key_code: KeyCode::ShiftLeft,
+            logical_key: bevy::input::keyboard::Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
+            state,
+            text: None,
+            window: Entity::PLACEHOLDER,
+            repeat: false,
+        });
+        app.update();
+    }
+    for _ in 0..frames_of(FOLLOW_IDLE_S) {
+        app.update();
+    }
+}
+
 fn id_at(app: &App, at: (f32, f32)) -> String {
     app.world()
         .resource::<OpenMap>()
@@ -138,16 +177,21 @@ fn settle(app: &mut App) {
     panic!("the cursor never came to rest");
 }
 
-/// **The strip's Look node whose row is that operation and that `by`**, as the person presses it. The `by`
-/// names which move it is: the strip can draw two of them, and a press on the wrong one measures nothing.
-fn the_rows_look(app: &mut App, operation: &str, by: [f64; 2]) -> Entity {
+/// **The strip's Look node on the row for that operation whose `by` is this move**, as the person
+/// presses it. `by` is `None` for a row that carries no move (a `note_add` names anchors, not a
+/// displacement), and two rows of one kind are told apart by theirs, so a press on the wrong one
+/// measures nothing.
+fn the_rows_look(app: &mut App, operation: &str, by: Option<[f64; 2]>) -> Entity {
     let world = app.world_mut();
     world
         .query::<(Entity, &InspectorHistoryLook)>()
         .iter(world)
         .find(|(_, look)| {
             look.operation == operation
-                && look.params["by"].as_array().is_some_and(|at| at == &[serde_json::json!(by[0]), serde_json::json!(by[1])])
+                && match by {
+                    Some(by) => look.params["by"].as_array().is_some_and(|at| at == &[serde_json::json!(by[0]), serde_json::json!(by[1])]),
+                    None => look.params.get("by").is_none(),
+                }
         })
         .map(|(entity, _)| entity)
         .unwrap_or_else(|| panic!("the strip draws Look on a `{operation}` row with by {by:?}"))
@@ -187,7 +231,7 @@ fn an_agents_row_spends_the_count_and_a_persons_row_does_not() {
     assert_eq!(app.world().resource::<Looked>().seq(), 0, "nothing has been looked at yet");
 
     // **A Look on the person's own row spends nothing**: their change is not something the Night Shift did.
-    let mine = the_rows_look(&mut app, "placement_move", [0.0, 0.5]);
+    let mine = the_rows_look(&mut app, "placement_move", Some([0.0, 0.5]));
     assert!(
         app.world().entity(mine).get::<InspectorHistoryLook>().is_some_and(|l| l.seq.is_none()),
         "the person's own row carries no log seq, which is what keeps their Look from spending the count"
@@ -217,10 +261,29 @@ fn an_agents_row_spends_the_count_and_a_persons_row_does_not() {
     for _ in 0..SETTLE {
         app.update();
     }
+    // **A gesture empties the follow's queue, and NS-16's count survives it.** Every Look is
+    // `Following::look_now`, and a press takes the oldest request *waiting* — with the follow paused,
+    // the agent's changes stay queued, and a press on any row would spend the queue's change rather
+    // than the row's. The queue is emptied here so each press below measures the row it lands on.
+    gesture(&mut app);
     assert!(drawn(&mut app).is_some_and(|w| w.contains("since you looked")), "the agent's move is counted: {:?}", drawn(&mut app));
+    // **The number the cue draws**, read through its own cache: the agent's lines after the watermark,
+    // less the ones the note's own card reports (`follow::THE_CARDS_OWN_LINES`). This test does not say
+    // what it is — only how a Look moves it.
+    let counted = unseen(&mut app);
+    assert!(counted > 0, "the agent's work left nothing for the cue to count: {:?}", drawn(&mut app));
+    // **Nothing waits to be framed again**: the gesture above emptied the queue and no later change
+    // has landed, so a press below is the row's and nothing else's.
+    assert_eq!(
+        app.world().resource::<bevy_dark_factory::follow::Following>().pending(),
+        0,
+        "a request was still queued when the rows are pressed, so a press would measure the queue"
+    );
 
-    // **A Look on the agent's row spends it**, through the same seam the follow's landing uses.
-    let theirs = the_rows_look(&mut app, "placement_move", [0.5, 0.0]);
+    // **A Look on the agent's oldest row spends exactly the one change it stands for.** `note_add` is
+    // the oldest line the cue counts, so the cursor moves one step and the count falls by one — where
+    // a press on the newest row would jump the cursor past everything and prove less.
+    let theirs = the_rows_look(&mut app, "note_add", None);
     assert!(
         app.world().entity(theirs).get::<InspectorHistoryLook>().is_some_and(|l| l.seq.is_some()),
         "an agent's row carries the log seq its Look spends"
@@ -230,5 +293,29 @@ fn an_agents_row_spends_the_count_and_a_persons_row_does_not() {
     assert!(
         app.world().resource::<Looked>().seq() > 0,
         "an agent's row Look did not spend the count it stands for, so the cue keeps counting a change the person was shown"
+    );
+    assert_eq!(
+        unseen(&mut app),
+        counted - 1,
+        "the count did not fall by the one change the row's Look passed: {:?}",
+        drawn(&mut app)
+    );
+
+    // **And the person's own row spends none of it**: the count is the Night Shift's changes alone, so
+    // a Look on a person's line leaves it exactly where it was.
+    let standing = unseen(&mut app);
+    assert!(standing > 0, "a count stands after the agent's row was looked at: {:?}", drawn(&mut app));
+    let yours = the_rows_look(&mut app, "placement_move", Some([0.0, 0.5]));
+    assert!(
+        app.world().entity(yours).get::<InspectorHistoryLook>().is_some_and(|l| l.seq.is_none()),
+        "the person's own row carries no log seq, which is what keeps their Look from spending the count"
+    );
+    app.world_mut().trigger(bevy_gooey::Activate { entity: yours });
+    settle(&mut app);
+    assert_eq!(
+        unseen(&mut app),
+        standing,
+        "a person's own row spent a count that is the Night Shift's: {:?}",
+        drawn(&mut app)
     );
 }
