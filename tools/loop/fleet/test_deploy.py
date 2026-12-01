@@ -168,6 +168,218 @@ class Scratch(unittest.TestCase):
         return path
 
 
+class SlotCaps(Scratch):
+    """Owner, 2026-12-01: the caps were the `HOSTS` constant, and bmb had 18 GB of its 48 GB free with its two lanes
+    running, so nothing short of editing the source could give it the third worker it had room for."""
+
+    def lanes_with_slots(self, entries, slots):
+        path = self.dir / "lanes.json"
+        doc = {"integ": {}, "entries": entries}
+        if slots is not None:
+            doc["slots"] = slots
+        path.write_text(json.dumps(doc))
+        return path
+
+    def up(self, path, rows):
+        fake = FakeRunner(rows)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = deploy.main(["up", str(path)], runner=fake)
+        return rc, fake, out.getvalue(), err.getvalue()
+
+    def test_an_override_of_three_on_a_host_with_room_gives_it_a_third_slot_and_up_fills_it(self):
+        rows = rows_all(big=host_row(busy=deploy.HOSTS["big"]), bmb=host_row(busy=0, free_gb=300),
+                        big_mac=host_row(busy=deploy.HOSTS["big_mac"]))
+        names = ["alpha", "beta", "gamma"]
+        plain = self.lanes_with_slots([entry(n, where="bmb") for n in names], None)
+        rc, fake, out, err = self.up(plain, rows)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(fake.launched_names(), {"alpha", "beta"}, out)  # bmb's default cap of 2
+        self.assertIn("waiting for bmb: gamma", out)
+
+        wider = self.lanes_with_slots([entry(n, where="bmb") for n in names], {"bmb": 3})
+        rc, fake, out, err = self.up(wider, rows)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(fake.launched_names(), {"alpha", "beta", "gamma"}, out)
+        self.assertNotIn("waiting for bmb", out)
+        self.assertEqual([e["host"] for e in json.loads(wider.read_text())["entries"]], ["bmb", "bmb", "bmb"])
+
+    def test_launch_sh_is_given_the_effective_cap_and_not_the_module_default(self):
+        path = self.lanes_with_slots([entry("alpha", where="bmb")], {"bmb": 3})
+        rc, fake, _out, err = self.up(path, rows_all())
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(fake.launches()[0][2]["FLEET_HOST_SLOTS"], "3")
+
+    def test_a_host_the_file_does_not_name_keeps_the_module_default(self):
+        path = self.lanes_with_slots([entry("alpha")], {"bmb": 3})
+        doc = json.loads(path.read_text())
+        self.assertEqual(deploy.host_caps(doc), {"big": 3, "bmb": 3, "big_mac": 2})
+        self.assertEqual(deploy.host_caps({"entries": []}), deploy.HOSTS)
+        self.assertEqual(deploy.host_caps(None), deploy.HOSTS)
+
+    def test_the_disk_rule_still_caps_a_raised_slot_count(self):
+        """A cap is a ceiling, not a promise: bmb's disk holds one target dir of the 213 GB it has free."""
+        rows = rows_all(big=host_row(busy=deploy.HOSTS["big"]), bmb=host_row(busy=0, free_gb=100),
+                        big_mac=host_row(busy=deploy.HOSTS["big_mac"]))
+        names = ["alpha", "beta", "gamma"]
+        path = self.lanes_with_slots([entry(n, where="bmb") for n in names], {"bmb": 3})
+        rc, fake, out, err = self.up(path, rows)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(fake.launched_names(), {"alpha"}, out)
+        self.assertIn("waiting for bmb: beta, gamma", out)
+
+    def test_a_slots_map_naming_no_fleet_host_exits_2_and_launches_nothing(self):
+        path = self.lanes_with_slots([entry("alpha")], {"ghost": 3})
+        rc, fake, _out, err = self.up(path, rows_all())
+        self.assertEqual(rc, 2, err)
+        self.assertIn("'ghost'", err)
+        self.assertIn(str(path), err)
+        self.assertEqual(fake.calls, [], "a refused file must not even probe a host")
+        self.assertEqual(json.loads(path.read_text())["entries"][0]["state"], "queued")
+
+    def test_a_slots_value_outside_one_to_eight_exits_2_and_launches_nothing(self):
+        for bad in (0, 9, -1, "3", 2.5, True, None):
+            with self.subTest(cap=bad):
+                path = self.lanes_with_slots([entry("alpha")], {"bmb": bad})
+                rc, fake, _out, err = self.up(path, rows_all())
+                self.assertEqual(rc, 2, err)
+                self.assertIn("'bmb'", err)
+                self.assertIn(str(path), err)
+                self.assertEqual(fake.calls, [])
+                self.assertEqual(json.loads(path.read_text())["entries"][0]["state"], "queued")
+
+    def test_a_slots_map_that_is_not_a_map_exits_2(self):
+        for bad in (3, ["bmb"], "bmb"):
+            with self.subTest(slots=bad):
+                path = self.lanes_with_slots([entry("alpha")], bad)
+                rc, fake, _out, err = self.up(path, rows_all())
+                self.assertEqual(rc, 2, err)
+                self.assertIn("'slots'", err)
+                self.assertEqual(fake.calls, [])
+
+    def test_mark_and_reap_refuse_the_same_bad_slots_map(self):
+        for verb in (["mark", "alpha", "merged"], ["reap"]):
+            with self.subTest(verb=verb[0]):
+                path = self.lanes_with_slots([entry("alpha")], {"ghost": 3})
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(deploy.main([verb[0], str(path), *verb[1:]]), 2)
+                self.assertIn("'ghost'", err.getvalue())
+
+    def test_hosts_with_a_lanes_file_prints_the_override_and_without_one_prints_the_default(self):
+        path = self.lanes_with_slots([], {"bmb": 3})
+        rows = rows_all(bmb=host_row(busy=0, free_gb=300))
+
+        def max_column(lanes_arg):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(deploy.main(["hosts", *([str(lanes_arg)] if lanes_arg else [])],
+                                             runner=FakeRunner(rows)), 0)
+            row = next(l for l in out.getvalue().splitlines() if l.startswith("bmb"))
+            return int(row.split()[5]), int(row.split()[6])
+
+        self.assertEqual(max_column(None), (2, 2))
+        self.assertEqual(max_column(path), (3, 3))
+
+
+class PinnedHost(Scratch):
+    """Owner, 2026-12-01: the seven-stills task needs big's Xvfb and kept landing on bmb, whose network to big drops
+    for an hour at a time; it failed three times."""
+
+    def up(self, path, rows, dry_run=False):
+        fake = FakeRunner(rows)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = deploy.main(["up", str(path), *(["--dry-run"] if dry_run else [])], runner=fake)
+        return rc, fake, out.getvalue(), err.getvalue()
+
+    def test_a_pinned_entry_waits_for_its_full_host_though_another_is_empty_and_launches_when_it_frees(self):
+        rows = rows_all(big=host_row(busy=deploy.HOSTS["big"]), bmb=host_row(busy=0),
+                        big_mac=host_row(busy=0))
+        path = self.lanes([entry("stills", where="big")])
+        rc, fake, out, err = self.up(path, rows)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(fake.launched_names(), set(), out)
+        self.assertIn("queued: stills", out)
+        self.assertIn("waiting for big: stills", out)
+        self.assertEqual(json.loads(path.read_text())["entries"][0]["state"], "queued")
+
+        rows["big"] = host_row(busy=deploy.HOSTS["big"] - 1)
+        rc, fake, out, err = self.up(path, rows)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(fake.launched_names(), {"stills"}, out)
+        saved = json.loads(path.read_text())["entries"][0]
+        self.assertEqual((saved["state"], saved["host"]), ("launched", "big"))
+        self.assertNotIn("waiting for big", out)
+
+    def test_a_pin_beats_a_host_with_more_free_slots(self):
+        rows = rows_all(big=host_row(busy=2), bmb=host_row(busy=0), big_mac=host_row(busy=0))
+        path = self.lanes([entry("stills", where="big")])
+        rc, fake, out, err = self.up(path, rows)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(path.read_text())["entries"][0]["host"], "big", out)
+
+    def test_dry_run_shows_the_pinned_host_and_launches_nothing(self):
+        """big is the pin and the worst host here, so a plan that prints it is a plan that read `where`."""
+        rows = rows_all(big=host_row(busy=2), bmb=host_row(busy=0), big_mac=host_row(busy=0))
+        path = self.lanes([entry("stills", where="big"), entry("other")])
+        rc, fake, out, err = self.up(path, rows, dry_run=True)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(fake.launches(), [])
+        self.assertEqual(out.splitlines()[0], "big stills origin/main", out)
+        self.assertEqual(out.splitlines()[1], "bmb other origin/main", out)
+
+    def test_a_dry_run_of_a_pinned_entry_whose_host_is_full_plans_nothing(self):
+        rows = rows_all(big=host_row(busy=deploy.HOSTS["big"]), bmb=host_row(busy=0),
+                        big_mac=host_row(busy=0))
+        path = self.lanes([entry("stills", where="big")])
+        rc, _fake, out, err = self.up(path, rows, dry_run=True)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("big stills", out)
+        self.assertIn("waiting for big: stills", out)
+
+    def test_two_pinned_entries_of_one_host_take_its_slots_in_turn(self):
+        rows = rows_all(big=host_row(busy=deploy.HOSTS["big"] - 1), bmb=host_row(busy=0),
+                        big_mac=host_row(busy=0))
+        path = self.lanes([entry("one", where="big"), entry("two", where="big")])
+        rc, fake, out, err = self.up(path, rows)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(fake.launched_names(), {"one"}, out)
+        self.assertIn("waiting for big: two", out)
+
+    def test_a_where_naming_no_fleet_host_exits_2_before_launching_anything(self):
+        path = self.lanes([entry("alpha"), entry("stills", where="bigger")])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(deploy.main(["up", str(path)]), 2)
+        self.assertIn("'stills'", err.getvalue())
+        self.assertIn("'bigger'", err.getvalue())
+        self.assertEqual(json.loads(path.read_text())["entries"][0]["state"], "queued")
+
+    def test_a_needs_list_still_gates_a_pinned_entry(self):
+        """The pin places the entry; it never releases the gate in front of it, and the pin is where it lands after."""
+        rows = rows_all(big=host_row(busy=0), bmb=host_row(busy=0), big_mac=host_row(busy=0))
+        path = self.lanes([entry("alpha", where="bmb"), entry("stills", where="big_mac", needs=["alpha"])])
+        rc, fake, out, err = self.up(path, rows)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(fake.launched_names(), {"alpha"}, out)
+        self.assertNotIn("stills", out, "gated on its need, not on its host")
+        self.assertEqual(deploy.cmd_mark(str(path), "alpha", "merged"), 0)
+        rc, fake, out, err = self.up(path, rows)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(fake.launched_names(), {"stills"}, out)
+        self.assertEqual(json.loads(path.read_text())["entries"][1]["host"], "big_mac", out)
+
+    def test_a_pinned_light_entry_goes_to_its_host_even_with_no_slot(self):
+        prompt = self.write("review.md", "Review the fleet tools, read-only.\n")
+        rows = rows_all(big=host_row(busy=deploy.HOSTS["big"]), bmb=host_row(busy=0))
+        path = self.lanes([entry("review", kind="task", issues=[], prompt=str(prompt), light=True,
+                                 where="big")])
+        rc, fake, out, err = self.up(path, rows)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(path.read_text())["entries"][0]["host"], "big", out)
+
+
 class ProbeUnits(Scratch):
     """Director review round 2: `hosts` printed MiB (12523 for big) under a header that says GB."""
 
