@@ -1485,7 +1485,7 @@ fn replay_logged(
         session: crate::ops::session_id(),
         proposal: None,
     };
-    match crate::ops::undo(&mut ctx, Some(&line)) {
+    match crate::ops::undo_by(&mut ctx, Some(&line), crate::ops::route::MESHES_TAB) {
         Ok((
             _,
             crate::ops::Applied::Done {

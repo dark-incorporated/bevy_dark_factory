@@ -472,6 +472,16 @@ impl TurnLedger {
         });
     }
 
+    /// **The ids the agent wrote in the turn that is open** (#738, UX-07): what `blueprint_state` asks
+    /// about to tell the agent which of its own changes a person has since taken back. Empty with no
+    /// turn open or collection off, so a state read costs nothing when nothing is being recorded.
+    pub fn open_turn_ids(&self) -> Vec<String> {
+        self.open
+            .as_ref()
+            .map(|open| open.seen.iter().map(|s| s.operation_id.clone()).collect())
+            .unwrap_or_default()
+    }
+
     /// **An operation of the agent's was applied**: note it, and where the change was shown.
     pub fn operation_seen(&mut self, entry: &Entry, shown: &crate::ops::Shown) {
         let Some(open) = self.open.as_mut() else { return };

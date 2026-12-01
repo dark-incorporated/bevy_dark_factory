@@ -44,11 +44,16 @@ def rows_all(**over):
 class FakeRunner:
     """Stands in for every `ssh`, `hc`, `gh`, `git`, `herdr` and `launch.sh` call; records each one and answers."""
 
-    def __init__(self, hosts, launch_rc=0, launch_err="", agent_gone=False, fail_close=False, live=(), fail_kill=False):
+    def __init__(self, hosts, launch_rc=0, launch_err="", agent_gone=False, fail_close=False, live=(), fail_kill=False,
+                 fail_label=False, fail_label_list=True, fail_issue_edit=False):
         self.hosts = hosts
         self.calls = []
         self.launch_rc = launch_rc
         self.launch_err = launch_err
+        self.fail_label = fail_label                # `gh label create` exits 1
+        # `gh label list` prints 30 of the editor's 51 labels by default: a fleet label is invisible in it (round 3).
+        self.fail_label_list = fail_label_list
+        self.fail_issue_edit = fail_issue_edit      # `gh issue edit` exits 1
         self.agent_gone = agent_gone      # herdr no longer knows the agent: `agent get` exits 1
         self.fail_close = fail_close      # `herdr ... tab close` exits 1
         self.live = set(live)             # hc terminals that are still live: `hc rm` refuses until `hc kill`
@@ -82,6 +87,8 @@ class FakeRunner:
             if row["herdr_ok"]:
                 return subprocess.CompletedProcess(argv, 0, "", "")
             return subprocess.CompletedProcess(argv, 1, "", "cannot save terminals: registry writer stopped")
+        if argv[0] == "gh":
+            return self.gh(argv)
         if argv[0] == "herdr":
             if argv[3:5] == ["agent", "get"]:
                 if self.agent_gone:
@@ -92,6 +99,21 @@ class FakeRunner:
                 if self.fail_close:
                     return subprocess.CompletedProcess(argv, 1, "", "tab close failed")
                 return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def gh(self, argv):
+        if argv[1:3] == ["label", "list"]:
+            if self.fail_label_list:
+                return subprocess.CompletedProcess(argv, 0, "bug\ntriage\n", "")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[1:3] == ["label", "create"]:
+            if self.fail_label:
+                return subprocess.CompletedProcess(argv, 1, "", "HTTP 403: Forbidden")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[1:3] == ["issue", "edit"]:
+            if self.fail_issue_edit:
+                return subprocess.CompletedProcess(argv, 1, "", "issue 735 not found")
+            return subprocess.CompletedProcess(argv, 0, "", "")
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     def hc_terminal(self, argv):
@@ -220,6 +242,34 @@ class Needs(Scratch):
         self.assertEqual(fake.launched_names(), {"alpha", "beta"})
 
 
+class NeedsLanded(Scratch):
+    """UX-01 follow-up, seen 2026-12-01: task `uxdocksmove` needed lane `uxdocks`, which was merged and then reaped to
+    free disk, and `up` listed `uxdocksmove` as queued on every call because a reaped lane read as not done."""
+
+    def test_an_entry_whose_need_was_a_lane_reaped_after_its_merge_launches(self):
+        prompt = self.write("move.md", "Move the docks contract.\n")
+        path = self.lanes([entry("uxdocks", state="reaped", host="big"),
+                           entry("uxdocksmove", kind="task", issues=[], prompt=str(prompt), needs=["uxdocks"])])
+        fake = FakeRunner(rows_all())
+        self.assertEqual(deploy.cmd_up(str(path), runner=fake), 0)
+        self.assertEqual(fake.launched_names(), {"uxdocksmove"})
+
+    def test_a_need_on_a_lane_that_never_merged_does_not_launch(self):
+        for state in ("queued", "launched", "finished", "stopped"):
+            with self.subTest(state=state):
+                path = self.lanes([entry("uxdocks", state=state), entry("uxdocksmove", needs=["uxdocks"])])
+                fake = FakeRunner(rows_all())
+                self.assertEqual(deploy.cmd_up(str(path), runner=fake), 0)
+                self.assertNotIn("uxdocksmove", fake.launched_names(), state)
+
+    def test_an_entry_whose_need_was_a_reaped_task_launches(self):
+        path = self.lanes([entry("review", kind="task", issues=[], state="reaped", host="bmb"),
+                           entry("beta", needs=["review"])])
+        fake = FakeRunner(rows_all())
+        self.assertEqual(deploy.cmd_up(str(path), runner=fake), 0)
+        self.assertEqual(fake.launched_names(), {"beta"})
+
+
 class Light(Scratch):
     def test_a_light_entry_takes_no_slot_and_takes_the_quietest_host(self):
         prompt = self.write("review.md", "Review the fleet tools, read-only.\n")
@@ -282,6 +332,20 @@ class Reap(Scratch):
         self.assertEqual(len(scripts), 1)
         self.assertIn("/home/ladvien/worktrees/bevy_dark_factory-fleet-alpha", scripts[0])
         self.assertIn(".cargo-target-fleet/alpha", scripts[0])
+
+    def test_reap_asks_the_same_landed_rule_as_up(self):
+        """A reaped entry is landed for a need, and a second `reap` must not reap it again."""
+        spent = entry("alpha", state="reaped", host="big")
+        review = entry("review", kind="task", issues=[], state="finished", host="bmb")
+        path = self.lanes([spent, review])
+        fake = FakeRunner(rows_all())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(deploy.cmd_reap(str(path), runner=fake), 0)
+        states = [e["state"] for e in json.loads(path.read_text())["entries"]]
+        self.assertEqual(states, ["reaped", "reaped"])
+        scripts = [c[1] for c in fake.calls if c[0][0] == "ssh" and c[1] and "worktree remove" in c[1]]
+        self.assertEqual(len(scripts), 1, "a reaped entry has nothing left to take off its host")
+        self.assertIn("fleet-review", scripts[0])
 
 
 class DryRunSpreads(Scratch):
@@ -424,6 +488,62 @@ class ExtraParagraph(Scratch):
         text = deploy.write_extra(record, "big").read_text()
         self.assertTrue(text.startswith("Read the README first.\n\nRun every cargo"), text[:120])
         self.assertIn("\n\n", text)
+
+
+class Label(Scratch):
+    """Director review round 3: `gh label list` prints 30 of the editor's 51, so `worker:fleet` read as missing."""
+
+    def up(self, entries, **fake_over):
+        path = self.lanes(entries)
+        fake = FakeRunner(rows_all(), **fake_over)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = deploy.main(["up", str(path)], runner=fake)
+        return rc, fake, out.getvalue(), err.getvalue(), json.loads(path.read_text())
+
+    def gh_calls(self, fake, verb, noun):
+        return [" ".join(c[0]) for c in fake.calls if c[0][:3] == ["gh", verb, noun]]
+
+    def test_the_label_is_made_with_one_idempotent_call_and_never_listed(self):
+        rc, fake, _out, err, _doc = self.up([entry("alpha")])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.gh_calls(fake, "label", "list"), [], "a short label list hides the fleet label")
+        creates = self.gh_calls(fake, "label", "create")
+        self.assertEqual(len(creates), 1, creates)
+        self.assertIn(f"gh label create worker:fleet -R {EDITOR} --color 0E8A16 "
+                      "--description claimed by a fleet worker --force", creates[0])
+
+    def test_a_second_lane_of_one_repository_does_not_make_the_label_again(self):
+        rc, fake, _out, err, _doc = self.up([entry("alpha"), entry("beta")])
+        self.assertEqual(rc, 0, err)
+        creates = self.gh_calls(fake, "label", "create")
+        self.assertEqual(len(creates), 1, creates)
+        self.assertEqual(len(self.gh_calls(fake, "issue", "edit")), 2)
+
+    def test_a_failed_label_stops_with_its_message_naming_the_repository(self):
+        rc, fake, _out, err, _doc = self.up([entry("alpha")], fail_label=True)
+        self.assertEqual(rc, 1, err)
+        self.assertIn(EDITOR, err)
+        self.assertIn("403", err)
+
+
+class LaunchedIsSaved(Scratch):
+    """Director review round 3: the launch succeeded, the label step failed, and the lanes file still said `queued`."""
+
+    def test_a_failed_claim_leaves_the_entry_saved_as_launched_with_its_host(self):
+        path = self.lanes([entry("alpha", issues=["735"])])
+        fake = FakeRunner(rows_all(), fail_issue_edit=True)
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            rc = deploy.main(["up", str(path)], runner=fake)
+        self.assertEqual(rc, 1, err.getvalue())
+        self.assertIn("launched alpha on big, but labelling issue 735 failed", err.getvalue())
+        self.assertIn("issue 735 not found", err.getvalue())
+        saved = json.loads(path.read_text())["entries"][0]
+        self.assertEqual((saved["state"], saved["host"]), ("launched", "big"))
+        self.assertTrue(saved["launched_at"])
+        roster = (deploy.STATE_DIR / "roster.txt").read_text()
+        self.assertIn("big alpha", roster)
 
 
 class Malformed(Scratch):
