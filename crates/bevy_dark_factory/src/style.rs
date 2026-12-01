@@ -1109,11 +1109,25 @@ fn is_a_control(role: &bevy_gooey::Role) -> bool {
             | bevy_gooey::Role::GlyphButton
             | bevy_gooey::Role::Band
             | bevy_gooey::Role::Chip
+            | bevy_gooey::Role::ListRow
+            | bevy_gooey::Role::Toggle
+            | bevy_gooey::Role::Choice
+            | bevy_gooey::Role::Binding
+            | bevy_gooey::Role::RadialSlot
             | bevy_gooey::Role::Tab
             | bevy_gooey::Role::IconTab
+            | bevy_gooey::Role::GroupOption
+            | bevy_gooey::Role::TableHeaderCell
             | bevy_gooey::Role::ToastAction
             | bevy_gooey::Role::StatusItem
-            | bevy_gooey::Role::ListRow
+            | bevy_gooey::Role::TextInput
+            | bevy_gooey::Role::TextArea
+            | bevy_gooey::Role::PaletteField
+            | bevy_gooey::Role::NumberPart
+            | bevy_gooey::Role::MenuTitle
+            | bevy_gooey::Role::MenuItem
+            | bevy_gooey::Role::MenuNote
+            | bevy_gooey::Role::PaletteRow
     )
 }
 
