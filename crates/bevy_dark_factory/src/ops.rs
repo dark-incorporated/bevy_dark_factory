@@ -8299,6 +8299,55 @@ pub fn find(name: &str) -> Option<Box<dyn Operation>> {
     registry().into_iter().find(|op| op.name() == name)
 }
 
+/// **The name prefixes of the operations that fit what was pointed at** (#725, NS-21).
+///
+/// **One table, and it is the whole answer.** A Night Shift holding a note on a piece searched the registry —
+/// 137 operations in a default build — for the verbs that apply to it, and the bench's wishes ask "which
+/// operation places this". The table says which family a kind of thing belongs to, and
+/// `blueprint_list_operations kind=` filters the index by it; the note's brief (NS-20, #715) names the rows
+/// that fit its Change anchors.
+///
+/// | Kind | Name prefixes |
+/// |---|---|
+/// | `placement` | `placement_` |
+/// | `cell`, `region` | `terrain_`, `volume_`, `stamp_` |
+/// | `style_area` | `style_`, `design_area_` |
+///
+/// **What each family holds today**, so a reader can check the table against the registry rather than trust a
+/// count: eleven `placement_*` operations (`add`, `move`, `remove`, and the `set_*` verbs); `terrain_import`,
+/// `terrain_preset` and `terrain_stroke`; `volume_edit` and `volume_set`; `stamp_add` and `stamp_remove`;
+/// `style_edit` and `design_area_set`.
+///
+/// **A cell and a region are one family** because both are ground an operation writes into the same way — a
+/// carve, a terrain stroke, a stamp. A placement is a row the map holds and gets the verbs that move a row.
+///
+/// Research, the passage this is taken from (quoted in the series' tracking issue, #730):
+/// - 10.48550/arxiv.2505.03275 (Gan et al. 2025), p3 l31: "The key idea of RAG-MCP is to avoid presenting all
+///   tools to the language model at once, and instead dynamically retrieve a relevant subset of tools based
+///   on the user's query" — the subset the point makes relevant.
+pub fn families(kind: blueprint_model::notes::AnchorKind) -> &'static [&'static str] {
+    use blueprint_model::notes::AnchorKind;
+    const PLACEMENT: &[&str] = &["placement_"];
+    const GROUND: &[&str] = &["terrain_", "volume_", "stamp_"];
+    const STYLE: &[&str] = &["style_", "design_area_"];
+    match kind {
+        AnchorKind::Placement => PLACEMENT,
+        AnchorKind::Cell | AnchorKind::Region => GROUND,
+        AnchorKind::StyleArea => STYLE,
+    }
+}
+
+/// **The registered operations that fit a kind of thing, in registry order** (#725, NS-21): the names
+/// [`families`] gives, filtered and never re-sorted. A `query` ranks them elsewhere — `blueprint/operation_list`
+/// does that with [`search`], which already returns registry order among equals.
+pub fn fitting(kind: blueprint_model::notes::AnchorKind) -> Vec<Box<dyn Operation>> {
+    let prefixes = families(kind);
+    registry()
+        .into_iter()
+        .filter(|op| prefixes.iter().any(|p| op.name().starts_with(p)))
+        .collect()
+}
+
 /// **The operations a query names, best first** (#141).
 ///
 /// **A capability search, not a page of every schema.** The registry is past sixty operations, and

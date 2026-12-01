@@ -125,7 +125,11 @@ pub const TOOLS: &[ToolDoc] = &[
                       as data_set) for that one operation's parameters and one example call, a few \
                       hundred bytes rather than the whole list. A name that is not an operation is \
                       refused with the closest ones. Ask with query or with operation, not both \
-                      — operation is the one place parameters come back.",
+                      — operation is the one place parameters come back. kind keeps only the \
+                      operations that fit the point: placement (a placed piece), cell or region \
+                      (ground: carve, texture, stamp), style_area (a page's area). With kind alone, \
+                      that family in registry order, ranked by query when one is given. Ask kind \
+                      with operation, never both.",
         read_only: true,
         destructive: false,
         idempotent: true,
@@ -272,8 +276,9 @@ pub const TOOLS: &[ToolDoc] = &[
                        holder, lease_until); pass note=<id> for that note's brief, bounded so a big map costs the same \
                        as a small one: focus (each anchor in full — the piece, its transform, its look and \
                        who last touched it), sentence (the note and its roles in one line), near (the \
-                       pieces within reach, capped), far (the rest of the map counted per kind) and the \
-                       kinds they hold, where the kit's whole palette used to be. \
+                       pieces within reach, capped), far (the rest of the map counted per kind), the kinds \
+                       they hold (where the kit's whole palette used to be) and the operations that fit the \
+                       note's Change anchors, at most eight, best match to its words first. \
                        repetition names up to 10 visible repeats (the same piece at one yaw and tip \
                        within 6 m; any yaw for a round kind), the one a player notices first first: \
                        descriptor, patched, role (clutter or structure), pieces, pairs, score; total \
@@ -848,6 +853,7 @@ pub fn schemas() -> Value {
             "properties": {
                 "query": {"type": "string", "description": "Words to search for, such as carve or note, or a phrase such as place a piece. With them, the operations whose name or parameters match, best first, as the same compact rows, and total. Without them, every operation in registry order."},
                 "operation": {"type": "string", "description": "One operation's exact name, such as data_set. With it, only that operation: each parameter with its description, and one example call. The only form that returns parameters. An unknown name is refused naming the closest. Not with query."},
+                "kind": {"type": "string", "description": "What was pointed at, to keep only the operations that fit it: placement (a placed piece), cell or region (ground: carve, texture, stamp) or style_area (a page's area). With it, that family in registry order, ranked by query when one is given. Not with operation."},
             },
         },
         "blueprint_preview_operation": {

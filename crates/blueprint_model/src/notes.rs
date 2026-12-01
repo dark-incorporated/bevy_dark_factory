@@ -39,6 +39,60 @@ use schemars::JsonSchema;
 /// the current shape, so a project written by an older release still opens.
 pub const NOTES_VERSION: u32 = 2;
 
+/// **The kind of thing an anchor points at** (#725, NS-21), without the thing itself.
+///
+/// A note says *this piece*, *this cell*, *this ground*; an agent asking "which operations apply to what I was
+/// given" needs the kind alone. `Subject` carries the id or the rectangle and cannot be compared to a prefix
+/// table; this is the key that table is indexed by.
+///
+/// **One variant per `Subject` variant, named after it**, so a new subject kind is a compile error in every
+/// `match` here rather than a silently unmapped anchor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorKind {
+    /// A placed mesh ([`Subject::Placement`]).
+    Placement,
+    /// A tile ([`Subject::Cell`]).
+    Cell,
+    /// A rectangle of ground ([`Subject::Region`]).
+    Region,
+    /// A style area of the design tree ([`Subject::StyleArea`]).
+    StyleArea,
+}
+
+impl AnchorKind {
+    /// **The kind a subject is**, which is the anchor's answer without its id.
+    pub fn of(subject: &Subject) -> AnchorKind {
+        match subject {
+            Subject::Placement(_) => AnchorKind::Placement,
+            Subject::Cell(..) => AnchorKind::Cell,
+            Subject::Region { .. } => AnchorKind::Region,
+            Subject::StyleArea(_) => AnchorKind::StyleArea,
+        }
+    }
+
+    /// **The word a caller writes**, which is the variant's name in the file's own spelling: `placement`,
+    /// `cell`, `region`, `style_area`. It is what `blueprint_list_operations kind=` and a brief's rows take.
+    pub fn id(self) -> &'static str {
+        match self {
+            AnchorKind::Placement => "placement",
+            AnchorKind::Cell => "cell",
+            AnchorKind::Region => "region",
+            AnchorKind::StyleArea => "style_area",
+        }
+    }
+
+    /// The kind a caller's word names, or `None` for a word that is not one of the four.
+    pub fn named(word: &str) -> Option<AnchorKind> {
+        [AnchorKind::Placement, AnchorKind::Cell, AnchorKind::Region, AnchorKind::StyleArea]
+            .into_iter()
+            .find(|k| k.id() == word)
+    }
+
+    /// **Every kind, in the order a refusal lists them.**
+    pub const ALL: [AnchorKind; 4] = [AnchorKind::Placement, AnchorKind::Cell, AnchorKind::Region, AnchorKind::StyleArea];
+}
+
 /// **What an anchor points at.**
 ///
 /// A person points at a placed piece, a tile, a rectangle of ground or a style area. The subject is

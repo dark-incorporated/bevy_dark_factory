@@ -63,6 +63,12 @@ use crate::project::OpenMap;
 /// and an agent that needs more asks for a box (`blueprint_list_pieces`).
 pub const NEAR_CAP: usize = 24;
 
+/// **How many operation rows a brief names** (#725, NS-21). Eight is the number the issue gives: enough for
+/// the verbs of one kind of thing — place, move, remove and the `set_*` on a piece — and fewer than an index an
+/// agent would scan. Past it, `blueprint_list_operations kind=` is the whole family.
+pub const OPERATIONS_CAP: usize = 8;
+
+
 /// **How many kinds of thing the brief names**, in `kinds` and in `far.by_kind`. A place uses a dozen kinds;
 /// a map with more names the dozen the anchors hold and counts the rest, so neither list grows with the map.
 pub const KINDS_CAP: usize = 12;
@@ -100,6 +106,10 @@ pub fn of(open: &OpenMap, notes: &Notes, id: &str, library: Option<&blueprint_mo
         "far": far,
         // **The palette's place**: what the anchors and the reach actually hold.
         "kinds": kinds,
+        // **The operations that fit what the note points at** (#725, NS-21), ranked by the note's own text: at
+        // most `OPERATIONS_CAP` of #722's compact rows, and only for the kinds of the note's Change anchors,
+        // because a Like anchor is the model and no agent writes it.
+        "operations": operations(note),
         // **The note's own picture**, when a snip made it (#710): the file the person's drag wrote.
         "picture_path": note.picture,
         // **The frame before the agent's first write**, from the turn ledger (this module's header says why a
@@ -293,6 +303,50 @@ fn around(note: &notes::Note, map: &Map, library: Option<&blueprint_model::libra
     // own answer, and `blueprint_list_pieces` is where its measurements are.
     let _ = library;
     (near, far, kinds)
+}
+
+/// **The operations that fit the note's Change anchors** (#725, NS-21): each kind's family
+/// ([`crate::ops::families`]), its rows in registry order, ranked by the note's own text through
+/// [`crate::ops::search`] so "remove this crate" puts `placement_remove` first. A Like anchor names the model,
+/// which no agent write may touch, so its kind contributes nothing.
+///
+/// **The ranking is the note's words and the family is the point**, in that order: a query word that scores
+/// nothing leaves an operation out, and a tie keeps the registry's order — so an operation the point does not
+/// fit can never be lifted in by a lucky word.
+fn operations(note: &notes::Note) -> Vec<Value> {
+    use blueprint_model::notes::AnchorKind;
+    let kinds: Vec<AnchorKind> = note.change_anchors().map(|a| AnchorKind::of(&a.subject)).collect();
+    if kinds.is_empty() {
+        return Vec::new();
+    }
+    let family: Vec<&str> = kinds
+        .iter()
+        .flat_map(|k| crate::ops::families(*k).iter().copied())
+        .collect();
+    let text = note.text.trim();
+    // **The note's own words are the query.** An empty text is no query: the family in registry order is then
+    // the whole answer, and the first eight of it are what an agent reads.
+    let ranked: Vec<Box<dyn crate::ops::Operation>> = if text.is_empty() {
+        crate::ops::registry().into_iter().filter(|op| family.iter().any(|p| op.name().starts_with(p))).collect()
+    } else {
+        crate::ops::search(text).into_iter().filter(|op| family.iter().any(|p| op.name().starts_with(p))).collect()
+    };
+    ranked
+        .iter()
+        .take(OPERATIONS_CAP)
+        .filter_map(|op| {
+            let summary = crate::ops_help::summary(op.as_ref()).ok()?;
+            Some(json!({
+                "operation": op.name(),
+                "summary": summary,
+                "undo": match op.undo() {
+                    crate::ops::Undo::None => "none",
+                    crate::ops::Undo::Inverse => "inverse",
+                    crate::ops::Undo::Snapshot => "snapshot",
+                },
+            }))
+        })
+        .collect()
 }
 
 /// **Add `kind` to `kinds` unless it is already there**, which is the order a person reads: the anchors' kinds
