@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-11-30
 
+- **ns23-inspector-history** `a7159d96` The Inspector shows a selected piece's own history: at most seven rows of who changed it, why, the note behind each, Look and Undo *No clip: visible, not yet recorded: fleet worker*
 - **ns22-oplog-by-object** `c1d3ebe4` blueprint_read_oplog takes an object (a placement, a cell or a region) and answers that thing's own history from a cached footprint index, with each line's source and the note it was written under *No clip: visible, not yet recorded: fleet worker*
 - **ns22-oplog-by-object** `HEAD` blueprint_read_oplog takes an object (a placement, a cell or a region) and answers that thing's own history from a cached footprint index, with each line's source and the note it was written under *No clip: visible, not yet recorded: fleet worker*
 - **ns17-fence-carves** `dffe7d1b` The fence on an agent's note now measures a volume carve's own ground, so a carve that would cut outside the note's cells is refused and the volume file is left as it was *No clip: visible, not yet recorded: fleet worker*
