@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-11-30
 
+- **ns12** `afbc38c0b2` A note is a pill at its anchor that opens its card there, so a question is seen and answered in Zen *No clip: visible, not yet recorded: fleet worker*
 - **NS-06** `8ebdb5b1` Stop a note's work at the person's word, keeping what was already done *No clip: visible, not yet recorded: fleet worker*
 - **NS-05** `8ebdb5b1` Fence every agent write by the note it holds, not by a name the call carries *No clip: an API; proved by a_write_without_the_agent_argument_is_still_fenced*
 - **NS-04** `8ebdb5b1` Undo a note's work in one step through the log's own walk, terrain included *No clip: visible, not yet recorded: fleet worker*
