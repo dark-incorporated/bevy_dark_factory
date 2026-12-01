@@ -682,7 +682,7 @@ pub struct FollowPlugin;
 
 /// **The moment the follow's own idle clock has been read for this frame** (NS-08, #720).
 ///
-/// [`take_the_follow_request`] is the one system that clears [`Following::busy`] when the person's
+/// `take_the_follow_request` is the one system that clears [`Following::busy`] when the person's
 /// [`FOLLOW_IDLE_S`] has run out, so anything else that must wait for the person to finish what they
 /// are doing orders itself `.after` this set rather than reading the clock a frame early. The held
 /// hand-back is the first such reader.

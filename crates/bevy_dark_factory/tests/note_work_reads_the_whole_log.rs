@@ -49,8 +49,14 @@ fn a_note_undo_refuses_when_a_later_log_line_does_not_read_and_changes_nothing()
     run(&mut ctx, "note_add", note).unwrap();
     run(&mut ctx, "note_send", json!({})).unwrap();
     run(&mut ctx, "note_claim", json!({"id": "n1", "agent": "omp", "at": 1000})).unwrap();
-    let op = run(&mut ctx, "placement_add", json!({"piece": "site/wall", "at": [4.5, 4.5]})).unwrap();
-    run(&mut ctx, "note_resolve", json!({"id": "n1", "agent": "omp", "summary": "wall", "ops": [op], "captures": ["b.png", "a.png"], "at": 1010})).unwrap();
+    // **The agent's line is stamped with the note through the agent door** (#703), and `note_resolve`
+    // reads that stamp rather than a list the agent types.
+    let op = match ops::dispatch_noted(&mut ctx, "placement_add", &json!({"piece": "site/wall", "at": [4.5, 4.5]}), "n1") {
+        Ok(Applied::Done { operation_id, .. }) => operation_id,
+        other => panic!("the agent's write under n1 applies: {other:?}"),
+    };
+    assert!(!op.is_empty(), "the stamped line has an id");
+    run(&mut ctx, "note_resolve", json!({"id": "n1", "agent": "omp", "summary": "wall", "captures": ["b.png", "a.png"], "at": 1010})).unwrap();
     damage_the_log(&ctx);
     let pieces = ctx.open.as_ref().unwrap().map.placements.len();
 

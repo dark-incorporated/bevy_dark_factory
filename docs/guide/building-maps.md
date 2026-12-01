@@ -116,7 +116,7 @@ To edit the text later: open the Map workspace's INSPECTOR and find **NOTES**. E
 
 **What you see:** The piece's whole morning as a short strip — a note written about it, the agent's work under that note, and your own later drag — and Undo on one row puts that row back with the rest left standing.
 
-**If it goes wrong:** A row of a note's work can be taken back on its own even while the note's other pieces still stand, so a strip undoes one change and not a whole turn; the Agent workspace's **Undo all** is the way to take a note back as one step. Nothing here changes a piece you did not select.
+**If it goes wrong:** A row of a note's work can be taken back on its own even while the note's other pieces still stand, so a strip undoes one change and not a whole turn; **Undo this note** on the NOTES panel is the way to take a note's whole work back as one step. Nothing here changes a piece you did not select.
 
 ## Move a piece
 

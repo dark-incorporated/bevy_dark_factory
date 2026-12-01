@@ -488,7 +488,9 @@ fn a_hand_back_nobody_kept_offers_no_task() {
 fn a_hand_back_that_changed_no_placement_makes_no_task() {
     let root = project("no_placement");
     let (mut app, _settings) = editor(&root, "no_placement");
-    let ids = vec![apply(&mut app, "note_add", serde_json::json!({"cells": [0, 0, 2, 2], "text": "a wall here"}))];
+    // **A rectangle of ground is one Change anchor in map metres** (#705), which is the cells it named.
+    let note = serde_json::json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 2.0, 2.0]}}, "role": "change"}], "text": "a wall here"});
+    let ids = vec![apply(&mut app, "note_add", note)];
     let handback = hand_back_and_keep(&mut app, &ids);
     switch_to(&mut app, Workspace::Agent);
     let button = make_button(&mut app, &handback).unwrap_or_else(|| panic!("a kept hand-back has its button"));

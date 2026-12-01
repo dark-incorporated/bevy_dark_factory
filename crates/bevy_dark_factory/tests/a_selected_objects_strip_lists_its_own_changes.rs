@@ -248,6 +248,46 @@ fn a_look_on_a_strip_row_frames_that_rows_pieces() {
 
 /// **Seven is the issue's number** (P6's budget), and the strip is bounded by it, so a piece with a long
 /// past is a strip and not a second log.
+/// **A block rebuilt with the same piece still selected draws its rows** (#716's review, item 3).
+///
+/// The drawn state was keyed by the piece alone, so a block torn down and respawned — a workspace switch
+/// rebuilds the Map door — came back with its HISTORY heading and no rows, because the piece and its
+/// lines had not moved. The state is now keyed by the block entity, so a new block is drawn into afresh.
+#[test]
+fn a_rebuilt_block_draws_the_rows_again() {
+    let mut app = editor("a_rebuilt_block");
+    let a = id_at(&app, (2.5, 2.5));
+    {
+        use bevy_dark_factory::ops::{self, Applied, Ctx, Source};
+        let mut agent = Ctx {
+            project: Some(app.world().resource::<bevy_dark_factory::project::Project>().clone()),
+            open: Some(app.world().resource::<bevy_dark_factory::project::OpenMap>().clone()),
+            session: "agent".to_owned(),
+            source: Source::Human,
+            ..Ctx::default()
+        };
+        match ops::dispatch(&mut agent, "placement_move", &json!({"id": a, "by": [0.5, 0.0]})) {
+            Ok(Applied::Done { .. }) => {}
+            other => panic!("the move: {other:?}"),
+        }
+        app.world_mut().resource_mut::<bevy_dark_factory::project::OpenMap>().map = agent.open.expect("the map").map;
+    }
+    select(&mut app, &a);
+    let first = drawn_rows(&mut app);
+    assert!(!first.is_empty(), "the strip drew the piece's history: {first:#?}");
+
+    // **The block goes** — the selection is released, which despawns it — **and comes back with the same
+    // piece selected**, the way a workspace switch leaves it.
+    *app.world_mut().resource_mut::<bevy_dark_factory::editor::TargetLock>() = bevy_dark_factory::editor::TargetLock::default();
+    for _ in 0..SETTLE {
+        app.update();
+    }
+    assert!(drawn_rows(&mut app).is_empty(), "nothing selected, so no strip");
+    select(&mut app, &a);
+    let again = drawn_rows(&mut app);
+    assert_eq!(again, first, "the rebuilt block drew the same rows, not a heading and nothing: {again:#?}");
+}
+
 #[test]
 fn the_strip_is_at_most_seven_rows() {
     assert_eq!(HISTORY_STRIP_ROWS, 7, "the issue asks for at most seven rows");

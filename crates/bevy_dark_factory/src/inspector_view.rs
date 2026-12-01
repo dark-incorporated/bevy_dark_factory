@@ -41,7 +41,7 @@
 //! [`HISTORY_STRIP_ROWS`] rows: who made each one, the operation's own one-line result, the note that
 //! caused it (#703), **Look** and **Undo**. The rows come from the same index the agent's
 //! `blueprint_read_oplog {object}` reads (#712), so a person and an agent see one history of one thing
-//! and not two readings of it. Undo on a row is that one line taken back through [`crate::present::undo_logged`]
+//! and not two readings of it. Undo on a row is that one line taken back through `crate::present::undo_logged`
 //! — the walk of #704 reached one change at a time — so a note's work can be taken back a piece at a
 //! time or as one step, and the strip redraws with the undo's own line newest.
 
@@ -289,9 +289,42 @@ fn on_history_undo(
 ) {
     let Ok(InspectorHistoryUndo { operation_id }) = undos.get(activate.entity) else { return };
     let (Some(project), Some(open), Some(state)) = (project.as_mut(), open.as_mut(), state.as_mut()) else { return };
-    match crate::present::undo_logged(project, open, state, operation_id) {
-        Ok(()) => state.status.note(format!("took back `{operation_id}`")),
-        Err(why) => state.status.problem(why),
+    // **The one mechanism a note's walk and this row both use** (#704, #716): an undo that stands on
+    // the caller's own footprint guard, not on the map-wide "a newer change exists" check. The guard is
+    // the footprint index of #712, and it **refuses a later line it cannot place** — a fill, a style
+    // edit — because an unknown footprint might be on the same ground; a later line on another piece is
+    // let past, which is what makes Undo on one row a change and not the whole map.
+    let mut index = crate::oplog_index::FootprintIndex::default();
+    if let Some((blocker, what)) = match index.blocking_later(project, operation_id) {
+        Ok(found) => found,
+        Err(refusal) => {
+            state.status.problem(refusal.0);
+            return;
+        }
+    } {
+        state.status.problem(format!(
+            "`{operation_id}` was not taken back: later change `{blocker}` touched {what}, so putting this one back would overwrite it. Undo `{blocker}` first."
+        ));
+        return;
+    }
+    let mut ctx = Ctx {
+        project: Some(project.clone()),
+        open: Some(std::mem::replace(open, crate::project::OpenMap::new(blueprint_model::map::Map::default(), std::path::PathBuf::new()))),
+        source: crate::ops::Source::Human,
+        session: crate::ops::session_id(),
+        ..Ctx::default()
+    };
+    let undone = crate::ops::undo_under_its_own_guard(&mut ctx, operation_id);
+    if let Some(fresh) = ctx.open.take() {
+        **open = fresh;
+    }
+    crate::editor::carry_changes(project, &mut ctx);
+    match undone {
+        Ok((_, crate::ops::Applied::Done { operation_id: wrote, outcome, .. })) => {
+            state.record_logged(wrote, outcome.summary, false);
+            state.status.note(format!("took back `{operation_id}`"));
+        }
+        Ok((_, crate::ops::Applied::Refused(e))) | Err(e) => state.status.problem(e.0),
     }
     if let Some(due) = due.as_mut() {
         due.map_replaced = true;

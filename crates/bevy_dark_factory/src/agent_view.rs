@@ -441,7 +441,9 @@ fn finish_the_look(
         return;
     }
     following.look_now();
-    following.request_named(request, format!("went to the agent's change: {}", look.text));
+    // **The row's own words**, which for a person's own change are the person's: a chip that said "the
+    // agent's change" over a row a person made was wrong about who did it (#716's review).
+    following.request_named(request, look.text.clone());
     pending.0 = None;
 }
 

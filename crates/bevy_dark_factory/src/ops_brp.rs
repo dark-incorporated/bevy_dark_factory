@@ -2707,22 +2707,11 @@ fn operation_apply(
     // by `put_back` below.
     let checked = crate::checks::wanted(&p.operation);
     let before = crate::checks::before(&p.operation, &ctx);
-    // **The note the agent holds is stamped on the line** (#703), read here from the lease and not
-    // from the call: a line filed under a note the agent does not hold would let it speak for work it
-    // never did. An undo of a stamped line keeps the note, so the note's whole work is one chain.
-    // **The stamp names the note a line's *work* belongs to** (#703), so a note's own bookkeeping —
-    // its resolve, its ask, its undo of itself — carries none: undoing a `note_resolve` would put the
-    // note back to `Claimed`, and a walk that began with that would never reach the map at all.
-    // **A stopped note stamps nothing but its own review**: the claim the stop followed is named by
-    // the note's history, not by a lease the agent still holds, and handing the note back or undoing
-    // its work does not become the work.
-    let stamped = (!p.operation.starts_with("note_"))
-        .then(|| crate::ops_notes::held_note(&ctx).map(|(id, _)| id))
-        .flatten();
-    let applied = match stamped.as_deref() {
-        Some(note) => ops::dispatch_noted(&mut ctx, &p.operation, &params, note),
-        None => ops::dispatch(&mut ctx, &p.operation, &params),
-    };
+    // **The note the agent holds is stamped on the line** (#703), read from the lease and not from
+    // the call: a line filed under a note the agent does not hold would let it speak for work it never
+    // did. [`ops::dispatch_for_agent`] is the one entrance that stamps — this door, and a walk that
+    // re-dispatches a note's own recorded parameters — so the finding lives there and not here.
+    let applied = ops::dispatch_for_agent(&mut ctx, &p.operation, &params);
     // **And what is there now**, while `ctx` still owns both. `None` unless the operation applied and
     // changes a document: a refusal changed nothing, and a preview never reaches here.
     let checks = (checked && matches!(applied, Ok(ops::Applied::Done { .. })))

@@ -181,6 +181,9 @@ pub fn add_editor_plugins(app: &mut App) -> &mut App {
     app.add_plugins(crate::present::PresentPlugin);
     // **The turn ledger** (DL-01, #460): one record per agent turn, written by the editor. Its own call, like the one above, for the same reason.
     app.add_plugins(crate::turn_ledger::TurnLedgerPlugin);
+    // **The shell's arrangements** (NS-27, #729): the swap-back slot, the name box's field and the two fixed chords.
+    // Its own call, like the two above and for the same reason — the shared list is at Bevy's fifteen-plugin cap.
+    app.add_plugins(crate::layout_arrangements::LayoutArrangementsPlugin);
     // **The terminal** (a shell in the editor's own window). In the shared list rather than the
     // binary's: a headless test presses `Ctrl+\`` and types into a real shell, which is what proves
     // the feature end to end, and a plugin the harness lacks would make that test prove the harness.

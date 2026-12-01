@@ -105,6 +105,62 @@ impl FootprintIndex {
         Ok(self.lines.iter().filter(move |l| object.touches(l, &at)).map(|l| l.line.clone()).collect())
     }
 
+    /// **What stands in the way of undoing one line**, under the caller's own footprint guard: the
+    /// first later change still in effect that touched the same ground, or whose ground the log does
+    /// not record at all.
+    ///
+    /// **An unknown footprint blocks.** The undo the strip asks for is
+    /// [`crate::ops::undo_under_its_own_guard`], which trusts this answer instead of the map-wide
+    /// "a newer change exists" check. A later line the index cannot place — a fill that names no row,
+    /// a style edit, a design area — might be on that ground, and an answer of "nothing there" would
+    /// let one person's undo overwrite it. So a later line with **no** placements, cells, carves or
+    /// files is refused as unknown, and only a later line that is *known* to stand elsewhere is let
+    /// past.
+    ///
+    /// **The same line is never its own blocker**, and a line already taken back is not either: only
+    /// lines newer than this one and still in effect can be overwritten.
+    pub fn blocking_later(&mut self, project: &crate::project::Project, line_id: &str) -> Result<Option<(String, String)>, crate::ops::Refusal> {
+        self.rebuild_if_moved(project, &Object::Placement(String::new()))?;
+        let Some(at) = self.lines.iter().position(|l| l.line.operation_id == line_id) else {
+            return Ok(None);
+        };
+        let mine = &self.lines[at];
+        // **This line's own ground**, as the map says it stands: a placement's cell is read from the map
+        // now, because the index holds ids and the map holds where they are.
+        let where_at = placement_cells(project);
+        let mine_cells: Vec<(i32, i32)> = mine
+            .cells
+            .iter()
+            .copied()
+            .chain(mine.placements.iter().filter_map(|p| where_at.get(p).copied()))
+            .collect();
+        // **Only a line still in effect can be overwritten**: one a later undo took back is not, and
+        // one that is itself an undo is not a change of its own ground — it is in the log so the person
+        // can read the pair.
+        for later in self.lines.iter().skip(at + 1) {
+            let undone = self.lines.iter().any(|u| u.line.undoes.as_deref() == Some(later.line.operation_id.as_str()));
+            if later.line.outcome != "applied" || later.line.undoes.is_some() || undone {
+                continue;
+            }
+            if later.placements.is_empty() && later.cells.is_empty() && later.carves.is_empty() && later.files.is_empty() {
+                return Ok(Some((
+                    later.line.operation_id.clone(),
+                    "the log records no ground for it, so this change cannot be told apart from one on the same ground".to_owned(),
+                )));
+            }
+            if let Some(p) = later.placements.iter().find(|p| mine.placements.contains(p)) {
+                return Ok(Some((later.line.operation_id.clone(), format!("placement {p}"))));
+            }
+            if let Some((x, z)) = later.cells.iter().find(|c| mine_cells.contains(c)) {
+                return Ok(Some((later.line.operation_id.clone(), format!("cell ({x},{z})"))));
+            }
+            if let Some(f) = later.files.iter().find(|f| mine.files.contains(f)) {
+                return Ok(Some((later.line.operation_id.clone(), format!("file {f}"))));
+            }
+        }
+        Ok(None)
+    }
+
     /// **Re-read the log when an input moved**, or when another project's log or map is asked for. A log
     /// that does not read refuses, naming its line and field and the object asked about, the way the
     /// undo walk and the fence do: a query that skipped a damaged line would answer "nothing touched

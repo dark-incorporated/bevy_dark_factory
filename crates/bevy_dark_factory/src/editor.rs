@@ -2125,7 +2125,7 @@ impl Field {
 /// being edited (none for a new one) and the text typed so far.
 ///
 /// **The anchors are the draft**, and `area` and `pieces` are derived from them by
-/// [`NoteDraft::anchors`]: a note's ground and its pieces are what its [`Anchor`]s cover, so the box and
+/// [`NoteDraft::anchors`]: a note's ground and its pieces are what its `Anchor`s cover, so the box and
 /// `note_add` cannot disagree about what the person pointed at.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NoteDraft {
@@ -2540,9 +2540,15 @@ fn row_piece_under(
 fn on_anchor_chip(
     activate: On<bevy::ui_widgets::Activate>,
     chips: Query<&AnchorChip>,
-    mut note_box: ResMut<NoteBox>,
-    mut state: ResMut<EditorState>,
+    note_box: Option<ResMut<NoteBox>>,
+    state: Option<ResMut<EditorState>>,
 ) {
+    // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in the
+    // application, and in Bevy 0.20 a missing resource panics at param validation rather than
+    // skipping. The ratchet is `every_resource_says_what_a_door_does_to_it.rs`.
+    let (Some(mut note_box), Some(mut state)) = (note_box, state) else {
+        return;
+    };
     let Ok(chip) = chips.get(activate.entity) else { return };
     let Some(draft) = note_box.draft.as_mut() else { return };
     if !draft.flip_role(chip.0) {
@@ -9541,6 +9547,10 @@ pub struct Fields<'w> {
     /// **The issue composer (#499)**, added with its dialog. Without this line a paragraph typed into
     /// one of its six sections dispatched every verb its letters are bound to — the same defect the
     /// `token` line above records.
+    /// **The arrangement being named** (NS-27, #729): `layout.save_arrangement` opens the box, and while
+    /// it is open `Enter` confirms a name and `Esc` abandons one — neither of which may also arm a
+    /// composition or put a piece down, the defect the two lines above record.
+    pub arrangement: Res<'w, crate::layout_arrangements::ArrangementName>,
     // **`Option`, because these reads are also a run condition's** (`not_typing`): a `SystemParam`
     // whose field is a hard `Res` fails validation when the resource is absent, and a run condition
     // that fails validation silently stops every system behind it (the rule stated on
@@ -9618,6 +9628,7 @@ impl Fields<'_> {
             || self.compose.renaming.is_some()
             || self.snip.pending.is_some()
             || self.compose_issue.as_deref().is_some_and(|c| c.open)
+            || self.arrangement.is_open()
     }
 }
 
@@ -9645,7 +9656,7 @@ pub fn not_typing(
 }
 
 /// **The note gesture's mouse guard** (#173): [`not_typing`], except that the note box does not count.
-/// [`drive_note_gesture`] decides which open box takes a click (a box of picked pieces takes more; any
+/// `drive_note_gesture` decides which open box takes a click (a box of picked pieces takes more; any
 /// other holds the keys and ignores the mouse). Behind `not_typing`, the first Option+Shift-click opened
 /// the box and the box then shut the gesture off, so every later pick was dropped.
 pub fn note_takes_clicks(fields: Fields, filters: Res<crate::filter::Filters>) -> bool {
