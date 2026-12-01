@@ -8904,7 +8904,7 @@ fn history_line(state: &EditorState, position: usize, depth: usize) -> Option<St
 const TURN_ROW_KEY_BASE: u64 = 1 << 32;
 
 /// **One row of the history list, at its depth.** `key` is the row's identity — a position of the session for a
-/// session row, [`TURN_ROW_KEY_BASE`] and up for a turn's own.
+/// session row, `TURN_ROW_KEY_BASE` and up for a turn's own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryLine {
     pub key: u64,

@@ -185,7 +185,7 @@ impl Turn {
         self.lines.iter().filter(|line| !line.mine).count()
     }
 
-    /// **The turn with the person's own edits put back into it**, where [`crate::editor::EditorState::group_turn`]
+    /// **The turn with the person's own edits put back into it**, where `crate::editor::EditorState::group_turn`
     /// found them on their stack: the entries between the turn's own, each with **how many of the turn's own
     /// entries the stack already held** when the person made it.
     ///
