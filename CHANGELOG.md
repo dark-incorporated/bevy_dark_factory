@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-11-30
 
+- **ns23-strip-targets** `8ccf773f` The history strip's Look and Undo are the skin's target height, and a new sweep holds the strip to the 24 px rule at both window sizes *No clip: a target size; proved by the_strips_controls_are_targets_the_audit_can_hit*
 - **ns22-oplog-removed-piece** `849b3ccc` A removed piece answers its own history, and a project file path is a thing blueprint_read_oplog can be asked about *No clip: an API and a query; proved by an_objects_history_asks_four_ways*
 - **ns23-inspector-review** `1980470f` A selected piece's row Undo stands on the one footprint guard every undo uses, and the strip is redrawn when its block is rebuilt *No clip: visible, proved by one_guard_decides_every_undo and a_rebuilt_block_draws_the_rows_again*
 - **ns22-oplog-review** `38988cb4` A thing's history names its every input: a terrain stroke's cells, a file's path, the open map, and a paged, refusing query *No clip: the query's own behaviour, proved by an_objects_history_asks_four_ways*
