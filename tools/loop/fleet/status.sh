@@ -1,7 +1,7 @@
 #!/bin/bash
 # status.sh: every fleet worker's herdr status and FLEET-RESULT lines on each host in $FLEET_MACHINES.
-for host in ${FLEET_MACHINES:-local big bmb}; do
-  if [ "$host" = local ]; then H=(herdr); else H=(herdr --machine "$host"); fi
+for host in ${FLEET_MACHINES:-big bmb big_mac}; do
+  H=(herdr --machine "$host")
   echo "== $host"
   if out=$("${H[@]}" agent list 2>&1); then
     printf '%s' "$out" | python3 -c '
@@ -15,8 +15,8 @@ for a in d["result"]["agents"]:
     echo "$host: unreachable ($(printf '%s' "$out" | head -1))"
   fi
 done
-for host in ${FLEET_MACHINES:-local big bmb}; do
+for host in ${FLEET_MACHINES:-big bmb big_mac}; do
   echo "== results $host"
-  if [ "$host" = local ]; then cat /tmp/fleet/result-*.md 2>/dev/null; else ssh "$host" 'cat /tmp/fleet/result-*.md 2>/dev/null' 2>/dev/null; fi | grep -hE '^(FLEET-ISSUE|FLEET-RESULT)'
+  ssh "$host" 'cat /tmp/fleet/result-*.md 2>/dev/null' 2>/dev/null | grep -hE '^(FLEET-ISSUE|FLEET-RESULT)'
 done
 true

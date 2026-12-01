@@ -1,0 +1,472 @@
+#!/usr/bin/env python3
+"""#735 (UX-01): `deploy.py` places every worker, task and job on a host with a free slot, and `brief.py` picks the
+brief template for the repository it is given.
+
+No network, no host: every `ssh`, `gh`, `git`, `herdr` and `hc` call deploy.py makes goes through one Runner, and
+these tests inject a fake, so nothing here can start a worker on the owner's machines.
+
+    python3 -m unittest tools/loop/fleet/test_deploy.py
+"""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import brief as brief_mod
+import deploy
+
+EDITOR = "dark-incorporated/bevy_dark_factory"
+
+
+def host_row(cores=24, ram_total_gb=32, ram_avail_gb=20, free_gb=300, busy=0, herdr_ok=True, ssh_error=""):
+    return dict(cores=cores, ram_total_gb=ram_total_gb, ram_avail_gb=ram_avail_gb, free_gb=free_gb,
+                busy=busy, herdr_ok=herdr_ok, ssh_error=ssh_error)
+
+
+def rows_all(**over):
+    """One probe answer per fleet host, the given host's overriding the default free one."""
+    rows = {host: host_row() for host in deploy.HOSTS}
+    for host, row in over.items():
+        rows[host] = row
+    return rows
+
+
+class FakeRunner:
+    """Stands in for every `ssh`, `hc`, `gh`, `git` and `launch.sh` call; records each one and answers from a table."""
+
+    def __init__(self, hosts, launch_rc=0, launch_err=""):
+        self.hosts = hosts
+        self.calls = []
+        self.launch_rc = launch_rc
+        self.launch_err = launch_err
+
+    def run(self, argv, stdin=None, env=None, cwd=None):
+        self.calls.append((list(argv), stdin, dict(env or {}), cwd))
+        if argv[0] == "ssh":
+            host = argv[1]
+            row = self.hosts[host]
+            if stdin is not None and "MemAvailable" in stdin:
+                if row.get("ssh_error"):
+                    return subprocess.CompletedProcess(argv, 255, "", row["ssh_error"])
+                out = "".join([
+                    f"cores {row['cores']}\n",
+                    f"ram_total_gb {row['ram_total_gb']}\n",
+                    f"ram_avail_gb {row['ram_avail_gb']}\n",
+                    f"free_gb {row['free_gb']}\n",
+                    f"busy {row['busy']}\n",
+                    "names\n",
+                ])
+                return subprocess.CompletedProcess(argv, 0, out, "")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[0].endswith("launch.sh"):
+            return subprocess.CompletedProcess(argv, self.launch_rc, "", self.launch_err)
+        if argv[0] == "hc":
+            host = argv[argv.index("--on") + 1]
+            row = self.hosts[host]
+            if row["herdr_ok"]:
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return subprocess.CompletedProcess(argv, 1, "", "cannot save terminals: registry writer stopped")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def launches(self):
+        return [c for c in self.calls if c[0][0].endswith("launch.sh")]
+
+    def launched_names(self):
+        names = set()
+        for argv, _stdin, _env, _cwd in self.launches():
+            names.add(argv[2] if argv[1] != "--job" else argv[3])
+        return names
+
+
+def entry(name, **over):
+    record = {"name": name, "kind": "lane", "repo": EDITOR, "issues": ["1"], "needs": [], "base": None,
+              "extra": None, "prompt": None, "cmd": None, "light": False, "state": "queued",
+              "host": None, "launched_at": None}
+    record.update(over)
+    return record
+
+
+class Scratch(unittest.TestCase):
+    """A temp dir per test, named for the test and the process, and a lanes file inside it."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix=f"deploy-{self._testMethodName}-{os.getpid()}-"))
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.state = self.dir / "fleet-mgr"
+        self._state_dir = deploy.STATE_DIR
+        deploy.STATE_DIR = self.state
+        self.addCleanup(setattr, deploy, "STATE_DIR", self._state_dir)
+
+    def lanes(self, entries, integ=None):
+        path = self.dir / "lanes.json"
+        path.write_text(json.dumps({"integ": integ or {}, "entries": entries}))
+        return path
+
+    def write(self, name, text):
+        path = self.dir / name
+        path.write_text(text)
+        return path
+
+
+class SlotArithmetic(Scratch):
+    def test_a_busy_host_with_213_gb_free_has_two_slots_and_with_60_gb_none(self):
+        rows = rows_all(big=host_row(busy=1, free_gb=213))
+        probe = deploy.probe_host("big", FakeRunner(rows))
+        self.assertEqual(probe["free_slots"], 2, probe)
+        rows = rows_all(big=host_row(busy=1, free_gb=60))
+        self.assertEqual(deploy.probe_host("big", FakeRunner(rows))["free_slots"], 0)
+
+    def test_a_host_whose_herdr_probe_fails_has_no_slots_and_shows_its_message(self):
+        rows = rows_all(big=host_row(busy=0, free_gb=300, herdr_ok=False))
+        probe = deploy.probe_host("big", FakeRunner(rows))
+        self.assertEqual(probe["free_slots"], 0)
+        self.assertIn("registry writer stopped", probe["error"])
+
+    def test_a_host_that_cannot_be_reached_has_no_slots(self):
+        rows = rows_all(big=host_row(ssh_error="ssh: connect to host big port 22: refused"))
+        probe = deploy.probe_host("big", FakeRunner(rows))
+        self.assertEqual(probe["free_slots"], 0)
+        self.assertIn("refused", probe["error"])
+
+
+class HostChoice(Scratch):
+    def test_the_host_with_the_most_free_slots_wins(self):
+        rows = rows_all(big=host_row(busy=3), bmb=host_row(busy=2), big_mac=host_row(busy=0))
+        self.assertEqual(deploy.pick_worker_host(deploy.probe_all(FakeRunner(rows))), "big_mac")
+
+    def test_a_tie_breaks_in_hosts_order(self):
+        self.assertEqual(deploy.pick_worker_host(deploy.probe_all(FakeRunner(rows_all()))), "big")
+        rows = rows_all(big=host_row(busy=3))
+        self.assertEqual(deploy.pick_worker_host(deploy.probe_all(FakeRunner(rows))), "bmb")
+
+    def test_no_host_with_a_slot_leaves_the_rest_queued(self):
+        rows = {host: host_row(busy=deploy.HOSTS[host]) for host in deploy.HOSTS}
+        fake = FakeRunner(rows)
+        path = self.lanes([entry("alpha")])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(deploy.cmd_up(str(path), runner=fake), 0)
+        self.assertEqual(fake.launched_names(), set())
+        self.assertIn("queued: alpha", out.getvalue())
+
+
+class Needs(Scratch):
+    def test_needs_blocks_until_the_needed_entry_is_merged(self):
+        path = self.lanes([entry("alpha"), entry("beta", needs=["alpha"])])
+        fake = FakeRunner(rows_all())
+        self.assertEqual(deploy.cmd_up(str(path), runner=fake), 0)
+        self.assertEqual(fake.launched_names(), {"alpha"})
+        self.assertEqual([e["state"] for e in json.loads(path.read_text())["entries"]], ["launched", "queued"])
+        self.assertEqual(deploy.cmd_mark(str(path), "alpha", "merged"), 0)
+        self.assertEqual(deploy.cmd_up(str(path), runner=fake), 0)
+        self.assertEqual(fake.launched_names(), {"alpha", "beta"})
+
+
+class Light(Scratch):
+    def test_a_light_entry_takes_no_slot_and_takes_the_quietest_host(self):
+        prompt = self.write("review.md", "Review the fleet tools, read-only.\n")
+        path = self.lanes([entry("review", kind="task", issues=[], prompt=str(prompt), light=True),
+                           entry("alpha")])
+        rows = rows_all(big=host_row(busy=3), bmb=host_row(busy=0), big_mac=host_row(busy=1))
+        fake = FakeRunner(rows)
+        self.assertEqual(deploy.cmd_up(str(path), runner=fake), 0)
+        states = json.loads(path.read_text())["entries"]
+        self.assertEqual(states[0]["host"], "bmb")
+        self.assertEqual(states[1]["host"], "bmb")  # the light review consumed no slot on bmb
+        self.assertEqual(fake.launched_names(), {"review", "alpha"})
+        light_env = fake.launches()[0][2]
+        self.assertEqual(light_env["FLEET_LIGHT"], "1")
+        self.assertNotEqual(fake.launches()[1][2]["FLEET_LIGHT"], "1")
+
+    def test_a_light_entry_on_big_gets_no_cargo_rule(self):
+        prompt = self.write("review.md", "Review the fleet tools, read-only.\n")
+        path = self.lanes([entry("review", kind="task", issues=[], prompt=str(prompt), light=True)])
+        fake = FakeRunner(rows_all())
+        self.assertEqual(deploy.cmd_up(str(path), runner=fake), 0)
+        extra = self.state / "extra-review.md"
+        self.assertEqual(extra.read_text(), "")
+
+
+class DryRun(Scratch):
+    def test_dry_run_prints_the_plan_and_launches_nothing(self):
+        path = self.lanes([entry("alpha"), entry("beta", needs=["alpha"])])
+        fake = FakeRunner(rows_all())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(deploy.cmd_up(str(path), runner=fake, dry_run=True), 0)
+        self.assertEqual(fake.launches(), [])
+        self.assertEqual(out.getvalue().split("\n")[0], "big alpha origin/main")
+        self.assertEqual([e["state"] for e in json.loads(path.read_text())["entries"]], ["queued", "queued"])
+
+
+class LaunchFails(Scratch):
+    def test_a_failed_launch_stops_up_with_its_message_and_leaves_the_entry_queued(self):
+        path = self.lanes([entry("alpha")])
+        fake = FakeRunner(rows_all(), launch_rc=1, launch_err="host full: 1 of 1 slots (wnscue)")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(deploy.main(["up", str(path)], runner=fake), 1)
+        self.assertIn("host full", err.getvalue())
+        self.assertEqual(json.loads(path.read_text())["entries"][0]["state"], "queued")
+
+
+class Reap(Scratch):
+    def test_reap_removes_a_merged_lane_and_leaves_an_entry_it_did_not_launch(self):
+        gone = entry("alpha", state="merged", host="big", launched_at="2026-12-01T00:00:00+00:00")
+        never = entry("beta", state="merged", host=None)
+        path = self.lanes([gone, never])
+        fake = FakeRunner(rows_all())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(deploy.cmd_reap(str(path), runner=fake), 0)
+        states = [e["state"] for e in json.loads(path.read_text())["entries"]]
+        self.assertEqual(states, ["reaped", "merged"])
+        scripts = [c[1] for c in fake.calls if c[0][0] == "ssh" and c[1] and "worktree remove" in c[1]]
+        self.assertEqual(len(scripts), 1)
+        self.assertIn("/home/ladvien/worktrees/bevy_dark_factory-fleet-alpha", scripts[0])
+        self.assertIn(".cargo-target-fleet/alpha", scripts[0])
+
+
+class DryRunSpreads(Scratch):
+    def test_a_dry_run_places_entries_as_the_real_run_does(self):
+        """Director review #735: a dry run consumed no slot, so every entry printed the host that had the most free."""
+        names = ["alpha", "beta", "gamma"]
+        planned = self.lanes([entry(n) for n in names])
+        real = self.lanes([entry(n) for n in names])
+        rows = rows_all(big=host_row(busy=0), bmb=host_row(busy=0), big_mac=host_row(busy=0))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(deploy.cmd_up(str(planned), runner=FakeRunner(rows), dry_run=True), 0)
+        plan = [line.split()[0] for line in out.getvalue().splitlines() if line]
+        fake = FakeRunner(rows)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(deploy.cmd_up(str(real), runner=fake), 0)
+        went = [c[2] for c in fake.calls if c[0][0] == "ssh" and "MemAvailable" in (c[1] or "")]
+        self.assertEqual(len(went), 3)
+        launched = [e["host"] for e in json.loads(real.read_text())["entries"]]
+        self.assertEqual(plan, launched)
+
+
+class ReapPatterns(Scratch):
+    """The reap script's file move, run for real against a scratch /tmp/fleet and the names it must not take."""
+
+    def moved(self, record: dict, files: list[str]) -> list[str]:
+        fake = FakeRunner(rows_all())
+        deploy.reap_remote(record, fake, "big")
+        script = next(c[1] for c in fake.calls if c[0][0] == "ssh" and c[1] and "worktree remove" in c[1])
+        fleet = self.dir / "fleet"
+        fleet.mkdir(exist_ok=True)
+        for name in files:
+            (fleet / name).write_text("x\n")
+        block = "\n".join(line for line in script.splitlines()
+                          if ("shopt -s nullglob" in line) or line.startswith("for f in ") or "done" == line.strip()
+                          or "mkdir -p" in line or "[ -e \"$f\" ]" in line)
+        block = block.replace("/tmp/fleet", str(fleet))
+        subprocess.run(["bash", "-c", block], check=True)
+        return sorted(p.name for p in (fleet / "done").iterdir())
+
+    def test_reaping_ab_leaves_a_longer_entry_s_files_alone(self):
+        """Director review #735: `brief-<name>*` also took `abc`'s files when `ab` was reaped."""
+        record = entry("ab", state="merged", host="big")
+        moved = self.moved(record, ["brief-ab.md", "result-ab.md", "brief-abc.md", "result-abc.md",
+                                    "predone-ab.log", "job-ab.sh", "job-ab.log"])
+        self.assertEqual(moved, ["brief-ab.md", "job-ab.log", "job-ab.sh", "predone-ab.log", "result-ab.md"])
+
+    def test_reaping_a_job_removes_its_job_worktree_and_no_branch(self):
+        """Director review #735: a job's worktree is `<repo>-job-<name>`, and it has no branch to delete."""
+        fake = FakeRunner(rows_all())
+        deploy.reap_remote(entry("beta", kind="job", state="finished", host="big"), fake, "big")
+        script = next(c[1] for c in fake.calls if c[0][0] == "ssh" and c[1] and "worktree remove" in c[1])
+        self.assertIn("worktrees/bevy_dark_factory-job-beta", script)
+        self.assertNotIn("bevy_dark_factory-fleet-beta", script)
+        self.assertNotIn("branch -D", script)
+
+    def test_reaping_a_lane_still_removes_its_lane_worktree_and_its_branch(self):
+        fake = FakeRunner(rows_all())
+        deploy.reap_remote(entry("alpha", state="merged", host="big"), fake, "big")
+        script = next(c[1] for c in fake.calls if c[0][0] == "ssh" and c[1] and "worktree remove" in c[1])
+        self.assertIn("worktrees/bevy_dark_factory-fleet-alpha", script)
+        self.assertIn("branch -D fleet/alpha", script)
+
+
+class ExtraParagraph(Scratch):
+    def test_a_rule_after_an_extra_without_a_trailing_newline_starts_its_own_paragraph(self):
+        """Director review #735: `text + rule` glued the rule to the extra file's last line."""
+        extra = self.write("extra.md", "Read the README first.")
+        self.state.mkdir(parents=True)
+        record = entry("alpha", extra=str(extra))
+        text = deploy.write_extra(record, "big").read_text()
+        self.assertTrue(text.startswith("Read the README first.\n\nRun every cargo"), text[:120])
+        self.assertIn("\n\n", text)
+
+
+class Malformed(Scratch):
+    def refused(self, entries, fragment):
+        path = self.lanes(entries)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(deploy.main(["up", str(path)]), 2)
+        self.assertIn(fragment, err.getvalue())
+
+    def test_a_duplicate_name_is_refused_with_the_entry_named(self):
+        self.refused([entry("alpha"), entry("alpha")], "'alpha'")
+
+    def test_a_need_that_names_no_entry_is_refused_with_the_entry_named(self):
+        self.refused([entry("alpha", needs=["ghost"])], "'alpha'")
+
+    def test_an_unknown_state_is_refused_with_the_entry_named(self):
+        self.refused([entry("alpha", state="done")], "'alpha'")
+
+
+class Templates(unittest.TestCase):
+    def test_the_editor_gets_brief_md_and_any_other_repo_brief_family_md(self):
+        self.assertEqual(brief_mod.template_for(EDITOR, None).name, "brief.md")
+        self.assertEqual(brief_mod.template_for("dark-incorporated/bevy_gooey", None).name, "brief-family.md")
+
+    def test_a_task_gets_brief_task_md(self):
+        self.assertEqual(brief_mod.template_for(EDITOR, Path("task.md")).name, "brief-task.md")
+
+    def test_every_template_in_the_base_renders_with_no_placeholder_left(self):
+        values = {"CLUSTER": "c", "REPO": "dark-incorporated/bevy_gooey", "ISSUES": "#1",
+                  "ISSUE_BODIES": "## Issue #1: t\n\nb\n\n", "BRANCH": "fleet/c", "WORKTREE": "/w",
+                  "HOST": "big", "EXTRA": "", "TASK": "a task\n"}
+        for path in (HERE / "brief.md", HERE / "brief-family.md", HERE / "brief-task.md"):
+            text = brief_mod.render(path.read_text(), values)
+            self.assertNotIn("{{", text, path.name)
+        family = brief_mod.render((HERE / "brief-family.md").read_text(), values)
+        self.assertTrue(family.startswith("# Fleet worker brief: cluster c, repository dark-incorporated/bevy_gooey"))
+
+
+class CrossRepoIssue(Scratch):
+    """Director review #735: another repository's issue read `## Issue #32:` and lost the repository it came from."""
+
+    def gh_stub(self) -> Path:
+        stub = self.dir / "stub-bin"
+        stub.mkdir()
+        script = stub / "gh"
+        script.write_text(
+            "#!/bin/bash\n"
+            "# gh issue view <n> -R <repo> --json number,title,body\n"
+            "printf '{\"number\": %s, \"title\": \"a title from %s\", \"body\": \"b\"}\\n' \"$3\" \"$5\"\n")
+        script.chmod(0o755)
+        return stub
+
+    def test_a_cross_repo_issue_heading_names_its_repository(self):
+        out = self.dir / "brief.md"
+        env = dict(os.environ, PATH=f"{self.gh_stub()}:{os.environ['PATH']}")
+        proc = subprocess.run([sys.executable, str(HERE / "brief.py"), "735", "dark-incorporated/bevy_siren#32",
+                               "--cluster", "uxprobe", "--branch", "fleet/uxprobe",
+                               "--worktree", str(self.dir / "wt"), "--host", "big", "--out", str(out)],
+                              capture_output=True, text=True, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        text = out.read_text()
+        self.assertIn("## Issue dark-incorporated/bevy_siren#32: a title from dark-incorporated/bevy_siren", text)
+        self.assertIn("## Issue #735: a title from dark-incorporated/bevy_dark_factory", text)
+        self.assertIn("issues #735, dark-incorporated/bevy_siren#32", text)
+
+
+class TaskBrief(Scratch):
+    def brief(self, *extra, out=None):
+        out = out or self.dir / "brief.md"
+        proc = subprocess.run([sys.executable, str(HERE / "brief.py"), *extra,
+                               "--cluster", "uxprobe", "--branch", "fleet/uxprobe",
+                               "--worktree", str(self.dir / "wt"), "--host", "big", "--out", str(out)],
+                              capture_output=True, text=True)
+        return proc, out
+
+    def test_a_task_brief_renders_its_task_and_leaves_no_placeholder(self):
+        task = self.write("task.md", "Fix the thing in `launch.sh`.\n")
+        proc, out = self.brief("--task", str(task))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        text = out.read_text()
+        self.assertIn("Fix the thing in `launch.sh`.", text)
+        self.assertNotIn("{{", text)
+
+    def test_a_task_and_issue_numbers_are_refused_together(self):
+        task = self.write("task.md", "t\n")
+        proc, _out = self.brief("--task", str(task), "735")
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+
+    def test_neither_a_task_nor_an_issue_is_refused(self):
+        proc, _out = self.brief()
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+
+
+class JobLaunch(unittest.TestCase):
+    """Director review #735 items 5 and 6: the job's command is a file on the host, and the marker is written there."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix=f"joblaunch-{self._testMethodName}-{os.getpid()}-"))
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        self.rec = self.dir / "calls.txt"
+        self.copied = self.dir / "copied"
+        self.copied.mkdir()
+        self.rec.touch()
+        self.stub("ssh", """#!/bin/bash
+{ printf 'ssh'; for a in "$@"; do printf ' %s' "$a"; done; printf '\n'; } >> "$REC"
+if [ "${2:-}" = "printf %s \"$HOME\"" ]; then printf /home/stub; fi
+if [ "${2:-}" = "bash" ]; then cat >> "$REC.stdin"; fi
+exit 0
+""")
+        self.stub("scp", """#!/bin/bash
+{ printf 'scp'; for a in "$@"; do printf ' %s' "$a"; done; printf '\n'; } >> "$REC"
+cp "$2" "$COPIED/$(basename "$3")"
+exit 0
+""")
+        self.stub("hc", """#!/bin/bash
+{ printf 'hc'; for a in "$@"; do printf ' %s' "$a"; done; printf '\n'; } >> "$REC"
+exit 0
+""")
+
+    def stub(self, name, text):
+        path = self.bin / name
+        path.write_text(text)
+        path.chmod(0o755)
+
+    def launch(self, host):
+        cmd = self.dir / "cmd.sh"
+        cmd.write_text("echo 'a quoted command' >> /tmp/fleet/job-uxprobe.log\n")
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", FLEET_DEPLOY="1",
+                   FLEET_REPO=EDITOR, FLEET_HOST_SLOTS="3", FLEET_LIGHT="0",
+                   REC=str(self.rec), COPIED=str(self.copied))
+        proc = subprocess.run(["bash", str(HERE / "launch.sh"), "--job", host, "uxprobe", "origin/main", str(cmd)],
+                              capture_output=True, text=True, env=env, timeout=60)
+        return proc, cmd.read_text()
+
+    def test_the_marker_is_written_on_the_host_and_never_locally(self):
+        proc, _text = self.launch("bmb")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        calls = self.rec.read_text()
+        self.assertIn("ssh bmb printf '%s\\n' uxprobe > /tmp/fleet/brief-uxprobe.md", calls)
+        local = Path("/tmp/fleet/brief-uxprobe.md")
+        self.assertFalse(local.exists() and "printed by launch.sh" in local.read_text())
+
+    def test_the_command_travels_as_a_file_and_runs_from_it(self):
+        proc, text = self.launch("bmb")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual((self.copied / "job-uxprobe.sh").read_text(), text)
+        hc = next(line for line in self.rec.read_text().splitlines() if line.startswith("hc run"))
+        self.assertIn("bash /tmp/fleet/job-uxprobe.sh", hc)
+        self.assertIn("CARGO_BUILD_JOBS=8", hc)
+
+    def test_on_big_the_job_runs_under_the_lock_and_the_ram_cap(self):
+        proc, _text = self.launch("big")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        hc = next(line for line in self.rec.read_text().splitlines() if line.startswith("hc run"))
+        self.assertIn("flock -s /tmp/fleet/big-heavy.lock gpu-tenant capped --who ux-uxprobe@big --mem 12G -- "
+                      "bash /tmp/fleet/job-uxprobe.sh", hc)
+
+
+if __name__ == "__main__":
+    unittest.main()
