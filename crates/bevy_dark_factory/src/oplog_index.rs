@@ -116,6 +116,33 @@ impl FootprintIndex {
         Ok(self.lines.iter().any(|l| l.placements.iter().any(|p| p == id)))
     }
 
+    /// **Whether the open map's expansion makes this id a row**, which no hand-authored row and no log line
+    /// has to say (#712's review, item 1).
+    ///
+    /// A stamp's members (`<stamp>/<member>`) and a run's posts (`<run id>/<n>`) exist only through
+    /// [`blueprint_model::map::Map::expanded`], so a map's own `placements` list never holds them and
+    /// `stamp_add` records the stamp's id alone. An id that arrives by either route is a real row that
+    /// answers with the lines naming it — possibly none, which is an honest `total: 0` — and not a refusal.
+    ///
+    /// **Answered from the map's own methods, not from the id's shape.** [`blueprint_model::map::Map::stamp_of`]
+    /// says whether the id is a member of a stamp *this* map holds, and the run check asks whether the id is a
+    /// post of a run this map lays. A hand-placed id with a `/` is neither, and stays a refusal.
+    /// A map that does not read or expand answers `false` here: the expansion is what would make the row, and
+    /// a map the editor cannot expand is a state the person is already being told about.
+    pub fn names_an_expanded_row(&self, project: &crate::project::Project, id: &str) -> bool {
+        let Some(name) = project.open_map_name.as_deref() else { return false };
+        let path = project.maps_dir.join(blueprint_model::naming::map_file_name(name));
+        let Ok(text) = std::fs::read_to_string(path) else { return false };
+        let Ok(map) = blueprint_model::map::Map::parse(&text) else { return false };
+        if map.stamp_of(id).is_some() {
+            return true;
+        }
+        map.runs.iter().any(|r| {
+            blueprint_model::run::lay(&r.run, &project.library)
+                .is_ok_and(|posts| posts.iter().enumerate().any(|(n, _)| blueprint_model::run::post_id(&r.id, n) == id))
+        })
+    }
+
     /// **What stands in the way of undoing one line**, under the caller's own footprint guard: the
     /// first later change still in effect that touched the same ground, or whose ground the log does
     /// not record at all.

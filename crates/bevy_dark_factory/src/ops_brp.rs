@@ -3456,10 +3456,11 @@ fn rows_refusal(
 /// of lines: `since_seq` and `limit` mean the same thing here (counted in the filtered list), the answer
 /// carries the same `next_seq` cursor and `how_to_narrow`, and `total` is how many matched.
 ///
-/// **A placement id that is not on the map is refused by name**, the way `frame_view` refuses an id it
-/// cannot find: an empty list cannot be told from a real thing nothing touched. A cell, a region or a
-/// file names a place rather than a row, so nothing can be checked about it and an empty answer is
-/// honest.
+/// **A placement id that no map row, no expansion and no line names is refused by name**, the way
+/// `frame_view` refuses an id it cannot find: an empty list cannot be told from a real thing nothing
+/// touched. The map's expansion counts — a stamp's member and a run's post are rows, and answer with the
+/// lines naming them even when there are none. A cell, a region or a file names a place rather than a row,
+/// so nothing can be checked about it and an empty answer is honest.
 fn oplog_read(
     In(p): In<LogParams>,
     project: Option<ResMut<crate::project::Project>>,
@@ -3481,11 +3482,14 @@ fn oplog_read(
                 &mut fresh
             }
         };
-        // **A placement is refused only when neither the map nor any line names it** (#712's review,
-        // item 1): a removed piece's history is the reason a person asks about it, and its lines — the
-        // removal, the moves before it, the put-back after — are still in the log. An id a stamp's or a
-        // composition's expansion made is on the map, so it is known here too. The map and the lines
-        // are the two places a piece can be named; a place names no row and an empty answer is honest.
+        // **A placement is known when any of three places says so**, and refused only when none does
+        // (#712's review, item 1). (1) The map's own hand-authored rows — a removed piece's history is
+        // the reason a person asks about it, and its lines (the removal, the moves before it, the
+        // put-back after) are still in the log, so the lines too are asked, at (3). (2) The map's
+        // **expansion**: a stamp's members and a run's posts are rows only `Map::expanded` makes, and no
+        // log line names them (`stamp_add` records the stamp alone), so an id of either kind is asked
+        // about and answers with the lines that name it — possibly none, which is `total: 0` and not a
+        // refusal. (3) Any line of the log. A place names no row, and an empty answer is honest for it.
         if let crate::oplog_index::Object::Placement(id) = &asked {
             let on_the_map = project
                 .open_map_name
@@ -3493,11 +3497,11 @@ fn oplog_read(
                 .and_then(|name| std::fs::read_to_string(project.maps_dir.join(blueprint_model::naming::map_file_name(name))).ok())
                 .and_then(|text| blueprint_model::map::Map::parse(&text).ok())
                 .is_some_and(|map| map.placements.iter().any(|row| &row.id == id));
-            if !on_the_map && !own.names(&project, id).map_err(|r| r.0)? {
+            if !on_the_map && !own.names_an_expanded_row(&project, id) && !own.names(&project, id).map_err(|r| r.0)? {
                 return Ok(json!({
                     "object": object,
                     "outcome": "refused",
-                    "refusal": format!("no piece `{id}` is on the open map or named by any line of the log, so it has no history. blueprint_state lists what is on the map. Nothing was read."),
+                    "refusal": format!("no piece `{id}` is on the open map, a stamp's member or a run's post there, or named by any line of the log, so it has no history. blueprint_state lists what is on the map. Nothing was read."),
                 }));
             }
         }
