@@ -1089,7 +1089,7 @@ impl NoteUndoWork {
     /// is a redo, and the log refuses a change while a newer one in the same scope is still in effect.
     fn put_the_walk_back(ctx: &mut Ctx, walked: &[String]) -> Result<(), Refusal> {
         for op in walked.iter().rev() {
-            crate::ops::undo(ctx, Some(op))?;
+            crate::ops::undo_under_its_own_guard(ctx, op)?;
         }
         Ok(())
     }
@@ -1177,7 +1177,10 @@ impl NoteUndoWork {
             // refusal is returned, so a refused walk changed nothing, as every other refusal does.
             let mut walked: Vec<String> = Vec::with_capacity(ids.len());
             for op in &ids {
-                match crate::ops::undo(ctx, Some(op)) {
+                // **The plan's footprint check is this walk's guard** (#704): a line the check cleared
+                // is taken back under it, not under `undo`'s map-wide newer-change guard, which would
+                // refuse the note's work because a person placed something far away afterwards.
+                match crate::ops::undo_under_its_own_guard(ctx, op) {
                     Ok((_, crate::ops::Applied::Done { .. })) => walked.push(op.clone()),
                     Ok((_, crate::ops::Applied::Refused(e))) => {
                         Self::put_the_walk_back(ctx, &walked)?;
