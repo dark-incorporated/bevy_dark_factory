@@ -1480,9 +1480,9 @@ fn draw_the_look_chip(
         commands.entity(entity).despawn();
     }
     let class = match chip.cue {
-        Cue::Changed => "chrome-chip follow-look-chip night-cue-changed",
-        Cue::Asks => "chrome-chip follow-look-chip night-cue-asks",
-        Cue::Refused => "chrome-chip follow-look-chip night-cue-refused",
+        Cue::Changed => "chrome-chip chrome-float follow-look-chip night-cue-changed",
+        Cue::Asks => "chrome-chip chrome-float follow-look-chip night-cue-asks",
+        Cue::Refused => "chrome-chip chrome-float follow-look-chip night-cue-refused",
     };
     let mut root = commands.spawn((
         LookChipNode,
@@ -1496,7 +1496,8 @@ fn draw_the_look_chip(
         bevy_gooey::placed(UiRect { left: Val::Px(home.x), top: Val::Px(home.y), ..UiRect::all(Val::Auto) }),
         bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), align: Some(AlignItems::Center), ..default() },
         bevy_gooey::StyleClass::of(class),
-        BackgroundColor(crate::chrome::ink().panel_bg),
+        // **The chip's role comes from `placed`** (NS-26, #728): `placed` is already a `Role::Chip`, and `.chrome-float`
+        // states the opaque backing its words are measured against.
         GlobalZIndex(crate::style::metrics().z.compass),
     ));
     root.with_children(|chip_node| {

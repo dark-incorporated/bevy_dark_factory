@@ -79,6 +79,7 @@ mod back_and_forward_returns_to_a_cue_and_a_file;
 mod every_comment_names_what_exists;
 mod every_family_feature_is_a_name_the_host_knows;
 mod fixtures;
+mod floating_chips_stay_legible_over_any_art;
 mod index_view_support;
 mod no_two_fixed_chords_are_the_same_key;
 mod no_key_row_fires_on_a_shift_chord;
