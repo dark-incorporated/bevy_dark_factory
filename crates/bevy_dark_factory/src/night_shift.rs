@@ -207,9 +207,10 @@ pub struct NightShiftSwitch;
 pub struct NightShiftUndo;
 
 /// **The block's Look button** (AF-04, #360): show the change the Night Shift is waiting on, now. The
-/// issue names two places for Look — the chip over the viewport and this block's newest-change line —
-/// and both call [`crate::follow::Following::look_now`], so a click and a button cannot wait on
-/// different things.
+/// issue names two places for Look — the chip over the viewport and this block's newest-change line — and
+/// both carry a marker that `follow.rs`'s one observer (`TheLooksButtons`) answers, so this button walks
+/// the unseen changes through the same walk as the chip and the chord, and two presses cannot land on
+/// different things. It carries no handler of its own.
 #[derive(Component)]
 pub struct AgentLookButton;
 
