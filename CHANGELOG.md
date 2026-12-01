@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-11-30
 
+- **ns22-oplog-removed-piece** `849b3ccc` A removed piece answers its own history, and a project file path is a thing blueprint_read_oplog can be asked about *No clip: an API and a query; proved by an_objects_history_asks_four_ways*
 - **ns23-inspector-review** `1980470f` A selected piece's row Undo stands on the one footprint guard every undo uses, and the strip is redrawn when its block is rebuilt *No clip: visible, proved by one_guard_decides_every_undo and a_rebuilt_block_draws_the_rows_again*
 - **ns22-oplog-review** `38988cb4` A thing's history names its every input: a terrain stroke's cells, a file's path, the open map, and a paged, refusing query *No clip: the query's own behaviour, proved by an_objects_history_asks_four_ways*
 - **ns17-fence-carves-review** `59aad6a4` The fence measures a volume write on the map its call names, and a carve list is compared as a multiset so a removal does not credit the carve that survived *No clip: the fence's own measurement, proved by a_carve_naming_another_map_is_measured_on_that_maps_file and a_removal_that_renumbers_the_carve_list_does_not_count_the_surviving_carve*
