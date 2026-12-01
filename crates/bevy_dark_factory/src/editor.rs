@@ -290,6 +290,12 @@ pub struct EditorState {
     pub trust: crate::trusted::TrustState,
     /// **The project's agent guide's question**, where it stands (#348, AG-03).
     pub guide: crate::agent_guide::GuideTrust,
+    /// **The turn about to be grouped** (UX-08, #739): read off the log by the door that hands a result back, and
+    /// taken by [`EditorState::group_turn`] the moment the entries are collapsed. It is a slot rather than an
+    /// argument because the door holds the log and the stack holds the entries, and one of the two has to be
+    /// carried the shorter distance: a `ResMut<EditorState>` is already in the door's hands, and the log is
+    /// already read there to refuse an id it does not hold.
+    turn_record: Option<crate::turn_steps::Turn>,
 }
 
 impl EditorState {
@@ -362,6 +368,37 @@ impl EditorState {
         Some(HistoryRow { position, agent: op.by_agent(), label: op.kind(redo) })
     }
 
+    /// **The turn a position holds, when it holds one** (UX-08, #739): the record the hand-back grouped with the
+    /// entry, or `None` for a change that is not an agent's turn. On either stack, because a turn that has been
+    /// taken back still opens: the person reading the history needs its steps to decide whether to put it back.
+    pub fn turn_at(&self, position: usize) -> Option<&crate::turn_steps::Turn> {
+        self.entry_at(position)?.turn()
+    }
+
+    /// **The operation every turn on either stack covers**, by log line: what a test counts the history's rows
+    /// against, and what a caller that wants every turn's work at once asks instead of walking the stacks.
+    pub fn turn_operations(&self) -> Vec<String> {
+        self.undo
+            .iter()
+            .chain(self.redo.iter())
+            .filter_map(Undo::turn)
+            .flat_map(|turn| turn.lines.iter().filter(|line| !line.mine).map(|line| line.id.clone()))
+            .collect()
+    }
+
+    /// The entry a position holds, whichever stack it is on. `None` past the end, on both.
+    fn entry_at(&self, position: usize) -> Option<&Undo> {
+        if position == 0 || position > self.undo.len() + self.redo.len() {
+            return None;
+        }
+        if position <= self.undo.len() {
+            self.undo.get(position - 1)
+        } else {
+            let back = position - self.undo.len();
+            self.redo.get(self.redo.len().checked_sub(back)?)
+        }
+    }
+
     /// **The whole history, oldest first (E-018)**, for a caller that wants all of it: the undo stack,
     /// then the redo stack in the order redo would replay it. The panel uses
     /// [`EditorState::history_window`] instead, so 5,000 entries do not cost 5,000 labels a frame.
@@ -392,6 +429,12 @@ impl EditorState {
         self.settle();
     }
 
+    /// **Give the history the turn about to be grouped** (UX-08, #739), by the door that hands a result back. Taken
+    /// by [`Self::group_turn`], which is where the stack's own entries — the person's among them — are in hand.
+    pub(crate) fn set_turn(&mut self, turn: crate::turn_steps::Turn) {
+        self.turn_record = Some(turn);
+    }
+
     /// **Collapse one agent turn's entries into a single undo step (E-071).**
     ///
     /// The brief: *"An agent's multi-step action is grouped into one undo step, so a single undo
@@ -417,18 +460,30 @@ impl EditorState {
     /// Returns how many entries were collapsed, so the caller can say so.
     pub(crate) fn group_turn(&mut self, ids: &[String]) -> usize {
         if ids.len() < 2 {
+            // **A slot no turn was grouped from is dropped**, so a record left by a presentation that grouped
+            // nothing cannot attach itself to the next group somebody else makes.
+            self.turn_record = None;
             return 0;
         }
         let named = |op: &Undo| matches!(op, Undo::Logged { line, .. } if ids.iter().any(|id| id == line));
         let found = self.undo.iter().filter(|op| named(op)).count();
         if found < 2 {
+            self.turn_record = None;
             return 0;
         }
         let mut taken: Vec<Undo> = Vec::with_capacity(found);
         let mut rest: Vec<Undo> = Vec::with_capacity(self.undo.len() - found);
+        // **The person's own edits, and where they fell inside the turn** (UX-08, #739). A click writes no log
+        // line, so the log cannot say whether somebody touched the map while the agent worked; the stack can.
+        // `after` is how many of the turn's own entries the stack already held when the person made it, which is
+        // the one thing the turn's record needs to draw the edit in place.
+        let mut mine: Vec<(usize, String)> = Vec::new();
         for op in self.undo.drain(..) {
             if named(&op) {
                 taken.push(op);
+            } else if !op.by_agent() && !matches!(op, Undo::Pin { .. } | Undo::Settings { .. }) {
+                mine.push((taken.len(), op.kind(false)));
+                rest.push(op);
             } else {
                 rest.push(op);
             }
@@ -446,7 +501,11 @@ impl EditorState {
         // Reversing here keeps `apply`'s composition rule intact — it still inverts by reversing
         // what it ran — and makes what it runs the order the log can answer.
         taken.reverse();
-        rest.push(Undo::Group { ops: taken });
+        // **The turn's own record goes with the group**, so the history row opens into the steps and the operation
+        // lines the log held when the turn was handed back. `None` for a group that is not a turn — a box removal,
+        // a jump — whose row reads as it always did.
+        let turn = self.turn_record.take().map(|turn| Box::new(turn.with_mine(&mine)));
+        rest.push(Undo::Group { ops: taken, turn });
         self.undo = rest;
         self.settle();
         found
@@ -562,7 +621,7 @@ impl EditorState {
                     agent: true,
                 })
                 .collect();
-            self.redo.push(Undo::Group { ops });
+            self.redo.push(Undo::Group { ops, turn: None });
         }
         self.settle();
     }
@@ -578,7 +637,7 @@ impl EditorState {
                 Undo::Logged { line: l, .. }
                 | Undo::Pin { line: l, .. }
                 | Undo::Settings { line: l, .. } => l.as_str() != line,
-                Undo::Group { ops } => {
+                Undo::Group { ops, .. } => {
                     forget_in(ops, line);
                     !ops.is_empty()
                 }
@@ -597,7 +656,7 @@ impl EditorState {
         fn leaves<'a>(ops: &'a [Undo], out: &mut Vec<&'a Undo>) {
             for op in ops {
                 match op {
-                    Undo::Group { ops } => leaves(ops, out),
+                    Undo::Group { ops, .. } => leaves(ops, out),
                     leaf => out.push(leaf),
                 }
             }
@@ -623,7 +682,7 @@ impl EditorState {
         fn is_move(op: &Undo) -> bool {
             match op {
                 Undo::Logged { phrase, .. } => phrase.starts_with("moved "),
-                Undo::Group { ops } => ops.iter().any(is_move),
+                Undo::Group { ops, .. } => ops.iter().any(is_move),
                 _ => false,
             }
         }
@@ -639,7 +698,7 @@ impl EditorState {
         fn by_row(op: &Undo) -> bool {
             match op {
                 Undo::RemovedMany { .. } | Undo::RemoveAt { .. } => true,
-                Undo::Group { ops } => ops.iter().any(by_row),
+                Undo::Group { ops, .. } => ops.iter().any(by_row),
                 Undo::Added { .. }
                 | Undo::Stamped { .. }
                 | Undo::UnstampedMany { .. }
@@ -1160,7 +1219,13 @@ enum Undo {
     /// back, and two separate entries would make one keypress two undos. The group's inverse is the
     /// sub-inverses in reverse order — the standard composition rule, and what keeps the enum closed
     /// under inversion with no new mechanism.
-    Group { ops: Vec<Undo> },
+    ///
+    /// **`turn` is set when the group is an agent's presented turn**, and it is what lets the history row
+    /// and the hand-back card open into the turn's steps (UX-08, #739). It is read off the log at the moment
+    /// [`EditorState::group_turn`] groups the entries, so a row costs no file read and a turn taken back and
+    /// put again still reads the steps it had. Every other group — a `G` press, a box removal, a jump — has
+    /// `None`, and reads exactly as it did.
+    Group { ops: Vec<Undo>, turn: Option<Box<crate::turn_steps::Turn>> },
     /// **Remove the last `count` stamps** — the inverse of stamping a group.
     ///
     /// Its own list, not `Added`: stamps live in `map.stamps`, and a map that expands them is a
@@ -1255,7 +1320,11 @@ impl Undo {
             Undo::RemovedMany { items } => format!("remove {}", items.len()),
             Undo::RemoveAt { indices } if redo => format!("remove {}{again}", indices.len()),
             Undo::RemoveAt { indices } => format!("place {}", indices.len()),
-            Undo::Group { ops } => format!("{} changes{again}", ops.len()),
+            // **A turn is titled with what the hand-back called it** (UX-08, #739): `3 changes` said how much
+            // happened and nothing about what, and the row now opens into the steps that say what it was. Every
+            // other group — a box removal, a jump — keeps the count, which is all it has.
+            Undo::Group { turn: Some(turn), .. } => format!("{}{again}", turn.title),
+            Undo::Group { ops, .. } => format!("{} changes{again}", ops.len()),
             Undo::Stamped { count } if redo => format!("remove {count} stamps{again}"),
             Undo::Stamped { count } => format!("stamp {count}"),
             Undo::UnstampedMany { items } if redo => format!("stamp {}{again}", items.len()),
@@ -1271,11 +1340,20 @@ impl Undo {
         }
     }
 
+    /// **The turn this entry is, when it is one** (UX-08, #739): only a group the hand-back made carries the
+    /// record its rows are drawn from.
+    fn turn(&self) -> Option<&crate::turn_steps::Turn> {
+        match self {
+            Undo::Group { turn, .. } => turn.as_deref(),
+            _ => None,
+        }
+    }
+
     /// **Whether an agent made this change (E-018).** A group is an agent's if any part of it is.
     fn by_agent(&self) -> bool {
         match self {
             Undo::Logged { agent, .. } => *agent,
-            Undo::Group { ops } => ops.iter().any(Undo::by_agent),
+            Undo::Group { ops, .. } => ops.iter().any(Undo::by_agent),
             _ => false,
         }
     }
@@ -1340,7 +1418,7 @@ impl Undo {
                 let verb = if *owned { "pin" } else { "unpin" };
                 format!("{verb} {id}{pin_again}")
             }
-            Undo::Group { ops } => {
+            Undo::Group { ops, .. } => {
                 let parts: Vec<String> = ops.iter().map(|op| op.phrase(map, redo)).collect();
                 if parts.is_empty() {
                     "nothing".to_owned()
@@ -1477,6 +1555,7 @@ impl Default for EditorState {
             map_request: None,
             trust: crate::trusted::TrustState::default(),
             guide: crate::agent_guide::GuideTrust::default(),
+            turn_record: None,
         }
     }
 }
@@ -8927,13 +9006,106 @@ fn history_line(state: &EditorState, position: usize, depth: usize) -> Option<St
     Some(format!("{now}{what}{who}"))
 }
 
-/// **Every line of the session as tree nodes**, oldest first, with the position as the key so a row's identity
-/// survives a rebuild.
-fn history_nodes(state: &EditorState) -> Vec<bevy_gooey::TreeNode> {
+/// **The key a turn's own rows start at** (UX-08, #739): step and operation rows are not positions of the
+/// session, so they live above every key a position can take. A position key is a stack length, and a session
+/// of four billion entries is not a session anyone has — the two spaces cannot meet.
+const TURN_ROW_KEY_BASE: u64 = 1 << 32;
+
+/// **One row of the history list, at its depth.** `key` is the row's identity — a position of the session for a
+/// session row, `TURN_ROW_KEY_BASE` and up for a turn's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryLine {
+    pub key: u64,
+    /// How far in the row stands: `0` for a session row, `1` for a turn's step, `2` for an operation.
+    pub depth: usize,
+    /// **Whether the row starts open**: a turn and its steps do, so the person meets the plan the agent
+    /// followed rather than a title to click through. Closing either is one click, and each stays as they left it.
+    pub open: bool,
+    pub label: String,
+}
+
+/// **Every row of the session, oldest first, depth first** (UX-08, #739): one row per position, and — under a
+/// position whose entry is an agent's turn — the turn's steps and the operations under them.
+///
+/// **The levels are the ones the research says a history needs**: the turn is the top-level command whose undo
+/// takes its children with it (Myers & Kosbie 1996, 10.1145/238386.238526), the step is the granularity a
+/// reviewer already works at (Wang et al. 2024, 10.1145/3640543.3645143), and the operation is the log's own
+/// sentence. **The turn's own record is read once**, when the hand-back grouped it, so this walks memory and
+/// never a file.
+///
+/// **The plan's own line is not a row**: `plan_set` says what the work would be, and the turn's steps are that
+/// said properly, one level out.
+pub fn history_lines(state: &EditorState) -> Vec<HistoryLine> {
     let depth = state.undo_depth();
-    (0..=depth + state.redo_depth())
-        .filter_map(|position| history_line(state, position, depth).map(|line| bevy_gooey::TreeNode::new(position as u64, line)))
-        .collect()
+    let mut out = Vec::new();
+    let mut turn_row = 0u64;
+    let mut next = |depth: usize, open: bool, label: String| {
+        let key = TURN_ROW_KEY_BASE + turn_row;
+        turn_row += 1;
+        HistoryLine { key, depth, open, label }
+    };
+    for position in 0..=depth + state.redo_depth() {
+        let Some(line) = history_line(state, position, depth) else { continue };
+        let turn = state.turn_at(position);
+        out.push(HistoryLine {
+            key: position as u64,
+            depth: 0,
+            open: turn.is_some(),
+            label: line,
+        });
+        let Some(turn) = turn else { continue };
+        // **One row per step, in the plan's own order, with its operations under it** — and the person's own
+        // edits among them, under the same row the log put the change that followed them in. A step the agent
+        // declared and did not get to is drawn too: a plan item with no operation is something the person needs
+        // to see, not a row to drop.
+        for (i, step) in turn.steps.iter().enumerate() {
+            out.push(next(1, true, step.label()));
+            for line in turn.lines_of(i) {
+                out.push(next(2, false, line.label()));
+            }
+        }
+        // **And one row for the operations the log named no step for** ([`crate::turn_steps::NO_STEP`]), after
+        // the steps and in log order. A step is never guessed, so the answer when the plan does not say is a row
+        // that says exactly that.
+        let without: Vec<&crate::turn_steps::TurnLine> = turn.lines_without_a_step().collect();
+        if !without.is_empty() {
+            out.push(next(1, true, crate::turn_steps::NO_STEP.to_owned()));
+            for line in without {
+                out.push(next(2, false, line.label()));
+            }
+        }
+    }
+    out
+}
+
+/// **The rows as gooey's tree**, from their depths: each row nests under the nearest row before it that stands
+/// one level out, and a row that starts open has its children shown.
+///
+/// **The turn is open**, because its steps are the level a person reads; **a step is closed**, so its operations
+/// are one click away rather than a wall of rows (Mozannar et al. 2025, 10.48550/arXiv.2507.22358: every level must
+/// stay short).
+fn history_nodes(lines: Vec<HistoryLine>) -> Vec<bevy_gooey::TreeNode> {
+    fn build(lines: &[HistoryLine], at: &mut usize, depth: usize) -> Vec<bevy_gooey::TreeNode> {
+        let mut out = Vec::new();
+        while let Some(line) = lines.get(*at) {
+            if line.depth < depth {
+                break;
+            }
+            if line.depth > depth {
+                // A row deeper than this level belongs to the row before it, which the caller took as its
+                // children already.
+                *at += 1;
+                continue;
+            }
+            let node = bevy_gooey::TreeNode::new(line.key, line.label.clone());
+            let node = if line.open { node.expanded() } else { node };
+            *at += 1;
+            let kids = build(lines, at, depth + 1);
+            out.push(node.children(kids));
+        }
+        out
+    }
+    build(&lines, &mut 0, 0)
 }
 
 /// **The most rows a move of the history's current line may relabel one by one** before the list is built whole: an undo
@@ -8951,6 +9123,12 @@ const MOST_HISTORY_ROWS_RELABELLED: usize = 16;
 fn patch_history(nodes: &mut bevy_gooey::Tree, state: &EditorState, was: (usize, usize), now: (usize, usize)) -> bool {
     let ((was_depth, was_redo), (depth, redo)) = (was, now);
     if was_redo == 0 && redo == 0 && depth == was_depth + 1 {
+        // **A turn's row is not one row** (UX-08, #739): the steps and their operations stand under it, and a
+        // patch that appended the title alone would draw a turn that opens into nothing. The list is built whole
+        // for it, which is one rebuild on the frame a hand-back arrives.
+        if state.turn_at(depth).is_some() {
+            return false;
+        }
         let Some(last) = history_line(state, depth, depth) else { return false };
         if let Some(line) = history_line(state, was_depth, depth) {
             nodes.relabel(was_depth as u64, line);
@@ -9076,7 +9254,7 @@ fn refresh_history(
     // **A patch that leaves the list a different length than the stacks say has drifted**, and the list is built whole.
     let patched = mark.seen.is_some_and(|was| patch_history(nodes, &state, was, (depth, redo))) && nodes.node_count() == depth + redo + 1;
     if !patched {
-        nodes.set_nodes(history_nodes(&state));
+        nodes.set_nodes(history_nodes(history_lines(&state)));
     }
     // **The line the editor stands on is the selected one**, and gooey keeps that row where the person is
     // reading: a selection it did not see change is not scrolled to, so a rebuild leaves the view alone.
@@ -11847,6 +12025,7 @@ fn stamp_set(
         (true, false) => Undo::Stamped { count: stamped },
         _ => Undo::Group {
             ops: vec![Undo::Added { count }, Undo::Stamped { count: stamped }],
+            turn: None,
         },
     };
     state.record(op);
@@ -12312,7 +12491,7 @@ fn drive_removal(
             state.record(only);
         }
     } else {
-        state.record(Undo::Group { ops: logged });
+        state.record(Undo::Group { ops: logged, turn: None });
     }
     // The whole chord, rendered by the census — naming just the modifier told the author to press
     // `Cmd`, which is not a thing anyone can do.
@@ -12887,6 +13066,7 @@ fn record_added(count: usize, removed: Vec<(usize, Box<Placed>)>) -> Undo {
     } else {
         Undo::Group {
             ops: vec![Undo::Added { count }, Undo::RemovedMany { items: removed }],
+            turn: None,
         }
     }
 }
@@ -14366,7 +14546,7 @@ fn jump(
     let entry = if applied.len() == 1 {
         applied.remove(0)
     } else {
-        Undo::Group { ops: applied }
+        Undo::Group { ops: applied, turn: None }
     };
     if redo_side {
         state.undo.push(entry);
@@ -14498,7 +14678,7 @@ fn apply(
                 .note(format!("removed {} placement(s) again", items.len()));
             Undo::RemovedMany { items }
         }
-        Undo::Group { ops } => {
+        Undo::Group { ops, .. } => {
             // Applied in order; the inverse is the sub-inverses REVERSED — the composition rule, and
             // the whole reason a composition can exist without a second undo mechanism. A sub-op that
             // could not apply contributes nothing; if none could, there is nothing to put on the
@@ -14521,7 +14701,7 @@ fn apply(
                 };
             }
             inverses.reverse();
-            Undo::Group { ops: inverses }
+            Undo::Group { ops: inverses, turn: None }
         }
         // **Stamps come off the list, and the drawn rows follow.** The entities are not despawned
         // here: `redraw_stamps` watches `map.stamps` and rebuilds the whole stamped set from it, so

@@ -1437,10 +1437,18 @@ fn rebuild_slots(
                 ));
                 return;
             };
+            // **The path breaks at a letter** (#733's follow-up): `characters/0.glb` is one token to Bevy's
+            // word-boundary break, so a left dock squeezed to its floor laid it 59.4 design px past a 132.9-px
+            // content box at text 150% (`a_panel_census_at_five_scales_over_populated_content`'s `scale 1 text 1.5`
+            // cell, and the `left pane` cell with it) — and a rig's file name is not bounded by anything the sheet
+            // could reserve room for. This is the crate's standing answer to an unbreakable token: the same
+            // `WordOrCharacter` [`crate::chrome::body`], [`crate::chrome::section`] and [`crate::chrome::row_value`]
+            // carry, so the box wraps instead of drawing over its own border.
             p.spawn((
                 Text::new(rig.mesh.clone()),
                 TextColor(accent),
                 crate::chrome::typed(crate::chrome::text::BODY),
+                TextLayout::new(Justify::Left, LineBreak::WordOrCharacter),
             ));
             // **The staged figure's controls, directly under the rig they belong to.**
             //
