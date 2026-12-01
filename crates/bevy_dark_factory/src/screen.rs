@@ -1039,6 +1039,12 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // pieces the next map does not have, and the next map's own pass fills them from its own log on
     // the first frame.
     ("bevy_dark_factory::marked::Marked", Ownership::Workspace),
+    // **`Session`**: a note's lease is a conversation's, not a door's — the agent holding it goes on
+    // holding it while the person works on another workspace, so the ring must be there when they come
+    // back to the Map (UX-32, #753). Its ids are re-checked against whichever map is open on the first
+    // frame, so carrying them costs nothing and a door change does not blink the ring out.
+    ("bevy_dark_factory::declared_hold::DeclaredHold", Ownership::Session),
+    ("bevy_dark_factory::declared_hold::HolderChip", Ownership::Session),
     // **`Session`**: a change with nothing on the map to frame is named in the cue for one step when the
     // person's Look passes it, which is about this sitting's reading, not this door's documents.
     ("bevy_dark_factory::follow::ShownChange", Ownership::Session),

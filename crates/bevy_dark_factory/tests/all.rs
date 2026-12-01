@@ -31,6 +31,7 @@ mod a_markdown_pages_emphasis_is_drawn_in_colour;
 mod a_marquee_selects_what_it_covers;
 mod a_note_card_draws_what_it_meant_to_touch;
 mod a_note_card_stands_only_where_it_can_be_seen;
+mod a_note_in_hand_draws_what_it_declares;
 mod a_note_in_the_docks_band_keeps_its_pill;
 mod a_note_pill_survives_a_switch_and_a_stale_anchor;
 mod a_note_question_is_answered_at_the_note_with_the_inspector_folded;
