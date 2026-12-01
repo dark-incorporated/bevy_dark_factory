@@ -309,21 +309,10 @@ pub fn spawn_the_block(commands: &mut Commands, pause: bool, here: bool) -> Enti
             ));
             block.spawn((button("Undo the agent's change"), NightShiftUndo, observe(undo_the_agents_change)));
             // **Look**, beside Undo: the block says what the agent did, so "show me" belongs under it
-            // (AF-04, #360). It calls the same `Following::look_now` the chip's button does.
-            block.spawn((
-                button("Look at the agent's change"),
-                AgentLookButton,
-                observe(|activate: On<Activate>, buttons: Query<(), With<AgentLookButton>>, mut following: Option<ResMut<crate::follow::Following>>, mut state: Option<ResMut<EditorState>>| {
-                    if !buttons.contains(activate.entity) {
-                        return;
-                    }
-                    let Some(following) = following.as_deref_mut() else { return };
-                    following.look_now();
-                    if let Some(state) = state.as_deref_mut() {
-                        state.status.note(format!("looking at what {} changed", crate::follow::THE_AGENT));
-                    }
-                }),
-            ));
+            // (AF-04, #360). **It carries the marker and no handler of its own**: `follow::look_at_the_change`
+            // answers both this button and the chip's, so the block's Look walks the unseen changes exactly as
+            // the chord does — one path, so a step named there is taken down here (NS-16, #724).
+            block.spawn((button("Look at the agent's change"), AgentLookButton));
             // **The shared list of rows** (#354): one per waiting wish today, one per lesson of
             // AG-06's tomorrow. Its children are `wish_view`'s, so a row that is a wish does not
             // teach this block what a wish is.

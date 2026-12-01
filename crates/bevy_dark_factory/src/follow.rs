@@ -755,18 +755,25 @@ pub struct ResumeWritesButton;
 #[derive(Component)]
 pub struct HideRefusalButton;
 
+/// **The two buttons a Look can be pressed from**: the cue's, and the AGENT block's (NS-16, #724).
+type TheLooksButtons = Or<(With<LookButton>, With<crate::night_shift::AgentLookButton>)>;
+
 /// **Look now, from the chip's button.**
 ///
 /// **Eleven resources, each a thing the walk must ask**: the person's ask, the project, the map, the
 /// watermark, the count's cache and the status line. Grouping them would make a resource to hold
 /// resources, which is the indirection this module avoids (`take_the_follow_request` is its sibling).
-#[allow(clippy::too_many_arguments)]
 ///
-/// **One answer to "show it"**: this and the AGENT block's Look both call
-/// [`Following::look_now`], so a click and a button cannot wait on different things.
+/// **One answer to "show it"**, for the chip's Look and the AGENT block's: both buttons carry a marker this
+/// observer answers, and it walks the unseen changes exactly as the chord does ([`look_at_what_is_unseen`]),
+/// so a press in any of the three places is one step forward and takes the last step's name down.
+#[allow(clippy::too_many_arguments)]
 pub fn look_at_the_change(
     activate: On<bevy_gooey::Activate>,
-    buttons: Query<(), With<LookButton>>,
+    // **The chip's button and the AGENT block's, on one handler** (NS-16, #724): the block's Look is the
+    // same act as the chord's, so it walks the unseen changes through this function rather than calling
+    // `look_now` on its own, which left a step's name standing and the next change unreported.
+    buttons: Query<(), TheLooksButtons>,
     mut following: ResMut<Following>,
     project: Option<Res<Project>>,
     open: Option<Res<OpenMap>>,
@@ -859,16 +866,32 @@ fn look_at_what_is_unseen(
     }
 }
 
+/// **The note lines whose whole effect is the Asks cue and the card, and nothing else** (NS-16, #724).
+///
+/// **This is the one exception to the count, and it is a name list, not a `Shown::Note` test.** A note
+/// operation's `shows` is its note's page whatever the turn did, so the page cannot tell "the agent asked
+/// you a question" — whose answer is the Asks state and the card, where a `1 change since you looked`
+/// beside them is a number the person has already answered — from `note_undo_work`, which takes the agent's
+/// own pieces **off the map** and must be counted and walked like any other change. Naming the one line
+/// keeps the exception as small as its reason: everything else is counted, including every note line that
+/// writes the map and every line that ends the note.
+///
+/// **`note_claim` is here** because the claim is the card's own state — the note's row says `claimed` and the
+/// card opens on it — so a note an agent picked up would otherwise leave a count standing on the card that
+/// reports exactly that. It writes nothing to the map.
+///
+/// **`note_answer` is not here even though it answers the ask**: it is the person's line, never the agent's,
+/// and the count only ever sees agent lines (`agent_view::unseen_agent_changes`).
+pub const THE_CARDS_OWN_LINES: &[&str] = &["note_ask", "note_claim"];
+
 /// **Whether the cue counts this change** (NS-16, #724).
 ///
-/// **A note's claim, ask or release is not counted**: its own surface is the Asks state (#723) and the
-/// card Answer opens, and a person who answers it has already been shown it — counting it leaves a
-/// `1 change since you looked` standing beside a card they just read. Every other change is counted,
-/// framed or not: a terrain stroke and a carve are framed, and a style page or a kit binding is named
-/// for one step (see `look_at_what_is_unseen`). That is the Proposal's rule, read against the one
-/// surface that already owns a subject: the cue counts what it is the only reporter of.
-pub fn counted_by_the_cue(ctx: &crate::ops::Ctx, op: &dyn crate::ops::Operation, change: &crate::agent_view::Change) -> bool {
-    !matches!(crate::ops::preview_shows(ctx, op, &change.params), crate::ops::Shown::Note { .. })
+/// **Every change is counted except the two lines the note's own card is the reporter of** — see
+/// [`THE_CARDS_OWN_LINES`]. A change with nothing to frame is counted too, and named for the one step a
+/// Look takes (see `look_at_what_is_unseen`); only the ask and the claim are left out, because the Asks
+/// state and the card already show them and a count beside them is a number the person has read.
+pub fn counted_by_the_cue(_ctx: &crate::ops::Ctx, op: &dyn crate::ops::Operation, _change: &crate::agent_view::Change) -> bool {
+    !THE_CARDS_OWN_LINES.contains(&op.name())
 }
 
 /// **The change a Look passed that had nothing on the map to frame**, said in the cue for one step
