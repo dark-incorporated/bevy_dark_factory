@@ -288,6 +288,19 @@ Not a project file: one per user, so a project folder never carries where an aut
 | Read by | The editor only. |
 | Format version | 1 (`RECENT_VERSION`). A file of another version is refused by name and left as it is, and the project still opens. |
 
+## looked.yaml
+
+Not a project file, and not a camera's: one per project per person, beside `session.yaml`, holding the one number the Night Shift cue counts.
+
+| | |
+|---|---|
+| Where | `<data_dir>/Blueprint/projects/<hash of root>/looked.yaml`, the directory `session::path_for` gives (`~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows). |
+| What it holds | `version: 1` and `seq`: **the oldest operation-log `seq` this person has not been shown**. `0` is the log's first line, so nothing shown reads as the first change unseen. |
+| Written by | The editor, when a follow's ease lands on an agent's applied change and on every Look that frames one (or names a change that has no box to frame). `Looked::saw` only moves it forward. Each write is atomic (`atomic_file::write`). A write that fails — a read-only data directory, a full disk — is said once on the status line as `NOT SAVED: what you have looked at: <reason>`, the same shape `session.yaml`'s own failed write uses, and is not retried every frame. |
+| Live reload | No. It is read when the project is opened and when it changes, and it is about one person's sitting: another window or another machine has its own. |
+| Read by | The editor only (`looked::Looked`, read by `follow_the_chip` and `look_at_what_is_unseen`). |
+| Format version | 1 (`LOOKED_VERSION`). A file of another version reads as nothing seen — a count that is too high shows a person something they have already looked at, which costs a glance; one that is too low hides what the agent wrote. |
+
 ## editor.yaml and settings.yaml
 
 The editor's settings, in two files that are laid over the built-in defaults, key by key: the user's `settings.yaml` first, then the project's `editor.yaml`. A key set in both takes the project's; a key a file leaves out comes from the layer below.

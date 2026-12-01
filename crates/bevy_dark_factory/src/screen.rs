@@ -1001,6 +1001,19 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // a door change does not make the next refusal news again, and the count it is compared with
     // (`night_shift::PauseRefusals`) is the one pause's, not a door's.
     ("bevy_dark_factory::follow::HiddenRefusal", Ownership::Session),
+    // **`Session`, and by the chip's own rule**: the cursor it is measured from is where this sitting's
+    // person has read to, in the log of the project they have open. It is keyed by the project root and
+    // read off disk when that root changes, so a door change neither empties it nor points it at the
+    // next kit's log.
+    ("bevy_dark_factory::looked::Looked", Ownership::Session),
+    // **`Session`, and derived for `LookChip`'s reason**: the cue's count is read through it every frame,
+    // and a door change that blanked it would make the count say nothing for the frame the new door
+    // draws. It is keyed by the log's own file, so a project change re-reads rather than reports the old
+    // one's changes.
+    ("bevy_dark_factory::agent_view::UnseenCache", Ownership::Session),
+    // **`Session`**: a change with nothing on the map to frame is named in the cue for one step when the
+    // person's Look passes it, which is about this sitting's reading, not this door's documents.
+    ("bevy_dark_factory::follow::ShownChange", Ownership::Session),
     // **`Session`**: what the person has hidden of the shell (the left panel, Zen mode) is their call for the sitting, not a door's;
     // the next door's frame is folded the same way the frame of this one was.
     ("bevy_dark_factory::shell_view::ShellView", Ownership::Session),

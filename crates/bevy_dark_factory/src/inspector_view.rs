@@ -145,6 +145,9 @@ fn history_button_h() -> f32 {
 pub struct HistoryRow {
     /// The log line's id, which is what Undo names and what a Look asks the operation with.
     pub operation_id: String,
+    /// **The log line's own `seq`**, so a Look on an agent's row moves the "since you looked" cursor the
+    /// same way a follow landing on that change does (NS-16, #724). One seam, not a second.
+    pub seq: u64,
     /// The operation's own name, as the registry and the log write it.
     pub operation: String,
     /// **Who did it**, `human` for a person at the keyboard and `agent` for one over a door.
@@ -168,6 +171,9 @@ pub struct HistoryStripRow;
 pub struct InspectorHistoryLook {
     pub operation: String,
     pub params: serde_json::Value,
+    /// **The row's log line**, when it is an agent's: a person's own row is not something the Night Shift
+    /// did, so it carries `None` and a Look on it moves no cursor (NS-16, #724).
+    pub seq: Option<u64>,
     /// **The row's own words**, which the follow's chip says when it goes there and a refusal quotes:
     /// a Look that carried none read "went to the agent's change: " with nothing after the colon, and a
     /// person's own row was called the agent's.
@@ -222,6 +228,7 @@ fn draw_the_history(
         .take(HISTORY_STRIP_ROWS)
         .map(|e| HistoryRow {
             operation_id: e.operation_id.clone(),
+            seq: e.seq,
             operation: e.op.clone(),
             actor: match e.source {
                 crate::ops::Source::Human => "human".to_owned(),
@@ -270,6 +277,9 @@ fn draw_the_history(
                         InspectorHistoryLook {
                             operation: row.operation.clone(),
                             params: row.params.clone(),
+                            // **Only an agent's row moves the cursor**: a person's own change is not one the
+                            // Night Shift made, and it is not what the cue counts (NS-16, #724).
+                            seq: (row.actor == "agent").then_some(row.seq),
                             text: row.result.clone(),
                         },
                     ));
@@ -299,6 +309,9 @@ fn on_history_look(activate: On<bevy_gooey::Activate>, looks: Query<&InspectorHi
         operation: look.operation.clone(),
         params: look.params.clone(),
         text: look.text.clone(),
+        // **An agent's row is that agent change** (NS-16, #724), so its `seq` goes through the same seam
+        // the follow's landing uses and the cue stops counting it. A person's own row carries none.
+        seq: look.seq,
     });
     // The Map is where the frame is drawn; the pending Look survives the switch (a `Session` resource).
 }

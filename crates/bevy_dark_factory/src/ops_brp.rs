@@ -1232,7 +1232,7 @@ impl Gates<'_, '_> {
     ///
     /// **A proposal is followed as one** (AF-05, #361): `layout_propose` is the third way an agent
     /// proposes a change, and it is drawn in the preview colour rather than the applied one.
-    fn follow(&mut self, operation: &str, shown: &crate::ops::Shown, summary: &str) {
+    fn follow(&mut self, operation: &str, shown: &crate::ops::Shown, summary: &str, seq: u64) {
         // **A standing proposal is a preview, not a change** (AF-05, #361): `layout_propose` writes
         // nothing — its own `writes()` is empty and its `undo()` is `Undo::None` — and the layout
         // stands on screen as a *proposal* until `layout_accept` keeps it. Followed as a change it wore
@@ -1252,7 +1252,9 @@ impl Gates<'_, '_> {
         }
         if let Some(request) = crate::follow::request_of(shown) {
             if let Some(following) = self.following.as_mut() {
-                following.request_named(request, crate::follow::as_the_night_shift(summary));
+                // **The line's own `seq`** (NS-16, #724): the camera carries it, and the watermark moves
+                // when the camera lands on it rather than when the request is raised.
+                following.request_at(request, crate::follow::as_the_night_shift(summary), seq);
             }
             return;
         }
@@ -3036,7 +3038,7 @@ fn operation_apply(
             // **The editor follows the change** (AF-02, #358): the request is raised here, at the door
             // an agent comes through, and never inside `dispatch` — a person's key goes through the
             // same dispatch and must not move the camera under their hands.
-            gates.follow(&p.operation, &shown, &outcome.summary);
+            gates.follow(&p.operation, &shown, &outcome.summary, entry.seq);
             gates.turn_sees(&entry, &shown);
             // **A door the editor will ask about is not yet open (cycle 8, gap 4).** The outcome is a
             // stable word, `waiting`, and `waiting_on` names what it waits for, so nobody reads "applied"
@@ -3380,7 +3382,7 @@ fn undo_by_id(p: UndoParams, person: bool, world: UndoWorld) -> Result<Value, St
             // operation list (review of #359, NIT).
             // **A person's press is not followed**: the camera is the agent's to move; a person who pressed Undo is already looking at the row.
             if !person {
-                gates.follow(&entry.op, &shown, &outcome.summary);
+                gates.follow(&entry.op, &shown, &outcome.summary, entry.seq);
                 gates.turn_sees(&entry, &shown);
             }
             json!({

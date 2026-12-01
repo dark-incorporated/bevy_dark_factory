@@ -2984,7 +2984,11 @@ impl Plugin for EditorPlugin {
         app.add_plugins(crate::ui::EditorUiPlugin);
         // **The editor follows the Night Shift** (AF-02, #358): a request the agent's two BRP
         // handlers raise, the ease, and the ring round the changed pieces.
-        app.add_plugins((crate::follow::FollowPlugin, crate::reveal::RevealPlugin));
+        // **The watermark the "since you looked" count is measured from** (NS-16, #724): a `Session`
+        // resource beside `Following`, read when the project changes and written when it moves. It is
+        // registered here rather than inside `FollowPlugin` because the count outlives a camera: the cue
+        // is drawn on every door, and the follow's own queue is cleared by a gesture.
+        app.add_plugins((crate::follow::FollowPlugin, crate::reveal::RevealPlugin, crate::looked::LookedPlugin));
         app.add_plugins(crate::piece_menu::PieceMenuPlugin);
         app.add_plugins(crate::palette_menu::PaletteMenuPlugin);
         app.add_plugins(crate::command_palette::CommandPalettePlugin);
