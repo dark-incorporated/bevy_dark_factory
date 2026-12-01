@@ -2,7 +2,7 @@
 //!
 //! **The chip's queue is volatile.** [`crate::follow::Following`] holds what the person has not been
 //! shown yet, and a gesture on the view clears that queue on its first frame
-//! ([`crate::follow::a_persons_input_takes_the_camera_back`]) — so three pieces an agent placed during a
+//! (`follow::a_persons_input_takes_the_camera_back`) — so three pieces an agent placed during a
 //! drag are three views lost. The person is told "nothing is waiting" when three things are.
 //!
 //! So the count does not come from the queue. It comes from the **operation log**, which is the project's
@@ -104,7 +104,12 @@ impl Looked {
     }
 
     /// **Write the watermark when it moved**, atomically, making the directory on the first write.
-    fn save(&mut self, store: &Path) {
+    ///
+    /// **A write that fails is said on the status line** (NS-16, #724), in `session.rs`'s own shape —
+    /// `NOT SAVED: your open tabs: {e}` there, so `NOT SAVED: what you have looked at: {e}` here. Said
+    /// once and not retried every frame: `written` moves with the attempt, so the cursor is not lost in
+    /// silence when the data directory is read-only or full, which is the defect this replaces.
+    fn save(&mut self, store: &Path, state: Option<&mut crate::editor::EditorState>) {
         let Some(root) = self.root.as_deref() else { return };
         if self.written == Some(self.seq) {
             return;
@@ -115,19 +120,30 @@ impl Looked {
             Err(e) => {
                 // **A watermark that will not write is said once and not retried every frame**: the
                 // person's count is then this sitting's only, which is still truer than none.
-                debug!("looked.yaml was not written: {e}");
+                self.written = Some(self.seq);
+                if let Some(state) = state {
+                    state.status.problem(format!("NOT SAVED: what you have looked at: {e}"));
+                }
                 return;
             }
         };
         if let Some(dir) = path.parent()
             && let Err(e) = std::fs::create_dir_all(dir)
         {
-            debug!("the looked directory was not made: {e}");
+            self.written = Some(self.seq);
+            if let Some(state) = state {
+                state.status.problem(format!("NOT SAVED: what you have looked at: {e}"));
+            }
             return;
         }
         match blueprint_model::atomic_file::write(&path, text) {
             Ok(()) => self.written = Some(self.seq),
-            Err(e) => debug!("looked.yaml was not written: {e}"),
+            Err(e) => {
+                self.written = Some(self.seq);
+                if let Some(state) = state {
+                    state.status.problem(format!("NOT SAVED: what you have looked at: {e}"));
+                }
+            }
         }
     }
 }
@@ -149,6 +165,7 @@ struct Saved {
 fn keep_the_watermark(
     store: Option<Res<SessionStore>>,
     project: Option<Res<Project>>,
+    mut state: Option<ResMut<crate::editor::EditorState>>,
     mut looked: ResMut<Looked>,
 ) {
     let Some(store) = store else { return };
@@ -156,7 +173,7 @@ fn keep_the_watermark(
     if looked.root.as_deref() != Some(project.root.as_path()) {
         looked.read(&project.root, &store.0);
     }
-    looked.save(&store.0);
+    looked.save(&store.0, state.as_deref_mut());
 }
 
 pub struct LookedPlugin;
@@ -185,7 +202,7 @@ mod tests {
         looked.read(&root, &data);
         assert_eq!(looked.seq(), 0, "a project with no file has seen nothing");
         looked.saw(7);
-        looked.save(&data);
+        looked.save(&data, None);
         let mut again = Looked::default();
         again.read(&root, &data);
         assert_eq!(again.seq(), 8, "the cursor stands one past the change that was shown");

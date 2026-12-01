@@ -226,7 +226,7 @@ pub struct Following {
     /// any clock at all. One flag, read at that gate, is the answer that cannot miss a fourth.
     look_now: bool,
     /// **Whether the person was working last frame**, so a gesture's *start* is told from a held
-    /// button. See [`a_persons_input_takes_the_camera_back`]: a new gesture drops what was queued, and
+    /// button. See `a_persons_input_takes_the_camera_back`: a new gesture drops what was queued, and
     /// a held one only keeps the follow waiting (AF-04, #360).
     working: bool,
     /// The pieces to ring while [`Self::outline_until`] has not passed.
@@ -664,6 +664,18 @@ impl LookChip {
         }
     }
 
+    /// **The cue's words for a change a Look passed that has nothing on the map to frame** (NS-16, #724):
+    /// the log's own words for it, and the Look affordance beside them, because the next press is still a
+    /// Look and there may be more to see.
+    pub fn of_change(words: &str) -> LookChip {
+        LookChip {
+            sentence: Some(format!("{words} — Look")),
+            queued: 1,
+            cue: Cue::Changed,
+            ask: None,
+        }
+    }
+
     /// **The cue's words for a count of unseen changes** (NS-16, #724): how many agent changes the log
     /// holds after the watermark the person last looked to.
     ///
@@ -760,10 +772,15 @@ pub fn look_at_the_change(
     open: Option<Res<OpenMap>>,
     mut cache: Option<ResMut<crate::agent_view::UnseenCache>>,
     mut looked: Option<ResMut<crate::looked::Looked>>,
+    mut shown: Option<ResMut<ShownChange>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
 ) {
     if !buttons.contains(activate.entity) {
         return;
+    }
+    // **A press takes the last step's name down**, so "one step" is a step and not a standing line.
+    if let Some(shown) = shown.as_deref_mut() {
+        shown.clear();
     }
     look_at_what_is_unseen(
         project.as_deref().map(|p| p.root.as_path()),
@@ -771,6 +788,7 @@ pub fn look_at_the_change(
         &mut following,
         cache.as_deref_mut(),
         looked.as_deref_mut(),
+        shown.as_deref_mut(),
     );
     if let Some(state) = state.as_mut() {
         state.status.note(format!("looking at what {THE_AGENT} changed"));
@@ -781,19 +799,22 @@ pub fn look_at_the_change(
 ///
 /// **The queue is cleared by a gesture**, so a Look on a map a person just dragged holds nothing to
 /// show even though the log holds three changes. This is the one answer to "show it" for the three
-/// routes the issue names: with something queued it is [`Following::look_now`] (today's behaviour);
-/// with nothing queued it walks the log's unseen changes **oldest first**, each carrying its `seq`, so
-/// the watermark moves on every landing and the cue's count falls as the person looks.
+/// routes the issue names: with something queued it is `Following::look_now` (today's behaviour); with
+/// nothing queued it walks the log's unseen changes **oldest first**, each carrying its `seq`, so the
+/// cursor moves on every step and the cue's count falls as the person looks.
 ///
-/// **A change with nothing on the map to frame** — terrain, a carve, a style page — is revealed through
-/// the one path the reveal already owns, and its `seq` is passed on: the person has been shown it
-/// whether or not a camera moved.
+/// **Every change the log holds is walked, framed or not.** The Proposal's rule is: "a change with
+/// nothing to frame (terrain, carve, style) is named in the cue for one step, and the watermark passes
+/// it". So a change whose operation has no box on the map — or no name in this build's registry — is not
+/// skipped: it is named in the cue for that step (``ShownChange``) and its `seq` moves the cursor, so a
+/// press is one step forward whichever kind of change comes next.
 fn look_at_what_is_unseen(
     project: Option<&std::path::Path>,
     open: Option<&crate::project::OpenMap>,
     following: &mut Following,
     cache: Option<&mut crate::agent_view::UnseenCache>,
     looked: Option<&mut crate::looked::Looked>,
+    said: Option<&mut ShownChange>,
 ) {
     let (Some(root), Some(looked), Some(cache)) = (project, looked, cache) else {
         // **No project, no cursor or no cache**: there is nothing to count, so this is today's Look.
@@ -804,10 +825,7 @@ fn look_at_what_is_unseen(
         following.look_now();
         return;
     }
-    // **The one list the cue counts is the list this walks.** A change with nothing on the map to frame is
-    // not in it (the cue's Asks state and the panel that holds it show those), so a press cannot land on a
-    // change the cue never counted, nor leave one counted that it can never clear.
-    let Some(change) = cache.current(root, looked.seq(), open).first().cloned() else {
+    let Some(change) = cache.current(root, looked.seq(), open).changes.first().cloned() else {
         following.look_now();
         return;
     };
@@ -822,12 +840,62 @@ fn look_at_what_is_unseen(
         .find(|op| op.name() == change.operation)
         // **Asked of the operation itself**, through the one function the preview and the reveal use, so a
         // Look from here and a Look on a history row land on the same box.
-        .and_then(|op| request_of(&crate::ops::preview_shows(&ctx, op.as_ref(), &change.params)))
-        // **An operation this build does not know**: there is no box to ask for, so the whole map stands
-        // for it and the words the log carried say what it was.
-        .unwrap_or(FollowRequest { target: FrameTarget::Map, ids: Vec::new() });
-    following.request_at(request, change.text.clone(), change.seq);
-    following.look_now();
+        .and_then(|op| request_of(&crate::ops::preview_shows(&ctx, op.as_ref(), &change.params)));
+    match request {
+        Some(request) => {
+            following.request_at(request, change.text.clone(), change.seq);
+            following.look_now();
+        }
+        None => {
+            // **Nothing on the map to frame**: the change is named for this one step and the cursor passes
+            // it, so the next press moves on rather than being stuck here for ever.
+            if let Some(said) = said {
+                said.name(change.text.clone());
+            }
+            looked.saw(change.seq);
+            // **The press is spent.** `look_now` clears the gesture hold, so this is the frame it reads.
+            following.look_now();
+        }
+    }
+}
+
+/// **Whether the cue counts this change** (NS-16, #724).
+///
+/// **A note's claim, ask or release is not counted**: its own surface is the Asks state (#723) and the
+/// card Answer opens, and a person who answers it has already been shown it — counting it leaves a
+/// `1 change since you looked` standing beside a card they just read. Every other change is counted,
+/// framed or not: a terrain stroke and a carve are framed, and a style page or a kit binding is named
+/// for one step (see `look_at_what_is_unseen`). That is the Proposal's rule, read against the one
+/// surface that already owns a subject: the cue counts what it is the only reporter of.
+pub fn counted_by_the_cue(ctx: &crate::ops::Ctx, op: &dyn crate::ops::Operation, change: &crate::agent_view::Change) -> bool {
+    !matches!(crate::ops::preview_shows(ctx, op, &change.params), crate::ops::Shown::Note { .. })
+}
+
+/// **The change a Look passed that had nothing on the map to frame**, said in the cue for one step
+/// (NS-16, #724).
+///
+/// **A resource and not a `Local`**, because three systems raise the Look (the chip's button, the AGENT
+/// block's, the chord) and a fourth draws the cue: one field is the one place they meet. It stands until
+/// the **next** press, which is exactly the "one step" the Proposal asks for, and it is what a person
+/// reads when the change a press landed on was terrain, a carve or a style page rather than a piece.
+#[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
+pub struct ShownChange(Option<String>);
+
+impl ShownChange {
+    /// **Name a change for one step**: the words the log wrote for it.
+    pub fn name(&mut self, words: String) {
+        self.0 = Some(words);
+    }
+
+    /// **What to say for this step**, while it stands.
+    pub fn words(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+
+    /// **Take it down**: the next press, whether that press names another change or frames one.
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
 }
 
 /// **Was the Look chord let go of this frame?** The release is a frame of the same press, and
@@ -871,6 +939,7 @@ fn look_on_the_key(
     open: Option<Res<OpenMap>>,
     mut cache: Option<ResMut<crate::agent_view::UnseenCache>>,
     mut looked: Option<ResMut<crate::looked::Looked>>,
+    mut shown: Option<ResMut<ShownChange>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
 ) {
     let (Some(keyboard), Some(live)) = (keyboard, live) else {
@@ -879,12 +948,16 @@ fn look_on_the_key(
     if !crate::keys::just_pressed(&keyboard, *live, crate::keys::Action::LookAtAgentChange) {
         return;
     }
+    if let Some(shown) = shown.as_deref_mut() {
+        shown.clear();
+    }
     look_at_what_is_unseen(
         project.as_deref().map(|p| p.root.as_path()),
         open.as_deref(),
         &mut following,
         cache.as_deref_mut(),
         looked.as_deref_mut(),
+        shown.as_deref_mut(),
     );
     if let Some(state) = state.as_mut() {
         state.status.note(format!("looking at what {THE_AGENT} changed"));
@@ -1444,6 +1517,7 @@ fn follow_the_chip(
     open: Option<Res<crate::project::OpenMap>>,
     looked: Option<Res<crate::looked::Looked>>,
     mut unseen_cache: Option<ResMut<crate::agent_view::UnseenCache>>,
+    shown: Option<Res<ShownChange>>,
     mut chip: ResMut<LookChip>,
 ) {
     // **What the log holds after the watermark**, read once here and used below: the Changed state is
@@ -1453,9 +1527,8 @@ fn follow_the_chip(
     // tail is read only when the file or the cursor moved.
     let unseen = match (project.as_deref(), looked.as_deref(), unseen_cache.as_deref_mut()) {
         (Some(project), Some(looked), Some(cache)) => {
-            let open = open.as_deref();
-            let changes = cache.current(&project.root, looked.seq(), open).to_vec();
-            Some((changes, cache.complete()))
+            let unseen = cache.current(&project.root, looked.seq(), open.as_deref());
+            Some((unseen.changes.len(), unseen.complete))
         }
         _ => None,
     };
@@ -1493,8 +1566,17 @@ fn follow_the_chip(
     // gesture, and the log is what the changes are in.
     // **A count of none is not a count**: with the watermark level with the log, the words are the
     // queue's own (a change the follow has not shown yet), and with both empty the cue says nothing.
-    let want = match unseen.as_ref().filter(|(changes, _)| !changes.is_empty()) {
-        Some((changes, complete)) => LookChip::since(changes.len(), !*complete),
+    // **A step's own name comes first** (NS-16, #724): a press that landed on a change with nothing on
+    // the map said what it was, and that is what the person must read before the count that is left.
+    if let Some(words) = shown.as_deref().and_then(ShownChange::words) {
+        let want = LookChip::of_change(words);
+        if *chip != want {
+            *chip = want;
+        }
+        return;
+    }
+    let want = match unseen.as_ref().filter(|(count, _)| *count > 0) {
+        Some((count, complete)) => LookChip::since(*count, !*complete),
         None => LookChip::of(&following),
     };
     if *chip != want {

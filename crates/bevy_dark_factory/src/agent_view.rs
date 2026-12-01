@@ -128,6 +128,7 @@ impl Plugin for AgentViewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PendingLook>()
             .init_resource::<UnseenCache>()
+            .init_resource::<crate::follow::ShownChange>()
             .add_systems(OnEnter(Screen::Editor), spawn_agent_panel.run_if(Workspace::agent_is_open).after(FrameSystems))
             .add_systems(Update, draw_the_history.run_if(in_state(Screen::Editor)).run_if(Workspace::agent_is_open))
             // Runs in every workspace: the Look is carried out on the Map, after it has been left for.
@@ -227,24 +228,23 @@ pub fn unseen_agent_changes(root: &std::path::Path, seen: u64) -> Unseen {
     Unseen { changes: unseen, complete }
 }
 
-/// **The cue's last read of the operation log**, filtered to what a Look can actually show (NS-16, #724).
+/// **The cue's last read of the operation log**, and the file it answered for (NS-16, #724).
+///
+/// **A change past the cursor is counted unless its own surface already shows it** (NS-16, #724):
+/// `follow::counted_by_the_cue` drops a note's claim, ask or release, whose Asks state and card are the
+/// person's report. Everything else is counted whether or not a camera can frame it — a terrain stroke
+/// and a carve are framed, a style page or a kit binding is named for the step a Look takes — because
+/// that is the Proposal's rule: "a change with nothing to frame (terrain, carve, style) is named in the
+/// cue for one step, and the watermark passes it".
 ///
 /// **The count is drawn every frame and the log changes rarely**, so the read is kept: keyed by the log's
-/// own length and mtime, exactly as [`draw_the_history`]'s `Watch` is, plus the cursor asked with. Without
-/// it the cue re-read the tail on every frame — measured, 60 reads in 60 frames of a log that did not
-/// change, which is the ratchet `the_agent_workspace_holds_the_night_shift` holds.
-///
-/// **A change with nothing on the map to frame is not counted.** A note's claim, ask or release is shown
-/// by its card and by the cue's own Asks state (#723); terrain, a carve and a style page are shown by the
-/// panel that holds them. The cue's Look could not walk to any of them, so counting them would leave a
-/// number that three presses never clear — the issue's "a change with nothing to frame is named in the cue
-/// for one step, and the watermark passes it", answered as: it is never counted, because the surface that
-/// shows it is not the cue.
+/// own length and mtime, exactly as the history's own `Watch` is, plus the cursor asked with. Without it
+/// the cue re-read the tail on every frame — measured, 60 reads in 60 frames of a log that did not change,
+/// which is the ratchet `the_agent_workspace_holds_the_night_shift` holds.
 #[derive(Resource, Default, Debug)]
 pub struct UnseenCache {
     seen: Option<Seen>,
-    changes: Vec<Change>,
-    complete: bool,
+    unseen: Unseen,
 }
 
 /// **What an answer was for**: the project, the file's shape, and the cursor.
@@ -254,11 +254,15 @@ struct Seen {
     length: Option<u64>,
     modified: Option<std::time::SystemTime>,
     seq: u64,
+    /// **The open map's name**, because the filter asks the operation, and a `shows` may read the map
+    /// (a board's level is one). A cache keyed without it would answer the old map's question.
+    name: Option<String>,
 }
 
 impl UnseenCache {
-    /// **The changes a Look can walk to**, oldest first, read only when the file or the cursor moved.
-    pub fn current(&mut self, root: &std::path::Path, seq: u64, open: Option<&crate::project::OpenMap>) -> &[Change] {
+    /// **The changes the cue counts from the cursor on**, oldest first, read only when the file, the
+    /// cursor or the open map the filter reads moved.
+    pub fn current(&mut self, root: &std::path::Path, seq: u64, open: Option<&crate::project::OpenMap>) -> &Unseen {
         let path = crate::ops::oplog_path_at(root);
         let meta = std::fs::metadata(&path).ok();
         let key = Seen {
@@ -266,30 +270,33 @@ impl UnseenCache {
             length: meta.as_ref().map(std::fs::Metadata::len),
             modified: meta.and_then(|m| m.modified().ok()),
             seq,
+            name: open.map(|o| o.map.name.clone()),
         };
         if self.seen.as_ref() != Some(&key) {
             let unseen = unseen_agent_changes(root, seq);
             // **Asked of the operation itself**, through the one function the preview and the reveal
             // already use, so the cue's count and the walk cannot disagree about what there is to see.
-            let ctx = crate::ops::Ctx { project: None, open: open.cloned(), source: crate::ops::Source::Human, ..crate::ops::Ctx::default() };
+            let ctx = crate::ops::Ctx {
+                project: None,
+                open: open.cloned(),
+                source: crate::ops::Source::Human,
+                ..crate::ops::Ctx::default()
+            };
             let registry = crate::ops::registry();
-            self.changes = unseen
+            let changes = unseen
                 .changes
                 .into_iter()
                 .filter(|change| match registry.iter().find(|op| op.name() == change.operation) {
-                    Some(op) => crate::follow::request_of(&crate::ops::preview_shows(&ctx, op.as_ref(), &change.params)).is_some(),
+                    Some(op) => crate::follow::counted_by_the_cue(&ctx, op.as_ref(), change),
+                    // **An operation this build does not know**: there is nothing else to show it, so the
+                    // cue is its reporter and it is counted (the walk names it for its own step).
                     None => true,
                 })
                 .collect();
-            self.complete = unseen.complete;
+            self.unseen = Unseen { changes, complete: unseen.complete };
             self.seen = Some(key);
         }
-        &self.changes
-    }
-
-    /// **Whether the read reached back to the cursor**, so the count is a number and not a floor.
-    pub fn complete(&self) -> bool {
-        self.complete
+        &self.unseen
     }
 }
 
@@ -613,5 +620,33 @@ mod tests {
         ];
         let listed: Vec<String> = agent_changes_of(&entries, 5).into_iter().map(|c| c.operation).collect();
         assert_eq!(listed, ["placement_set_yaw"], "only the agent's change that stands is listed");
+    }
+
+    /// **A window that begins after the cursor cannot count the whole of it** (NS-16, #724): the read is
+    /// cut, and the oldest line it holds is newer than the watermark, so the answer is a floor — the cue
+    /// says `at least N` rather than a number the read does not have.
+    #[test]
+    fn a_window_that_starts_after_the_cursor_reports_a_floor() {
+        let root = std::env::temp_dir().join(format!("agent_view_floor_{}", std::process::id()));
+        std::fs::create_dir_all(root.join("assets/blueprint")).unwrap_or_else(|e| panic!("{e}"));
+        let path = crate::ops::oplog_path_at(&root);
+        // **More than one window's worth of lines**, so the read is cut, and the cursor behind the cut.
+        let mut text = String::new();
+        for seq in 0..1200u64 {
+            text.push_str(&format!(
+                "{{\"version\":1,\"seq\":{seq},\"operation_id\":\"id{seq}\",\"at\":\"2026-11-12T00:00:00Z\",\"source\":\"agent\",\"session\":\"s\",\"op\":\"placement_add\",\"params\":{{}},\"outcome\":\"applied\",\"result\":\"placement add\"}}\n"
+            ));
+        }
+        std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+
+        let unseen = unseen_agent_changes(&root, 0);
+        assert!(!unseen.complete, "a window that begins past the cursor is not the whole of it");
+        assert!(!unseen.changes.is_empty(), "the window still holds the newest changes");
+
+        // **A cursor inside the window** is the whole answer, and says so.
+        let held = unseen.changes.first().map(|c| c.seq).unwrap_or(0);
+        let inside = unseen_agent_changes(&root, held);
+        assert!(inside.complete, "a window that reaches back to the cursor is every change after it");
+        std::fs::remove_dir_all(&root).ok();
     }
 }
