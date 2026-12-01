@@ -182,8 +182,9 @@ type PillKey = (String, &'static str);
 /// turn touched that were not declared. Empty for a note nobody declared anything on.
 type CardKey = (&'static str, String, Option<String>, Vec<String>, Vec<String>, Vec<String>, DeclarationKey);
 
-/// A note's declaration as the card draws it: the claim's own line, and the measurement's line.
-type DeclarationKey = (Option<String>, Option<String>);
+/// A note's declaration as the card draws it: the claim's own line, the measurement's line, and each
+/// statement on a row of its own.
+type DeclarationKey = (Option<String>, Option<String>, Vec<String>);
 
 /// **The two lines a declaration puts on the card** (#714, NS-19), or none for a note that declared
 /// nothing.
@@ -196,12 +197,14 @@ type DeclarationKey = (Option<String>, Option<String>);
 /// nothing: an empty promise would read as a promise kept.
 fn declaration_lines(note: &blueprint_model::notes::Note) -> DeclarationKey {
     let Some(declaration) = note.declaration() else {
-        return (None, None);
+        return (None, None, Vec::new());
     };
     if declaration.is_empty() {
-        return (None, None);
+        return (None, None, Vec::new());
     }
-    let said = format!("to {}: {}", declaration.said(), if declaration.statements.is_empty() { "no statements".to_owned() } else { declaration.statements.join("; ") });
+    // **The line is the write set and the count**; each statement is drawn on its own row below it, in
+    // the agent's words and unwrapped by a count (#714 review, item 3).
+    let said = format!("to {}", declaration.said());
     // **The measurement is only there once the turn is over**, and only says something when there is
     // something to say: a turn that touched exactly what it declared draws no second line, because that
     // is the ordinary case and a line saying "nothing" on every note is noise a person learns to skip.
@@ -209,7 +212,7 @@ fn declaration_lines(note: &blueprint_model::notes::Note) -> DeclarationKey {
         0 => format!("touched {} as declared", declaration.touched.len()),
         n => format!("touched {} not declared: {}", n, declaration.undeclared.join(", ")),
     });
-    (Some(said), measured)
+    (Some(said), measured, declaration.statements)
 }
 
 fn glyph(note: &blueprint_model::notes::Note) -> &'static str {
@@ -355,7 +358,7 @@ fn sync_note_cards(
 
 /// **The card's body**, as a child of gooey's popover.
 fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, images: &mut Assets<Image>) {
-    let (status, text, question, assumptions, captures, outside, (declared, measured)) = key;
+    let (status, text, question, assumptions, captures, outside, (declared, measured, statements)) = key;
     // **`popover` brings its own `GlobalZIndex`** (#708): adding a second one is a duplicate
     // component and Bevy refuses the whole bundle, so the card's layer is gooey's.
     let mut card = commands.spawn((
@@ -377,6 +380,15 @@ fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, im
         if let Some(line) = declared {
             p.spawn((
                 Text::new(format!("declared {line}")),
+                TextColor(crate::chrome::ink().dim),
+                crate::chrome::typed(crate::chrome::text::LABEL),
+            ));
+        }
+        // **Each statement on its own row, in the agent's words**: what the after picture is asked, drawn
+        // where the person reads the note (#714, NS-19).
+        for statement in statements {
+            p.spawn((
+                Text::new(format!("will hold: {statement}")),
                 TextColor(crate::chrome::ink().dim),
                 crate::chrome::typed(crate::chrome::text::LABEL),
             ));

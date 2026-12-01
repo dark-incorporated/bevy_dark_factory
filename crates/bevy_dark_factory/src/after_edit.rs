@@ -37,6 +37,41 @@ pub struct AgentEdit {
     pub result: String,
 }
 
+/// **The statements each owed turn's note declared** (#714, NS-19), by note id.
+///
+/// **A resource rather than a field of [`AgentEdit`]**, because an edit is one log line and carries what
+/// the line says; a statement is about the turn, not about the line that opened it, and three tests
+/// construct an `AgentEdit` whole. Keyed by the note the line was stamped with, which is the editor's own
+/// finding ([`crate::ops_notes::held_note`]) and never the call's word — so a turn cannot be asked about a
+/// promise made under another note.
+#[derive(Resource, Default, Debug)]
+pub struct DeclaredForTurns {
+    /// By the log line's `seq`. **A `seq`, not a field on [`AgentEdit`]**, because an edit is one log line
+    /// and three tests build one whole; the line's own number is already how a finding hangs on a step.
+    by_seq: std::collections::BTreeMap<u64, Vec<String>>,
+}
+
+impl DeclaredForTurns {
+    /// **What `note`'s claim declared**, read from the note's own history. Empty for a note nobody
+    /// declared anything on, and for a claim that declared nothing.
+    pub fn of(notes: &blueprint_model::notes::Notes, note: &str) -> Vec<String> {
+        notes.get(note).and_then(|n| n.declaration()).map(|d| d.statements).unwrap_or_default()
+    }
+
+    /// Remember what the note the line `seq` was stamped with declared.
+    pub fn record(&mut self, seq: u64, statements: Vec<String>) {
+        if statements.is_empty() {
+            return;
+        }
+        self.by_seq.insert(seq, statements);
+    }
+
+    /// The statements owed for the line `seq`.
+    pub fn for_seq(&self, seq: u64) -> Vec<String> {
+        self.by_seq.get(&seq).cloned().unwrap_or_default()
+    }
+}
+
 /// **The checks owed, oldest first.**
 #[derive(Resource, Default, Debug)]
 pub struct AfterEditQueue {
@@ -113,11 +148,14 @@ fn last_seq(text: &str) -> Option<u64> {
 /// **Queue the checks owed for agent operations that landed since the last look.**
 fn queue_after_edit(
     project: Option<Res<crate::project::Project>>,
+    open: Option<Res<crate::project::OpenMap>>,
     mut queue: ResMut<AfterEditQueue>,
+    mut declared: Option<ResMut<DeclaredForTurns>>,
 ) {
     let Some(project) = project else {
         return;
     };
+    let open = open.as_deref();
     let Ok(text) = std::fs::read_to_string(crate::ops::oplog_path(project.as_ref())) else {
         return;
     };
@@ -130,6 +168,21 @@ fn queue_after_edit(
         Some(seen) if newest > seen => {
             let fresh = agent_edits(&text, Some(seen));
             queue.seen = Some(newest);
+            // **What the note each line was stamped with declared** (#714, NS-19): read here, where the
+            // log is in hand and the line's own `note` says which note, and kept for the runner. A turn's
+            // promise is asked of the picture that turn produced, and every line of it names one note.
+            if let Some(declared) = declared.as_mut()
+                && let Some(open) = open
+                && let Ok(notes) = blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(&open.map_path))
+            {
+                for edit in &fresh {
+                    for line in text.lines().filter_map(|l| serde_json::from_str::<Entry>(l).ok()).filter(|e| e.seq == edit.seq) {
+                        if let Some(note) = line.note.as_deref() {
+                            declared.record(edit.seq, DeclaredForTurns::of(&notes, note));
+                        }
+                    }
+                }
+            }
             queue.pending.extend(fresh);
         }
         Some(_) => {}
@@ -183,38 +236,22 @@ fn facts_of(edit: &AgentEdit) -> serde_json::Value {
     })
 }
 
-/// **Run every after-edit check on each operation.** `capture` supplies the pictures by name; today the
-/// editor supplies none, so any check that needs one is reported as skipped. Blocking: call it off the
-/// main thread.
+/// **Run every after-edit check on each operation.** `capture` supplies the pictures by name; the editor
+/// supplies the view and a close-up, and a check that needs one it was not given is reported as skipped.
+/// Blocking: call it off the main thread.
+///
+/// **A note's declared statements are checks in `checks`** (#714, NS-19). [`declared_checks`] builds one
+/// `bevy_oracle::Check` per statement, and [`checks_with_the_turn`] merges them into the editor's set, so
+/// the runner asks a promise of the after picture through the same loop, the same transport and the same
+/// `Finding` as `floating` — there is no second judge, no new operation and no second entry point (review
+/// of #714, item 1: the wrapper that passed nothing was the defect).
 pub fn run_due(
     edits: &[AgentEdit],
     checks: &Checks,
     transport: &dyn Transport,
     capture: &dyn Fn(&AgentEdit) -> BTreeMap<String, String>,
 ) -> Vec<EditReport> {
-    run_due_with(edits, checks, transport, capture, &[])
-}
-
-/// **[`run_due`], and the statements a note's claim declared** (#714, NS-19): each is asked as one more
-/// `noul` of the same turn, in the same evidence and by the same runner, so there is no second judge and
-/// no new operation.
-///
-/// **Why the runner and not a check.** A check is a named question in `checks.yaml`, authorable and
-/// calibrated; a declared statement is one agent's sentence about one turn, so it cannot be a row of
-/// that file. What it can be is a question this runner asks beside them, with the same threshold, the
-/// same transport and the same findings — a `declared-1` finding reads like a `floating` one.
-///
-/// **The declarations are per turn, not per operation**: a statement is about the result the turn
-/// produced, so it is asked once, on the turn's first edit, rather than again for every write. A turn
-/// with no edits asks nothing, which is the honest answer: there is no after picture to judge.
-pub fn run_due_with(
-    edits: &[AgentEdit],
-    checks: &Checks,
-    transport: &dyn Transport,
-    capture: &dyn Fn(&AgentEdit) -> BTreeMap<String, String>,
-    declared: &[String],
-) -> Vec<EditReport> {
-    let mut reports: Vec<EditReport> = edits
+    edits
         .iter()
         .map(|edit| {
             let evidence = Evidence {
@@ -237,19 +274,35 @@ pub fn run_due_with(
             }
             report
         })
-        .collect();
-    if let Some(first) = reports.first_mut() {
-        let evidence = Evidence { images: capture(&edits[0]), facts: Some(facts_of(&edits[0])) };
-        for (at, statement) in declared.iter().enumerate() {
-            let id = crate::turn_questions::declared_id(at);
-            match declared_check(&id, statement).run(transport, &evidence) {
-                Ok(f) => first.findings.push(f),
-                Err(DecideError::MissingEvidence { .. }) => first.skipped.push(id),
-                Err(e) => first.errors.push(format!("{id}: {e}")),
-            }
-        }
+        .collect()
+}
+
+/// **The turn's declared statements as checks** (#714, NS-19): one per statement, named `declared-1`,
+/// `declared-2` in the claim's own order, each about the after picture.
+///
+/// **A check and not a second runner.** The `checks.yaml` rows are authorable and calibrated; a declared
+/// statement is one agent's sentence about one turn, so it cannot be a row of that file — but it is the
+/// same question about the same picture, and giving it the same shape is what makes one runner enough.
+pub fn declared_checks(statements: &[String]) -> Vec<bevy_oracle::Check> {
+    statements
+        .iter()
+        .enumerate()
+        .map(|(at, statement)| declared_check(&crate::turn_questions::declared_id(at), statement))
+        .collect()
+}
+
+/// **The editor's checks with the turn's declared statements over them** (#714, NS-19): what
+/// `spawn_checks` hands the runner, so the promise a note's claim made is asked of the picture the turn
+/// produced.
+///
+/// A statement's name is `declared-N`, which no `checks.yaml` row may be called (the file's names are
+/// words), so a merge never replaces an authored check.
+pub fn checks_with_the_turn(checks: Checks, statements: &[String]) -> Checks {
+    let declared = declared_checks(statements);
+    if declared.is_empty() {
+        return checks;
     }
-    reports
+    checks.merged(Checks { checks: declared, ..Checks::default() })
 }
 
 /// **One declared statement as a check**: the words the turn's question record carries for it, so a
@@ -293,7 +346,9 @@ impl Default for Reports {
 #[derive(Resource, Default, Debug)]
 pub struct ShotWait {
     next: u64,
-    waiting: BTreeMap<u64, (Vec<AgentEdit>, u32)>,
+    /// The edits a ticket is for, **the statements the turn declared** (#714, NS-19), and how long they
+    /// have waited.
+    waiting: BTreeMap<u64, (Vec<AgentEdit>, Vec<String>, u32)>,
 }
 
 /// Frames a screenshot may take before the operations waiting on it are asked about without it.
@@ -302,23 +357,36 @@ pub const SHOT_FRAMES: u32 = 180;
 impl ShotWait {
     /// Hold `edits` until their picture lands. Returns the ticket the picture will carry.
     pub fn hold(&mut self, edits: Vec<AgentEdit>) -> u64 {
+        self.hold_with(edits, Vec::new())
+    }
+
+    /// **[`Self::hold`], with the statements the turn declared** (#714, NS-19), carried with the edits:
+    /// a promise is about the turn the picture is of. Private, so what a caller holds stays the shape
+    /// `deliver` answers in and there is one way to release a ticket.
+    fn hold_with(&mut self, edits: Vec<AgentEdit>, declared: Vec<String>) -> u64 {
         let id = self.next;
         self.next += 1;
-        self.waiting.insert(id, (edits, 0));
+        self.waiting.insert(id, (edits, declared, 0));
         id
     }
 
     /// The picture for `ticket` landed: the operations it was for, or none when it already timed out.
     pub fn deliver(&mut self, ticket: u64) -> Option<Vec<AgentEdit>> {
-        self.waiting.remove(&ticket).map(|(edits, _)| edits)
+        self.waiting.remove(&ticket).map(|(edits, _, _)| edits)
+    }
+
+    /// The statements the turn declared, for a ticket whose edits are taken by [`Self::deliver`]. Both
+    /// read the same entry, so a caller releases a ticket once and answers with both halves.
+    pub fn declared_of(&mut self, ticket: u64) -> Vec<String> {
+        self.waiting.get(&ticket).map(|(_, declared, _)| declared.clone()).unwrap_or_default()
     }
 
     /// One frame passes. Returns what has waited [`SHOT_FRAMES`] and is now released without a picture.
     pub fn tick(&mut self) -> Vec<Vec<AgentEdit>> {
-        for (_, f) in self.waiting.values_mut() {
+        for (_, _, f) in self.waiting.values_mut() {
             *f += 1;
         }
-        let late: Vec<u64> = self.waiting.iter().filter(|(_, (_, f))| *f >= SHOT_FRAMES).map(|(id, _)| *id).collect();
+        let late: Vec<u64> = self.waiting.iter().filter(|(_, (_, _, f))| *f >= SHOT_FRAMES).map(|(id, _)| *id).collect();
         late.into_iter().filter_map(|id| self.deliver(id)).collect()
     }
 }
@@ -452,7 +520,11 @@ fn spawn_checks(
     pictures: Pictures,
     tx: Sender<Vec<EditReport>>,
     asks: (crate::decision_model::Source, std::path::PathBuf),
+    declared: Vec<String>,
 ) {
+    // **The turn's promise is one more check of the same set** (#714, NS-19): the runner then asks it in
+    // the loop it already runs, with the pictures it already collected.
+    let checks = checks_with_the_turn(checks, &declared);
     std::thread::spawn(move || {
         // **The person's `decision_model`, read when the checks run** (DM-03, #454): one endpoint, and a choice that cannot be asked
         // (Remote with no key) fails each check with that sentence instead of asking the other model.
@@ -492,6 +564,9 @@ fn start_checks(
     mut journal: ResMut<crate::chrome::Journal>,
     view: Option<Res<crate::checks_view::ChecksView>>,
     decisions: crate::decision_model::Decisions,
+    // **What the note's claim declared** (#714, NS-19): the turn's promise, read from the note the agent
+    // holds. `Option` because a door may install no ledger, which is the ordinary headless case.
+    ledger: Option<Res<crate::turn_ledger::TurnLedger>>,
 ) {
     // A headless app has no window and so no picture of the editor to ask about: the owed checks stay
     // queued for whoever drains them, rather than every image check being reported as skipped.
@@ -501,6 +576,7 @@ fn start_checks(
     let Some(project) = project else {
         return;
     };
+    let declared = ledger.as_deref().map(|ledger| ledger.declared_in_flight(Some(&project), open.as_deref())).unwrap_or_default();
     let edits = std::mem::take(&mut queue.pending);
     let checks = match crate::checks_view::checks_for(view.as_deref(), &project.root) {
         Ok(c) => c,
@@ -513,7 +589,7 @@ fn start_checks(
         return;
     };
     if !wants_picture(&checks) {
-        spawn_checks(edits, checks, Pictures::default(), tx, (decisions.source(), project.root.clone()));
+        spawn_checks(edits, checks, Pictures::default(), tx, (decisions.source(), project.root.clone()), declared);
         return;
     }
     let Ok(shot_tx) = shots.tx.lock().map(|t| t.clone()) else {
@@ -523,7 +599,9 @@ fn start_checks(
         (Some(open), Some(cam)) => frames_of(&edits, open.map.origin, cam.0, cam.1, &placed),
         _ => BTreeMap::new(),
     };
-    let ticket = wait.hold(edits);
+    // **The promise travels with the picture** (#714, NS-19): the wait may take frames, so the statements
+    // are held beside the edits rather than re-read by a later system with no turn to read.
+    let ticket = wait.hold_with(edits, declared);
     commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(
         move |shot: On<bevy::render::view::screenshot::ScreenshotCaptured>| {
             let mut pictures = Pictures { view: png_data_url(&shot.image), ..Default::default() };
@@ -541,8 +619,11 @@ fn start_checks(
 }
 
 /// **Start the checks for operations whose picture landed, or whose wait ran out.**
+#[allow(clippy::too_many_arguments)] // a Bevy system's parameters are its queries and resources, one each
 fn launch_shot_checks(
     project: Option<Res<crate::project::Project>>,
+    // **What each turn's note declared** (#714, NS-19), from the queue: none on a door with no ledger.
+    declared_turns: Option<Res<DeclaredForTurns>>,
     reports: Res<Reports>,
     shots: Res<Shots>,
     mut wait: ResMut<ShotWait>,
@@ -550,7 +631,12 @@ fn launch_shot_checks(
     view: Option<Res<crate::checks_view::ChecksView>>,
     decisions: crate::decision_model::Decisions,
 ) {
-    let mut ready: Vec<(Vec<AgentEdit>, Pictures)> = wait.tick().into_iter().map(|e| (e, Pictures::default())).collect();
+    // **A released wait and a landed picture are the same shape**: the operations, what the turn declared
+    // (#714, NS-19), and the pictures (none for a wait that ran out).
+    type Ready = (Vec<AgentEdit>, Pictures);
+    // **What the turn declared travels on each edit** (#714, NS-19), so a released ticket and a landed
+    // picture are the same shape and `tick`'s own answer stays the operations it always was.
+    let mut ready: Vec<Ready> = wait.tick().into_iter().map(|edits| (edits, Pictures::default())).collect();
     if let Ok(rx) = shots.rx.lock() {
         while let Ok((ticket, pictures)) = rx.try_recv() {
             if let Some(edits) = wait.deliver(ticket) {
@@ -567,7 +653,20 @@ fn launch_shot_checks(
         let (Ok(checks), Ok(tx)) = (crate::checks_view::checks_for(view.as_deref(), &project.root), reports.tx.lock().map(|t| t.clone())) else {
             continue;
         };
-        spawn_checks(edits, checks, pictures, tx, (decisions.source(), project.root.clone()));
+        // **What the turn's note declared** (#714, NS-19), read from the record `queue_after_edit` filled:
+        // a turn is one unit, so its lines are asked the promise of the note they were written under.
+        let declared: Vec<String> = {
+            let mut out: Vec<String> = Vec::new();
+            for edit in &edits {
+                for statement in declared_turns.as_ref().map_or_else(Vec::new, |d| d.for_seq(edit.seq)) {
+                    if !out.contains(&statement) {
+                        out.push(statement);
+                    }
+                }
+            }
+            out
+        };
+        spawn_checks(edits, checks, pictures, tx, (decisions.source(), project.root.clone()), declared);
     }
 }
 
@@ -595,6 +694,7 @@ impl Plugin for AfterEditPlugin {
         crate::project_index::ensure_outside(app);
         app.add_observer(on_check_view)
             .init_resource::<AfterEditQueue>()
+            .init_resource::<DeclaredForTurns>()
             .init_resource::<Reports>()
             .init_resource::<Shots>()
             .init_resource::<ShotWait>()

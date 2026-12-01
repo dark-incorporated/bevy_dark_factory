@@ -29,6 +29,7 @@ mod a_maps_water_is_listed_in_the_world_workspace;
 mod a_markdown_page_wraps_and_is_drawn_in_ink;
 mod a_markdown_pages_emphasis_is_drawn_in_colour;
 mod a_marquee_selects_what_it_covers;
+mod a_note_card_draws_what_it_meant_to_touch;
 mod a_note_card_stands_only_where_it_can_be_seen;
 mod a_note_in_the_docks_band_keeps_its_pill;
 mod a_note_pill_survives_a_switch_and_a_stale_anchor;

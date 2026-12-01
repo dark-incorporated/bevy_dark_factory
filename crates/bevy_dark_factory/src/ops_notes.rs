@@ -626,19 +626,37 @@ impl LeaseParams {
         let Some(props) = out.get_mut("properties").and_then(serde_json::Value::as_object_mut) else {
             return out;
         };
+        // **Both are bounded in the schema, with the same numbers `Declaration::validate` refuses**
+        // (#714 review): a caller that reads the schema is told the bound before it is refused, and a
+        // bound stated in two places that disagree is a bound in neither.
         props.insert("writes".to_owned(), json!({
-            "type": "array", "items": {"type": "string"},
-            "description": "The pieces this turn expects to touch, by placement id. The editor holds them against what the turn actually wrote under the note, and the note's card shows the difference. Omit it to declare nothing: an undeclared write is not refused."
+            "type": "array", "items": {"type": "string"}, "maxItems": blueprint_model::notes::WRITES_MAX,
+            "description": format!("The pieces this turn expects to touch, by placement id, at most {}. The editor holds them against what the turn actually wrote under the note, and the note's card shows the difference. Omit it to declare nothing: an undeclared write is not refused.", blueprint_model::notes::WRITES_MAX)
         }));
         props.insert("statements".to_owned(), json!({
-            "type": "array", "items": {"type": "string"}, "maxItems": blueprint_model::notes::STATEMENTS_MAX,
-            "description": format!("What the finished result will hold, one declarative sentence each (\"the wall runs the full length of the gallery\"), at most {}. Each becomes one question the editor asks of the turn's after picture.", blueprint_model::notes::STATEMENTS_MAX)
+            "type": "array", "items": {"type": "string", "maxLength": blueprint_model::notes::STATEMENT_CHARS_MAX}, "maxItems": blueprint_model::notes::STATEMENTS_MAX,
+            "description": format!("What the finished result will hold, one declarative sentence each (\"the wall runs the full length of the gallery\"), at most {} and {} characters each. Each becomes one question the editor asks of the turn's after picture.", blueprint_model::notes::STATEMENTS_MAX, blueprint_model::notes::STATEMENT_CHARS_MAX)
         }));
         out
     }
 
     fn parse(raw: &serde_json::Value, what: &str) -> Result<LeaseParams, Refusal> {
         Self::parse_fields(raw, what, "`id`, `agent`, and `at`")
+    }
+
+    /// **Refuse the claim's own fields on a renewal or a release** (#714 review). They live on the shared
+    /// parameters because the claim is a lease, and serde would accept them here and drop them: a caller
+    /// told its declaration was taken would believe a promise the note never recorded. The claim itself
+    /// passes through untouched.
+    fn refuse_the_claims_fields(self, what: &str) -> Result<LeaseParams, Refusal> {
+        if self.writes.is_empty() && self.statements.is_empty() {
+            return Ok(self);
+        }
+        Err(Refusal::new(format!(
+            "{what} takes no `writes` and no `statements`: a lease is declared on the claim and nowhere else, \
+             so this call declared nothing. Claim the note again with them, or work it as it stands. \
+             Nothing was changed."
+        )))
     }
 
     /// **The parse, with the field list a refusal names**: the claim's refusal lists its two extras,
@@ -690,6 +708,9 @@ impl Lease {
         // **The claim names its own two fields in a refusal** (#714): a caller that sent `statements` is
         // told the claim takes them, rather than hearing about `at`.
         let p = LeaseParams::parse_fields(params, self.what(), if matches!(self, Lease::Claim) { "`id`, `agent`, `at`, `writes` and `statements`" } else { "`id`, `agent`, and `at`" })?;
+        // **The claim is where a declaration lives** (#714 review): a renewal or a release that carried one
+        // is refused rather than silently dropped, and the claim itself passes through untouched.
+        let p = if matches!(self, Lease::Claim) { p } else { p.refuse_the_claims_fields(self.what())? };
         let source = ctx.source;
         run(ctx, write, |notes, _, _| {
             if let Some(before) = &p.restore {
@@ -956,7 +977,13 @@ impl Talk {
                     // both halves. A note nobody declared anything on is not measured — its claim made no
                     // promise, and an empty account would read as one kept.
                     if notes.declaration(id).is_some() {
-                        let touched = touched_of_note(project, id, ctx.open.as_ref().expect("notes_path checked the map"))?;
+                        // **The map is passed, not assumed**: `notes_path` checked one at the top of this
+                        // run, and a library that reaches into a context with `expect` is a panic waiting
+                        // for the door that changes its mind (#714 review).
+                        let Some(open) = ctx.open.as_ref() else {
+                            return Err(Refusal::new("no map is open, so there is nothing to measure the note's work on. Nothing was changed."));
+                        };
+                        let touched = touched_of_note(project, id, open)?;
                         notes.measure(id, &by, touched, now).map_err(Refusal::new)?;
                     }
                     let record = notes::Resolution { summary: need(&p.summary, "summary")?, assumptions: p.assumptions.clone(), ops, captures };
@@ -1800,17 +1827,27 @@ pub fn stopped_note(ctx: &Ctx) -> Option<String> {
 /// of the change it takes back. A line that was taken back is left out, so the record is the work that
 /// stands.
 pub fn ops_of_note(project: &crate::project::Project, id: &str, cannot_say: &str) -> Result<Vec<String>, crate::ops::Refusal> {
+    Ok(lines_of_note(project, id, cannot_say)?.into_iter().map(|e| e.operation_id).collect())
+}
+
+/// **The log's lines a note stamped, oldest first**: applied, written under `id`, and not since taken
+/// back (#703, #714).
+///
+/// **One reader for two questions.** `ops_of_note` names the operations and `touched_of_note` reads
+/// their footprints; both are this set of lines, and a second copy of the filter is a second answer to
+/// "what is this note's work" that can drift from the first (#714 review).
+fn lines_of_note(project: &crate::project::Project, id: &str, cannot_say: &str) -> Result<Vec<crate::ops::Entry>, crate::ops::Refusal> {
     let entries = crate::ops::read_entries_strict(project, cannot_say)?;
-    let undone: std::collections::HashSet<&str> = entries
+    // **Owned, not borrowed**: the lines are moved out below, so the set cannot hold a reference into them.
+    let undone: std::collections::HashSet<String> = entries
         .iter()
         .filter(|e| e.undoes.is_some())
-        .filter_map(|e| e.undoes.as_deref())
+        .filter_map(|e| e.undoes.clone())
         .collect();
     Ok(entries
-        .iter()
+        .into_iter()
         .filter(|e| e.outcome == "applied" && e.note.as_deref() == Some(id) && e.undoes.is_none())
-        .filter(|e| !undone.contains(e.operation_id.as_str()))
-        .map(|e| e.operation_id.clone())
+        .filter(|e| !undone.contains(&e.operation_id))
         .collect())
 }
 
@@ -1818,7 +1855,7 @@ pub fn ops_of_note(project: &crate::project::Project, id: &str, cannot_say: &str
 ///
 /// **Measured from the log's own stamps, never from the agent's word.** The lines are the same ones
 /// [`ops_of_note`] names — applied, stamped with the note, not since taken back — and each one's
-/// footprint ([`footprint`]) is the placements it added, removed or moved. A placement that was written
+/// footprint (`footprint`) is the placements it added, removed or moved. A placement that was written
 /// and then moved again appears once, at the position its first write put it: the answer is *what the
 /// turn touched*, and moving a piece twice touched it once.
 pub fn touched_of_note(
@@ -1826,18 +1863,8 @@ pub fn touched_of_note(
     id: &str,
     open: &crate::project::OpenMap,
 ) -> Result<Vec<String>, crate::ops::Refusal> {
-    let entries = crate::ops::read_entries_strict(project, "which pieces the note's work touched")?;
-    let undone: std::collections::HashSet<&str> = entries
-        .iter()
-        .filter(|e| e.undoes.is_some())
-        .filter_map(|e| e.undoes.as_deref())
-        .collect();
     let mut touched: Vec<String> = Vec::new();
-    for line in entries
-        .iter()
-        .filter(|e| e.outcome == "applied" && e.note.as_deref() == Some(id) && e.undoes.is_none())
-        .filter(|e| !undone.contains(e.operation_id.as_str()))
-    {
+    for line in &lines_of_note(project, id, "which pieces the note's work touched")? {
         for placement in footprint(line, &open.map).placements {
             if !touched.contains(&placement) {
                 touched.push(placement);

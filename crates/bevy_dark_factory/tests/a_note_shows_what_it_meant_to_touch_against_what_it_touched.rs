@@ -33,17 +33,15 @@ use bevy::prelude::*;
 use bevy::remote::{RemoteMethodSystemId, RemoteMethods};
 use bevy::time::TimeUpdateStrategy;
 use bevy_oracle::{Answer, Checks, Error, Request, Response, Transport};
-use bevy_dark_factory::after_edit::{AgentEdit, run_due_with};
+use bevy_dark_factory::after_edit::{AgentEdit, DeclaredForTurns, checks_with_the_turn, run_due};
+use bevy_dark_factory::ops;
+use blueprint_model::notes::STATEMENTS_MAX;
 use bevy_dark_factory::harness;
 use bevy_dark_factory::turn_ledger::{LabelsDir, ShotImage, TurnLedger};
 use bevy_dark_factory::turn_store::{self, LEDGER_FILE};
 use serde_json::{Value, json};
 
 use crate::fixtures;
-
-/// **How many declarative statements one claim may carry.** Two statements are a shape and a material;
-/// three is the whole of a small change, and the research's "the parts of the action" is a short list.
-const DECLARATIONS_MAX: usize = 3;
 
 /// One frame of the test clock, seconds.
 const FRAME: f32 = 1.0 / 60.0;
@@ -219,9 +217,15 @@ fn a_claim_without_a_write_set_declares_nothing() {
 }
 
 /// **4: the after-edit runner asks the statement, and a finding about it is a finding like any other.**
+///
+/// **Through the production path** (review of #714, item 1). The editor merges a turn's declared
+/// statements into the check set it hands the runner (`checks_with_the_turn`, which `spawn_checks` calls),
+/// and the record of what each turn's note declared is read from the note's own history by
+/// `DeclaredForTurns::of`. This proves both halves with the stand-in model the other after-edit tests use,
+/// so what it asserts about the promise being asked is what the editor does.
 #[test]
-fn a_declared_statement_is_asked_by_the_after_edit_runner() {
-    /// A stand-in model: it says yes to the declared statement and no to everything else.
+fn the_editors_check_set_carries_the_turns_declared_statements_and_the_runner_asks_them() {
+    /// A stand-in model: yes to the declared statement, no to everything else.
     struct Scene;
     impl Transport for Scene {
         fn endpoint(&self) -> String {
@@ -239,6 +243,22 @@ fn a_declared_statement_is_asked_by_the_after_edit_runner() {
             Ok(Response { model: None, answers, usage: None })
         }
     }
+    // **The note's declaration, read the way the queue reads it**: from the note's history, which is where
+    // the claim wrote it.
+    let (mut app, _labels) = editor("runner");
+    let id = a_claimed_note(&mut app);
+    let notes = blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(
+        &app.world().resource::<bevy_dark_factory::project::OpenMap>().map_path,
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let statements = DeclaredForTurns::of(&notes, &id);
+    assert_eq!(statements, vec!["the wall runs the full length of the gallery".to_owned()], "the note's claim is where the promise is read");
+
+    // **The editor's own check set with the turn's promise over it**, which is what `spawn_checks` runs.
+    let checks = checks_with_the_turn(Checks::builtin(), &statements);
+    assert!(checks.get("declared-1").is_some(), "the promise is one more check of the same set");
+    assert_eq!(checks.get("declared-1").map(|c| c.after_edit), Some(true), "it runs after an edit, as the named ones do");
+
     let edit = AgentEdit {
         seq: 7,
         op: "placement_move".into(),
@@ -251,8 +271,7 @@ fn a_declared_statement_is_asked_by_the_after_edit_runner() {
         out.insert("after".to_string(), "data:after".to_string());
         out
     };
-    let statements = vec!["the wall runs the full length of the gallery".to_owned()];
-    let reports = run_due_with(&[edit], &Checks::builtin(), &Scene, &capture, &statements);
+    let reports = run_due(&[edit], &checks, &Scene, &capture);
     assert_eq!(reports.len(), 1);
     let found: Vec<&str> = reports[0].findings.iter().filter(|f| f.found).map(|f| f.check.as_str()).collect();
     assert_eq!(found, vec!["declared-1"], "the statement is judged as its own question: {:?}", reports[0].findings);
@@ -261,5 +280,124 @@ fn a_declared_statement_is_asked_by_the_after_edit_runner() {
         "the finding reaches the journal like any other: {:?}",
         reports[0].journal_lines()
     );
-    let _ = DECLARATIONS_MAX;
+}
+
+/// **4b: a turn with no declaration is asked nothing extra**, so the merge is the editor's checks alone.
+#[test]
+fn a_turn_with_no_declaration_adds_no_check() {
+    let before = Checks::builtin();
+    let after = checks_with_the_turn(before.clone(), &[]);
+    assert_eq!(after.checks.len(), before.checks.len(), "no statement, no check");
+    assert!(after.get("declared-1").is_none());
+}
+
+/// **5 (item 4): the declaration's limits are constants with units, and each is refused with a sentence.**
+#[test]
+fn a_claim_past_the_limits_is_refused_naming_the_bound_and_changes_nothing() {
+    let (mut app, _labels) = editor("limits");
+    assert_eq!(
+        apply(
+            &mut app,
+            "note_add",
+            json!({"anchors": [{"subject": {"region": {"rect": [4.0, 4.0, 7.0, 7.0]}}, "role": "change"}], "text": "tidy the wall"}),
+        )
+        .get("outcome"),
+        Some(&json!("applied"))
+    );
+    assert_eq!(apply(&mut app, "note_send", json!({})).get("outcome"), Some(&json!("applied")));
+
+    // **One statement past the character bound.** Named with its number and the bound, and it says it was
+    // never trimmed: half a statement is a question about something else.
+    let long = "a".repeat(blueprint_model::notes::STATEMENT_CHARS_MAX + 1);
+    let refused = apply(&mut app, "note_claim", json!({"id": "n1", "agent": "omp", "statements": [long]}));
+    assert_eq!(refused.get("outcome"), Some(&json!("refused")), "a statement past the bound is refused: {refused}");
+    let why = refused["refusal"].as_str().unwrap_or_default();
+    assert!(why.contains(&blueprint_model::notes::STATEMENT_CHARS_MAX.to_string()), "the refusal names the bound: {why}");
+    assert!(why.contains("never trimmed"), "and says it is not cut: {why}");
+
+    // **More writes than a claim may name.** The bound is in ids, and the refusal says why the note is the
+    // thing to widen rather than the list the thing to carry.
+    let too_many: Vec<String> = (0..=blueprint_model::notes::WRITES_MAX).map(|n| format!("site/wall@{n}")).collect();
+    let refused = apply(&mut app, "note_claim", json!({"id": "n1", "agent": "omp", "writes": too_many}));
+    assert_eq!(refused.get("outcome"), Some(&json!("refused")), "a write set past the bound is refused: {refused}");
+    let why = refused["refusal"].as_str().unwrap_or_default();
+    assert!(why.contains(&blueprint_model::notes::WRITES_MAX.to_string()), "the refusal names the bound: {why}");
+
+    // **More statements than a claim may carry**, and the same count the schema states.
+    let many: Vec<String> = (0..=STATEMENTS_MAX).map(|n| format!("wall {n} stands")).collect();
+    let refused = apply(&mut app, "note_claim", json!({"id": "n1", "agent": "omp", "statements": many}));
+    assert_eq!(refused.get("outcome"), Some(&json!("refused")));
+    assert!(refused["refusal"].as_str().unwrap_or_default().contains(&STATEMENTS_MAX.to_string()), "{refused}");
+
+    // **The schema states the same bounds**, so a caller reading it is told before it is refused.
+    let claim = ops::find("note_claim").expect("`note_claim` is registered");
+    let schema = claim.schema();
+    assert_eq!(schema["properties"]["writes"]["maxItems"], json!(blueprint_model::notes::WRITES_MAX));
+    assert_eq!(schema["properties"]["statements"]["maxItems"], json!(STATEMENTS_MAX));
+    assert_eq!(schema["properties"]["statements"]["items"]["maxLength"], json!(blueprint_model::notes::STATEMENT_CHARS_MAX));
+
+    // **And the note was never claimed**, so nothing was half written.
+    let notes = blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(
+        &app.world().resource::<bevy_dark_factory::project::OpenMap>().map_path,
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(notes.get("n1").map(blueprint_model::notes::Note::status), Some("sent"), "a refused declaration takes no lease");
+}
+
+/// **5a: a renewal or a release carrying the claim's fields is refused**, not silently dropped.
+#[test]
+fn a_renewal_or_release_that_carries_a_declaration_is_refused() {
+    let (mut app, _labels) = editor("lease_fields");
+    let id = a_claimed_note(&mut app);
+    for op in ["note_renew", "note_release"] {
+        let refused = apply(&mut app, op, json!({"id": id, "agent": "omp", "statements": ["a wall stands"]}));
+        assert_eq!(refused.get("outcome"), Some(&json!("refused")), "`{op}` takes no `statements`: {refused}");
+        let why = refused["refusal"].as_str().unwrap_or_default();
+        assert!(why.contains("writes") && why.contains("claim"), "the refusal says where a declaration lives: {why}");
+    }
+    // **The lease stands and the claim's statement is the one asked**: neither call changed anything.
+    let notes = blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(
+        &app.world().resource::<bevy_dark_factory::project::OpenMap>().map_path,
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let declaration = notes.get(&id).and_then(blueprint_model::notes::Note::declaration).expect("the claim's declaration");
+    assert_eq!(declaration.statements, vec!["the wall runs the full length of the gallery".to_owned()]);
+}
+
+/// **5b: a note reopened and claimed again with no declaration is asked nothing of the previous turn.**
+///
+/// `note_undo_work` reopens a resolved note and sends it again; an agent that claims it without declaring
+/// anything starts a turn that promised nothing. The search for the declaration stops at the newest
+/// `Claimed`, so the previous turn's statement is neither drawn on the card nor asked of the new picture.
+#[test]
+fn a_note_claimed_again_with_no_declaration_does_not_inherit_the_previous_turns_statements() {
+    let (mut app, _labels) = editor("reclaim");
+    let id = a_claimed_note(&mut app);
+    assert_eq!(apply(&mut app, "placement_move", json!({"id": "p1", "at": [6.0, 5.5]})).get("outcome"), Some(&json!("applied")));
+    assert_eq!(
+        apply(&mut app, "note_resolve", json!({"id": id, "agent": "omp", "summary": "tidied", "captures": ["before.png", "after.png"]})).get("outcome"),
+        Some(&json!("applied"))
+    );
+    let path = blueprint_model::notes::path_for_map(&app.world().resource::<bevy_dark_factory::project::OpenMap>().map_path);
+    let resolved = blueprint_model::notes::Notes::load(&path).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        resolved.get(&id).and_then(blueprint_model::notes::Note::declaration).map(|d| d.statements),
+        Some(vec!["the wall runs the full length of the gallery".to_owned()]),
+        "the first turn's promise is in the record"
+    );
+
+    // **The person reopens it and the agent claims again, declaring nothing.**
+    assert_eq!(apply(&mut app, "note_undo_work", json!({"id": id})).get("outcome"), Some(&json!("applied")));
+    assert_eq!(apply(&mut app, "note_claim", json!({"id": id, "agent": "omp"})).get("outcome"), Some(&json!("applied")));
+
+    let again = blueprint_model::notes::Notes::load(&path).unwrap_or_else(|e| panic!("{e}"));
+    let note = again.get(&id).expect("the note stands");
+    // **The promise is not inherited**: what the reopened note reads is this turn's, and this turn
+    // declared nothing, so there is no declaration to draw or to ask.
+    assert!(
+        note.declaration().is_none(),
+        "a claim that declared nothing inherits nothing: {:?}",
+        note.declaration()
+    );
+    assert_eq!(DeclaredForTurns::of(&again, &id), Vec::<String>::new(), "so the turn is asked nothing of the last one");
 }

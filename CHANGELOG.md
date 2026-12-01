@@ -2,6 +2,10 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-12-01
+
+- **ns19-declare-review** `637a5928` The turn's declared statements are asked by the after-edit runner, the card draws them, and each limit is named *No clip: internal wiring and bounds; proved by a_note_shows_what_it_meant_to_touch_against_what_it_touched and a_note_card_draws_what_it_meant_to_touch*
+
 ## 2026-11-30
 
 - **ns19-declare** `637a5928` A note's claim declares what its turn will touch, and the resolve says which pieces it touched without saying so *No clip: visible, not yet recorded: fleet worker*

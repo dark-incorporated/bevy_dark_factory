@@ -342,9 +342,13 @@ pub enum What {
 /// elements and applies a prompt to them all at once, then this whole interaction is considered as one
 /// revertible operation"*).
 ///
-/// **It lives in the note's history, not in a field of [`Note`]**: the history is the note's own
-/// append-only record, so a declaration made and a measurement taken are two events of that record and
-/// nothing a reader of an older file has to know about.
+/// # It lives in the history, and the history is additive
+///
+/// **Not a field of [`Note`]** (which eight protected `Note { .. }` literals construct whole), so a
+/// declaration and its measurement are two [`What`] events of the note's own append-only record. That
+/// is the shape change [`Event`] now carries: an older build reading this file meets `what: !declared`
+/// and says so by name — the file's version is unchanged because every variant added to [`What`] before
+/// it (Stopped, Widened) landed the same way, and `docs/guide/data-files.md` records the policy.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Declaration {
@@ -370,6 +374,21 @@ pub struct Declaration {
 /// material; three is the whole of a small change, and past that a claim is a second note.
 pub const STATEMENTS_MAX: usize = 3;
 
+/// **How many placements one claim may declare it will touch**, in ids (#714). The note's brief promises
+/// an answer that does not grow with the map, and a declaration is written into that answer, so it is
+/// bounded like every other list there: a work area is a handful of cells plus a margin, and a claim
+/// naming more pieces than this is a claim about a room, which is a note the person should widen rather
+/// than a list the brief should carry. Stated in ids, and refused rather than cut, so a claim never
+/// means less than it said.
+pub const WRITES_MAX: usize = 24;
+
+/// **The longest one declarative statement may be**, in characters (#714). A statement becomes one
+/// question of the turn, and [`crate::notes`]'s sibling question wording refuses a line past 240 (a
+/// paragraph is not a yes/no); a statement is held to the shorter bound here so the claim's own refusal
+/// names it rather than the turn record skipping it later. Refused, never trimmed: a question about
+/// half of what was declared is not about what was declared.
+pub const STATEMENT_CHARS_MAX: usize = 200;
+
 impl Declaration {
     /// What this declaration says in one line, for a receipt: the write set and the statements, both
     /// counted when long, so a claim of forty pieces is one number and not forty ids.
@@ -379,21 +398,35 @@ impl Declaration {
             1..=3 => format!("touch {}", self.writes.join(", ")),
             n => format!("touch {n} placements"),
         };
+        // **The count only**: the card draws every statement on its own behind this line, so naming one
+        // here would print it twice (#714 review, item 3's test caught it).
         match self.statements.len() {
             0 => writes,
-            1 => format!("{writes}: {}", self.statements[0]),
+            1 => format!("{writes}, 1 statement"),
             n => format!("{writes}, {n} statements"),
         }
     }
 
     /// **Whether this declaration may be made on note `id`**, and why not: it must say something (a
-    /// write set or a statement), it may carry at most [`STATEMENTS_MAX`] statements, and none of them
-    /// may be blank. Checked by the claim *before* it takes the lease and by
-    /// [`Notes::declare`] for a caller that writes one directly, so the two doors refuse the same
-    /// declaration in the same words.
+    /// write set or a statement), it may carry at most [`WRITES_MAX`] placements and [`STATEMENTS_MAX`]
+    /// statements, and no statement may be blank or past [`STATEMENT_CHARS_MAX`]. Checked by the claim
+    /// *before* it takes the lease and by [`Notes::declare`] for a caller that writes one directly, so
+    /// the two doors refuse the same declaration in the same words.
+    ///
+    /// **Every limit is a constant with its unit in the name**, and each is refused rather than cut:
+    /// the declaration is what the card draws and what the turn asks, so a shortened one would be a
+    /// promise nobody made (and the brief's byte bound, which the declaration is written into, needs the
+    /// bound to be real rather than hoped for).
     pub fn validate(&self, id: &str) -> Result<(), String> {
         if self.writes.is_empty() && self.statements.is_empty() {
             return Err(format!("notes: {id}'s claim names neither a write set nor a statement, so there is nothing to declare"));
+        }
+        if self.writes.len() > WRITES_MAX {
+            return Err(format!(
+                "notes: {id}'s claim says it will touch {} placements, and a claim names at most {WRITES_MAX}; \
+                 a change that broad is a note the person should widen, not a write set. Nothing was changed.",
+                self.writes.len()
+            ));
         }
         if self.statements.len() > STATEMENTS_MAX {
             return Err(format!(
@@ -401,8 +434,19 @@ impl Declaration {
                 self.statements.len()
             ));
         }
-        if let Some(blank) = self.statements.iter().position(|s| s.trim().is_empty()) {
-            return Err(format!("notes: {id}'s statement {} is empty, so it says nothing to check", blank + 1));
+        for (at, statement) in self.statements.iter().enumerate() {
+            if statement.trim().is_empty() {
+                return Err(format!("notes: {id}'s statement {} is empty, so it says nothing to check", at + 1));
+            }
+            let length = statement.chars().count();
+            if length > STATEMENT_CHARS_MAX {
+                return Err(format!(
+                    "notes: {id}'s statement {} is {length} characters, and a statement is at most \
+                     {STATEMENT_CHARS_MAX}; it is never trimmed, because a question about half of it is not \
+                     about what was declared. Nothing was changed.",
+                    at + 1
+                ));
+            }
         }
         Ok(())
     }
@@ -719,23 +763,43 @@ impl Note {
         !matches!(self.state, State::Resolved { .. } | State::Kept { .. })
     }
 
-    /// **What this note's claim said the turn would touch, with the measurement if it has one**
-    /// (#714, NS-19): the newest [`What::Measured`] if the note is resolved, else the newest
-    /// [`What::Declared`]. `None` for a note whose claim declared nothing.
+    /// **The declaration the note is being worked under now**, with the measurement once the turn is
+    /// over (#714, NS-19): the newest [`What::Measured`] if the note is resolved, else the newest
+    /// [`What::Declared`]. `None` for a note whose claim declared nothing, and for one worked with no
+    /// declaration at all.
     ///
-    /// **Read from the history**, which is where a declaration and its measurement live, so a note from
-    /// before #714 reads as one nothing was declared on and a resolved note carries both halves.
+    /// **The search stops at the newest [`What::Claimed`]**: a lease begun with no declaration starts a
+    /// turn that promised nothing, so it must not inherit the statement a previous agent declared before
+    /// the note was reopened (`note_undo_work` sends it again) or another one worked it. Reading past the
+    /// claim would ask the new turn the old turn's sentence, which is a question about work nobody
+    /// promised.
+    ///
+    /// **The measurement is still read over the whole history**: it is written by the resolve, which
+    /// can follow a claim at any point, and the note is done when it lands, so it is this note's account
+    /// and not an earlier turn's.
     pub fn declaration(&self) -> Option<Declaration> {
-        let measured = self.history.iter().rev().find_map(|e| match &e.what {
+        // **Both searches stop at the newest claim** (#714 review, item 5b): a claim that declared nothing
+        // starts a turn that promised nothing, and the measurement belongs to the turn that promised —
+        // so neither the previous turn's statement nor its `touched` is this turn's.
+        let in_this_turn = || {
+            self.history
+                .iter()
+                .rev()
+                .take_while(|e| !matches!(e.what, What::Claimed { .. }))
+        };
+        let measured = in_this_turn().find_map(|e| match &e.what {
             What::Measured { declaration } => Some(declaration.clone()),
             _ => None,
         });
-        let declared = self.history.iter().rev().find_map(|e| match &e.what {
+        if measured.is_some() {
+            return measured;
+        }
+        in_this_turn().find_map(|e| match &e.what {
             What::Declared { declaration } => Some(declaration.clone()),
             _ => None,
-        });
-        measured.or(declared)
+        })
     }
+
 }
 
 /// Every note of one map.

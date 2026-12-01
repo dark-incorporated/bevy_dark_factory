@@ -362,6 +362,32 @@ impl TurnLedger {
         self.open.is_some()
     }
 
+    /// **The statements the note's claim declared for the turn in flight** (#714, NS-19): what the
+    /// after-edit runner asks of its after picture, read from the note the agent is working.
+    ///
+    /// **Where they come from.** A turn is opened by the agent's first write, and that write is the
+    /// claim while a note is held, so the declaration is in the note's own history by the time this is
+    /// read: [`crate::note_brief`]'s rule, the note is the record and the ledger is the picture. Empty
+    /// with no project, no map, no note held, or a claim that declared nothing — so a turn with no
+    /// promise asks none.
+    pub fn declared_in_flight(&self, project: Option<&crate::project::Project>, open: Option<&crate::project::OpenMap>) -> Vec<String> {
+        let (Some(project), Some(open)) = (project, open) else {
+            return Vec::new();
+        };
+        let Some((id, _)) = crate::ops_notes::held_note(&crate::ops::Ctx {
+            project: Some(project.clone()),
+            open: Some(open.clone()),
+            ..crate::ops::Ctx::default()
+        }) else {
+            return Vec::new();
+        };
+        blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(&open.map_path))
+            .ok()
+            .and_then(|notes| notes.get(&id).and_then(|note| note.declaration()))
+            .map(|declaration| declaration.statements)
+            .unwrap_or_default()
+    }
+
     /// **The before picture of the turn that is open**, as the ledger holds it: the picture taken when the
     /// agent's first write arrived, so it is the frame the person was looking at (#460). `None` with no turn
     /// open, `Some` with the reason when the picture did not land — exactly one of the two is set, as
