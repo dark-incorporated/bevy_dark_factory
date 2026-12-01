@@ -56,6 +56,12 @@ WATCHED = (
     # so it was never inspected and its budget test failed beside 2,000 others while this script said the tree was
     # clean. Naming the module is the script's own mechanism for "inspect every test here".
     "the_assessor_grades_each_turns_questions",
+    # **The quit watchdog's two modules** (owner, 2026-12-01): `a_quit_stuck_on_a_shell_that_ignores_hangup_ends_the_process_itself_inside_the_deadline`
+    # refused the Night Shift series' third gate and `the_action_runs_after_the_grace_and_not_before` a lane's predone (239.7 ms against a
+    # 300 ms grace), both from CPU starvation. Naming the modules makes the script inspect every test in them, which is why the filter
+    # names each clock-reading test of both and not only the two that refused.
+    "a_stuck_quit_ends_the_process_itself",
+    "a_quit_that_does_not_finish_is_ended",
 )
 #: A frame-budget assert. Read by any test file, watched module or not: this is the rule's own subject.
 BUDGET = re.compile(r"\b(UiFrame|MAX_MS_PER_FRAME)\b")

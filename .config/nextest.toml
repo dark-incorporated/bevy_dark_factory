@@ -37,5 +37,10 @@ filter = '''test(=the_profile_names_a_system_the_frame_ran::with_recording_off_t
 | test(=the_animation_watch_follows_the_project_index::a_glb_touched_every_twenty_milliseconds_is_measured_only_after_the_touching_stops)
 | test(=terminal::tests::a_session_knows_when_its_shell_has_left)
 | test(=the_assessor_grades_each_turns_questions::the_editors_frames_stay_in_budget_while_a_batch_runs)
+| test(=a_stuck_quit_ends_the_process_itself::a_quit_stuck_on_a_shell_that_ignores_hangup_ends_the_process_itself_inside_the_deadline)
+| test(=a_stuck_quit_ends_the_process_itself::a_second_press_after_the_debounce_ends_the_process_itself_at_once)
+| test(=a_stuck_quit_ends_the_process_itself::a_quit_that_has_to_end_the_process_ends_the_terminals_shell_too)
+| test(=a_quit_that_does_not_finish_is_ended::the_action_runs_after_the_grace_and_not_before)
+| test(=a_quit_that_does_not_finish_is_ended::nothing_is_armed_until_the_app_exits_and_a_second_exit_arms_nothing_more)
 '''
 threads-required = "num-cpus"
