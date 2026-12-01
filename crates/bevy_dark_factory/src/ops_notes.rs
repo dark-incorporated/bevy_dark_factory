@@ -1372,6 +1372,7 @@ impl Operation for NoteStop {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Stop a held note where it stands, keeping the work done so far and refusing the agent's next write under it.",
             "required": ["id"],
             "properties": {
                 "id": {"type": "string", "description": "The held note to stop. Its stamps so far are kept as the note's work, the note becomes done, and the agent's next write under it is refused."},
