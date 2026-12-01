@@ -1529,8 +1529,10 @@ fn draw_the_look_chip(
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CueState(pub Cue);
 
-/// How far in from the viewport's top-left corner the chip stands, pixels.
-const CHIP_INSET: f32 = 12.0;
+/// **How far in from the viewport's top-left corner the cue stands**, logical px. Public because the anchor is a
+/// fact about the shell a reader checks — `tests/the_shell_keeps_its_floors_at_every_window.rs` holds the cue's
+/// corner inside the window at every size (NS-25, #727).
+pub const CHIP_INSET: f32 = 12.0;
 
 /// **The map-space box a frame resolved to**, so two follows can be told apart by where they go
 /// rather than by which request raised them.
