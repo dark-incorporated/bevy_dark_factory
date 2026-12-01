@@ -189,8 +189,9 @@ fn a_notes_undo_work_is_counted_as_one_change_and_the_look_passes_it() {
         "a note's undo of its own map work is not counted, so a piece leaving the person's map goes unreported"
     );
 
-    // **The Look takes it**, and the cursor passes it — framed, because the pieces were on the map when the
-    // change was made and its box is theirs.
+    // **The Look takes it**, and the cursor passes it — named for one step, not framed: `NoteUndoWork`'s
+    // `shows` is `Shown::Note`, so `request_of` has no box for it, and the walk says what the change was
+    // and moves the watermark on.
     let cursor_before = app.world().resource::<Looked>().seq();
     press_the_look_chord(&mut app);
     for _ in 0..frames_of(bevy_dark_factory::follow::FOLLOW_EASE_S + FRAME) {
