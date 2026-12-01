@@ -87,11 +87,24 @@ fn plan(app: &mut App) -> String {
     )
 }
 
-/// **A two-step turn with one person's own edit in the middle of it**, and the hand-back that closes it.
+/// **The plan re-sent as the agent works**: which step is `doing` is what the log names, and it is the only
+/// thing that says which step an operation ran under (#739, the director's rule).
+fn replan(app: &mut App, first: &str, second: &str) -> String {
+    apply(
+        app,
+        "plan_set",
+        serde_json::json!({"items": [{"text": first, "status": "done"}, {"text": second, "status": "doing"}]}),
+    )
+}
+
+/// **A two-step turn with one person's own edit in the middle of it**, and the hand-back that closes it. The
+/// agent re-sends its plan once, as an agent working through a plan does, so the first operation ran under
+/// step one and the second under step two.
 fn a_two_step_turn(tag: &str) -> App {
     let mut app = editor(tag);
     let planned = plan(&mut app);
     let first = apply(&mut app, "placement_add", serde_json::json!({"piece": "crate", "at": [4.0, 1.0]}));
+    let moved = replan(&mut app, STEP_ONE, STEP_TWO);
     // **The person's own edit, between the agent's two**: the entry that has to show inside the turn. Its own
     // piece, because the agent's calls and a click draw from the same id counter and two `crate@1`s would be
     // refused by the map's own check rather than measured.
@@ -104,7 +117,7 @@ fn a_two_step_turn(tag: &str) -> App {
         serde_json::json!({
             "title": "three crates",
             "summary": "laid three crates along the wall",
-            "operation_ids": [planned, first, second],
+            "operation_ids": [planned, first, moved, second],
         }),
     );
     assert!(!answer.to_string().contains("refused"), "the presentation was refused: {answer}");
@@ -170,7 +183,7 @@ fn the_operation_sentences(log: &[Entry], ids: &[String]) -> Vec<String> {
 fn step_rows(rows: &[String]) -> Vec<&String> {
     rows.iter()
         .filter(|label| {
-            ["done: ", "doing: ", "not started: "].iter().any(|word| label.starts_with(word))
+            ["not started: ", "in progress: ", "done: ", "skipped: "].iter().any(|word| label.starts_with(word))
         })
         .collect()
 }
@@ -231,7 +244,6 @@ fn a_turn_with_no_plan_shows_one_step() {
         }),
     );
     updates(&mut app, 3);
-
     let rows = drawn_rows(&mut app);
     let steps = step_rows(&rows);
     assert_eq!(steps.len(), 1, "a turn with no plan is one step, not none: {rows:?}");
@@ -312,6 +324,28 @@ fn a_click_on_a_step_row_is_not_a_jump() {
     );
 }
 
+/// **Cmd+Z**, the chord a person presses, as a real key through the key systems.
+fn cmd_z(app: &mut App) {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    let held = bevy_dark_factory::keys::MOD_KEYS[0];
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(held);
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyZ,
+            logical_key: Key::Character("z".into()),
+            state,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+    }
+    app.update();
+    app.update();
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(held);
+    updates(app, 3);
+}
+
 /// **A click on a drawn row**, as a mouse sends it: gooey's own observer answers the same event a real pointer does.
 fn click(app: &mut App, row: Entity) {
     use bevy::picking::backend::HitData;
@@ -333,4 +367,238 @@ fn click(app: &mut App, row: Entity) {
         count: 1,
     });
     app.update();
+}
+
+/// **An uneven turn: the plan's own statuses put one operation under the first step and three under the second.**
+///
+/// The plan is [A `doing`, B `pending`]; one operation runs; the plan is re-sent as [A `done`, B `doing`]; three
+/// more run. **A holds 1 and B holds 3**, which an even split can never say: it would give 2 and 2. This is the
+/// director's failing case, and it failed on the code that shared the work out evenly.
+#[test]
+fn the_plan_says_which_step_each_operation_ran_under_not_a_share() {
+    let mut app = editor("uneven");
+    let planned = apply(
+        &mut app,
+        "plan_set",
+        serde_json::json!({"items": [{"text": STEP_ONE, "status": "doing"}, {"text": STEP_TWO, "status": "pending"}]}),
+    );
+    let one = apply(&mut app, "placement_add", serde_json::json!({"piece": "crate", "at": [3.0, 1.0]}));
+    let moved = replan(&mut app, STEP_ONE, STEP_TWO);
+    let two = apply(&mut app, "placement_add", serde_json::json!({"piece": "crate", "at": [5.0, 1.0]}));
+    let three = apply(&mut app, "placement_add", serde_json::json!({"piece": "crate", "at": [7.0, 1.0]}));
+    let four = apply(&mut app, "placement_add", serde_json::json!({"piece": "crate", "at": [9.0, 1.0]}));
+    call(
+        &mut app,
+        "blueprint/present",
+        serde_json::json!({
+            "title": "four crates",
+            "summary": "laid four crates along the wall",
+            "operation_ids": [planned, one, moved, two, three, four],
+        }),
+    );
+    updates(&mut app, 3);
+
+    let log = the_log(&app);
+    let sentence = |id: &str| {
+        the_operation_sentences(&log, &[id.to_owned()])
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("the log holds no sentence for `{id}`"))
+    };
+    let rows = drawn_rows(&mut app);
+    let at = |label: &str| {
+        rows.iter()
+            .position(|row| row.contains(label))
+            .unwrap_or_else(|| panic!("no row says `{label}`: {rows:?}"))
+    };
+
+    // **One operation under A, and the other three under B**, read off the rows' own order: the row for a
+    // sentence lies after its step's row and before the next step's.
+    let a = at(&format!("done: {STEP_ONE}"));
+    let b = at(STEP_TWO);
+    let one_at = at(&sentence(&one));
+    for id in [&two, &three, &four] {
+        let under = at(&sentence(id));
+        assert!(
+            one_at > a && one_at < b,
+            "the operation that ran while `{STEP_ONE}` was `doing` sits under it: {rows:?}"
+        );
+        assert!(under > b, "`{id}` ran while `{STEP_TWO}` was `doing`, so it sits under it: {rows:?}");
+    }
+    assert_eq!(
+        rows[a + 1..b].iter().filter(|row| row.starts_with("placed ")).count(),
+        1,
+        "step one holds exactly the one operation the plan named it for, and no share of the rest: {rows:?}"
+    );
+}
+
+/// **An operation before any `plan_set` sits under `no step in progress`**, because the log names no step for it
+/// and a step is never guessed.
+#[test]
+fn an_operation_before_any_plan_sits_under_no_step() {
+    let mut app = editor("before_plan");
+    let early = apply(&mut app, "placement_add", serde_json::json!({"piece": "crate", "at": [3.0, 1.0]}));
+    let planned = plan(&mut app);
+    let late = apply(&mut app, "placement_add", serde_json::json!({"piece": "crate", "at": [5.0, 1.0]}));
+    call(
+        &mut app,
+        "blueprint/present",
+        serde_json::json!({
+            "title": "two crates",
+            "summary": "laid two crates along the wall",
+            "operation_ids": [early, planned, late],
+        }),
+    );
+    updates(&mut app, 3);
+
+    let rows = drawn_rows(&mut app);
+    let no_step = rows
+        .iter()
+        .position(|row| row.contains(bevy_dark_factory::turn_steps::NO_STEP))
+        .unwrap_or_else(|| panic!("a row says there was no step in progress: {rows:?}"));
+    let log = the_log(&app);
+    let early_sentence = the_operation_sentences(&log, &[early]).remove(0);
+    let early_at = rows
+        .iter()
+        .position(|row| *row == early_sentence)
+        .unwrap_or_else(|| panic!("the early operation has a row: {rows:?}"));
+    assert!(early_at > no_step, "the operation from before any plan sits under `no step in progress`: {rows:?}");
+    // **And the one that ran under the plan does not.**
+    let late_sentence = the_operation_sentences(&log, &[late]).remove(0);
+    let late_at = rows.iter().position(|row| *row == late_sentence).expect("the later operation has a row");
+    assert!(late_at < no_step, "the operation from after the plan sits under its step, not the no-step row: {rows:?}");
+}
+
+/// **Two items `doing` at once is a plan that does not say which step it is on**, so the operation after it sits
+/// under `no step in progress` rather than being given to either.
+#[test]
+fn two_steps_in_progress_put_the_next_operation_under_no_step() {
+    let mut app = editor("two_doing");
+    // **The plan is one of the turn's own lines**, cited, because that is where the log says which step was in
+    // progress: a `plan_set` outside the turn says nothing about what the turn ran under.
+    let planned = apply(
+        &mut app,
+        "plan_set",
+        serde_json::json!({"items": [
+            {"text": STEP_ONE, "status": "doing"},
+            {"text": STEP_TWO, "status": "doing"}
+        ]}),
+    );
+    let worked = apply(&mut app, "placement_add", serde_json::json!({"piece": "crate", "at": [5.0, 1.0]}));
+    // **A second operation, because a turn of one is not grouped** (`group_turn` leaves it alone).
+    let also = apply(&mut app, "placement_add", serde_json::json!({"piece": "crate", "at": [7.0, 1.0]}));
+    call(
+        &mut app,
+        "blueprint/present",
+        serde_json::json!({
+            "title": "two crates",
+            "summary": "laid two crates while two steps were in progress",
+            "operation_ids": [planned, worked, also],
+        }),
+    );
+    updates(&mut app, 3);
+
+    let rows = drawn_rows(&mut app);
+    let no_step = rows
+        .iter()
+        .position(|row| row.contains(bevy_dark_factory::turn_steps::NO_STEP))
+        .unwrap_or_else(|| panic!("a row says there was no step in progress: {rows:?}"));
+    let log = the_log(&app);
+    let sentence = the_operation_sentences(&log, &[worked]).remove(0);
+    let at = rows.iter().position(|row| *row == sentence).expect("the operation has a row");
+    assert!(at > no_step, "an operation run while two steps were `doing` has no step: {rows:?}");
+}
+
+/// **A step's words are the agent's own**, from the turn's last plan: `not started`, `in progress`, `done`,
+/// `skipped` — the plan's four statuses, not a state this module worked out.
+#[test]
+fn a_step_reads_the_word_the_agents_last_plan_gave_it() {
+    let mut app = editor("step_words");
+    let planned = apply(
+        &mut app,
+        "plan_set",
+        serde_json::json!({"items": [
+            {"text": STEP_ONE, "status": "done"},
+            {"text": STEP_TWO, "status": "doing"},
+            {"text": "not do the third", "status": "skipped"},
+            {"text": "come back to the fourth", "status": "pending"}
+        ]}),
+    );
+    // **Two operations, because a turn of one is not grouped** (`group_turn` leaves it alone), and the step rows
+    // live under a grouped turn.
+    let worked = apply(&mut app, "placement_add", serde_json::json!({"piece": "crate", "at": [5.0, 1.0]}));
+    let also = apply(&mut app, "placement_add", serde_json::json!({"piece": "crate", "at": [7.0, 1.0]}));
+
+    call(
+        &mut app,
+        "blueprint/present",
+        serde_json::json!({
+            "title": "a plan of four",
+            "summary": "laid one crate under the plan's second step",
+            "operation_ids": [planned, worked, also],
+        }),
+    );
+    updates(&mut app, 3);
+
+    let rows = drawn_rows(&mut app);
+    for want in [
+        format!("done: {STEP_ONE}"),
+        format!("in progress: {STEP_TWO}"),
+        "skipped: not do the third".to_owned(),
+        "not started: come back to the fourth".to_owned(),
+    ] {
+        assert!(
+            rows.iter().any(|row| row.contains(&want)),
+            "the step row reads `{want}`, the agent's own word: {rows:?}"
+        );
+    }
+}
+
+/// **An operation a person took back says so on its own row, and its step row is untouched.**
+///
+/// The person's Cmd+Z is the real path a person takes — a click on the newest row of the drawn history list
+/// (`click_history_line_for_test`, the same one `a_click_on_a_line_steps_back_to_it` drives) — and the mark comes
+/// from `ops::standing`, the one rule, so a change that is gone cannot read as work still to check.
+#[test]
+fn an_operation_taken_back_says_so_and_its_step_does_not_change() {
+    let mut app = editor("taken_back");
+    let planned = plan(&mut app);
+    let first = apply(&mut app, "placement_add", serde_json::json!({"piece": "crate", "at": [4.0, 1.0]}));
+    let moved = replan(&mut app, STEP_ONE, STEP_TWO);
+    let second = apply(&mut app, "placement_add", serde_json::json!({"piece": "crate", "at": [6.0, 1.0]}));
+    // **The person's own Cmd+Z, as the chord a person presses** (`an_agents_turn_is_one_undo_step` drives the same
+    // one). Not `editor::undo_for_test`: that is a `RunSystemOnce` outside the schedule, so the door the undone log
+    // line asks for is never carried out and the editor is left on a page with no history list.
+    let depth = app.world().resource::<EditorState>().undo_depth();
+    assert_eq!(depth, 4, "the first plan, two placements and the second plan are four changes");
+    cmd_z(&mut app);
+    assert_eq!(
+        app.world().resource::<OpenMap>().map.placements.len(),
+        2,
+        "one Cmd+Z took the newest crate back, so the fixture's piece and the first crate stand"
+    );
+
+    let answer = call(
+        &mut app,
+        "blueprint/present",
+        serde_json::json!({
+            "title": "two crates",
+            "summary": "laid two crates along the wall",
+            "operation_ids": [planned, first, moved, second],
+        }),
+    );
+    assert!(!answer.to_string().contains("refused"), "the presentation was refused: {answer}");
+    updates(&mut app, 3);
+    let rows = drawn_rows(&mut app);
+    let log = the_log(&app);
+    let sentence = the_operation_sentences(&log, &[second]).remove(0);
+    assert!(
+        rows.iter().any(|row| *row == format!("{sentence}, taken back")),
+        "the operation the person took back reads `, taken back`: {rows:?}"
+    );
+    // **Its step row is the agent's word and nothing else**, so it did not change when the work did.
+    assert!(
+        rows.iter().any(|row| row == &format!("in progress: {STEP_TWO}")),
+        "the step row is unchanged by its operation being taken back: {rows:?}"
+    );
 }

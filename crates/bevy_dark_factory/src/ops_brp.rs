@@ -4701,30 +4701,34 @@ fn editor_present(
             return Err(format!("`{id}` is not in the operation log"));
         }
     }
-    // **The steps are the plan the turn worked through** (UX-08, #739), not its operations: the agent's own
-    // steps, in its own words, read off the turn's last `plan_set` and the ones before it. The card lists those and
-    // the history opens the same rows, so the two surfaces cannot disagree about what the turn did.
-    //
-    // **And a change a person took back is named as taken back** (#738, UX-07): `crate::ops::standing` is the one
-    // rule for whether a change is in effect, and this asks it rather than deciding again. An operation that no
-    // longer stands is drawn with `, taken back` on its own row; a step row keeps the agent's word for it, because
-    // the plan said what the agent meant to do and the log says what is left.
+    // **The card's Steps are the plan the turn worked through** (UX-08, #739), not its operations: the agent's own
+    // steps, in its own words, read off the turn's last `plan_set` and the ones before it. The history opens the
+    // same rows, so the two surfaces cannot disagree about what the turn did.
     let turn = crate::turn_steps::turn_from_log(&p.title, &p.summary, &p.operation_ids, &log);
-    let steps: Vec<String> = turn.steps.iter().map(crate::turn_steps::TurnStep::label).collect();
+    let card_steps: Vec<String> = turn.steps.iter().map(crate::turn_steps::TurnStep::label).collect();
     // **The turn is given to the history here, and taken by `group_turn`** (UX-08, #739): the entries it groups are
     // the stack's, and so are the person's own edits that fell between them, so the record is kept on the state
     // the grouping happens on rather than passed in and back out.
     if let Some(state) = state.as_deref_mut() {
-        state.set_turn(turn.clone());
+        state.set_turn(turn);
     }
     // **A change a person took back is named as one** (#738, UX-07): an agent resuming after a Cmd+Z must not read
     // its rewound work as done, and the person must not be told a change is there to check when it is gone.
     // `crate::ops::standing` is the one rule for whether a change is in effect, so this asks it rather than
-    // deciding again; the steps are the plan (above) and do not change when one of its operations is taken back.
+    // deciding again; a step row keeps the agent's word, and an operation that no longer stands says so on its own
+    // row in the history (`.taken back`), which is the level the log answers for.
     let cited: Vec<&str> = p.operation_ids.iter().map(String::as_str).collect();
     let taken_back: Vec<crate::ops::Standing> =
         crate::ops::standing(&log, &cited).into_iter().filter(|s| !s.stands).collect();
     // **Who took each back, and through which route**, in the caller's order, for the answer and the card.
+    // **How many of the cited changes still stand**, which is what `blueprint_present` has always answered and what
+    // #738's test pins: an agent reads it to know what of its turn a person kept.
+    let undone: std::collections::HashSet<&str> = taken_back.iter().map(|s| s.id.as_str()).collect();
+    let standing_steps: usize = p
+        .operation_ids
+        .iter()
+        .filter(|id| !undone.contains(id.as_str()))
+        .count();
     let taken_back_json: Vec<Value> = taken_back
         .iter()
         .map(|s| {
@@ -4746,7 +4750,7 @@ fn editor_present(
     };
     // **A replacement is listed as one** (#443): the pieces the covered operations took out, read from the log's own answers.
     let replaced = crate::present::replacements(&log, &p.operation_ids);
-    let body = crate::present::body_with_followed(&p, &steps, &replaced, &followed, &taken_back_json);
+    let body = crate::present::body_with_followed(&p, &card_steps, &replaced, &followed, &taken_back_json);
     // **With the AGENT block open and "Answer hand-backs here" on, the question is asked there**, beside the rest of what the
     // agent did; otherwise in the modal, as it always was. A block closed on a waiting question hands it to the modal.
     //
@@ -4861,7 +4865,7 @@ fn editor_present(
         .unwrap_or(0);
     Ok(json!({
         "presentation": id,
-        "steps": steps.len(),
+        "steps": standing_steps,
         // **The ids the caller cited that no longer stand** (#738, UX-07): each with who took it back and through
         // which control, so an agent that presented, or one that resumes and presents again, reads which of its
         // own changes are gone rather than inferring it from a changed `undo_next`.

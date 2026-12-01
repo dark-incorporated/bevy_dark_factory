@@ -8942,40 +8942,29 @@ pub fn history_lines(state: &EditorState) -> Vec<HistoryLine> {
             label: line,
         });
         let Some(turn) = turn else { continue };
-        // **The step rows, with the person's own edits in place.** A turn's lines are in log order, so a step's
-        // row is made when the first operation under it is reached, and the person's edit is drawn between the
-        // two steps it fell between — which is what "in place" means for a row that is not the turn's own.
-        let mut named: Vec<usize> = Vec::new();
-        for line in &turn.lines {
-            if line.mine {
-                // **`you`, as every other row of the person's says.** The marker is the issue's own words and the
-                // author is the list's: a row that said only `mine, during turn` would leave a reader to guess
-                // whose `mine` the turn is drawn for.
-                out.push(next(1, false, format!("{MINE_DURING_TURN}: {}  · you", line.label)));
-                continue;
-            }
-            if named.last() != Some(&line.step)
-                && let Some(step) = turn.steps.get(line.step)
-            {
-                out.push(next(1, true, step.label()));
-                named.push(line.step);
-            }
-            out.push(next(2, false, line.label.clone()));
-        }
-        // **A step the agent declared and did not get to is still a step**, so a plan item with no operation of
-        // its own is drawn rather than silently dropped.
+        // **One row per step, in the plan's own order, with its operations under it** — and the person's own
+        // edits among them, under the same row the log put the change that followed them in. A step the agent
+        // declared and did not get to is drawn too: a plan item with no operation is something the person needs
+        // to see, not a row to drop.
         for (i, step) in turn.steps.iter().enumerate() {
-            if !named.contains(&i) {
-                out.push(next(1, true, step.label()));
+            out.push(next(1, true, step.label()));
+            for line in turn.lines_of(i) {
+                out.push(next(2, false, line.label()));
+            }
+        }
+        // **And one row for the operations the log named no step for** ([`crate::turn_steps::NO_STEP`]), after
+        // the steps and in log order. A step is never guessed, so the answer when the plan does not say is a row
+        // that says exactly that.
+        let without: Vec<&crate::turn_steps::TurnLine> = turn.lines_without_a_step().collect();
+        if !without.is_empty() {
+            out.push(next(1, true, crate::turn_steps::NO_STEP.to_owned()));
+            for line in without {
+                out.push(next(2, false, line.label()));
             }
         }
     }
     out
 }
-
-/// **How a person's own edit reads inside a turn**, verbatim from the issue's own words: the turn shows it in
-/// place and marks it, so the person can tell their change from the agent's.
-pub const MINE_DURING_TURN: &str = "mine, during turn";
 
 /// **The rows as gooey's tree**, from their depths: each row nests under the nearest row before it that stands
 /// one level out, and a row that starts open has its children shown.
