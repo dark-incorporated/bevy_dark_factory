@@ -200,7 +200,7 @@ fn a_snip_becomes_a_note_with_a_region_and_its_picture() {
     let lib = app.world().resource::<bevy_dark_factory::project::Project>().library.clone();
     let state = bevy_dark_factory::ops_notes::state_json(&open, Some(&lib), Some(&note.id), 0);
     assert_eq!(
-        state["bundle"]["picture_path"].as_str(),
+        state["brief"]["picture_path"].as_str(),
         Some(picture.as_str()),
         "blueprint_state note= returns the picture's path: {state}"
     );

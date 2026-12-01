@@ -79,7 +79,7 @@ fn an_expired_lease_is_free_to_claim_again_with_a_controlled_clock() {
 }
 
 #[test]
-fn state_lists_sent_notes_and_the_bundle_has_what_an_agent_needs() {
+fn state_lists_sent_notes_and_the_brief_has_what_an_agent_needs() {
     let mut ctx = ctx("note_claims_bundle");
     two_sent(&mut ctx);
     run(&mut ctx, "note_claim", json!({"id": "n1", "agent": "omp", "at": 1000})).unwrap();
@@ -92,13 +92,15 @@ fn state_lists_sent_notes_and_the_bundle_has_what_an_agent_needs() {
     assert_eq!(sent[0]["holder"], "omp");
     assert_eq!(sent[1]["holder"], Value::Null);
 
-    let b = &v["bundle"];
+    // **The bundle is the brief now** (#715): the nearby pieces are `near` (id, piece, distance) and the palette's
+    // place is `kinds`, the kinds the anchors and the reach hold. The note's earlier notes were the bundle's alone and
+    // went with it; the Proposal replaces the whole bundle.
+    let b = &v["brief"];
     assert_eq!(b["text"], "tidy the wall");
     assert_eq!(b["reach_cells"], json!([-1, -1, 3, 3]), "the area plus one cell");
-    assert_eq!(b["pieces"][0]["kind"], "site/wall");
-    assert!(b["palette"].as_array().unwrap().iter().any(|d| d["id"] == "site/wall"));
+    assert_eq!(b["near"][0]["piece"], "site/wall");
+    assert!(b["kinds"].as_array().unwrap().iter().any(|k| k == "site/wall"));
     assert!(b["camera"].is_object() && b["picture"]["rect"].is_array());
-    assert_eq!(b["earlier_notes"][0]["id"], "n2");
 
     let later = bevy_dark_factory::ops_notes::state_json(open, lib, None, 1000 + 300);
     assert_eq!(later["sent"][0]["holder"], Value::Null, "a lease that ran out shows as sent again");

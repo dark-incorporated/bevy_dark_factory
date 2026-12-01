@@ -143,7 +143,10 @@ pub fn failures(targets: &[Target]) -> Vec<String> {
     out
 }
 
-/// **The first text drawn anywhere under `at`**, depth first, or empty when nothing is written there.
+/// **The first text drawn anywhere under `at`**, depth first in child order, or empty when nothing is written
+/// there. Child order is the `Children` component's, not the order a `ChildOf` query happens to answer in: the ECS
+/// walks its archetypes, so a node with several text children was named by whichever one the table listed first,
+/// and the Project page's kit row came out *furniture* one run and *1 piece* the next.
 fn subtree_text(at: Entity, children_of: &BTreeMap<Entity, Vec<Entity>>, texts: &BTreeMap<Entity, String>) -> String {
     let mut stack = vec![at];
     let mut seen = 0usize;
@@ -203,10 +206,18 @@ fn the_targets(app: &mut App) -> Vec<Target> {
             Option<&Text>,
         )>();
         let mut texts: BTreeMap<Entity, String> = BTreeMap::new();
+        // **In child order, from `Children`**: `ChildOf` iteration answers in the ECS's archetype/table order, so
+        // pushing that into a map left a node's text children in whatever order the tables happened to hold, and
+        // a name built from the first of them changed between runs. `Children` is the order the node spawned, so
+        // the Project page's kit row is named by the kit's name, always, and not by *1 piece* one run in four.
+        let mut children_of: BTreeMap<Entity, Vec<Entity>> = BTreeMap::new();
         /// A node, and the three names the allow-list's header lists, in preference order.
         type Named = (Entity, Option<String>, Option<String>, Option<String>);
         let mut rows: Vec<Named> = Vec::new();
-        for (e, control, class, role, _, text) in q.iter(world) {
+        for (e, control, class, role, children, text) in q.iter(world) {
+            if let Some(children) = children {
+                children_of.entry(e).or_default().extend(children.iter().collect::<Vec<Entity>>());
+            }
             // **A keycap is not the label**: gooey's `ChordText` draws the short chord beside a word, and picking
             // it named the activity bar's tabs `Cmd+5` rather than `Sound`. The name a person reads is the words,
             // not the key.
@@ -228,10 +239,6 @@ fn the_targets(app: &mut App) -> Vec<Target> {
         }
         let world_classes: BTreeMap<Entity, String> =
             world.query::<(Entity, &bevy_gooey::StyleClass)>().iter(world).filter_map(|(e, c)| c.0.first().map(|name| (e, name.clone()))).collect();
-        let mut children_of: BTreeMap<Entity, Vec<Entity>> = BTreeMap::new();
-        for (child, parent) in world.query::<(Entity, &ChildOf)>().iter(world).map(|(c, p)| (c, p.parent())).collect::<Vec<_>>() {
-            children_of.entry(parent).or_default().push(child);
-        }
         rows.into_iter()
             .map(|(e, control, class, role)| {
                 // **The words anywhere under the node**, not only its direct child: gooey's `quiet_chip` wraps its
