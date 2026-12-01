@@ -9027,18 +9027,10 @@ pub(crate) fn chains_of<'a>(lines: impl IntoIterator<Item = &'a Entry>) -> Chain
 /// **Pure: it reads the log and changes nothing**, so a preview and an undo resolve the same way.
 ///
 /// **A change is a chain**: the line that made it, then any undo of it, then any undo of that (a
-/// redo), and so on. Each chain is in effect or not, and its newest line is the one whose inverse
-/// flips it. With no `target`, the newest change in effect is taken back. A `target` names any line
-/// of a chain: in effect, the chain is taken back; out of effect, naming the chain's newest line
-/// puts it back (a redo), and naming an older line is refused, pointing at the newest.
+/// **Whether two lines are one note's work about different pieces** (#716).
 ///
-/// **Two guards, because a newer change must never be overwritten:**
-/// - a change still in effect that is newer than this chain's newest line blocks it, named;
-/// - the state must still be what the chain's newest line left ([`Operation::state`]), or
-///   something changed it outside the log (a hand-edited file the watcher adopted, the menu, or a
-///   different map open), and the undo is refused, naming what differs.
-/// **Whether two lines are one note's work about different pieces** (#716): both carry the same note,
-/// and they share no placement id — so neither can overwrite the other's piece when it is taken back.
+/// Both carry the same note, and they share no placement id — so neither can overwrite the other's
+/// piece when it is taken back.
 ///
 /// Read from what each line recorded, not from the map now: a piece moved since is still the piece the
 /// line touched, and the point is which rows a put-back would write.
@@ -9064,6 +9056,16 @@ fn same_notes_apart(target: &Entry, later: &Entry) -> bool {
     !mine.is_empty() && mine.is_disjoint(&theirs)
 }
 
+/// redo), and so on. Each chain is in effect or not, and its newest line is the one whose inverse
+/// flips it. With no `target`, the newest change in effect is taken back. A `target` names any line
+/// of a chain: in effect, the chain is taken back; out of effect, naming the chain's newest line
+/// puts it back (a redo), and naming an older line is refused, pointing at the newest.
+///
+/// **Two guards, because a newer change must never be overwritten:**
+/// - a change still in effect that is newer than this chain's newest line blocks it, named;
+/// - the state must still be what the chain's newest line left ([`Operation::state`]), or
+///   something changed it outside the log (a hand-edited file the watcher adopted, the menu, or a
+///   different map open), and the undo is refused, naming what differs.
 pub fn undo_target(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusal> {
     use std::collections::HashMap;
     let Some(project) = ctx.project.as_ref() else {

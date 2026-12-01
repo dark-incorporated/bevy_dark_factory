@@ -119,26 +119,24 @@ impl FootprintIndex {
         for (i, line) in self.lines.iter().enumerate() {
             by_id.insert(line.line.operation_id.clone(), i);
         }
-        let inherited: Vec<(usize, Vec<String>, Vec<(i32, i32)>, Vec<[f32; 6]>, Vec<String>)> = self
+        let inherited: Vec<(usize, Indexed)> = self
             .lines
             .iter()
             .filter_map(|line| {
-                let target = line.line.undoes.as_deref()?;
-                let undone = by_id.get(target)?;
-                let t = &self.lines[*undone];
-                Some((by_id[&line.line.operation_id], t.placements.clone(), t.cells.clone(), t.carves.clone(), t.files.clone()))
+                let undone = by_id.get(line.line.undoes.as_deref()?)?;
+                Some((by_id[&line.line.operation_id], self.lines[*undone].clone()))
             })
             .collect();
-        for (at, placements, cells, carves, files) in inherited {
+        for (at, touched) in inherited {
             let line = &mut self.lines[at];
-            line.placements.extend(placements);
+            line.placements.extend(touched.placements);
             line.placements.sort();
             line.placements.dedup();
-            line.cells.extend(cells);
+            line.cells.extend(touched.cells);
             line.cells.sort();
             line.cells.dedup();
-            line.carves.extend(carves);
-            line.files.extend(files);
+            line.carves.extend(touched.carves);
+            line.files.extend(touched.files);
             line.files.sort();
             line.files.dedup();
         }

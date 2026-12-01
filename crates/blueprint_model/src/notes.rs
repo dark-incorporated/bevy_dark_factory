@@ -323,10 +323,6 @@ pub struct Change {
     /// volume file the trial wrote. A carve that reaches outside the note's area plus its margin is one
     /// the person did not give the agent.
     pub carves: Vec<[f32; 6]>,
-    /// **The project files the change wrote**, relative to the project root, sorted and deduplicated
-    /// (#711): what a fence reports as the change's footprint and what an object's history shows as
-    /// the files a line touched.
-    pub files: Vec<String>,
 }
 
 /// What the holder records when it resolves a note.
