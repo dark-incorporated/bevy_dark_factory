@@ -134,6 +134,11 @@ pub const MAX_CHECKS: usize = 3;
 /// The order is the brief's own: what it is, what changed, what you asked for, what I assumed, and
 /// where to look — then one line saying how to change it, because "accept or reject" is not a
 /// vocabulary for a result that is nearly right.
+///
+/// **`steps` are the turn's plan steps, not its operations** (UX-08, #739). One bullet per operation was a
+/// list a person had to read to find the plan it followed; the steps are that plan, in the agent's own
+/// words, and the operations are one level down in the history (Wang et al. 2024,
+/// 10.1145/3640543.3645143: the plan is the level a reviewer approves before the agent acts through it).
 pub fn body_with_followed(
     params: &PresentParams,
     steps: &[String],

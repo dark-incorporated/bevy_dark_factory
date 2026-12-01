@@ -4639,18 +4639,18 @@ fn editor_present(
             return Err(format!("`{id}` is not in the operation log"));
         }
     }
-    // **The steps are the log's own `result` lines**, never raw logs: that is the rule the Mixar beat
-    // carries, and it is why the agent cites ids rather than describing what it did. The order is the
-    // caller's, so the person reads the turn as the agent narrated it.
-    let steps: Vec<String> = p
-        .operation_ids
-        .iter()
-        .filter_map(|id| {
-            log.iter()
-                .find(|e| &e.operation_id == id)
-                .and_then(|e| e.result.clone())
-        })
-        .collect();
+    // **The turn, read off the log once** (UX-08, #739): its steps — the plan it declared, or one step with the
+    // hand-back's summary when it declared none — and the operation lines under them. The card lists the steps
+    // and the history opens the same rows, so the two surfaces cannot disagree about what the turn did, and a
+    // row costs no file read because this is where the record is made.
+    let turn = crate::turn_steps::turn_from_log(&p.title, &p.summary, &p.operation_ids, &log);
+    let steps: Vec<String> = turn.steps.iter().map(crate::turn_steps::TurnStep::label).collect();
+    // **The turn is given to the history here, and taken by `group_turn`** (UX-08, #739): the entries it groups are
+    // the stack's, and so are the person's own edits that fell between them, so the record is kept on the state
+    // the grouping happens on rather than passed in and back out.
+    if let Some(state) = state.as_deref_mut() {
+        state.set_turn(turn.clone());
+    }
     // **A cited style line must be one the agent was served, and still says it** (SG-09, #408): refused with the entry and the reason, before anything is asked.
     let followed = match (p.followed.is_empty(), project.as_deref()) {
         (true, _) => Vec::new(),

@@ -266,6 +266,9 @@ pub mod turn_export;
 // **The label report** (DL-08, #467): whether the set is worth training on, and what the assessor costs.
 pub mod label_report;
 pub mod steps;
+// **A grouped agent turn, opened into its steps** (UX-08, #739): the three levels the history and the card draw,
+// read off the log once when the hand-back groups the turn.
+pub mod turn_steps;
 pub mod stages;
 pub mod surface;
 // **A shell in the editor's own window** (`Ctrl+\``): a PTY, a VTE parser and a compact dock.
