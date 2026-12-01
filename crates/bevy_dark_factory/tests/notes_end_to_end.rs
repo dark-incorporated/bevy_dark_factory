@@ -38,6 +38,15 @@ fn run(ctx: &mut Ctx, op: &str, p: Value) -> String {
     }
 }
 
+/// **One agent write under a held note, through the agent's door**, so the line is stamped with the note
+/// (#703): the stamp is what `note_resolve` reads the note's work from, not a list the agent types.
+fn work(ctx: &mut Ctx, note: &str, op: &str, p: Value) -> String {
+    match ops::dispatch_noted(ctx, op, &p, note) {
+        Ok(Applied::Done { operation_id, .. }) => operation_id,
+        Ok(Applied::Refused(e)) | Err(e) => panic!("{op} {p} under {note} was refused: {}", e.0),
+    }
+}
+
 /// The map as the file on disk says, one `(id, x, z)` per row in file order.
 fn on_disk(ctx: &Ctx) -> Vec<(String, f32, f32)> {
     let path = &ctx.open.as_ref().unwrap().map_path;
@@ -60,17 +69,19 @@ fn two_notes_kept_and_one_undone_leave_the_map_file_with_only_the_kept_work() {
     // Two agents, each holding a note at once.
     run(&mut ctx, "note_claim", json!({"id": "n1", "agent": "omp", "at": 1000}));
     run(&mut ctx, "note_claim", json!({"id": "n2", "agent": "claude", "at": 1000}));
-    let built = run(&mut ctx, "placement_add", json!({"piece": "site/wall", "at": [3.5, 3.5]}));
-    let beside = run(&mut ctx, "placement_add", json!({"piece": "site/wall", "at": [21.5, 20.5]}));
-    run(&mut ctx, "note_resolve", json!({"id": "n1", "agent": "omp", "summary": "a wall", "ops": [built], "captures": ["b.png", "a.png"], "at": 1010}));
-    run(&mut ctx, "note_resolve", json!({"id": "n2", "agent": "claude", "summary": "a wall beside", "ops": [beside], "captures": ["b.png", "a.png"], "at": 1010}));
+    // **Each write goes through the agent's door under its own claim** (#703): the line is stamped with
+    // the note, and that stamp — not a list in the resolve — is the note's work.
+    let _built = work(&mut ctx, "n1", "placement_add", json!({"piece": "site/wall", "at": [3.5, 3.5]}));
+    let _beside = work(&mut ctx, "n2", "placement_add", json!({"piece": "site/wall", "at": [21.5, 20.5]}));
+    run(&mut ctx, "note_resolve", json!({"id": "n1", "agent": "omp", "summary": "a wall", "captures": ["b.png", "a.png"], "at": 1010}));
+    run(&mut ctx, "note_resolve", json!({"id": "n2", "agent": "claude", "summary": "a wall beside", "captures": ["b.png", "a.png"], "at": 1010}));
 
     // The third removes a person's piece, so it asks first and the person answers.
     run(&mut ctx, "note_claim", json!({"id": "n3", "agent": "claude", "at": 1020}));
     run(&mut ctx, "note_ask", json!({"id": "n3", "agent": "claude", "question": "remove it?", "at": 1021}));
     run(&mut ctx, "note_answer", json!({"id": "n3", "answer": "yes, clear it", "at": 1022}));
-    let cleared = run(&mut ctx, "placement_remove", json!({"id": stall}));
-    run(&mut ctx, "note_resolve", json!({"id": "n3", "agent": "claude", "summary": "cleared it", "ops": [cleared], "captures": ["b.png", "a.png"], "at": 1030}));
+    let _cleared = work(&mut ctx, "n3", "placement_remove", json!({"id": stall}));
+    run(&mut ctx, "note_resolve", json!({"id": "n3", "agent": "claude", "summary": "cleared it", "captures": ["b.png", "a.png"], "at": 1030}));
     assert!(!on_disk(&ctx).iter().any(|(id, ..)| *id == stall), "the removal reached the file");
 
     // The person keeps two and undoes the removal.

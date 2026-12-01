@@ -98,7 +98,9 @@ fn resolve_the_note(app: &mut App) -> String {
     apply(app, "note_send", serde_json::json!({}));
     apply(app, "note_claim", serde_json::json!({"id": "n1", "agent": "omp"}));
     let worked = apply(app, "placement_add", serde_json::json!({"piece": "site/wall", "at": [1.0, 1.0]}));
-    let operation_id = worked["operation_id"].as_str().expect("the operation has an id").to_owned();
+    assert_eq!(worked["outcome"], "applied", "the agent's write lands: {worked}");
+    // **The note's operations are the log's, not a list the agent types** (#703): the line the door
+    // stamped with `n1` is its work, so `note_resolve` takes no `ops`.
     let resolved = apply(
         app,
         "note_resolve",
@@ -106,7 +108,6 @@ fn resolve_the_note(app: &mut App) -> String {
             "id": "n1",
             "agent": "omp",
             "summary": "added a wall",
-            "ops": [operation_id],
             "captures": ["before.png", "after.png"],
         }),
     );
@@ -304,7 +305,8 @@ fn a_reopened_note_is_this_sessions_after_it_is_resolved_again() {
     let claimed = apply(&mut app, "note_claim", serde_json::json!({"id": "n1", "agent": "omp"}));
     assert_eq!(claimed["outcome"], "applied", "the reopened note is claimed: {claimed}");
     let worked = apply(&mut app, "placement_add", serde_json::json!({"piece": "site/wall", "at": [1.0, 1.0]}));
-    let operation_id = worked["operation_id"].as_str().expect("the operation has an id").to_owned();
+    assert_eq!(worked["outcome"], "applied", "the agent's write under the reopened note lands: {worked}");
+    // **The note's work is the log's stamped lines** (#703), so `note_resolve` takes no `ops`.
     let resolved = apply(
         &mut app,
         "note_resolve",
@@ -312,7 +314,6 @@ fn a_reopened_note_is_this_sessions_after_it_is_resolved_again() {
             "id": "n1",
             "agent": "omp",
             "summary": "added a wall again",
-            "ops": [operation_id],
             "captures": ["before.png", "after.png"],
         }),
     );

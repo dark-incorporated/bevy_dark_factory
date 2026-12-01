@@ -54,6 +54,13 @@ pub enum Fixed {
     /// **Comment or uncomment the lines under the caret** in the file editor, in the file's own comment syntax (#612). The code
     /// editor's own key, read by `files` while the editor has the keyboard, the way `TerminalFind` is the terminal's.
     FilesToggleComment,
+    /// **Keep the shell's layout under a name** (NS-27, #729): `Cmd`/`Ctrl`+`Option`+`A` opens the name box.
+    ///
+    /// A fixed chord rather than a census row because every `keys::Action` must name a `Ctx` operation,
+    /// and the table proving a migrated verb's UI path is in a protected test. See `layout_arrangements`.
+    SaveArrangement,
+    /// **Trade the shell's layout with the swap-back slot** (NS-27, #729): `Cmd`/`Ctrl`+`Shift`+`Option`+`A`.
+    SwapBackArrangement,
 }
 
 /// **One fixed chord**: its id in a settings file's `keymap:`, what it does in words, and its chord when no file
@@ -218,6 +225,21 @@ pub const CHORDS: &[NamedChord] = &[
         title: "Comment or uncomment the lines",
         default: || primary(KeyCode::Slash),
     },
+    // **The shell's arrangements** (NS-27, #729): `Cmd`/`Ctrl`+`Option`+`A` keeps the tree on screen under a name, and
+    // Shift with it trades the tree with the swap-back slot. Alt rather than nothing because `Cmd+A` is "select all"
+    // in every code editor the Files workspace holds, and these two are about the shell rather than the text.
+    NamedChord {
+        fixed: Fixed::SaveArrangement,
+        id: "layout.save_arrangement",
+        title: "Save this layout as an arrangement",
+        default: || Shortcut::new(Modifiers::PRIMARY | Modifiers::ALT, KeyCode::KeyA),
+    },
+    NamedChord {
+        fixed: Fixed::SwapBackArrangement,
+        id: "layout.swap_back",
+        title: "Swap back to the layout you had",
+        default: || Shortcut::new(Modifiers::PRIMARY | Modifiers::ALT | Modifiers::SHIFT, KeyCode::KeyA),
+    },
 ];
 
 /// The fixed chord with settings id `id`.
@@ -226,7 +248,7 @@ pub fn by_id(id: &str) -> Option<&'static NamedChord> {
 }
 
 /// How many fixed chords there are: one per [`Fixed`] variant.
-const FIXED_COUNT: usize = Fixed::FilesToggleComment as usize + 1;
+const FIXED_COUNT: usize = Fixed::SwapBackArrangement as usize + 1;
 
 /// **[`CHORDS`] holds one row per [`Fixed`], in the enum's order**, checked when the crate compiles, so a row is found
 /// by indexing and a lookup cannot miss.

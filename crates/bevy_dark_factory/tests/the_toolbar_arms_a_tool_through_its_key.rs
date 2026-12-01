@@ -49,7 +49,8 @@ fn the_toolbar_shows_registered_commands_that_have_icons() {
         q.iter(world).map(|b| b.0).collect()
     };
     assert!(
-        buttons.len() >= 8,
+        // 7, not 8: #709 deleted the Note button, because a snip is a note and the select tool makes one.
+        buttons.len() >= 7,
         "a toolbar of {} buttons is not the editor's command set: {buttons:?}",
         buttons.len()
     );

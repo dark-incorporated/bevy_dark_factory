@@ -75,11 +75,18 @@ pub struct ActivityBarItem;
 #[derive(Component)]
 pub struct EditorMenuBar;
 
-/// **The settings' chords the bar's rows were drawn with.** A row's shortcut is written where it is spawned
-/// ([`Command::shortcut_in`]), and a switch keeps the bar (#678), so a rebinding is drawn by a new bar rather than by the
-/// next door.
+/// **What the bar's rows were drawn from**: the settings' chords a row's shortcut is written with
+/// ([`Command::shortcut_in`]), and the arrangement names `View ▸ Arrangements` lists.
+///
+/// A switch keeps the bar (#678), so either can change under a standing bar and the rows cannot follow it:
+/// a rebinding is drawn by a new bar rather than by the next door, and so is a **newly kept arrangement**
+/// (NS-27, #729) — without this the menu read "No arrangements yet" until the next door, which is the one
+/// way the issue gives a person to choose one.
 #[derive(Component)]
-struct DrawnWith(crate::keys::Rebound);
+struct DrawnWith {
+    rebound: crate::keys::Rebound,
+    arrangements: Vec<String>,
+}
 
 pub struct MenuBarPlugin;
 
@@ -150,14 +157,19 @@ fn keep_the_menu_bar(
     live: Option<Res<Live>>,
     settings: Option<Res<crate::settings::EditorSettings>>,
     recents: Option<Res<crate::recent::RecentProjects>>,
+    workspaces: Option<Res<crate::workspace::Workspace>>,
     bars: MenuBars<'_, '_>,
 ) {
     let Some(frame) = frame else { return };
     let live = live.as_deref().copied();
     let rebound = live.unwrap_or_default().3;
+    // **The rows the bar must show now**, compared against what it drew: a kept arrangement, a switch to a
+    // workspace with its own, or a rebound key each draws a new bar.
+    let arrangements = arrangements_shown(settings.as_deref(), workspaces.as_deref());
     let mut standing = false;
     for (bar, parent, drawn) in &bars {
-        if drawn.is_none_or(|drawn| drawn.0 != rebound) {
+        let stale = drawn.is_none_or(|drawn| drawn.rebound != rebound || drawn.arrangements != arrangements);
+        if stale {
             commands.entity(bar).despawn();
             continue;
         }
@@ -176,6 +188,7 @@ fn keep_the_menu_bar(
         settings.as_deref().is_some_and(|s| s.show_statistics),
         settings.as_deref().is_none_or(|s| s.show_activity_bar),
         recent_projects(recents.as_deref()),
+        arrangements,
     );
 }
 
@@ -191,6 +204,27 @@ fn recent_projects(recents: Option<&crate::recent::RecentProjects>) -> Vec<PathB
         .map(|row| row.project.path)
         .take(crate::app_verbs::RECENT_SHOWN)
         .collect()
+}
+
+/// **A row that stands in for a list with nothing in it.** Not a button and not a command: a sentence
+/// saying what would fill the list, which is what `Slot::Arrangements` draws when the person has kept
+/// none. A marker rather than plain text so a test can find it.
+#[derive(Component)]
+pub struct NothingToChoose;
+
+/// **The open workspace's arrangements, by name, in the order the person's file spells them.**
+///
+/// The rows are the workspace's own: an arrangement kept on Map is not a row on Kit, because a layout
+/// is a shape for a set of panels and the two workspaces do not draw the same ones.
+fn arrangements_shown(
+    settings: Option<&crate::settings::EditorSettings>,
+    workspace: Option<&crate::workspace::Workspace>,
+) -> Vec<String> {
+    let workspace = workspace.copied().unwrap_or_default();
+    settings
+        .and_then(|settings| settings.arrangements.get(workspace.id()))
+        .map(|names| names.keys().cloned().collect())
+        .unwrap_or_default()
 }
 
 /// **A bar title's words are `ControlText`, not `ButtonText`** — the same retag
@@ -248,6 +282,12 @@ enum Slot {
     ReloadPanel,
     /// Window ▸ Reset layout (UI-33, #227).
     ResetLayout,
+    /// **View ▸ Save arrangement** and **Window ▸ Swap back** (NS-27, #729), as app verbs.
+    SaveArrangement,
+    SwapBackArrangement,
+    /// **View ▸ Arrangements ▸ `<name>`** (NS-27, #729): the open workspace's own, one row each, in the
+    /// file's order. A submenu, like Open recent, because the rows are the person's data.
+    Arrangements(Vec<String>),
     /// View ▸ Light map (UI-80, #254): a tick that shows or hides the viewport overlay. Only built in a
     /// build that has the overlay; `layout` adds it under the same `cfg` the row's spawn is under.
     #[cfg(feature = "bevy_light_grid")]
@@ -285,7 +325,7 @@ pub const MAP_GROUPS: [&[Action]; 4] = [
 
 /// What `category`'s menu holds, in order. Every command of the category is in it exactly once: the ones the layout names where
 /// it names them, and any it does not after them.
-fn layout(category: &str, registry: &[Command], recent: Vec<PathBuf>) -> Vec<Slot> {
+fn layout(category: &str, registry: &[Command], recent: Vec<PathBuf>, arrangements: Vec<String>) -> Vec<Slot> {
     let named: Vec<Slot> = match category {
         "file" => vec![
             Slot::Verb(AppVerb::NewProject),
@@ -354,24 +394,38 @@ fn layout(category: &str, registry: &[Command], recent: Vec<PathBuf>) -> Vec<Slo
         slots.push(Slot::PauseAgent);
         slots.push(Slot::FollowAgent);
         slots.push(Slot::Separator);
+        slots.push(Slot::SaveArrangement);
+        slots.push(Slot::Arrangements(arrangements));
         slots.push(Slot::ResetLayout);
+        slots.push(Slot::SwapBackArrangement);
     }
     slots
 }
 
 /// **The bar itself, at the top of the window.** The chrome bar was index 0 of the frame's root, so the
 /// menu bar goes above it: index 0, and the chrome bar moves to 1.
-fn spawn_menu_bar(commands: &mut Commands, frame: &Frame, live: Option<Live>, show_statistics: bool, show_activity_bar: bool, recent: Vec<PathBuf>) {
+fn spawn_menu_bar(
+    commands: &mut Commands,
+    frame: &Frame,
+    live: Option<Live>,
+    show_statistics: bool,
+    show_activity_bar: bool,
+    recent: Vec<PathBuf>,
+    arrangements: Vec<String>,
+) {
     let live = live.unwrap_or_default();
+    // **What the bar is about to draw, put on it** so the next frame's comparison is against the same list
+    // the rows came from. Taken before `arrangements` is moved into the menus.
+    let arrangements_drawn = arrangements.clone();
     // One `Vec` per menu, built here rather than inside the spawner: the spawners are closures the
     // relationship machinery calls later, and a registry read inside one would be the second place
     // that decides what a menu holds.
     let registry = commands::all();
     let menus: Vec<(&'static str, Vec<Slot>)> =
-        MENUS.iter().map(|(category, title)| (*title, layout(category, &registry, recent.clone()))).collect();
+        MENUS.iter().map(|(category, title)| (*title, layout(category, &registry, recent.clone(), arrangements.clone()))).collect();
     let bar = commands
         .spawn((
-            (EditorMenuBar, DrawnWith(live.3)),
+            (EditorMenuBar, DrawnWith { rebound: live.3, arrangements: arrangements_drawn.clone() }),
             bevy_gooey::menu_bar(Children::spawn(SpawnWith(move |parent: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
                 for (title, slots) in menus {
                     parent.spawn(bevy_gooey::menu_title(
@@ -430,6 +484,32 @@ fn spawn_slot(
         }
         Slot::ResetLayout => {
             menu.spawn((AppVerb::ResetLayout, bevy_gooey::menu_item(AppVerb::ResetLayout.title())));
+        }
+        Slot::SaveArrangement => {
+            let mut item = bevy_gooey::menu_item(AppVerb::SaveArrangement.title());
+            item = item.with_shortcut(crate::chords::chord(crate::chords::Fixed::SaveArrangement));
+            menu.spawn((AppVerb::SaveArrangement, item));
+        }
+        Slot::SwapBackArrangement => {
+            let mut item = bevy_gooey::menu_item(AppVerb::SwapBackArrangement.title());
+            item = item.with_shortcut(crate::chords::chord(crate::chords::Fixed::SwapBackArrangement));
+            menu.spawn((AppVerb::SwapBackArrangement, item));
+        }
+        Slot::Arrangements(names) => {
+            // **An empty list is a sentence, not an empty submenu.** A person who has kept none reads
+            // what the verb above does instead of opening a menu with nothing in it.
+            if names.is_empty() {
+                menu.spawn((crate::menu_bar::NothingToChoose, bevy_gooey::menu_item("No arrangements yet — Save arrangement… keeps one")));
+            } else {
+                let rows: Vec<_> = names
+                    .into_iter()
+                    .map(|name| {
+                        let verb = AppVerb::ChooseArrangement(name.clone());
+                        (verb, bevy_gooey::menu_item(name))
+                    })
+                    .collect();
+                menu.spawn(bevy_gooey::submenu("Arrangements", Children::spawn(SpawnIter(rows.into_iter()))));
+            }
         }
         Slot::NightShift => {
             menu.spawn((

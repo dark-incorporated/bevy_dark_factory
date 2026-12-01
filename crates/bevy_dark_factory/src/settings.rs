@@ -481,6 +481,13 @@ pub struct EditorSettings {
     /// [`Workspace::default_layout`](crate::workspace::Workspace::default_layout) — its own default,
     /// so a person who has never moved anything has no key in their file.
     pub workspace_layout: BTreeMap<String, bevy_gooey::DockLayout>,
+    /// **The arrangements a person kept, by workspace and then by name** (NS-27, #729): a full copy of
+    /// the dock tree each time `layout.save_arrangement` stores one.
+    ///
+    /// **Only the person's file decides them.** A project's `editor.yaml` that states one is a settings
+    /// problem naming the field (`project_may_not_arrange`): a project cannot rearrange somebody's
+    /// workspace behind their back — the same rule `decision_model` keeps.
+    pub arrangements: BTreeMap<String, BTreeMap<String, bevy_gooey::DockLayout>>,
     /// **Which decision model is asked** (DM-03, #454): Local (d3-flash on the LAN) or Remote (Perplexity's, through
     /// OpenRouter, which sends pictures off the LAN). The one setting the editor, its labeller and checks, and the MCP server
     /// all read.
@@ -616,6 +623,7 @@ impl Default for EditorSettings {
             terminal_shell: None,
             terminal_shell_args: Vec::new(),
             workspace_layout: BTreeMap::new(),
+            arrangements: BTreeMap::new(),
             decision_model: DecisionModel::default(),
             capture_issue: false,
             capture_issue_repo: String::new(),
@@ -706,6 +714,10 @@ pub struct SettingsLayer {
     /// layout is the way back to the current workspace's default.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub workspace_layout: BTreeMap<String, bevy_gooey::DockLayout>,
+    /// **The arrangements a person kept, by workspace and then by name** (NS-27, #729). Only the
+    /// person's file may state one: [`SettingsLayer::read`] refuses a project's, naming the field.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub arrangements: BTreeMap<String, BTreeMap<String, bevy_gooey::DockLayout>>,
     /// **The one arrangement files had before the workspaces** (UI-33, #227), read so no existing
     /// settings file is refused for it: [`SettingsLayer::read`] moves it into
     /// `workspace_layout["map"]` (the arrangement was the Map's) unless that entry exists. Never
@@ -760,6 +772,7 @@ impl Default for SettingsLayer {
             terminal_shell: None,
             terminal_shell_args: None,
             workspace_layout: BTreeMap::new(),
+            arrangements: BTreeMap::new(),
             shell_layout: None,
             decision_model: None,
             capture_issue: None,
@@ -912,12 +925,27 @@ impl EditorSettings {
                 out.terminal_shell = Some(shell.clone());
                 out.terminal_shell_args = layer.terminal_shell_args.clone().unwrap_or_default();
             }
-            // **The whole arrangement, not a key of it**: a layout is one value, and a later layer
-            // that states one replaces the earlier's (the same rule as `theme`).
+            out.view = layer.view.over(out.view);
+        }
+        // **The person's layout wins over the project's** (NS-27, #729; owner, 2026-11-30). The
+        // project's layer is laid first and the person's over it, so a project's entry applies only
+        // to a workspace the person's own file does not state: opening a project never rearranges a
+        // workspace its author had already shaped. Reset layout takes the person's key out, and that
+        // is what makes the project's apply — with neither left, the workspace's own default.
+        //
+        // Shneiderman 2002 (`10.1145/957205.957206`): machine-initiated changes to interface features
+        // seem to be troubling to users, and a project that replaced a person's arrangement was
+        // exactly that.
+        for layer in [project, user].into_iter().flatten() {
             for (workspace, layout) in &layer.workspace_layout {
                 out.workspace_layout.insert(workspace.clone(), layout.clone());
             }
-            out.view = layer.view.over(out.view);
+        }
+        // **And the arrangements are the person's alone** (NS-27, #729): a project's file may not state
+        // one at all, and `agent_verdict` refuses it naming the field, so nothing here is read from a
+        // project layer even if a hand-edited file holds the key.
+        if let Some(user) = user {
+            out.arrangements = user.arrangements.clone();
         }
         // **Only the person's own layer chooses the decision model** (DM-03, #454): a project that could say Remote would
         // send its agents' pictures off the LAN for everyone who opens it. The project's key is a settings problem
@@ -1244,14 +1272,27 @@ pub fn custom_agent_without_command(user: Option<&SettingsLayer>, project: Optio
     }
 }
 
+/// **What a project's settings file that keeps an arrangement says, and how to fix it** (NS-27, #729).
+pub fn project_may_not_arrange() -> String {
+    "this project's file states `arrangements`, but the arrangements a person keeps are their own, made in their own settings file: a project cannot rearrange somebody's workspace behind their back. They are ignored here; remove the key from this file".to_owned()
+}
+
 /// One file that read: applied, or refused for the Custom agent it chose without a command, or (the project's file only) for
-/// choosing the decision model, which is the person's own choice and not a project's (DM-03, #454). The refusal names the file and the
-/// field, and the choice the person made stays.
-fn agent_verdict(file: String, source: AgentFile, culprit: Option<AgentFile>, project_chose: Option<DecisionModel>) -> KindVerdict {
+/// choosing the decision model or keeping an arrangement, which are the person's own and not a project's (DM-03, #454;
+/// NS-27, #729). The refusal names the file and the field, and the choice the person made stays.
+fn agent_verdict(
+    file: String,
+    source: AgentFile,
+    culprit: Option<AgentFile>,
+    project_chose: Option<DecisionModel>,
+    project_arranged: bool,
+) -> KindVerdict {
     if culprit == Some(source) {
         KindVerdict::refused(KIND, file, Some("terminal_agent".to_owned()), CUSTOM_WITHOUT_COMMAND)
     } else if let (AgentFile::Project, Some(chose)) = (source, project_chose) {
         KindVerdict::refused(KIND, file, Some(bevy_oracle::SETTING_KEY.to_owned()), bevy_oracle::project_may_not_choose(chose))
+    } else if source == AgentFile::Project && project_arranged {
+        KindVerdict::refused(KIND, file, Some("arrangements".to_owned()), project_may_not_arrange())
     } else {
         KindVerdict::applied(KIND, file)
     }
@@ -1304,10 +1345,11 @@ pub fn sync_settings(
     // chooses Custom is fine when the user's file holds the command.
     let culprit = custom_agent_without_command(view.user.good.as_ref(), view.project.good.as_ref());
     let project_chose = view.project.good.as_ref().and_then(|layer| layer.decision_model);
+    let project_arranged = view.project.good.as_ref().is_some_and(|layer| !layer.arrangements.is_empty());
     let looked: Vec<AgentFile> = looks.iter().map(|(_, _, source)| *source).collect();
     for (file, look, source) in looks {
         let verdict = match look {
-            Look::Applied => agent_verdict(file, source, culprit, project_chose),
+            Look::Applied => agent_verdict(file, source, culprit, project_chose, project_arranged),
             Look::Gone => {
                 if let Some(reloads) = reloads.as_deref_mut() {
                     reloads.forget_file(KIND, &file);
@@ -1342,7 +1384,7 @@ pub fn sync_settings(
                 continue;
             }
             if let Some(reloads) = reloads.as_deref_mut() {
-                reloads.decide(vec![agent_verdict(file, source, culprit, project_chose)]);
+                reloads.decide(vec![agent_verdict(file, source, culprit, project_chose, project_arranged)]);
             }
         }
     }

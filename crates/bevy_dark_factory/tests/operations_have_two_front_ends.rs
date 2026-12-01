@@ -799,14 +799,13 @@ fn a_key_that_arms_a_tool_names_the_arming_operation_and_no_write() {
     // a quiet rename: these three are the tool keys whose operations were corrected in the commit
     // that added this test, and each must stay on the arming side.
     // **`Action::NoteTool` is gone (#709)**; `Action::Remove` is the one the correction was filed for.
-    for action in [Action::Remove] {
-        assert_eq!(
-            action.operation(),
-            Some("tool_arm"),
-            "{action:?} arms a tool, so it must name `tool_arm` — naming a write claimed a change \
-             the key does not make"
-        );
-    }
+    let action = Action::Remove;
+    assert_eq!(
+        action.operation(),
+        Some("tool_arm"),
+        "{action:?} arms a tool, so it must name `tool_arm` — naming a write claimed a change \
+         the key does not make"
+    );
     // **`MoveMode` is migrated** (E-002, #129 slice 21): `B` dispatches `tool_arm` through `arm_through_operation`,
     // as the clone and run keys do, so it is off the allowlist and on the arming side.
     // Owner exception (2026-11-10): this assertion held that `MoveMode` was still listed; the issue's own work

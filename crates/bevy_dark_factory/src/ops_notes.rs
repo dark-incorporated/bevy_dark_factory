@@ -1089,7 +1089,7 @@ impl NoteUndoWork {
     /// is a redo, and the log refuses a change while a newer one in the same scope is still in effect.
     fn put_the_walk_back(ctx: &mut Ctx, walked: &[String]) -> Result<(), Refusal> {
         for op in walked.iter().rev() {
-            crate::ops::undo(ctx, Some(op))?;
+            crate::ops::undo_under_its_own_guard(ctx, op)?;
         }
         Ok(())
     }
@@ -1142,7 +1142,9 @@ impl NoteUndoWork {
                 // replay through the plain dispatch would leave lines the note does not own, and the
                 // next Undo this note would find nothing to walk.
                 let applied = match p.id.as_deref() {
-                    Some(note) => crate::ops::dispatch_noted(ctx, &line.op, &line.params, note),
+                    // **The agent's own entrance, so a re-made line carries the note it re-makes** (#704):
+                    // the lease is held again by the time a redo runs, and `dispatch_for_agent` reads it.
+                    Some(_note) => crate::ops::dispatch_for_agent(ctx, &line.op, &line.params),
                     None => crate::ops::dispatch(ctx, &line.op, &line.params),
                 };
                 if !matches!(applied, Ok(crate::ops::Applied::Done { .. })) {
@@ -1177,7 +1179,10 @@ impl NoteUndoWork {
             // refusal is returned, so a refused walk changed nothing, as every other refusal does.
             let mut walked: Vec<String> = Vec::with_capacity(ids.len());
             for op in &ids {
-                match crate::ops::undo(ctx, Some(op)) {
+                // **The plan's footprint check is this walk's guard** (#704): a line the check cleared
+                // is taken back under it, not under `undo`'s map-wide newer-change guard, which would
+                // refuse the note's work because a person placed something far away afterwards.
+                match crate::ops::undo_under_its_own_guard(ctx, op) {
                     Ok((_, crate::ops::Applied::Done { .. })) => walked.push(op.clone()),
                     Ok((_, crate::ops::Applied::Refused(e))) => {
                         Self::put_the_walk_back(ctx, &walked)?;
@@ -1372,6 +1377,7 @@ impl Operation for NoteStop {
         json!({
             "type": "object",
             "additionalProperties": false,
+            "description": "Stop a held note where it stands, keeping the work done so far and refusing the agent's next write under it.",
             "required": ["id"],
             "properties": {
                 "id": {"type": "string", "description": "The held note to stop. Its stamps so far are kept as the note's work, the note becomes done, and the agent's next write under it is refused."},
@@ -1876,7 +1882,7 @@ fn agent_made_ids(ctx: &Ctx) -> Result<std::collections::HashSet<String>, crate:
 /// so the real map file, the terrain, the log and the editor's state are untouched; the two maps are
 /// then compared (and, for a terrain stroke, the two terrain files). An operation the trial itself
 /// refuses is left to the real dispatch, which gives its own reason. An operation the trial cannot
-/// run safely ([`UNTRIALLED`]) is refused outright.
+/// run safely (`UNTRIALLED`) is refused outright.
 pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Value) -> Option<String> {
     fence_refusal_naming(ctx, agent, op, params).map(|(why, _)| why)
 }

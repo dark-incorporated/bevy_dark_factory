@@ -182,6 +182,7 @@ pub mod ops_pool;
 pub mod light_view;
 #[cfg(feature = "bevy_lights")]
 pub mod fixture;
+pub mod layout_arrangements;
 pub mod palette_menu;
 pub mod piece_menu;
 pub mod theme_ink;

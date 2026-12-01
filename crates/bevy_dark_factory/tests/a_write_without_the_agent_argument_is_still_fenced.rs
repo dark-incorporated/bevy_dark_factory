@@ -49,8 +49,10 @@ fn map_bytes(app: &App) -> Vec<u8> {
 #[test]
 fn a_write_without_the_agent_argument_is_still_fenced() {
     let mut app = editor("fenced_without_agent");
-    // The person writes a note on cells 0,0..2,2 and sends it; the agent claims it under its name.
-    assert_eq!(apply(&mut app, "note_add", json!({"cells": [0, 0, 2, 2], "text": "tidy the wall"})).get("outcome"), Some(&json!("applied")));
+    // The person writes a note on the ground 0,0..2,2 m and sends it; the agent claims it under its
+    // name. **A rectangle of ground is one Change anchor in map metres** (#705), which is the cells it covers.
+    let anchor = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 2.0, 2.0]}}, "role": "change"}], "text": "tidy the wall"});
+    assert_eq!(apply(&mut app, "note_add", anchor).get("outcome"), Some(&json!("applied")));
     assert_eq!(apply(&mut app, "note_send", json!({})).get("outcome"), Some(&json!("applied")));
     assert_eq!(apply(&mut app, "note_claim", json!({"id": "n1", "agent": "omp"})).get("outcome"), Some(&json!("applied")));
 
