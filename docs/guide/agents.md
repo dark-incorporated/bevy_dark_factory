@@ -331,7 +331,9 @@ Every log line records whether a person or an agent made the change. The log is 
 
 `blueprint_list_pieces` lists the library a page at a time, 50 pieces per page. Pass `pieces_from` to read the next page. Filters combine. `with_mesh` keeps pieces that have a mesh. `unlabelled` keeps pieces with no label. `by_model` keeps pieces with a label that a model or an agent set and no person has changed since. `confidence` takes `high`, `medium`, or `low`, and refuses anything else. `id_contains` matches part of an id. Without an open project, the call refuses. It does not answer with an empty list.
 
-`blueprint_undo_operation` takes an optional `operation_id`. Without one, it takes back the newest change still in effect. With one, it takes back that change. Pass `dry_run` to check the undo without making it.
+`blueprint_undo_operation` takes an optional `operation_id`. Without one, it takes back the newest change still in effect that an agent made — never a person's, so an agent cannot revert the crate a person just dragged. With one, it takes back that change, whoever made it. Pass `dry_run` to check the undo without making it.
+
+After a person takes one of your changes back, `blueprint_state.standing` names it: `undone_by_person` lists the ids, `by_person` gives each id's route (`Cmd+Z`, the History strip's Undo, a journal row's Undo), and `why` says it in one sentence. A hand-back you present leaves each taken-back id off its steps and names it under Taken back instead, and its answer lists them under `taken_back`. Do not build on an id that is in that list: the change is no longer in the map, and the person had a reason for taking it back.
 
 An undo refuses, and says why, in these cases:
 

@@ -352,7 +352,7 @@ fn on_history_undo(
         session: crate::ops::session_id(),
         ..Ctx::default()
     };
-    let undone = crate::ops::undo_under_its_own_guard(&mut ctx, operation_id);
+    let undone = crate::ops::undo_under_its_own_guard_by(&mut ctx, operation_id, crate::ops::route::HISTORY_STRIP);
     if let Some(fresh) = ctx.open.take() {
         **open = fresh;
     }

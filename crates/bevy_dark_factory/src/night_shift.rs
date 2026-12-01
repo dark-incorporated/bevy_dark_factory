@@ -617,6 +617,23 @@ fn tick_the_menu_row(pause: Res<AgentPause>, items: Query<(Entity, Has<Checked>)
     }
 }
 
+/// **What the card's TAKEN BACK row reads** (#738, UX-07): one clause per id, `id` taken back by who, through which
+/// control. Empty when nothing the turn cited has been taken back, and the row is then not drawn.
+fn taken_back_says(taken_back: &[serde_json::Value]) -> String {
+    taken_back
+        .iter()
+        .map(|standing| {
+            let id = standing.get("id").and_then(|v| v.as_str()).unwrap_or("a change");
+            let by = standing.get("by").and_then(|v| v.as_str()).unwrap_or("someone");
+            match standing.get("route").and_then(|v| v.as_str()) {
+                Some(route) => format!("`{id}` taken back by {by}, {route}"),
+                None => format!("`{id}` taken back by {by}"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 /// **The card is there while a hand-back waits in the block, and not otherwise.** It says what was made, what the person
 /// said, what the agent assumed and where to look, and offers Accept (keep it), the undo of every operation it covers, and
 /// Dismiss (keep it, unread). The answer goes the way the modal's goes ([`crate::present::PresentationReply`]).
@@ -655,6 +672,11 @@ fn follow_the_hand_back(
                             });
                         for (name, text) in [
                             ("MADE", presented.summary.clone()),
+                            // **A change that was taken back is its own row** (#738, UX-07): the person checking a turn
+                            // has to see that a step they were going to check is gone, and who took it back. It sits
+                            // above REPLACED so the rows read in the order the card's steps do — what is gone, then what
+                            // was swapped.
+                            ("TAKEN BACK", taken_back_says(&presented.taken_back)),
                             // **A replacement is its own row** (#443): the pieces the turn took out, so they never read as additions.
                             ("REPLACED", presented.replaced.join("; ")),
                             ("SAID", presented.specified.join("; ")),

@@ -70,7 +70,9 @@ pub const TOOLS: &[ToolDoc] = &[
                       this session. The person's card lists each line's text with a link that opens it; \
                       a line from a page you were never served, past a page's end, blank, or on a page \
                       that has changed since is refused with the entry and the reason. A hand-back with \
-                      no style involved cites nothing.",
+                      no style involved cites nothing. A cited id a person has since taken back is left \
+                      off the card's steps and named under Taken back (and in the answer's taken_back, \
+                      with who and by what), so a person never checks a change that is gone.",
         read_only: false,
         destructive: false,
         idempotent: false,
@@ -185,8 +187,10 @@ pub const TOOLS: &[ToolDoc] = &[
     ToolDoc {
         name: "blueprint_undo_operation",
         description: "Take back one change made through blueprint_apply_operation. Pass operation_id, the id \
-                      that call returned; omit it to take back the newest change that has not been taken \
-                      back. The editor applies the inverse the change recorded, writes the data file, and \
+                      that call returned; omit it to take back the newest change the agent made that has not \
+                      been taken back — never a person's, so an agent cannot revert the crate a person just \
+                      dragged; naming an id takes that change back, whoever made it. The editor applies \
+                      the inverse the change recorded, writes the data file, and \
                       appends a new log line naming the line it undoes; the log is never edited. Refuses, \
                       and changes nothing, when the change was already undone, when a newer change exists \
                       (the answer names it; undo that one first), when the map was changed outside the log \
@@ -247,7 +251,10 @@ pub const TOOLS: &[ToolDoc] = &[
                        pieces it has, what is armed, what is selected, which workspace and panel are open, \
                        and what the editor last said and what has gone wrong. The editor section also \
                        names the next undo and redo (undo_next, redo_next) and how many are stacked \
-                       (undo_depth, redo_depth). The map section names up to 50 pinned placements \
+                       (undo_depth, redo_depth). standing names what a person took back of the agent's \
+                       own work: undone_by_person is the ids, by_person gives each id's route (Cmd+Z, \
+                       the History strip's Undo, a journal row's Undo), and why says it in one sentence. \
+                       The map section names up to 50 pinned placements \
                        by id and reason (pinned). pinned_total is the full count; past 50, pass \
                        pinned_from (from pinned_next) to read the rest. With --live, game is the running \
                        game's verdict on the last reload: null (none), \"pending\" (it has not \
