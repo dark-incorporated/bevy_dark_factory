@@ -209,21 +209,7 @@ fn name_of(app: &App, chip: Entity) -> String {
 struct Judged {
     /// `(chip name, kind, the word, its worst ratio)`.
     words: Vec<(String, Kind, String, f32)>,
-    /// **Every floating chip the census walked**, by name — so an exclusion can say whether its chip was drawn at all
-    /// rather than passing when it was not.
-    drawn: Vec<&'static str>,
 }
-
-/// **A floating chip whose words are known to be under the floor, with the issue that owns it.** The census names each
-/// one rather than judging it, and **asserts it still fails** — so the day the issue is fixed the row is reported as
-/// stale rather than carried as a lie.
-const KNOWN_ILLEGIBLE: [(&str, &str, &str); 0] = [];
-// **Empty, and it was measured rather than assumed.** #734 recorded the refusal toast's words as reading 1.3:1; that
-// reading is a *mid-fade* frame. At rest the toast's ground is gooey's `Role::Toast`, fully opaque, and its words read
-// 12.6:1 (measured here with the refusal staged and the fade settled). A row was tried and removed because it excused a
-// chip that passes: the census now stages a refusal so the toast is drawn and judged, and an entry whose chip is missing
-// or legible is a failure, not a silent pass. #734's own report stands for the mid-fade case; this test judges at rest,
-// which is what a person reads.
 
 /// **What each view must show**, so a kind that is not there is named rather than silently unrequired. In Work the Art
 /// control is not `Floats` at all — `shell_view::float_the_art_share` removes the marker when it returns to the band —
@@ -242,14 +228,11 @@ impl Judged {
         self.words.iter().filter(|(_, k, _, _)| *k == kind).count()
     }
 
-    /// **Every judged word under [`MIN_TEXT_CONTRAST`]**, as sentences, with the chips in [`KNOWN_ILLEGIBLE`] left to
-    /// [`excluded_still_fail`] instead.
+    /// **Every judged word under [`MIN_TEXT_CONTRAST`]**, as sentences.
     fn failures(&self) -> Vec<String> {
         self.words
             .iter()
-            .filter(|(chip, _, _, ratio)| {
-                *ratio < MIN_TEXT_CONTRAST && !KNOWN_ILLEGIBLE.iter().any(|(name, _, _)| chip.contains(name))
-            })
+            .filter(|(_, _, _, ratio)| *ratio < MIN_TEXT_CONTRAST)
             .map(|(chip, _, word, ratio)| format!("{chip} — “{word}”: {ratio:.2}:1"))
             .collect()
     }
@@ -270,39 +253,6 @@ impl Judged {
             .iter()
             .filter(|(_, kind, _, ratio)| *kind == Kind::Cue && *ratio < MIN_TEXT_CONTRAST)
             .map(|(chip, _, word, ratio)| format!("{chip} — “{word}”: {ratio:.2}:1"))
-            .collect()
-    }
-
-    /// **Each named exclusion is drawn, judged and still fails.** Three things, and each is a failure rather than a
-    /// silent pass: the chip was not drawn in this cell (so the row excuses nothing), it drew no word (so the row rests
-    /// on nothing), or it now reads at or above the floor (so the issue is fixed and the row is stale). A row that only
-    /// checks "if it fails, it is still under the floor" can never fire, which is what this replaces.
-    fn excluded_still_fail(&self, drawn: &[&'static str]) -> Vec<String> {
-        KNOWN_ILLEGIBLE
-            .iter()
-            .filter_map(|(name, issue, _)| {
-                if !drawn.contains(name) {
-                    return Some(format!(
-                        "the exclusion names a chip this cell never drew: `{name}` ({issue}). Stage it, or delete its \
-                         row from KNOWN_ILLEGIBLE"
-                    ));
-                }
-                let worst = self
-                    .words
-                    .iter()
-                    .filter(|(chip, _, _, _)| chip.contains(name))
-                    .map(|(_, _, _, r)| *r)
-                    .fold(f32::INFINITY, f32::min);
-                if !worst.is_finite() {
-                    return Some(format!("`{name}` ({issue}) was drawn but not one of its words was judged"));
-                }
-                (worst >= MIN_TEXT_CONTRAST).then(|| {
-                    format!(
-                        "`{name}` is excluded for {issue} and now reads {worst:.2}:1, so it is legible: delete its row \
-                         from KNOWN_ILLEGIBLE"
-                    )
-                })
-            })
             .collect()
     }
 }
@@ -379,34 +329,7 @@ fn judge(app: &mut App) -> Judged {
             words.push((name_of(app, chip), kind_of(app, chip), word, worst_contrast(fill, ink)));
         }
     }
-    {
-        let floats: Vec<Entity> = {
-            let world = app.world_mut();
-            let mut q = world.query_filtered::<Entity, With<Floats>>();
-            q.iter(world).collect()
-        };
-        for chip in floats {
-            let node = app.world().get::<Node>(chip).map(|n| n.display);
-            let vis = app.world().get::<Visibility>(chip).copied();
-            let kids = app.world().get::<Children>(chip).map(|k| k.len());
-            eprintln!("PROBE {chip:?} kind {:?} display {node:?} vis {vis:?} kids {kids:?}", kind_of(app, chip));
-        }
-    }
-    // **Every floating chip the walk met**, by the name its exclusion would use.
-    let floats: Vec<Entity> = {
-        let world = app.world_mut();
-        let mut q = world.query_filtered::<Entity, With<Floats>>();
-        q.iter(world).collect()
-    };
-    let mut drawn: Vec<&'static str> = Vec::new();
-    for chip in floats {
-        if let Kind::Other(name) = kind_of(app, chip) {
-            drawn.push(name);
-        }
-    }
-    drawn.sort_unstable();
-    drawn.dedup();
-    Judged { words, drawn }
+    Judged { words }
 }
 
 /// **A piece placed on the map**, which the follow holds as a change waiting while Follow the agent is off. The wait is
@@ -578,10 +501,10 @@ fn floating_chips_stay_legible_over_any_art() {
         assert!(pill, "the note has a pill on the map");
         assert!(card, "the note's card is open at its pill");
     }
-    // **A refusal is staged, so the toast the exclusion names is actually drawn.** The pause goes on and one agent
+    // **A refusal is staged, so the toast is judged like every other floating chip.** The pause goes on and one agent
     // write is turned away through the real door; the toast it raises is gooey's `Role::Toast` layer, which is in
-    // `Floats`, and `KNOWN_ILLEGIBLE` names it for #734. Without this the exclusion would pass by never meeting the
-    // chip it excuses.
+    // `Floats`, so the census judges its words and reports it by name (`Kind::Other(the toast layer)`) if they fall
+    // short. At rest its ground is fully opaque and its words read 12.6:1 — the 1.3:1 in #734 was a mid-fade frame.
     pause_writes(&mut app);
     a_refused_write(&mut app);
     // **Both views**, each judged on its own layout.
@@ -597,11 +520,10 @@ fn floating_chips_stay_legible_over_any_art() {
         );
         let mut failures = judged.failures();
         failures.extend(judged.missing(look));
-        failures.extend(judged.excluded_still_fail(&judged.drawn));
         assert!(
             failures.is_empty(),
-            "{} problem(s) in {} — a word under {MIN_TEXT_CONTRAST}:1 over black or white art, a required kind with no \
-             word, or an exclusion that no longer fails: {failures:?}",
+            "{} problem(s) in {} — a word under {MIN_TEXT_CONTRAST}:1 over black or white art, or a required kind with \
+             no word: {failures:?}",
             failures.len(),
             if look { "Look" } else { "Work" }
         );
