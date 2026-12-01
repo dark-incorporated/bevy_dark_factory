@@ -9037,6 +9037,33 @@ pub(crate) fn chains_of<'a>(lines: impl IntoIterator<Item = &'a Entry>) -> Chain
 /// - the state must still be what the chain's newest line left ([`Operation::state`]), or
 ///   something changed it outside the log (a hand-edited file the watcher adopted, the menu, or a
 ///   different map open), and the undo is refused, naming what differs.
+/// **Whether two lines are one note's work about different pieces** (#716): both carry the same note,
+/// and they share no placement id — so neither can overwrite the other's piece when it is taken back.
+///
+/// Read from what each line recorded, not from the map now: a piece moved since is still the piece the
+/// line touched, and the point is which rows a put-back would write.
+fn same_notes_apart(target: &Entry, later: &Entry) -> bool {
+    let (Some(note), Some(other)) = (target.note.as_deref(), later.note.as_deref()) else { return false };
+    if note != other {
+        return false;
+    }
+    let touched = |e: &Entry| -> std::collections::HashSet<String> {
+        let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+        if let Some(d) = e.inverse.as_ref().and_then(RowDelta::undoing) {
+            ids.extend(d.remove_placements.iter().cloned());
+            ids.extend(d.add_placements.iter().map(|a| a.row.id.clone()));
+        }
+        for v in [Some(&e.params), e.after.as_ref()].into_iter().flatten() {
+            if let Some(s) = v.get("id").and_then(serde_json::Value::as_str) {
+                ids.insert(s.to_owned());
+            }
+        }
+        ids
+    };
+    let (mine, theirs) = (touched(target), touched(later));
+    !mine.is_empty() && mine.is_disjoint(&theirs)
+}
+
 pub fn undo_target(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusal> {
     use std::collections::HashMap;
     let Some(project) = ctx.project.as_ref() else {
@@ -9194,6 +9221,13 @@ pub fn undo_target(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusal>
         .iter()
         .filter(|c| **c != chain && newest[*c] > newest[chain] && same_scope(&lines[newest[*c]]))
         .map(|c| &lines[newest[c]])
+        // **Two lines of one note that touched different pieces do not overwrite each other**
+        // (#716). The scope above is the map's, because a map's changes can move any row; but a
+        // note's work is one unit made of lines about separate pieces, and putting one piece back
+        // cannot overwrite a line that only moved another. Without this, an agent that moved two
+        // walls under one note could be undone only newest-first, and the Inspector's row Undo —
+        // which takes back the one line a person pointed at — had nothing it could do.
+        .filter(|later| !same_notes_apart(&lines[newest[chain]], later))
         .max_by_key(|l| l.seq)
     {
         return Err(Refusal::new(format!(

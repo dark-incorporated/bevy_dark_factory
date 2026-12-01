@@ -42,6 +42,7 @@ mod a_capture_is_filed_as_an_issue;
 mod a_capture_is_filed_as_an_issue_in_order;
 mod a_carve_under_a_note_that_cuts_outside_it_is_refused;
 mod a_scale_chord_steps_the_whole_interface;
+mod a_selected_objects_strip_lists_its_own_changes;
 mod a_second_press_of_the_quit_key_ends_a_quit_that_is_stuck;
 mod a_settings_change_updates_only_its_row;
 mod a_snip_becomes_a_note_with_a_region_and_its_picture;

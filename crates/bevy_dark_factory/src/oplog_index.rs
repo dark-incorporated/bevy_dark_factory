@@ -111,6 +111,37 @@ impl FootprintIndex {
         let map = open_map_of(project);
         let entries = crate::ops::read_entries_strict(project, "what happened to that thing in this project")?;
         self.lines = entries.iter().map(|e| index_line(e, map.as_ref())).collect();
+        // **An undo touches what the line it took back touched** (#716): its own record is the
+        // inverse's parameters, which name no id, so a person who undid a wall's move would not find
+        // the undo in that wall's history — and the history would read as though the move were still
+        // in effect. One pass over the whole log, because a line may be undone by one after it.
+        let mut by_id: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for (i, line) in self.lines.iter().enumerate() {
+            by_id.insert(line.line.operation_id.clone(), i);
+        }
+        let inherited: Vec<(usize, Vec<String>, Vec<(i32, i32)>, Vec<[f32; 6]>, Vec<String>)> = self
+            .lines
+            .iter()
+            .filter_map(|line| {
+                let target = line.line.undoes.as_deref()?;
+                let undone = by_id.get(target)?;
+                let t = &self.lines[*undone];
+                Some((by_id[&line.line.operation_id], t.placements.clone(), t.cells.clone(), t.carves.clone(), t.files.clone()))
+            })
+            .collect();
+        for (at, placements, cells, carves, files) in inherited {
+            let line = &mut self.lines[at];
+            line.placements.extend(placements);
+            line.placements.sort();
+            line.placements.dedup();
+            line.cells.extend(cells);
+            line.cells.sort();
+            line.cells.dedup();
+            line.carves.extend(carves);
+            line.files.extend(files);
+            line.files.sort();
+            line.files.dedup();
+        }
         self.path = Some(path);
         self.stamp = stamp;
         Ok(())

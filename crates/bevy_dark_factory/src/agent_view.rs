@@ -349,6 +349,21 @@ fn on_make_task(
 #[derive(Resource, Default)]
 pub struct PendingLook(Option<AgentChangeLook>);
 
+impl PendingLook {
+    /// **Whether a Look is waiting to be carried out**, for a test that asks the click reached the
+    /// same place the Agent workspace's Look does.
+    pub fn is_some(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// **Ask for a Look from another surface** (#716): the Inspector's history strip's row does the same
+    /// thing as this workspace's, so it hands its row here rather than carrying a second path to the
+    /// follow and the reveal.
+    pub fn ask(&mut self, look: AgentChangeLook) {
+        self.0 = Some(look);
+    }
+}
+
 /// **Look on a change goes to the Map first** — the workspace asks "Leave this map?" when the map has unsaved edits, **before anything moves**
 /// — and the camera is asked for once the Map is up ([`finish_the_look`]).
 fn on_look(activate: On<Activate>, looks: Query<&AgentChangeLook>, mut pending: ResMut<PendingLook>, mut commands: Commands) {
