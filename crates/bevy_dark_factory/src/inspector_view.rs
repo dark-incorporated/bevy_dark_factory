@@ -193,7 +193,9 @@ fn draw_the_history(
     lock: Option<Res<TargetLock>>,
     selection: Option<Res<Selection>>,
     project: Option<Res<Project>>,
-    mut index: ResMut<crate::oplog_index::FootprintIndex>,
+    // **Taken only when a piece is selected**: a `ResMut` marks the resource changed on every run, and
+    // a frame that draws no strip would still touch the index the query shares — a write nobody reads.
+    mut index: Option<ResMut<crate::oplog_index::FootprintIndex>>,
     blocks: Query<Entity, With<PoseBlock>>,
     rows: Query<Entity, With<HistoryStripRow>>,
     mut drawn: Local<DrawnHistory>,
@@ -209,6 +211,7 @@ fn draw_the_history(
         return;
     };
     let Some(block) = blocks.iter().next() else { return };
+    let Some(index) = index.as_mut() else { return };
     let asked = crate::oplog_index::Object::Placement(primary.clone());
     let Ok(entries) = index.history_of(&project, &asked) else { return };
     let want: Vec<HistoryRow> = entries
