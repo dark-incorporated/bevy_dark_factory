@@ -242,6 +242,34 @@ class Needs(Scratch):
         self.assertEqual(fake.launched_names(), {"alpha", "beta"})
 
 
+class NeedsLanded(Scratch):
+    """UX-01 follow-up, seen 2026-12-01: task `uxdocksmove` needed lane `uxdocks`, which was merged and then reaped to
+    free disk, and `up` listed `uxdocksmove` as queued on every call because a reaped lane read as not done."""
+
+    def test_an_entry_whose_need_was_a_lane_reaped_after_its_merge_launches(self):
+        prompt = self.write("move.md", "Move the docks contract.\n")
+        path = self.lanes([entry("uxdocks", state="reaped", host="big"),
+                           entry("uxdocksmove", kind="task", issues=[], prompt=str(prompt), needs=["uxdocks"])])
+        fake = FakeRunner(rows_all())
+        self.assertEqual(deploy.cmd_up(str(path), runner=fake), 0)
+        self.assertEqual(fake.launched_names(), {"uxdocksmove"})
+
+    def test_a_need_on_a_lane_that_never_merged_does_not_launch(self):
+        for state in ("queued", "launched", "finished", "stopped"):
+            with self.subTest(state=state):
+                path = self.lanes([entry("uxdocks", state=state), entry("uxdocksmove", needs=["uxdocks"])])
+                fake = FakeRunner(rows_all())
+                self.assertEqual(deploy.cmd_up(str(path), runner=fake), 0)
+                self.assertNotIn("uxdocksmove", fake.launched_names(), state)
+
+    def test_an_entry_whose_need_was_a_reaped_task_launches(self):
+        path = self.lanes([entry("review", kind="task", issues=[], state="reaped", host="bmb"),
+                           entry("beta", needs=["review"])])
+        fake = FakeRunner(rows_all())
+        self.assertEqual(deploy.cmd_up(str(path), runner=fake), 0)
+        self.assertEqual(fake.launched_names(), {"beta"})
+
+
 class Light(Scratch):
     def test_a_light_entry_takes_no_slot_and_takes_the_quietest_host(self):
         prompt = self.write("review.md", "Review the fleet tools, read-only.\n")
@@ -304,6 +332,20 @@ class Reap(Scratch):
         self.assertEqual(len(scripts), 1)
         self.assertIn("/home/ladvien/worktrees/bevy_dark_factory-fleet-alpha", scripts[0])
         self.assertIn(".cargo-target-fleet/alpha", scripts[0])
+
+    def test_reap_asks_the_same_landed_rule_as_up(self):
+        """A reaped entry is landed for a need, and a second `reap` must not reap it again."""
+        spent = entry("alpha", state="reaped", host="big")
+        review = entry("review", kind="task", issues=[], state="finished", host="bmb")
+        path = self.lanes([spent, review])
+        fake = FakeRunner(rows_all())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(deploy.cmd_reap(str(path), runner=fake), 0)
+        states = [e["state"] for e in json.loads(path.read_text())["entries"]]
+        self.assertEqual(states, ["reaped", "reaped"])
+        scripts = [c[1] for c in fake.calls if c[0][0] == "ssh" and c[1] and "worktree remove" in c[1]]
+        self.assertEqual(len(scripts), 1, "a reaped entry has nothing left to take off its host")
+        self.assertIn("fleet-review", scripts[0])
 
 
 class DryRunSpreads(Scratch):
