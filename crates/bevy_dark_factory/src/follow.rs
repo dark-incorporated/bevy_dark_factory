@@ -263,7 +263,7 @@ pub struct Following {
 /// Lehmann et al. 2026 (10.1145/3772318.3790648) measured agent-initiated work as accepted far less
 /// often than the person's own and reported as overwhelming, and name a presence indicator as their
 /// next step; Fairy Cursor's participants asked for the closest published form of the wait — an agent
-/// that *"only follow[s] when the primary cursor pauses"*.
+/// that *"only follows when the primary cursor pauses"*.
 pub struct PendingFrame {
     /// The box, resolved and validated by the answering call, so a name is judged once and the box
     /// cannot drift between the answer and the frame.

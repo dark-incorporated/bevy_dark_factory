@@ -1255,8 +1255,9 @@ impl Blueprint {
                        null), selection (the ids the lock anchors), hands (still, on_the_view while a key, a \
                        drag or the wheel is on the view, or in_a_field while a text field, filter, journal or \
                        terminal holds the keys), receded (true in Look, where the shell is folded away), and \
-                       frame_waiting (what an agent's held frame will frame, and when it was asked, or null). \
-                       blueprint_frame_view defers while hands is on_the_view; the other camera verbs never do. \
+                       frame_waiting (what an agent's held frame will frame, and when it was asked, or null), \
+                       and marked, the ids of the pieces the Night Shift changed whose newest change is its own \
+                       and which the person has not edited since, in the map's row order. \
                        Returns that summary \
                        as JSON, and changes nothing. \
                        Call it before a change to know what you are changing, and after one to check \

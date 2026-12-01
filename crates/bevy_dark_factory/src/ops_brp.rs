@@ -1451,6 +1451,9 @@ struct Attention<'w> {
     shell: Option<Res<'w, crate::shell_view::ShellView>>,
     /// The Map's camera, which `frame_view` writes: the `camera` field's one source.
     rig: Option<Res<'w, crate::view::Rig>>,
+    /// **The pieces the Night Shift changed and nobody has looked at** (UX-31, #752), so an agent reads
+    /// what the person has not seen rather than the count in the corner.
+    marked: Option<Res<'w, crate::marked::Marked>>,
 }
 
 /// **The parameters of `blueprint/state`.** Only the pin page is a parameter; the rest of the summary is
@@ -1977,6 +1980,12 @@ fn attention_json(attention: Attention, live: Option<&crate::keys::Live>) -> Val
             "what": held.framing.what,
             "asked_at_s": held.asked_at,
         })),
+        // **The pieces the Night Shift changed that the person has not looked at** (UX-31, #752): the
+        // ids the gizmo underlines, in the map's own row order. **Read from the log, not from the
+        // count `unseen_agent_changes` keeps**: that count holds no placement ids, and it reads only
+        // the log's last 64 KiB. `marked::Marked` compares, per piece, the newest agent line against
+        // the person's own, so a person's later edit of the piece clears it.
+        "marked": attention.marked.as_deref().map(|m| m.ids().to_vec()).unwrap_or_default(),
     })
 }
 
@@ -4142,7 +4151,7 @@ fn run_command(
 /// **And while the person's hands are on the view, the frame is held rather than moved** (UX-30, #751).
 /// Lehmann et al. 2026 (10.1145/3772318.3790648) measured agent-initiated work as accepted far less often
 /// than the person's own and reported as overwhelming; Fairy Cursor's participants asked for the closest
-/// published form of the wait — an agent that *"only follow[s] when the primary cursor pauses"*. The wait
+/// published form of the wait — an agent that *"only follows when the primary cursor pauses"*. The wait
 /// is [`crate::follow::FOLLOW_IDLE_S`], the editor's own one answer to *"is the person using the view"*, so
 /// an agent's frame and a follow cannot disagree about it. **This verb alone waits**: `camera_pan` and
 /// `camera_turn` are not gated, because gating a shared verb changes its meaning for its owner.

@@ -418,6 +418,10 @@ door_state![
     // **The outliner's eye** (UI-51, #237): it holds ids of *this map's* placements, so another map's rows
     // must not inherit them.
     crate::outliner::Eyes,
+    // **The marks on the pieces the Night Shift changed** (UX-31, #752): they are *this map's* ids, read
+    // from *this map's* log, so the next workspace fills them from its own log rather than inheriting
+    // underlines for pieces it does not have.
+    crate::marked::Marked,
     crate::outliner::Locks,
     crate::editor::RunDrag,
     crate::editor::RunGhostDrag,
@@ -1030,6 +1034,11 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // draws. It is keyed by the log's own file, so a project change re-reads rather than reports the old
     // one's changes.
     ("bevy_dark_factory::agent_view::UnseenCache", Ownership::Session),
+    // **`Workspace`, and it has to be**: the marked ids are *this map's* placements, read from this
+    // map's log against this map's rows (UX-31, #752). Carried across a door they would underline
+    // pieces the next map does not have, and the next map's own pass fills them from its own log on
+    // the first frame.
+    ("bevy_dark_factory::marked::Marked", Ownership::Workspace),
     // **`Session`**: a change with nothing on the map to frame is named in the cue for one step when the
     // person's Look passes it, which is about this sitting's reading, not this door's documents.
     ("bevy_dark_factory::follow::ShownChange", Ownership::Session),

@@ -156,6 +156,7 @@ mod the_document_tab_is_gooeys_edge_tab;
 mod a_capture_sequence_takes_one_frame_at_a_time;
 mod a_clock_edit_walks_the_hour;
 mod a_change_says_what_it_broke;
+mod a_change_you_have_not_looked_at_is_marked_where_it_stands;
 mod a_change_to_the_map_reaches_the_lists_row_by_row;
 mod a_change_whose_log_line_cannot_be_written_is_taken_back;
 mod a_chip_click_writes_the_library_once;
