@@ -894,6 +894,9 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::checks_view::ChecksView", Ownership::Project),
     // **Derived from the open project's `oplog.jsonl`**: what the editor last found when it read the log (#200). Another project's log starts it afresh.
     ("bevy_dark_factory::oplog_view::OplogView", Ownership::Project),
+    // **The footprint index of #712** is the log and the open map read off disk, so a door change may
+    // drop it: its key names both files, and a rebuild costs one read of the log.
+    ("bevy_dark_factory::oplog_index::FootprintIndex", Ownership::Project),
     // **Derived from the open project's `data.yaml` and the files it lists**: what the editor last found when it read them (#200). Another project's registry starts it afresh.
     ("bevy_dark_factory::data_view::DataView", Ownership::Project),
     // **Derived from every board's `board.yaml` and the pictures they list**: what the editor last found when it read their headers (#200). Another map or project starts it afresh.

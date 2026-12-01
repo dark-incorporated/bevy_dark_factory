@@ -106,6 +106,18 @@ To edit the text later: open the Map workspace's INSPECTOR and find **NOTES**. E
 
 **If it goes wrong:** The x and z fields move one piece, so with several selected they do nothing: drag the pieces, or select one.
 
+## Read what happened to one piece
+
+**Goal:** see who changed a piece, why, and take one of those changes back.
+
+1. Select the piece — a click on it, or a Shift-click to add it to the selection.
+2. Under POSE, the INSPECTOR shows **HISTORY**: at most seven rows, newest first. Each says who made it — `human` for you, `agent` for a program — what the change did in the operation's own words, and the note it was written under when there was one.
+3. **Look** frames what that row touched, the same way the Agent workspace's Look does. **Undo** takes that one change back through the log; a newer change to the same thing refuses and says which change to take back first.
+
+**What you see:** The piece's whole morning as a short strip — a note written about it, the agent's work under that note, and your own later drag — and Undo on one row puts that row back with the rest left standing.
+
+**If it goes wrong:** A row of a note's work can be taken back on its own even while the note's other pieces still stand, so a strip undoes one change and not a whole turn; **Undo this note** on the NOTES panel is the way to take a note's whole work back as one step. Nothing here changes a piece you did not select.
+
 ## Move a piece
 
 **Goal:** Pick up a placed piece and set it down somewhere else.

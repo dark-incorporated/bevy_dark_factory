@@ -1789,6 +1789,13 @@ pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Valu
     if let Some(touched) = terrain_change(ctx, &blueprint_dir) {
         change.cells = Some(change.cells.map_or(touched, |r| (r.0.min(touched.0), r.1.min(touched.1), r.2.max(touched.2), r.3.max(touched.3))));
     }
+    // **A carve changes neither a row nor a cell** (#711): it writes `<blueprint_dir>/volume/<map>.yaml`,
+    // and its ground is the box of each entry the trial added to that file. **The file the call names,
+    // not the open map's** (director's review of #711): `volume_edit` and `volume_set` write the map
+    // their parameters name, so measuring `open.map` would let an agent holding a note on `m` carve
+    // `other` with nothing looked at — the hole #706 closed for the `agent` field. Every volume file
+    // the trial wrote is compared with the real one, so whatever map a call named is measured.
+    change.carves = carves_written(&project.blueprint_dir, &blueprint_dir);
     let _ = std::fs::remove_dir_all(&scratch_root);
     ran.ok()?;
     if change == notes::Change::default() {
@@ -1867,4 +1874,63 @@ fn terrain_change(ctx: &Ctx, trial_blueprint: &std::path::Path) -> Option<(i32, 
         });
     }
     a
+}
+
+/// **The world box of every carve the trial wrote to any of the project's volume files** (#711), or
+/// empty when it wrote none.
+///
+/// **A carve's ground has no other measure.** `volume_edit` and `volume_set` change no map row and no
+/// terrain cell: they rewrite `<blueprint_dir>/volume/<map>.yaml`, a list of primitives, and the ground
+/// comes from meshing that list. The fence cannot mesh it — that is the isomesh feature and a whole
+/// field — so it reads the boxes of the entries the change put in the file and holds each to the note's
+/// own rectangle.
+///
+/// **Every map, because the call names one** (director's review of #711): `volume_edit {"map": "other"}`
+/// writes `other.yaml` whichever map is open, so reading only the open map's file would let that write
+/// go unmeasured. The trial's whole `volume/` directory is compared with the real one file by file.
+///
+/// **What the change wrote, not what the file holds.** A map's volume may already carry a gallery dug
+/// by somebody else before the note was made, and a fence that named it would refuse every carve on
+/// that map. So each file's entries are compared **as a multiset**: an entry of the trial that the real
+/// file does not hold is one this call wrote. A `remove` that renumbers the list (index 0 gone leaves
+/// the outside carve at index 0) therefore does not credit the surviving carve to this call, which a
+/// position-by-position comparison did (director's review of #711).
+///
+/// **Carves only.** An `Add` makes ground rather than taking it, so a box it writes is not a carve's
+/// bite.
+fn carves_written(real_blueprint: &std::path::Path, trial_blueprint: &std::path::Path) -> Vec<[f32; 6]> {
+    use blueprint_model::volume::{Mode, Volume};
+    let dir = |root: &std::path::Path| root.join("volume");
+    let Ok(entries) = std::fs::read_dir(dir(trial_blueprint)) else { return Vec::new() };
+    let mut names: Vec<std::ffi::OsString> = entries.flatten().map(|e| e.file_name()).collect();
+    names.sort();
+    let mut out = Vec::new();
+    for name in names {
+        let read = |root: &std::path::Path| {
+            std::fs::read_to_string(dir(root).join(&name))
+                .ok()
+                .and_then(|text| Volume::parse(&text).ok())
+                .map(|v| v.edits)
+                .unwrap_or_default()
+        };
+        let mut before = read(real_blueprint);
+        let after = read(trial_blueprint);
+        for edit in &after {
+            // **Taken out of what stood**, one entry at a time, so an entry the real file already held
+            // is not this call's, however the list has shifted around it.
+            let at = before.iter().position(|was| was == edit);
+            match at {
+                Some(i) => {
+                    before.remove(i);
+                }
+                None => {
+                    if edit.mode == Mode::Carve {
+                        let b = edit.bounds();
+                        out.push([b.min_m[0], b.min_m[1], b.min_m[2], b.max_m[0], b.max_m[1], b.max_m[2]]);
+                    }
+                }
+            }
+        }
+    }
+    out
 }

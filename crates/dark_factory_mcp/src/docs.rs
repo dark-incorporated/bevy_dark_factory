@@ -582,7 +582,10 @@ pub const TOOLS: &[ToolDoc] = &[
         description: "The editor's operation log, newest last. Every operation appends one line, whether a \
                       person or an agent did it. Read it to see what has been done to this project. A \
                       refusal is not logged, so a line here is a line about a change that happened. An \
-                      undo is a new line naming the line it undoes.",
+                      undo is a new line naming the line it undoes. Pass `object` (a placement id, a \
+                      project file path, a cell or a region) for one thing's own history: the lines \
+                      whose footprint touched it, oldest first, each with its source, the note it was \
+                      written under and that note's text.",
         read_only: true,
         destructive: false,
         idempotent: true,

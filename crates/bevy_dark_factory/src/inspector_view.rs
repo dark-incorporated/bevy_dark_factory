@@ -34,6 +34,16 @@
 //! `spawn_the_block` puts a heading and gooey's `inspector(...)` over the view at the top of the Map
 //! door's INSPECTOR panel (the scroll list `MapControlsPane`) while something is selected, and takes it
 //! out again when nothing is.
+//!
+//! # A selected thing's own history (#716, NS-23)
+//!
+//! Under the pose, **the newest changes that touched the selected piece** are a strip of at most
+//! [`HISTORY_STRIP_ROWS`] rows: who made each one, the operation's own one-line result, the note that
+//! caused it (#703), **Look** and **Undo**. The rows come from the same index the agent's
+//! `blueprint_read_oplog {object}` reads (#712), so a person and an agent see one history of one thing
+//! and not two readings of it. Undo on a row is that one line taken back through `crate::present::undo_logged`
+//! — the walk of #704 reached one change at a time — so a note's work can be taken back a piece at a
+//! time or as one step, and the strip redraws with the undo's own line newest.
 
 use bevy::prelude::*;
 use bevy::reflect::Reflect;
@@ -102,9 +112,245 @@ impl Plugin for InspectorPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<PoseView>()
             .init_resource::<PoseInspector>()
+            .init_resource::<crate::oplog_index::FootprintIndex>()
             .add_systems(OnEnter(Screen::Editor), spawn_the_view.after(crate::chrome::FrameSystems))
-            .add_systems(Update, mirror_the_selection.run_if(in_state(Screen::Editor)))
-            .add_observer(pose_edits_are_operations);
+            .add_systems(
+                Update,
+                (mirror_the_selection, draw_the_history)
+                    .chain()
+                    .run_if(in_state(Screen::Editor)),
+            )
+            .add_observer(pose_edits_are_operations)
+            .add_observer(on_history_look)
+            .add_observer(on_history_undo);
+    }
+}
+
+/// **How many rows the selected thing's history shows** (#716): the issue's own number, seven under P6's
+/// budget — enough for the morning's work on one wall and short enough to read without scrolling.
+pub const HISTORY_STRIP_ROWS: usize = 7;
+
+/// **How tall a strip row's controls are**, in logical pixels: the skin's `bar_h` token, which is the
+/// editor's own target height for a button (`docs/ui/target-allow.yaml` lists the chips that are 23 px,
+/// and this strip's controls must not join them). NS-23 adds two targets per row, so they are the skin's
+/// size rather than a bare `button(..)` at whatever gooey defaults to.
+fn history_button_h() -> f32 {
+    crate::style::metrics().layout.bar_h
+}
+
+/// **One row of the strip**: what the log said about one line, in the words a person reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryRow {
+    /// The log line's id, which is what Undo names and what a Look asks the operation with.
+    pub operation_id: String,
+    /// The operation's own name, as the registry and the log write it.
+    pub operation: String,
+    /// **Who did it**, `human` for a person at the keyboard and `agent` for one over a door.
+    pub actor: String,
+    /// A one-line result: the operation and what it did (`placement_move: moved site/wall@0 to (3.0, 2.5)`).
+    pub result: String,
+    /// The note that caused it, when the line was written under one (#703).
+    pub note: Option<String>,
+    /// **The whole log line**, so the row's Look asks the operation with exactly what the change was
+    /// called with — the same parameters the Agent workspace's Look hands it.
+    pub params: serde_json::Value,
+}
+
+/// **One row's text**, found by name in a test that reads what is on screen.
+#[derive(Component)]
+pub struct HistoryStripRow;
+
+/// **Look on one row**: frames what that line touched, through the same follow and reveal the Agent
+/// workspace's Look asks for (`crate::agent_view::AgentChangeLook`).
+#[derive(Component, Clone)]
+pub struct InspectorHistoryLook {
+    pub operation: String,
+    pub params: serde_json::Value,
+    /// **The row's own words**, which the follow's chip says when it goes there and a refusal quotes:
+    /// a Look that carried none read "went to the agent's change: " with nothing after the colon, and a
+    /// person's own row was called the agent's.
+    pub text: String,
+}
+
+/// **Undo on one row**: takes that one change back through the log.
+#[derive(Component, Clone)]
+pub struct InspectorHistoryUndo {
+    pub operation_id: String,
+}
+
+/// **Draw the strip when the selection, its history or the block moved**, and only then: the rows are
+/// compared first, so a settled selection costs one index look and no rebuild. The strip is a child of
+/// the pose block ([`PoseBlock`]), which is up while something is selected and stands at the top of the
+/// panel.
+///
+/// **The drawn state is keyed by the block entity**, not by the piece alone: a workspace switch rebuilds
+/// the Map door, so the block a person comes back to is a new one with no rows, and a key of the piece
+/// alone would leave that fresh block with its heading and nothing under it until the history moved.
+#[allow(clippy::too_many_arguments)]
+fn draw_the_history(
+    mut commands: Commands,
+    open: Option<Res<OpenMap>>,
+    lock: Option<Res<TargetLock>>,
+    selection: Option<Res<Selection>>,
+    project: Option<Res<Project>>,
+    // **Taken only when a piece is selected**: a `ResMut` marks the resource changed on every run, and
+    // a frame that draws no strip would still touch the index the query shares — a write nobody reads.
+    mut index: Option<ResMut<crate::oplog_index::FootprintIndex>>,
+    blocks: Query<Entity, With<PoseBlock>>,
+    rows: Query<Entity, With<HistoryStripRow>>,
+    mut drawn: Local<DrawnHistory>,
+) {
+    let (Some(open), Some(lock), Some(project)) = (open, lock, project) else { return };
+    let ids = selected_ids(&lock, selection.as_deref(), &open);
+    // **Nothing selected is nothing to show**: the pose block goes, and the strip with it.
+    let Some(primary) = ids.first() else {
+        for row in &rows {
+            commands.entity(row).despawn();
+        }
+        drawn.what = None;
+        return;
+    };
+    let Some(block) = blocks.iter().next() else { return };
+    let Some(index) = index.as_mut() else { return };
+    let asked = crate::oplog_index::Object::Placement(primary.clone());
+    let Ok(entries) = index.history_of(&project, &asked) else { return };
+    let want: Vec<HistoryRow> = entries
+        .iter()
+        .rev()
+        .take(HISTORY_STRIP_ROWS)
+        .map(|e| HistoryRow {
+            operation_id: e.operation_id.clone(),
+            operation: e.op.clone(),
+            actor: match e.source {
+                crate::ops::Source::Human => "human".to_owned(),
+                crate::ops::Source::Agent => "agent".to_owned(),
+            },
+            result: match e.result.as_deref().filter(|r| !r.is_empty()) {
+                Some(result) => format!("{}: {result}", e.op),
+                None => e.op.clone(),
+            },
+            note: e.note.clone(),
+            params: e.params.clone(),
+        })
+        .collect();
+    if drawn.what.as_ref() == Some(&(block, primary.clone(), want.clone())) {
+        return;
+    }
+    drawn.what = Some((block, primary.clone(), want.clone()));
+    // **The rows only**: the heading stays, so the block does not blink when the log grows.
+    for row in &rows {
+        commands.entity(row).despawn();
+    }
+    commands.entity(block).with_children(|block| {
+        if want.is_empty() {
+            crate::chrome::row_value(block, "Nothing has changed this yet", crate::chrome::ink().dim, HistoryStripRow);
+        }
+        for row in &want {
+            crate::chrome::gapped_row(block, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::FlexStart)
+                .with_children(|r| {
+                    r.spawn(bevy_gooey::fill_column(0.0)).with_children(|col| {
+                        let line = match &row.note {
+                            Some(note) => format!("{} · {} · under note {note}", row.actor, row.result),
+                            None => format!("{} · {}", row.actor, row.result),
+                        };
+                        crate::chrome::row_value(col, line, crate::chrome::ink().text, HistoryStripRow);
+                    });
+                    // **The skin's target height**, so the audit sees them at `bar_h` and not at
+                    // gooey's default: NS-23 adds two targets a row and neither may be under 24 px.
+                    let sized = bevy_gooey::Sizing {
+                        width: None,
+                        height: Some(bevy_gooey::Extent::Px(history_button_h())),
+                        ..default()
+                    };
+                    r.spawn((
+                        bevy_gooey::button("Look"),
+                        sized,
+                        InspectorHistoryLook {
+                            operation: row.operation.clone(),
+                            params: row.params.clone(),
+                            text: row.result.clone(),
+                        },
+                    ));
+                    r.spawn((
+                        bevy_gooey::button("Undo"),
+                        sized,
+                        InspectorHistoryUndo { operation_id: row.operation_id.clone() },
+                    ));
+                });
+        }
+    });
+}
+
+/// What the strip last drew: **the block it drew into**, the piece and its rows, so a frame that changed
+/// none of them rebuilds nothing and a rebuilt block is drawn into afresh.
+#[derive(Default)]
+struct DrawnHistory {
+    what: Option<(Entity, String, Vec<HistoryRow>)>,
+}
+
+/// **Look on a row** asks the same frame the Agent workspace's Look does, by handing the row's own
+/// operation and parameters to the one path that decides between the follow and the reveal.
+fn on_history_look(activate: On<bevy_gooey::Activate>, looks: Query<&InspectorHistoryLook>, mut pending: Option<ResMut<crate::agent_view::PendingLook>>) {
+    let Ok(look) = looks.get(activate.entity) else { return };
+    let Some(pending) = pending.as_mut() else { return };
+    pending.ask(crate::agent_view::AgentChangeLook {
+        operation: look.operation.clone(),
+        params: look.params.clone(),
+        text: look.text.clone(),
+    });
+    // The Map is where the frame is drawn; the pending Look survives the switch (a `Session` resource).
+}
+
+/// **Undo on a row** takes that one change back, or says on the status line why the log refuses.
+fn on_history_undo(
+    activate: On<bevy_gooey::Activate>,
+    undos: Query<&InspectorHistoryUndo>,
+    mut project: Option<ResMut<Project>>,
+    mut open: Option<ResMut<OpenMap>>,
+    mut state: Option<ResMut<EditorState>>,
+    mut due: Option<ResMut<crate::watch::Due>>,
+) {
+    let Ok(InspectorHistoryUndo { operation_id }) = undos.get(activate.entity) else { return };
+    let (Some(project), Some(open), Some(state)) = (project.as_mut(), open.as_mut(), state.as_mut()) else { return };
+    // **The one mechanism a note's walk and this row both use** (#704, #716): an undo that stands on
+    // the caller's own footprint guard, not on the map-wide "a newer change exists" check. The guard is
+    // the footprint index of #712, and it **refuses a later line it cannot place** — a fill, a style
+    // edit — because an unknown footprint might be on the same ground; a later line on another piece is
+    // let past, which is what makes Undo on one row a change and not the whole map.
+    let mut index = crate::oplog_index::FootprintIndex::default();
+    if let Some((blocker, what)) = match index.blocking_later(project, operation_id) {
+        Ok(found) => found,
+        Err(refusal) => {
+            state.status.problem(refusal.0);
+            return;
+        }
+    } {
+        state.status.problem(format!(
+            "`{operation_id}` was not taken back: later change `{blocker}` touched {what}, so putting this one back would overwrite it. Undo `{blocker}` first."
+        ));
+        return;
+    }
+    let mut ctx = Ctx {
+        project: Some(project.clone()),
+        open: Some(std::mem::replace(open, crate::project::OpenMap::new(blueprint_model::map::Map::default(), std::path::PathBuf::new()))),
+        source: crate::ops::Source::Human,
+        session: crate::ops::session_id(),
+        ..Ctx::default()
+    };
+    let undone = crate::ops::undo_under_its_own_guard(&mut ctx, operation_id);
+    if let Some(fresh) = ctx.open.take() {
+        **open = fresh;
+    }
+    crate::editor::carry_changes(project, &mut ctx);
+    match undone {
+        Ok((_, crate::ops::Applied::Done { operation_id: wrote, outcome, .. })) => {
+            state.record_logged(wrote, outcome.summary, false);
+            state.status.note(format!("took back `{operation_id}`"));
+        }
+        Ok((_, crate::ops::Applied::Refused(e))) | Err(e) => state.status.problem(e.0),
+    }
+    if let Some(due) = due.as_mut() {
+        due.map_replaced = true;
     }
 }
 
@@ -134,6 +380,9 @@ fn spawn_the_block(commands: &mut Commands, pane: Entity, view: Entity) {
                 bevy_gooey::inspector(bevy_gooey::InspectTarget::component::<PoseView>(view)),
                 bevy_gooey::InspectMixed::default(),
             ));
+            // **The selected thing's own history** (#716), a heading now and its rows drawn when the
+            // selection or the log moves: a block that is rebuilt every frame would lose the pointer.
+            crate::chrome::list_heading(block, "HISTORY");
         })
         .id();
     commands.entity(pane).insert_children(0, &[block]);

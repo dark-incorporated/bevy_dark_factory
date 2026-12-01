@@ -9289,7 +9289,7 @@ pub fn undo_target(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusal>
 /// **The two guards [`undo_target`] names are map-wide**, because a person's Cmd+Z and the hand-back's
 /// Undo all mean *put the map back as it was before this line*, and a newer line anywhere in the same
 /// scope would be overwritten by that. **A note's walk is a different question**: it has already asked
-/// `notes::undo_blocker` whether any later change touched *the ground the note's work made*, and that
+/// [`blueprint_model::notes::undo_blocker`] whether any later change touched *the ground the note's work made*, and that
 /// footprint check is what a note's all-or-nothing walk is for. So the walk says [`StandsOnFootprints`]
 /// and the two callers cannot disagree about which guard is in force — there is one function, and one
 /// named argument.
@@ -9300,7 +9300,7 @@ pub enum NewerChanges {
     /// **A change still in effect that is newer than this line refuses the undo**, named: the default,
     /// and what every caller but a note's walk takes.
     Block,
-    /// **The caller has its own, narrower guard** (a note's walk: `notes::undo_blocker` over the
+    /// **The caller has its own, narrower guard** (a note's walk: [`blueprint_model::notes::undo_blocker`] over the
     /// footprints the note's work made), so a newer change somewhere else does not refuse this line:
     /// the inverse puts back only what this very line changed, and a change elsewhere survives it.
     StandsOnFootprints,
@@ -9709,7 +9709,7 @@ pub fn undo(ctx: &mut Ctx, target: Option<&str>) -> Result<(UndoPlan, Applied), 
 /// **Take one line back under the caller's own guard** (#704): the walk of a note's stamped lines.
 ///
 /// **The same undo as [`undo`], with [`NewerChanges::StandsOnFootprints`].** The caller has already
-/// decided that no later change touched the ground this line made (`notes::undo_blocker`); this
+/// decided that no later change touched the ground this line made ([`blueprint_model::notes::undo_blocker`]); this
 /// function still refuses a line that is not in effect, out of order, or whose own inverse the log
 /// cannot give. **What it does not do is refuse the line because a change elsewhere is newer**, or
 /// because the whole map is not as the line left it — the inverse puts back only this line's ground,

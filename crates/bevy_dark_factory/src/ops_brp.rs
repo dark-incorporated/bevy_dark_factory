@@ -291,6 +291,10 @@ pub struct LogParams {
     /// **How many entries at most.**
     #[serde(default = "fifty")]
     pub limit: usize,
+    /// **The thing whose own history is asked for** (#712): a placement id, a grid cell `[x, z]`, or a
+    /// world region `[x0, z0, x1, z1]` in map metres. Absent is the flat list, newest last, unchanged.
+    #[serde(default)]
+    pub object: Option<Value>,
 }
 
 /// **Fifty entries, which is a screenful.**
@@ -3436,18 +3440,84 @@ fn rows_refusal(
     }
 }
 
-/// **`blueprint/oplog_read` — the log, as lines.**
+/// **`blueprint/oplog_read` — the log, as lines, or one thing's own history** (#712).
 ///
 /// **Capped and paged, and it says how to narrow.** A log is append-only and a busy session makes
 /// a long one, so the answer carries the next sequence number to ask from and a sentence saying
 /// so — the brief's rule for a result that hits its cap.
+///
+/// **`object` is the other question, and it is answered from the footprint index.** A placement id, a
+/// cell, a region or a project file names the lines whose footprint touches it, each with its source,
+/// the note it was written under (#703) and that note's text — so "who moved this wall, and why" is one
+/// call and not a page of parameters. The index is read once per log and per open map and kept until
+/// either moves, so a history is a slice of a cached parse and not a second read of the file.
+///
+/// **A history is paged like the flat list**, because a region over a busy map is the whole log's worth
+/// of lines: `since_seq` and `limit` mean the same thing here (counted in the filtered list), the answer
+/// carries the same `next_seq` cursor and `how_to_narrow`, and `total` is how many matched.
+///
+/// **A placement id that is not on the map is refused by name**, the way `frame_view` refuses an id it
+/// cannot find: an empty list cannot be told from a real thing nothing touched. A cell, a region or a
+/// file names a place rather than a row, so nothing can be checked about it and an empty answer is
+/// honest.
 fn oplog_read(
     In(p): In<LogParams>,
     project: Option<ResMut<crate::project::Project>>,
+    index: Option<ResMut<crate::oplog_index::FootprintIndex>>,
 ) -> Result<Value, String> {
     let Some(project) = project else {
         return Err("no project is open, so there is no log to read.".to_owned());
     };
+    // **A named thing is its own history**, and the answer says which thing was asked about, so a
+    // caller that passed the wrong id can see it answered about nothing rather than a short list.
+    if let Some(object) = p.object.as_ref() {
+        let asked = crate::oplog_index::Object::parse(object)
+            .ok_or_else(|| format!("`object` is a placement id, a file path, a cell `[x, z]` or a region `[x0, z0, x1, z1]`, not {object}. Nothing was read."))?;
+        let mut fresh;
+        let own = match index {
+            Some(i) => i.into_inner(),
+            None => {
+                fresh = crate::oplog_index::FootprintIndex::default();
+                &mut fresh
+            }
+        };
+        // **A placement is refused only when neither the map nor any line names it** (#712's review,
+        // item 1): a removed piece's history is the reason a person asks about it, and its lines — the
+        // removal, the moves before it, the put-back after — are still in the log. An id a stamp's or a
+        // composition's expansion made is on the map, so it is known here too. The map and the lines
+        // are the two places a piece can be named; a place names no row and an empty answer is honest.
+        if let crate::oplog_index::Object::Placement(id) = &asked {
+            let on_the_map = project
+                .open_map_name
+                .as_deref()
+                .and_then(|name| std::fs::read_to_string(project.maps_dir.join(blueprint_model::naming::map_file_name(name))).ok())
+                .and_then(|text| blueprint_model::map::Map::parse(&text).ok())
+                .is_some_and(|map| map.placements.iter().any(|row| &row.id == id));
+            if !on_the_map && !own.names(&project, id).map_err(|r| r.0)? {
+                return Ok(json!({
+                    "object": object,
+                    "outcome": "refused",
+                    "refusal": format!("no piece `{id}` is on the open map or named by any line of the log, so it has no history. blueprint_state lists what is on the map. Nothing was read."),
+                }));
+            }
+        }
+        let entries = own.history_of(&project, &asked).map_err(|r| r.0)?;
+        // **The notes read once**, not once per line: a hundred-line history is one file's text.
+        let notes = crate::oplog_index::notes_of(&project);
+        let total = entries.len() as u64;
+        let from = (p.since_seq as usize).min(entries.len());
+        let take = p.limit.clamp(1, 200);
+        let end = (from + take).min(entries.len());
+        let lines: Vec<Value> = entries[from..end].iter().map(|e| crate::oplog_index::line_with_note(e, &notes)).collect();
+        let next = (end < entries.len()).then_some(end as u64);
+        return Ok(json!({
+            "object": object,
+            "entries": lines,
+            "total": total,
+            "next_seq": next,
+            "how_to_narrow": next.map(|n| format!("pass since_seq={n} to read the rest")),
+        }));
+    }
     let path = ops::oplog_path(&project);
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -3862,6 +3932,8 @@ impl Plugin for OpsBridgePlugin {
         if !app.is_plugin_added::<crate::command_run::CommandRunPlugin>() {
             app.add_plugins(crate::command_run::CommandRunPlugin);
         }
+        // **One footprint index per process**, so two questions about one log rebuild it once (#712).
+        app.init_resource::<crate::oplog_index::FootprintIndex>();
 
         app.add_debug_command(
             DebugCommandInfo::new(
