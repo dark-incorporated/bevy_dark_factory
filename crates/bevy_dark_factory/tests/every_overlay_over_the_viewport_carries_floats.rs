@@ -17,6 +17,11 @@
 //! overlay are; a `GlobalZIndex` is how a node is *ordered* once it is out of the flow, not a second way of being out
 //! of it, so this audit does not test it. A node that is absolute, laid out over the art and neither marked nor
 //! excused below is what fails.
+//!
+//! **Two skips, both stated**: a marked chip's own descendants (counted once, through the chip), and a node whose box
+//! lies **inside a docked panel's box** — a docked panel does not overlap the viewport, and gooey's `panel()` sets no
+//! `Overflow`, so a child that *spills* past its panel is drawn over the art and is **not** skipped: the test is the
+//! geometry, not the ancestry.
 
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
@@ -151,11 +156,11 @@ fn unmarked(app: &mut App) -> Vec<String> {
             continue;
         }
         // **The first thing up the tree decides where the node stands**: a marked chip (so its words and buttons are
-        // that chip's content, already counted once), a panel (so the node is inside a panel's box and a panel clips
-        // it — a scroll rail that geometrically overlaps the art is not drawn over the art), the viewport (over the
-        // art), or the frame's root (a shell overlay).
+        // that chip's content, already counted once), a panel (see below), the viewport (over the art), or the frame's
+        // root (a shell overlay).
         let mut at = entity;
         let mut verdict: Option<&'static str> = None;
+        let mut panel: Option<Entity> = None;
         while let Some(parent) = app.world().get::<ChildOf>(at).map(ChildOf::parent) {
             if app.world().get::<Floats>(parent).is_some() {
                 verdict = Some("chip");
@@ -163,6 +168,7 @@ fn unmarked(app: &mut App) -> Vec<String> {
             }
             if app.world().get::<PanelWidth>(parent).is_some() {
                 verdict = Some("panel");
+                panel = Some(parent);
                 break;
             }
             if parent == viewport_entity {
@@ -175,9 +181,25 @@ fn unmarked(app: &mut App) -> Vec<String> {
             }
             at = parent;
         }
-        // **Only "over the art" is what the marker is for.** A chip's own content and a panel's content are counted
-        // through their owner; the shell's own overlays (a toast strip, an overlay parented to the frame) are held.
-        if verdict == Some("chip") || verdict == Some("panel") {
+        // **A panel's content is excused only when it is inside the panel.** A docked panel does not overlap the
+        // viewport, so its rows are not over the art — but gooey's `panel()` states no `Overflow`, so a child that
+        // spills past its panel *is* drawn over the art, and that is a chip this audit must name. So the test is
+        // geometric: the node's own box inside its panel's box. A panel that is itself over the art is not excused
+        // here either, because no `PanelWidth` node is in the viewport's subtree; if one ever is, it is held.
+        if verdict == Some("panel")
+            && let Some(panel) = panel
+            && let (Some(inner), Some(outer)) = (rect(app, entity), rect(app, panel))
+        {
+            let contained = inner.min.x >= outer.min.x - 0.5
+                && inner.min.y >= outer.min.y - 0.5
+                && inner.max.x <= outer.max.x + 0.5
+                && inner.max.y <= outer.max.y + 0.5;
+            if contained {
+                continue;
+            }
+        }
+        // **A marked chip's own content is counted through the chip.**
+        if verdict == Some("chip") {
             continue;
         }
         // **The named exceptions, consulted rather than merely listed**: each entry carries the component a reader can

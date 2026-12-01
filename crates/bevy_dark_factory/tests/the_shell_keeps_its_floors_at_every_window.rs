@@ -235,19 +235,19 @@ fn measure(app: &mut App, asked: (u32, u32), workspace: Workspace, look_now: boo
     Cell { workspace, asked, look: look_now, interface, window, viewport, body, dock_shows, dock_demand, must_be_inside, anchor }
 }
 
-/// **The cells where the shipped sheet does not pay `viewport_min_w`, measured** — a defect named rather than a rule
-/// weakened. Each entry is (the logical window, interface size, viewport the cell measured, the workspace), and
-/// [`not_paid`] matches a cell exactly, so a second window that stops paying the reserve fails the sweep instead of
-/// joining this list.
+/// **The cells where the shipped sheet does not pay `viewport_min_w`, measured — the defect is issue #733**, and
+/// **emptying this table is that issue's acceptance**: when the docks' share is fixed every cell pays the reserve and
+/// these four rows are deleted. Each entry is (the logical window, interface size, viewport the cell measured, the
+/// workspace), and [`not_paid`] matches a cell exactly, so a second window that stops paying the reserve fails the sweep
+/// instead of joining this list.
 ///
 /// **Why they are at 1024 x 640**: `chrome::fit_docks_to_the_window` scales both panels by one fraction whose floor is
 /// `dock_min_w / min(preferred)`. The left panel prefers 380 px and the right 264, so the fraction is 0.6 for both: the
-/// left dock keeps 228 px where its own floor is 158, and the map is left 381.7 px (Map, Kit) and 409.2 px (Design)
-/// of the 420 px reserve. The sheet's `viewport_min_w` doc calls itself "a reserve, not a guarantee", and that is
-/// exactly what this is: true of the code, and still a number a person's `Art NN%` is short by at the smallest window
-/// the sheet is built for. Reported to the owner in the result file rather than fixed by arithmetic here, because the
-/// docks' share is their own rule and a per-side floor was measured to move the map to 415 px and still miss (the
-/// panels' margins are in the row too).
+/// left dock keeps 228 px where its own floor is 158, and the map is left 381.7 px (Map, Kit, Animation) and 409.2 px
+/// (Design) of the 420 px reserve. The sheet's `viewport_min_w` doc calls itself "a reserve, not a guarantee", and that
+/// is exactly what this is: true of the code, and still a number a person's `Art NN%` is short by at the smallest window
+/// the sheet is built for. A per-side floor was measured during the fix and moves the map to 415 px and still misses,
+/// because the panels' margins are in the row too — the arithmetic is #733's.
 const NOT_PAID: [((u32, u32), f32, &str, f32); 4] = [
     ((1024, 640), 1.0, "Map", 381.7),
     ((1024, 640), 1.0, "Kit", 381.7),
