@@ -765,7 +765,7 @@ type TheLooksButtons = Or<(With<LookButton>, With<crate::night_shift::AgentLookB
 /// resources, which is the indirection this module avoids (`take_the_follow_request` is its sibling).
 ///
 /// **One answer to "show it"**, for the chip's Look and the AGENT block's: both buttons carry a marker this
-/// observer answers, and it walks the unseen changes exactly as the chord does ([`look_at_what_is_unseen`]),
+/// observer answers, and it walks the unseen changes exactly as the chord does (`look_at_what_is_unseen`),
 /// so a press in any of the three places is one step forward and takes the last step's name down.
 #[allow(clippy::too_many_arguments)]
 pub fn look_at_the_change(
