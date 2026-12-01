@@ -57,7 +57,9 @@ fn map_bytes(app: &App) -> Vec<u8> {
 fn a_stopped_note_refuses_the_next_write_and_keeps_the_rest() {
     let mut app = editor("stopped_note");
     let before = map_bytes(&app);
-    assert_eq!(apply(&mut app, "note_add", json!({"cells": [0, 0, 3, 3], "text": "five walls"})).get("outcome"), Some(&json!("applied")));
+    // **A rectangle of ground is one Change anchor in map metres** (#705), which is the cells it covers.
+    let anchor = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 3.0, 3.0]}}, "role": "change"}], "text": "five walls"});
+    assert_eq!(apply(&mut app, "note_add", anchor).get("outcome"), Some(&json!("applied")));
     assert_eq!(apply(&mut app, "note_send", json!({})).get("outcome"), Some(&json!("applied")));
     assert_eq!(apply(&mut app, "note_claim", json!({"id": "n1", "agent": "omp"})).get("outcome"), Some(&json!("applied")));
 
@@ -137,7 +139,9 @@ fn a_stopped_note_refuses_the_next_write_and_keeps_the_rest() {
 #[test]
 fn the_stops_parameters_are_the_persons_own_word() {
     let mut app = editor("stopped_note_button");
-    assert_eq!(apply(&mut app, "note_add", json!({"cells": [0, 0, 2, 2], "text": "a wall"})).get("outcome"), Some(&json!("applied")));
+    // **A rectangle of ground is one Change anchor in map metres** (#705).
+    let anchor = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 2.0, 2.0]}}, "role": "change"}], "text": "a wall"});
+    assert_eq!(apply(&mut app, "note_add", anchor).get("outcome"), Some(&json!("applied")));
     assert_eq!(apply(&mut app, "note_send", json!({})).get("outcome"), Some(&json!("applied")));
     assert_eq!(apply(&mut app, "note_claim", json!({"id": "n1", "agent": "omp"})).get("outcome"), Some(&json!("applied")));
     assert_eq!(apply(&mut app, "placement_add", json!({"piece": "site/wall", "at": [0.5, 0.5]})).get("outcome"), Some(&json!("applied")));

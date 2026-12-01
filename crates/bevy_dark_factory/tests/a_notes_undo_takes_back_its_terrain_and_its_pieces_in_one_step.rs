@@ -65,8 +65,10 @@ fn a_notes_undo_takes_back_its_terrain_and_its_pieces_in_one_step() {
     let terrain_before = terrain(&app);
     let map_before = map_text(&app);
 
-    // The person writes a note on cells 0,0..2,2 and sends it; an agent claims it.
-    assert_eq!(apply(&mut app, "note_add", json!({"cells": [0, 0, 2, 2], "text": "raise the ground and put a wall"})).get("outcome"), Some(&json!("applied")));
+    // The person writes a note on the ground 0,0..2,2 m and sends it; an agent claims it. **The area is
+    // one Change anchor in map metres** (#705), which is the same ground the cells named.
+    let anchor = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 2.0, 2.0]}}, "role": "change"}], "text": "raise the ground and put a wall"});
+    assert_eq!(apply(&mut app, "note_add", anchor).get("outcome"), Some(&json!("applied")));
     assert_eq!(apply(&mut app, "note_send", json!({})).get("outcome"), Some(&json!("applied")));
     assert_eq!(apply(&mut app, "note_claim", json!({"id": "n1", "agent": "omp"})).get("outcome"), Some(&json!("applied")));
 
