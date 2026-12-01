@@ -8420,6 +8420,9 @@ pub const NO_KIND: &[&str] = &[
     "note_send",
     "note_stop",
     "note_undo_work",
+    // **A widening works the note's own scope** (#713): it adds the pieces a fence named as the note's
+    // anchors, so what it acts on is the note, not the thing a pointer is on.
+    "note_widen",
     "plan_set",
     // A whole map, a region's population, or a process: not the thing pointed at. `light_map`, `light_pool`,
     // `crowd_preview` and the two `destructible_*` are in the same class: they lay a field over the map, or a

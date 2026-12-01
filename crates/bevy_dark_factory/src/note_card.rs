@@ -514,8 +514,17 @@ fn place_note_markers(
         // succeeds for ground the camera has panned away from, and the box would then be written at a
         // negative inset — a live target clipped at the viewport's edge, aimed at nothing. `Rect::contains`
         // is the same test `compose::place_labels` answers with "No projection, no label".
+        //
+        // **One space, or the test is wrong by the dock's width** (verifier review, 2026-11-30):
+        // `local` is UI logical pixels measured from the viewport slot's own origin, and `rect` is the
+        // window's, whose min is the slot's corner — not the origin once the Inspector is docked. So the
+        // slot's box is built from its own size here, and `local` is compared with it; testing `local`
+        // against `rect` hid a note in the left or top `rect.min` band and missed a second pill pushed
+        // just past the right edge (the trap `the_editor_follows_an_agents_change` names: *"The viewport
+        // is a rect, not a size"*).
+        let slot = Rect::from_corners(Vec2::ZERO, rect.size() / scale);
         let box_rect = Rect::from_center_size(local + half, half * 2.0);
-        if !rect.contains(point) || !rect.contains(box_rect.min) || !rect.contains(box_rect.max) {
+        if !rect.contains(point) || !slot.contains(box_rect.min) || !slot.contains(box_rect.max) {
             hide(&mut shown);
             continue;
         }

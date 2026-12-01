@@ -1527,28 +1527,27 @@ impl Operation for NoteWiden {
     fn only_as_undo(&self, params: &serde_json::Value) -> bool {
         params.get("restore").is_some()
     }
-    /// **The schema says what the reader accepts** (#713 review): the operation reads `id` and `pieces`
-    /// for a widening, and `restore` for its undo — the inverse the log carries, which Cmd+Z dispatches
-    /// and which names the note inside itself. A `required` list of the widening's two would describe a
-    /// call that has neither an undo's shape nor the undo the operation answers with.
+    /// **The schema says what the reader accepts, and the top level says the ordinary call** (#713
+    /// review): a widening is `id` and `pieces`; the undo is `restore`, the inverse the log carries and
+    /// Cmd+Z dispatches, which names the note inside itself. **`required` is the ordinary call's**, so a
+    /// reader that builds an example from it (the help's own `sample`) offers a call the operation
+    /// accepts instead of `{}`. The undo form is `restore` alone, and the property's own description
+    /// says so; a branch list that named it would only be a second way for the two to disagree.
     fn schema(&self) -> serde_json::Value {
         json!({
             "type": "object",
             "additionalProperties": false,
-            "oneOf": [
-                {"required": ["id", "pieces"]},
-                {"required": ["restore"]}
-            ],
+            "required": ["id", "pieces"],
             "description": "Widen a standing note to pieces a fence refusal named, so the write it refused lands. The person's verb: an agent's call is refused.",
             "properties": {
-                "id": {"type": "string", "description": "The note to widen. Omitted only by the undo, which names the note in `restore`."},
+                "id": {"type": "string", "description": "The note to widen."},
                 "pieces": {
                     "type": "array", "items": {"type": "string"},
-                    "description": "The pieces the note now covers, by id as the map names them. Each becomes a change anchor. Required with `id`."
+                    "description": "The pieces the note now covers, by id as the map names them. Each becomes a change anchor."
                 },
                 "restore": {
                     "type": "object",
-                    "description": "Undo only: the note as it stood before the widening, put back whole. Dispatched by Cmd+Z; never sent by hand."
+                    "description": "Undo only: the note as it stood before the widening, put back whole, in place of `id` and `pieces`. Dispatched by Cmd+Z; never sent by hand."
                 }
             }
         })
