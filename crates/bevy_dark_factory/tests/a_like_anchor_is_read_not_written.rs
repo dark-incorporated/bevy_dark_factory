@@ -157,8 +157,7 @@ fn a_note_on_a_piece_the_map_lacks_is_refused_naming_it() {
         "note_add",
         json!({"anchors": [{"subject": {"placement": "nope@9"}, "role": "change"}], "text": "move this"}),
     )
-    .err()
-    .expect("the map has no `nope@9`, so the note is refused");
+    .expect_err("the map has no `nope@9`, so the note is refused");
     assert!(why.contains("nope@9"), "the refusal names the id: {why}");
     assert!(why.contains("not left"), "the refusal says nothing was written: {why}");
     let notes = Notes::load(&notes::path_for_map(&ctx.open.as_ref().expect("a map").map_path))
