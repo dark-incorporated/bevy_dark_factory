@@ -901,5 +901,6 @@ mod a_dock_with_nothing_to_report_folds_to_its_tab;
 mod the_editor_has_one_button;
 mod the_art_share_control_gives_the_art_the_window;
 mod the_art_share_net_of_what_floats;
+mod the_bands_fold_on_one_key;
 mod the_empty_maps_prompt_belongs_to_the_map_viewport;
 mod one_night_shift_cue_in_look;

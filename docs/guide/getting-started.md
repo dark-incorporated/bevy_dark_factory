@@ -72,6 +72,8 @@ Press Home to frame the view. With a locked placement, Home frames that placemen
 
 **Keep the shapes you like.** `Option+Cmd+A` (`Alt+Ctrl+A` elsewhere) saves the layout the docks are in now under a name — `Map 1`, `Map 2`, or whatever you type — in the same settings file. **View ▸ Arrangements** lists this workspace's, and choosing one brings it back. The one you had goes into a slot, so `Shift+Option+Cmd+A` swaps the two and `Shift+Option+Cmd+A` again swaps them back. Nothing about an arrangement is proposed by the agent: the Night Shift does not touch your layout, and a project may not state one at all — a project file that does is refused, naming the field.
 
+**Give the map more room, in three steps.** The shell has three scopes and each one folds a set you can name. `Option+Cmd+B` (`Alt+Ctrl+B` elsewhere) folds the **bands** — the menu bar, the chrome bar, the toolbar and the status band — and keeps both docks, the terminal and the workspace strip exactly where they are, so the viewport grows by the height of the four. `Shift+Cmd+M` (`Shift+Ctrl+M` elsewhere) is **Look**: everything but the map goes, and the `Art NN%` chip in the corner brings the editor back. `Cmd+B` (`Ctrl+B` elsewhere) is the **left panel** alone. Leaving Look lands on Work whatever the shell was before, so no press leaves you in a scope you did not ask for. The four sets are listed once, in one table, at the top of `crates/bevy_dark_factory/src/shell_view.rs`; the [keys page](keys.md) names the chords.
+
 ## Undo and redo
 
 1. Press Cmd+Z. The second placement disappears.

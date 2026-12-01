@@ -1,14 +1,30 @@
-//! **Hide the left panel, or everything but the world** (feedback-1794146831022).
+//! **The shell's scopes: what each one folds and what it keeps** (feedback-1794146831022, UX-26 #747).
 //!
 //! The note, from the editor: *"We should have a toggle that toggles into "Zen" mode, that hides all the UI and just sees
 //! the game. Also, Cmd+B should toggle the left panel, like VSCode."*
 //!
-//! - **`Cmd+B` shows and hides the left panel** (the INSPECTOR column and its pane): the side bar's chord in VS Code, and in
-//!   the same family as `Cmd+J` for the terminal. The viewport takes the room.
-//! - **`Shift+Cmd+M` is Zen mode**: the menu bar, the chrome bar, the toolbar, the door's strip, both docks, the terminal, the
-//!   status band and the empty-map prompt go, and the viewport is the whole window. The same chord brings them back, and a
-//!   toast says so when the mode begins, since nothing on screen could.
-//! - **View ▸ Show left panel** and **View ▸ Zen mode** are the same two, as ticks.
+//! **This is the one statement of it.** Four places used to describe what Look hides and keeps — this header, the
+//! chord function, the fold and `docs/guide/keys.md` — and they disagreed, three of them short of the toast layer
+//! and the compass. Everything below is the shell's list, and the guide's keys page points at it rather than
+//! repeating it.
+//!
+//! | Scope | Entered by | Folds | Keeps |
+//! |---|---|---|---|
+//! | **Work** | the bands chord and the Look chord, from where they lead; any dock, tab, badge or panel control | nothing | everything: the menu bar, the chrome bar, the workspace strip, the toolbar, both docks with their terminals, the status band, the empty-map prompt and the art |
+//! | **Bands** | `Option+Cmd+B` (`Alt+Ctrl+B` elsewhere; `shell.bands`), a chord a keymap may move | the menu bar, the chrome bar, the toolbar and the status band | both docks with their terminals, the workspace strip, the divider, the viewport, the note pills and an open note card, the toast layer, the compass and the dwell card |
+//! | **Look** | `Shift+Cmd+M` (`shell.zen`) and the `Art NN%` chip, both through `look_or_work` | the menu bar, the chrome bar, the workspace strip, the toolbar, both docks (the terminal with them), the status band, the empty-map prompt, and the split's first pane and its divider | the viewport, drawn through the window's whole body; the `Art NN%` chip floats on the root so the way back is on screen; the note pills and an open note card, the toast layer, the compass and the dwell card, which are drawn over the viewport and not in a dock |
+//! | **The left panel shut** | `Cmd+B` (`shell.left_panel`), Enter on the divider, the divider's South button, a double press | the shell split's first pane and, once the collapse has landed with nothing peeking, the left dock | everything else, unchanged: the chrome bar, the toolbar, the status band, the right dock and the bottom dock |
+//! | **The terminal's level** | `Cmd+J` (`terminal.collapse`), the status band's `Terminal` control, a click in the pane | the terminal's own body when collapsed | the bands, both docks and the art: the terminal is a dock's page, so its four levels change only how much of the body it holds |
+//!
+//! **What is *not* in a scope's list is not folded by it.** The band set (`BandParts`, the chrome bar and the status
+//! band) and the Look set (`ZenParts`, the door strip, the right dock and the split) are separate sets for that
+//! reason, so a part added to one does not silently join the other.
+//!
+//! **The bands scope is a rung, not a corner of Look** — Blender's window-filling area keeps its menu bar and status
+//! bar while the deeper level keeps nothing (Blender manual, Areas), and Photoshop's `Shift+Tab` hides every panel but
+//! the tool-bound strips (Adobe, Hide or show panels). **Look is the deeper scope and it owns the whole window**, so the
+//! Look chord clears the bands fold: leaving Look lands on Work whatever the shell was before, and no press leaves a
+//! person in a scope they did not name.
 //!
 //! # The left panel is the shell split's collapsed pane (UI-R06, #336)
 //!
@@ -59,6 +75,13 @@ pub struct ShellView {
     pub left_hidden: bool,
     /// Zen mode: everything but the viewport is hidden.
     pub zen: bool,
+    /// **The bands scope** (UX-26, #747): the menu bar, the chrome bar, the status band and the toolbar are out
+    /// of the layout, and every dock, the workspace strip, the divider and the viewport are where Work left them.
+    ///
+    /// **A level between Work and Look**, as Blender's window-filling area keeps its menu bar and status bar while
+    /// the deeper level keeps nothing (Blender manual, Areas). Look clears it, so a press never lands in a scope
+    /// nobody named.
+    pub bands_hidden: bool,
     /// **The bottom dock is asked for** (View ▸ Show reload panel): shown whatever the room, which is
     /// what a person on a short window with the terminal open (the default) has to do to read the reload state.
     pub reload_shown: bool,
@@ -73,6 +96,17 @@ impl ShellView {
     /// Are the bands, the toolbar, the right dock and the terminal out of the layout?
     pub fn the_rest_is_hidden(self) -> bool {
         self.zen
+    }
+
+    /// **The shell's scope, as one word**: `work`, `bands` or `look` (`blueprint/state`'s `shell.scope`, UX-29 #750).
+    pub fn scope(self) -> &'static str {
+        if self.zen {
+            "look"
+        } else if self.bands_hidden {
+            "bands"
+        } else {
+            "work"
+        }
     }
 }
 
@@ -94,6 +128,12 @@ pub struct ReloadPanelItem;
 
 /// Everything Zen mode folds that has no field in the [`Frame`]: found by what it is.
 type ZenParts = Or<(With<EditorMenuBar>, With<Toolbar>, With<TerminalPaneRoot>, With<EmptyMapPrompt>)>;
+
+/// **The bands of the shell** (UX-26, #747): the menu bar and the toolbar, found by what they are as [`ZenParts`]
+/// finds them. With the chrome bar and the status band — which the [`Frame`] names — they are what the bands scope
+/// folds, and **nothing else is in this set**: the docks, the workspace strip, the divider and the viewport are
+/// not, so keeping them needs no exception.
+type BandParts = Or<(With<EditorMenuBar>, With<Toolbar>)>;
 
 pub struct ShellViewPlugin;
 
@@ -150,17 +190,50 @@ fn toggle_on_the_chords(
     // context.
     let field_has_the_keys = live.0 == Context::Typing && live.2 != Holder::Terminal;
     let left_chord = crate::chords::chord(crate::chords::Fixed::ShellLeftPanel);
+    let bands_chord = crate::chords::chord(crate::chords::Fixed::ShellBands);
     let zen_chord = crate::chords::chord(crate::chords::Fixed::ShellZen);
     let left = left_chord.just_pressed(&keys);
+    let bands = bands_chord.just_pressed(&keys);
     let zen = zen_chord.just_pressed(&keys);
-    if !(left || zen) || field_has_the_keys || confirm.is_open() {
+    if !(left || bands || zen) || field_has_the_keys || confirm.is_open() {
         return;
     }
     if left {
         view.left_hidden = !view.left_hidden;
     }
+    if bands {
+        bands_or_work(&mut view, &bindings, &mut commands, by_an_agent(hands.as_deref()));
+    }
     if zen {
         look_or_work(&mut view, &mut focus, &bindings, &mut commands, by_an_agent(hands.as_deref()));
+    }
+}
+
+/// **The bands scope, or back to Work** (UX-26, #747): the menu bar, the chrome bar, the toolbar and the status
+/// band fold, and every dock stays where it was. The same function serves `shell.bands`'s chord and any other
+/// door this scope grows, so two doors cannot disagree about what a press does.
+///
+/// **Look is the deeper scope, so this press leaves it** (#747): a bands press in Look lands on Work, not on the
+/// bands, since Look owns the whole window and a rung above it is not a scope a person named.
+///
+/// **The toast is for the fold only**, as Zen's is: the status band it would be read from goes with the fold, so
+/// nothing on screen can say the chord brings them back. Work needs no toast — the bands are the answer.
+fn bands_or_work(
+    view: &mut ShellView,
+    bindings: &bevy_gooey::BindingSettings,
+    commands: &mut Commands,
+    by_an_agent: bool,
+) {
+    view.zen = false;
+    view.bands_hidden = !view.bands_hidden;
+    if view.bands_hidden {
+        let bands_chord = crate::chords::chord(crate::chords::Fixed::ShellBands);
+        let toast = if by_an_agent {
+            format!("{} folded the bands: {} brings them back", crate::follow::THE_AGENT, bindings.chord(bands_chord))
+        } else {
+            format!("Bands folded: {} brings them back", bindings.chord(bands_chord))
+        };
+        commands.spawn(bevy_gooey::toast(toast));
     }
 }
 
@@ -192,6 +265,9 @@ fn look_or_work(
     by_an_agent: bool,
 ) {
     view.zen = !view.zen;
+    // **Look owns the whole window, and it ends on Work** (UX-26, #747): a bands fold that stood before Look is
+    // given back with it, so the chord that leaves Look never lands in a scope the person did not name.
+    view.bands_hidden = false;
     if view.zen {
         focus.release();
         let zen_chord = crate::chords::chord(crate::chords::Fixed::ShellZen);
@@ -484,6 +560,7 @@ fn fold_the_shell(
     workspace: Option<Res<crate::workspace::Workspace>>,
     frame: Option<Res<Frame>>,
     parts: Query<Entity, ZenParts>,
+    bands: Query<Entity, BandParts>,
     splits: Query<(&Children, Has<SplitSaved>, Has<SplitGlide>, &SplitPeek), With<ShellSplit>>,
     roles: Query<&Role>,
     folded: Query<(Entity, &Folded)>,
@@ -496,6 +573,11 @@ fn fold_the_shell(
     if view.the_rest_is_hidden() {
         fold.extend(parts.iter());
         fold.extend([frame.chrome_bar, frame.door_strip, frame.status, frame.right]);
+    } else if view.bands_hidden {
+        // **The bands scope** (#747): the four bands go and nothing in the body does. The docks, the workspace strip
+        // and the divider are not asked for here, so they stand where Work left them.
+        fold.extend(bands.iter());
+        fold.extend([frame.chrome_bar, frame.status]);
     }
     for (kids, collapsed, gliding, peek) in &splits {
         // The children come `[pane, divider, pane]`, and the second pane holds the viewport.
@@ -767,12 +849,32 @@ mod tests {
         }
     }
 
-    /// **The two chords are different keys and neither is the other's with a modifier added**: a press of one never reads as the
-    /// other (`Shortcut::just_pressed` asks for exactly its modifiers).
+    /// **The scope is one word and it is never two at once** (UX-29, #750): Look outranks the bands, and the
+    /// bands outrank Work, so `shell.scope` cannot say a layout the fold is not drawing.
+    #[test]
+    fn the_scope_is_one_word() {
+        for left_hidden in [false, true] {
+            for bands_hidden in [false, true] {
+                for zen in [false, true] {
+                    let view = ShellView { left_hidden, bands_hidden, zen, ..ShellView::default() };
+                    let want = if zen { "look" } else if bands_hidden { "bands" } else { "work" };
+                    assert_eq!(view.scope(), want, "{view:?}");
+                }
+            }
+        }
+    }
+
+    /// **The three shell chords are different key combinations and no two are the same one**: a press of one never
+    /// reads as another (`Shortcut::just_pressed` asks for *exactly* its modifiers, so `Cmd+B`, `Opt+Cmd+B` and
+    /// `Shift+Cmd+M` are three keys even though two share the letter).
     #[test]
     fn the_chords_do_not_overlap() {
         use crate::chords::{Fixed, default_of};
-        assert_ne!(default_of(Fixed::ShellLeftPanel), default_of(Fixed::ShellZen));
-        assert_ne!(default_of(Fixed::ShellLeftPanel).key, default_of(Fixed::ShellZen).key);
+        let shell = [Fixed::ShellLeftPanel, Fixed::ShellZen, Fixed::ShellBands];
+        for (i, a) in shell.iter().enumerate() {
+            for b in &shell[i + 1..] {
+                assert_ne!(default_of(*a), default_of(*b), "{a:?} and {b:?} are the same chord");
+            }
+        }
     }
 }
