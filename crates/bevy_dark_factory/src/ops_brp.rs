@@ -4596,6 +4596,8 @@ fn editor_present(
             inferred: &p.inferred,
             check: p.check.iter().map(|item| item.what.clone()).collect(),
             note: None,
+            // **A presentation is not a note's claim**: there is nothing it declared in advance.
+            declared: &[],
             listed: &p.operation_ids,
             log: &log,
             root: &record.root,

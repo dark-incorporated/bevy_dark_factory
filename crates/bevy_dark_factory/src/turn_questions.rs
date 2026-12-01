@@ -226,3 +226,57 @@ pub fn questions_for(input: &Input<'_>, templates: &Templates) -> Questions {
 fn noul(instructions: &str) -> Value {
     serde_json::to_value(Question::noul(instructions.to_owned())).unwrap_or_else(|_| json!({"type": "noul", "instructions": instructions}))
 }
+
+/// **The id of one declared statement's question**: `declared-1`, in the claim's own order (#714, NS-19).
+pub fn declared_id(at: usize) -> String {
+    format!("declared-{}", at + 1)
+}
+
+/// **The questions a note's claim promised** (#714, NS-19): one `noul` per statement, stated
+/// declaratively in the agent's own words, `about: "after"` because a statement is about what the
+/// finished result holds.
+///
+/// **Why these are questions and not a second judge.** The claim said what the result would hold; the
+/// after picture is the result. Asking the same model, in the same shape, the sentence the claim wrote,
+/// is what makes the claim checkable at all — and it is the one path the turn's other questions take
+/// ([`questions_for`]), so there is no second runner and no new operation.
+///
+/// **Declarative, never interrogative**: a statement is a fact the agent declared, and the one wording
+/// known to work (`layá`'s `noul` head answered 0.0000 to every interrogative instruction on
+/// 2026-09-21) states the fact and asks whether it holds. **The `specified` wording is that template**,
+/// borrowed rather than copied: a declared statement and a line the person asked for are the same claim
+/// about the result, and a second sentence for it would be a second wording to keep true.
+///
+/// A statement that is empty or past [`SPECIFIED_MAX_CHARS`] produces no question and a [`Skipped`]
+/// naming it, as a `specified` line does: it is never trimmed, because a question about half of what
+/// was declared is not about what was declared. Research: Yen et al. 2025, 10.1145/3706598.3713822 —
+/// feedforward of what an action will do is what the person commits to, so what it said is worth
+/// checking against what it did.
+pub fn declared_questions(statements: &[String], templates: &Templates) -> (Vec<TurnQuestion>, Vec<Skipped>) {
+    let mut items = Vec::new();
+    let mut skipped = Vec::new();
+    for (at, statement) in statements.iter().enumerate() {
+        let n = at + 1;
+        if statement.trim().is_empty() {
+            skipped.push(Skipped { source: "declared".to_owned(), text: statement.clone(), why: format!("declared statement {n} is empty, so there is nothing to ask") });
+            continue;
+        }
+        let length = statement.chars().count();
+        if length > SPECIFIED_MAX_CHARS {
+            skipped.push(Skipped {
+                source: "declared".to_owned(),
+                text: statement.clone(),
+                why: format!("declared statement {n} is {length} characters, over the {SPECIFIED_MAX_CHARS} a question is made from, and a statement is never trimmed"),
+            });
+            continue;
+        }
+        items.push(TurnQuestion {
+            id: declared_id(at),
+            source: "declared".to_owned(),
+            about: "after".to_owned(),
+            question: noul(&templates.specified.replace("{}", statement)),
+            engine: None,
+        });
+    }
+    (items, skipped)
+}

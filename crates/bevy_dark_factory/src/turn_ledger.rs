@@ -209,6 +209,9 @@ struct Draft {
     /// Frames in a row the view has been the same and at rest.
     stable: u32,
     last_signature: Option<u64>,
+    /// **What the note's claim declared the turn would hold** (#714, NS-19), asked of the after picture
+    /// as one declarative question each.
+    declared: Vec<String>,
 }
 
 /// **What a hand-back tells the ledger.**
@@ -222,6 +225,10 @@ pub struct HandBackInput<'a> {
     pub check: Vec<String>,
     /// A note's text.
     pub note: Option<&'a str>,
+    /// **What the note's claim declared the result would hold** (#714, NS-19): each becomes one
+    /// declarative question on the turn, so what the agent promised is checked against what it made.
+    /// Empty for a presentation, and for a note whose claim declared nothing.
+    pub declared: &'a [String],
     /// The operations the agent listed, in its order.
     pub listed: &'a [String],
     /// The operation log, as the caller has read it, so the turn's lines are the log's own.
@@ -615,6 +622,7 @@ impl TurnLedger {
             waited: 0,
             stable: 0,
             last_signature: None,
+            declared: input.declared.to_vec(),
         });
         true
     }
@@ -686,7 +694,7 @@ impl TurnLedger {
                 decision.insert("frame".to_owned(), serde_json::to_value(&shot).unwrap_or(Value::Null));
             }
         }
-        let Draft { id, started_ms, handed_back_ms, request, before: Slot::Settled(before), operations, facts, decisions, after: Some(Slot::Settled(after)), root, engine, .. } =
+        let Draft { id, started_ms, handed_back_ms, request, before: Slot::Settled(before), operations, facts, decisions, after: Some(Slot::Settled(after)), root, engine, declared, .. } =
             draft
         else {
             return;
@@ -701,10 +709,19 @@ impl TurnLedger {
             )
         });
         let checks = bevy_oracle::Checks::for_project(&root);
-        let questions = questions_for(
+        let mut questions = questions_for(
             &Input { specified: &request.specified, checks: checks.as_ref().map_err(String::as_str), engine: &engine, decisions: &decisions },
             &Templates::CURRENT,
         );
+        // **What the claim said the result would hold** (#714, NS-19), asked of the after picture: one
+        // declarative `noul` per statement, before the turn question, so the person's verdict stays the
+        // record's last question. A statement that cannot be asked is skipped whole, with its reason.
+        let (declared_items, declared_skipped) = crate::turn_questions::declared_questions(&declared, &Templates::CURRENT);
+        if !declared_items.is_empty() {
+            let at = questions.items.len().saturating_sub(1);
+            questions.items.splice(at..at, declared_items);
+        }
+        questions.skipped.extend(declared_skipped);
         let turn = Turn {
             id: id.clone(),
             bench: std::env::var_os(BENCH_ENV).is_some(),

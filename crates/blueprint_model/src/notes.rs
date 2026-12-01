@@ -318,6 +318,115 @@ pub enum What {
     /// The answer to a fence refusal that named things outside: each becomes a Change anchor and the
     /// note's ground grows to where they stand, so the same write lands on the next try.
     Widened { pieces: Vec<String> },
+    /// **The holder said what the turn would touch, when it claimed the note** (#714, NS-19): the
+    /// write set and up to [`STATEMENTS_MAX`] statements of what the result will hold.
+    Declared { declaration: Declaration },
+    /// **The note was resolved, and the editor measured the turn against its declaration** (#714): the
+    /// placements the turn wrote under the note, and everything in them the claim did not name. Its
+    /// `touched` and `undeclared` are the measurement; `writes` and `statements` are the claim's own,
+    /// kept so the record says both halves in one event.
+    Measured { declaration: Declaration },
+}
+
+/// **What a claim says the turn will touch, kept so it can be held against what it did** (#714, NS-19).
+///
+/// The claim is the one moment an agent knows what it means to do and has done nothing yet, so it is
+/// where the declaration is made; the resolve is the one moment the turn is over, so it is where the
+/// measurement is taken. **Nothing is refused for going undeclared**: the fence already refuses ground
+/// the person never gave, and a write refused for being unannounced would be a second fence with a
+/// second rule. This is the quieter account — *said* beside *done* — kept for the card and the turn's
+/// questions. Research: feedforward of the inferred action raised commits by 32.4% (Yen et al. 2025,
+/// 10.1145/3706598.3713822: *"After viewing the interpretation, participants pressed the 'Commit'
+/// button 32.4% more frequently in the third stage compared to that in the second."*), and a turn is
+/// one unit to compare against (Masson et al. 2023, 10.1145/3613904.3642462: *"if the user selects five
+/// elements and applies a prompt to them all at once, then this whole interaction is considered as one
+/// revertible operation"*).
+///
+/// **It lives in the note's history, not in a field of [`Note`]**: the history is the note's own
+/// append-only record, so a declaration made and a measurement taken are two events of that record and
+/// nothing a reader of an older file has to know about.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Declaration {
+    /// The placements the claim said it expected to touch, by id as the map names them. Empty for a
+    /// claim that declared none, which is every claim made before #714.
+    #[serde(default)]
+    pub writes: Vec<String>,
+    /// **What the finished result will hold**, in the agent's own words, at most [`STATEMENTS_MAX`].
+    /// Each becomes one `noul` the after-edit runner asks of the turn.
+    #[serde(default)]
+    pub statements: Vec<String>,
+    /// The placements the turn wrote under this note, measured by the editor from the log's stamped
+    /// lines when the note is resolved. Empty until then, and for a note nobody claimed with a write set.
+    #[serde(default)]
+    pub touched: Vec<String>,
+    /// **What it touched that it did not say it would**: `touched` minus `writes`, by id. Never a
+    /// refusal, and never empty of meaning: a piece here is one the person did not know was coming.
+    #[serde(default)]
+    pub undeclared: Vec<String>,
+}
+
+/// **How many declarative statements one claim may carry** (#714). Two statements are a shape and a
+/// material; three is the whole of a small change, and past that a claim is a second note.
+pub const STATEMENTS_MAX: usize = 3;
+
+impl Declaration {
+    /// What this declaration says in one line, for a receipt: the write set and the statements, both
+    /// counted when long, so a claim of forty pieces is one number and not forty ids.
+    pub fn said(&self) -> String {
+        let writes = match self.writes.len() {
+            0 => "no write set".to_owned(),
+            1..=3 => format!("touch {}", self.writes.join(", ")),
+            n => format!("touch {n} placements"),
+        };
+        match self.statements.len() {
+            0 => writes,
+            1 => format!("{writes}: {}", self.statements[0]),
+            n => format!("{writes}, {n} statements"),
+        }
+    }
+
+    /// **Whether this declaration may be made on note `id`**, and why not: it must say something (a
+    /// write set or a statement), it may carry at most [`STATEMENTS_MAX`] statements, and none of them
+    /// may be blank. Checked by the claim *before* it takes the lease and by
+    /// [`Notes::declare`] for a caller that writes one directly, so the two doors refuse the same
+    /// declaration in the same words.
+    pub fn validate(&self, id: &str) -> Result<(), String> {
+        if self.writes.is_empty() && self.statements.is_empty() {
+            return Err(format!("notes: {id}'s claim names neither a write set nor a statement, so there is nothing to declare"));
+        }
+        if self.statements.len() > STATEMENTS_MAX {
+            return Err(format!(
+                "notes: {id}'s claim carries {} statements, and a claim carries at most {STATEMENTS_MAX}",
+                self.statements.len()
+            ));
+        }
+        if let Some(blank) = self.statements.iter().position(|s| s.trim().is_empty()) {
+            return Err(format!("notes: {id}'s statement {} is empty, so it says nothing to check", blank + 1));
+        }
+        Ok(())
+    }
+
+    /// Whether this declaration says nothing: a claim with neither a write set nor a statement, which
+    /// is written to the note's history not at all.
+    pub fn is_empty(&self) -> bool {
+        self.writes.is_empty() && self.statements.is_empty()
+    }
+
+    /// **The measurement of a turn's work against the declaration**: `touched` in the order the log
+    /// made them, and everything in it the declaration did not name.
+    ///
+    /// A declaration with no write set measures nothing as undeclared: a turn that promised nothing
+    /// cannot break a promise, and a claim that named no write set says nothing about where its work
+    /// would land.
+    pub fn measured(&self, touched: Vec<String>) -> Declaration {
+        let undeclared = if self.writes.is_empty() {
+            Vec::new()
+        } else {
+            touched.iter().filter(|id| !self.writes.contains(id)).cloned().collect()
+        };
+        Declaration { writes: self.writes.clone(), statements: self.statements.clone(), touched, undeclared }
+    }
 }
 
 fn now() -> u64 {
@@ -608,6 +717,24 @@ impl Note {
     /// A sign stands over it: a draft or an open note, not a resolved one.
     pub fn stands(&self) -> bool {
         !matches!(self.state, State::Resolved { .. } | State::Kept { .. })
+    }
+
+    /// **What this note's claim said the turn would touch, with the measurement if it has one**
+    /// (#714, NS-19): the newest [`What::Measured`] if the note is resolved, else the newest
+    /// [`What::Declared`]. `None` for a note whose claim declared nothing.
+    ///
+    /// **Read from the history**, which is where a declaration and its measurement live, so a note from
+    /// before #714 reads as one nothing was declared on and a resolved note carries both halves.
+    pub fn declaration(&self) -> Option<Declaration> {
+        let measured = self.history.iter().rev().find_map(|e| match &e.what {
+            What::Measured { declaration } => Some(declaration.clone()),
+            _ => None,
+        });
+        let declared = self.history.iter().rev().find_map(|e| match &e.what {
+            What::Declared { declaration } => Some(declaration.clone()),
+            _ => None,
+        });
+        measured.or(declared)
     }
 }
 
@@ -1129,6 +1256,47 @@ impl Notes {
             return Err(format!("notes: {id} has no question waiting, so there is nothing to answer"));
         }
         note.log_at(now, "person", What::Answered { answer: answer.to_owned() });
+        Ok(())
+    }
+
+    /// **The holder said what its turn would touch, as it took the lease** (#714, NS-19).
+    ///
+    /// Refused for a claim that names neither a write set nor a statement (there is nothing to
+    /// declare), for more than [`STATEMENTS_MAX`] statements, for a statement that is empty, and for a
+    /// note the caller does not hold. `declaration`'s `touched` and `undeclared` are the measurement's
+    /// and are ignored here: a claim says what it means to do, not what it did.
+    pub fn declare(&mut self, id: &str, by: &str, declaration: Declaration, now: u64) -> Result<(), String> {
+        declaration.validate(id)?;
+        let note = self.get_mut(id)?;
+        note.require_holder(id, by, "declared")?;
+        let said = Declaration { writes: declaration.writes, statements: declaration.statements, touched: Vec::new(), undeclared: Vec::new() };
+        note.log_at(now, by, What::Declared { declaration: said });
+        Ok(())
+    }
+
+    /// **The declaration a standing note's claim made**, with its measurement if it has one: the last
+    /// [`What::Declared`] and, after it, the last [`What::Measured`].
+    ///
+    /// `Measured`'s `writes` and `statements` are the claim's own (it carries both halves), so the note's
+    /// record says the whole account in one event once the turn is over, and the earlier `Declared` is
+    /// the same promise as it was made.
+    pub fn declaration(&self, id: &str) -> Option<Declaration> {
+        self.get(id)?.declaration()
+    }
+
+    /// **Measure the turn against the note's declaration, as the note is resolved** (#714, NS-19).
+    ///
+    /// `touched` is the placements the turn wrote under this note, in the order the log made them,
+    /// which the editor reads from the log's own stamps (`ops_of_note`). Nothing is refused and nothing
+    /// is undone: a write the person did not expect is a fact for the card, and the fence already
+    /// decided whether the write was allowed at all. Called before [`Notes::resolve_record`], so the
+    /// measurement is in the note's history by the time the note is done.
+    pub fn measure(&mut self, id: &str, by: &str, touched: Vec<String>, now: u64) -> Result<(), String> {
+        let declaration = self.declaration(id).ok_or_else(|| format!("notes: {id}'s claim declared nothing, so there is nothing to measure against"))?;
+        let note = self.get_mut(id)?;
+        note.require_holder(id, by, "measured")?;
+        let measured = declaration.measured(touched);
+        note.log_at(now, by, What::Measured { declaration: measured });
         Ok(())
     }
 

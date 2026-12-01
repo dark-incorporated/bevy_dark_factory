@@ -192,7 +192,29 @@ pub fn run_due(
     transport: &dyn Transport,
     capture: &dyn Fn(&AgentEdit) -> BTreeMap<String, String>,
 ) -> Vec<EditReport> {
-    edits
+    run_due_with(edits, checks, transport, capture, &[])
+}
+
+/// **[`run_due`], and the statements a note's claim declared** (#714, NS-19): each is asked as one more
+/// `noul` of the same turn, in the same evidence and by the same runner, so there is no second judge and
+/// no new operation.
+///
+/// **Why the runner and not a check.** A check is a named question in `checks.yaml`, authorable and
+/// calibrated; a declared statement is one agent's sentence about one turn, so it cannot be a row of
+/// that file. What it can be is a question this runner asks beside them, with the same threshold, the
+/// same transport and the same findings — a `declared-1` finding reads like a `floating` one.
+///
+/// **The declarations are per turn, not per operation**: a statement is about the result the turn
+/// produced, so it is asked once, on the turn's first edit, rather than again for every write. A turn
+/// with no edits asks nothing, which is the honest answer: there is no after picture to judge.
+pub fn run_due_with(
+    edits: &[AgentEdit],
+    checks: &Checks,
+    transport: &dyn Transport,
+    capture: &dyn Fn(&AgentEdit) -> BTreeMap<String, String>,
+    declared: &[String],
+) -> Vec<EditReport> {
+    let mut reports: Vec<EditReport> = edits
         .iter()
         .map(|edit| {
             let evidence = Evidence {
@@ -215,8 +237,41 @@ pub fn run_due(
             }
             report
         })
-        .collect()
+        .collect();
+    if let Some(first) = reports.first_mut() {
+        let evidence = Evidence { images: capture(&edits[0]), facts: Some(facts_of(&edits[0])) };
+        for (at, statement) in declared.iter().enumerate() {
+            let id = crate::turn_questions::declared_id(at);
+            match declared_check(&id, statement).run(transport, &evidence) {
+                Ok(f) => first.findings.push(f),
+                Err(DecideError::MissingEvidence { .. }) => first.skipped.push(id),
+                Err(e) => first.errors.push(format!("{id}: {e}")),
+            }
+        }
+    }
+    reports
 }
+
+/// **One declared statement as a check**: the words the turn's question record carries for it, so a
+/// finding here and the label there are about one sentence, and the threshold a check's own default —
+/// there is no calibration for a sentence nobody has answered before.
+fn declared_check(id: &str, statement: &str) -> bevy_oracle::Check {
+    bevy_oracle::Check {
+        name: id.to_owned(),
+        question: crate::turn_questions::Templates::CURRENT.specified.replace("{}", statement),
+        // **The after picture, and the facts beside it**: the statement is about the result, and the
+        // facts name what the turn ran.
+        images: vec!["after".to_owned()],
+        facts: true,
+        threshold: DECLARED_THRESHOLD,
+        after_edit: true,
+        calibrations: Vec::new(),
+    }
+}
+
+/// **The threshold a declared statement's finding is raised at**, before any calibration: the same
+/// author's default the shipped checks carry, so one sentence is not held to a bar another is not.
+pub const DECLARED_THRESHOLD: f64 = 0.7;
 
 /// Reports coming back from the threads that ask.
 #[derive(Resource)]

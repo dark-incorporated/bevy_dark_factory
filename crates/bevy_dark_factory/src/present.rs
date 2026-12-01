@@ -839,6 +839,9 @@ pub fn record_handed_back_notes(
         // **A resolved note is a hand-back too** (DL-01, #460): the turn it ends is recorded with the note's text as its request.
         if let Some(ledger) = ledger.as_mut().filter(|ledger| ledger.collecting()) {
             let log = crate::ops::read_entries(&crate::ops::oplog_path(&project));
+            // **What its claim said the result would hold** (#714, NS-19), read from the note's own
+            // history, so the turn's questions ask the agent's promise of the picture it made.
+            let declared = note.declaration().map(|d| d.statements).unwrap_or_default();
             ledger.hand_back(crate::turn_ledger::HandBackInput {
                 kind: HandBackKind::Note,
                 id: &note.id,
@@ -848,6 +851,7 @@ pub fn record_handed_back_notes(
                 inferred: &[],
                 check: Vec::new(),
                 note: Some(&note.text),
+                declared: &declared,
                 listed: &ops,
                 log: &log,
                 root: &project.root,

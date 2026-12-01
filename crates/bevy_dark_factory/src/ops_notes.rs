@@ -590,6 +590,17 @@ pub struct LeaseParams {
     /// Undo only: the notes as they stood before, put back whole, history included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore: Option<Vec<Note>>,
+    /// **`note_claim`: the placements this turn expects to touch** (#714, NS-19), by id as the map
+    /// names them. The claim is the one moment before any write when the agent knows what it means to
+    /// do; the resolve holds this against what it did. Omitted is a claim that declares no write set,
+    /// which is every claim made before #714 and every ordinary one.
+    #[serde(default)]
+    pub writes: Vec<String>,
+    /// **`note_claim`: what the finished result will hold**, in the agent's own words, each a
+    /// declarative sentence the after-edit runner asks of the turn (`source: "declared"`). At most
+    /// [`blueprint_model::notes::STATEMENTS_MAX`].
+    #[serde(default)]
+    pub statements: Vec<String>,
 }
 
 impl LeaseParams {
@@ -607,8 +618,34 @@ impl LeaseParams {
         })
     }
 
+    /// **The schema `note_claim` alone carries** (#714, NS-19): the lease's fields and the declaration,
+    /// because the claim is the one moment there is something to declare. `note_renew` and
+    /// `note_release` take the plain lease: a renewal promises nothing new, and a release ends the work.
+    pub fn claim_schema() -> serde_json::Value {
+        let mut out = Self::schema("claim");
+        let Some(props) = out.get_mut("properties").and_then(serde_json::Value::as_object_mut) else {
+            return out;
+        };
+        props.insert("writes".to_owned(), json!({
+            "type": "array", "items": {"type": "string"},
+            "description": "The pieces this turn expects to touch, by placement id. The editor holds them against what the turn actually wrote under the note, and the note's card shows the difference. Omit it to declare nothing: an undeclared write is not refused."
+        }));
+        props.insert("statements".to_owned(), json!({
+            "type": "array", "items": {"type": "string"}, "maxItems": blueprint_model::notes::STATEMENTS_MAX,
+            "description": format!("What the finished result will hold, one declarative sentence each (\"the wall runs the full length of the gallery\"), at most {}. Each becomes one question the editor asks of the turn's after picture.", blueprint_model::notes::STATEMENTS_MAX)
+        }));
+        out
+    }
+
     fn parse(raw: &serde_json::Value, what: &str) -> Result<LeaseParams, Refusal> {
-        let p: LeaseParams = serde_json::from_value(raw.clone()).map_err(|e| bad_params(what, "`id`, `agent`, and `at`", e))?;
+        Self::parse_fields(raw, what, "`id`, `agent`, and `at`")
+    }
+
+    /// **The parse, with the field list a refusal names**: the claim's refusal lists its two extras,
+    /// because a caller who sent `statements` to a build that had no field for it needs to hear that
+    /// it is there and spelled differently, not that `at` has the wrong type.
+    fn parse_fields(raw: &serde_json::Value, what: &str, fields: &str) -> Result<LeaseParams, Refusal> {
+        let p: LeaseParams = serde_json::from_value(raw.clone()).map_err(|e| bad_params(what, fields, e))?;
         if p.restore.is_none() && p.id.is_none() {
             return Err(Refusal::new(format!("{what} names the note by `id`. Nothing was changed.")));
         }
@@ -617,6 +654,12 @@ impl LeaseParams {
 
     fn clock(&self) -> u64 {
         self.at.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+    }
+
+    /// **The declaration these parameters make**, or `None` for a claim that declares nothing.
+    fn declaration(&self) -> Option<blueprint_model::notes::Declaration> {
+        let declared = blueprint_model::notes::Declaration { writes: self.writes.clone(), statements: self.statements.clone(), ..Default::default() };
+        (!declared.is_empty()).then_some(declared)
     }
 }
 
@@ -644,7 +687,9 @@ impl Lease {
     }
 
     fn apply(self, ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
-        let p = LeaseParams::parse(params, self.what())?;
+        // **The claim names its own two fields in a refusal** (#714): a caller that sent `statements` is
+        // told the claim takes them, rather than hearing about `at`.
+        let p = LeaseParams::parse_fields(params, self.what(), if matches!(self, Lease::Claim) { "`id`, `agent`, `at`, `writes` and `statements`" } else { "`id`, `agent`, and `at`" })?;
         let source = ctx.source;
         run(ctx, write, |notes, _, _| {
             if let Some(before) = &p.restore {
@@ -658,8 +703,24 @@ impl Lease {
             let said = match self {
                 Lease::Claim => {
                     let by = agent.ok_or_else(|| Refusal::new("a claim names the agent making it in `agent`. Nothing was claimed."))?;
+                    // **What it means to do, said before it does anything** (#714, NS-19): the write set
+                    // and the statements go into the note's history with the claim, so the card draws
+                    // them before the first write and the resolve measures the turn against them.
+                    //
+                    // **Checked before the lease is taken**, so a declaration the note refuses (more than
+                    // `STATEMENTS_MAX` statements, an empty one) leaves the note exactly as it was: a
+                    // claim that half applied would be a lease held for a promise never recorded.
+                    if let Some(declaration) = p.declaration() {
+                        notes::Declaration::validate(&declaration, id).map_err(Refusal::new)?;
+                    }
                     let until = notes.claim(id, by, now).map_err(Refusal::new)?;
-                    format!("{by} claimed note {id} until {until}")
+                    match p.declaration() {
+                        Some(declaration) => {
+                            notes.declare(id, by, declaration.clone(), now).map_err(Refusal::new)?;
+                            format!("{by} claimed note {id} until {until}, to {}", declaration.said())
+                        }
+                        None => format!("{by} claimed note {id} until {until}"),
+                    }
                 }
                 Lease::Renew => {
                     let by = agent.ok_or_else(|| Refusal::new("a renewal names the holder in `agent`. Nothing was renewed."))?;
@@ -698,7 +759,12 @@ macro_rules! lease_operation {
                 LeaseParams::parse(params, $lease.what()).is_ok_and(|p| p.restore.is_some())
             }
             fn schema(&self) -> serde_json::Value {
-                LeaseParams::schema($what)
+                // **The claim is the one lease with something to declare** (#714): its schema carries
+                // `writes` and `statements`; a renewal and a release take the plain lease.
+                match $lease {
+                    Lease::Claim => LeaseParams::claim_schema(),
+                    _ => LeaseParams::schema($what),
+                }
             }
             fn shows(&self, _ctx: &Ctx, params: &serde_json::Value) -> Shown {
                 // **The note it is about**: a claim, a renewal and a release all say "this note is
@@ -885,6 +951,14 @@ impl Talk {
                     // wrote while stamped with this note, read from the project's own record.
                     let project = ctx.project.as_ref().ok_or_else(|| Refusal::new("no project is open, so there is no log to read the note's operations from. Nothing was changed."))?;
                     let ops = ops_of_note(project, id, "which operations you ran under the note")?;
+                    // **What it said, against what it did** (#714, NS-19): a claim that declared a write
+                    // set is measured here, from the same stamped lines, and the note's history keeps
+                    // both halves. A note nobody declared anything on is not measured — its claim made no
+                    // promise, and an empty account would read as one kept.
+                    if notes.declaration(id).is_some() {
+                        let touched = touched_of_note(project, id, ctx.open.as_ref().expect("notes_path checked the map"))?;
+                        notes.measure(id, &by, touched, now).map_err(Refusal::new)?;
+                    }
                     let record = notes::Resolution { summary: need(&p.summary, "summary")?, assumptions: p.assumptions.clone(), ops, captures };
                     notes.resolve_record(id, &by, record, now).map_err(Refusal::new)?;
                     format!("{by} resolved note {id}")
@@ -1738,6 +1812,39 @@ pub fn ops_of_note(project: &crate::project::Project, id: &str, cannot_say: &str
         .filter(|e| !undone.contains(e.operation_id.as_str()))
         .map(|e| e.operation_id.clone())
         .collect())
+}
+
+/// **The placements the turn wrote under one note**, in the order the log made them (#714, NS-19).
+///
+/// **Measured from the log's own stamps, never from the agent's word.** The lines are the same ones
+/// [`ops_of_note`] names — applied, stamped with the note, not since taken back — and each one's
+/// footprint ([`footprint`]) is the placements it added, removed or moved. A placement that was written
+/// and then moved again appears once, at the position its first write put it: the answer is *what the
+/// turn touched*, and moving a piece twice touched it once.
+pub fn touched_of_note(
+    project: &crate::project::Project,
+    id: &str,
+    open: &crate::project::OpenMap,
+) -> Result<Vec<String>, crate::ops::Refusal> {
+    let entries = crate::ops::read_entries_strict(project, "which pieces the note's work touched")?;
+    let undone: std::collections::HashSet<&str> = entries
+        .iter()
+        .filter(|e| e.undoes.is_some())
+        .filter_map(|e| e.undoes.as_deref())
+        .collect();
+    let mut touched: Vec<String> = Vec::new();
+    for line in entries
+        .iter()
+        .filter(|e| e.outcome == "applied" && e.note.as_deref() == Some(id) && e.undoes.is_none())
+        .filter(|e| !undone.contains(e.operation_id.as_str()))
+    {
+        for placement in footprint(line, &open.map).placements {
+            if !touched.contains(&placement) {
+                touched.push(placement);
+            }
+        }
+    }
+    Ok(touched)
 }
 
 fn now_secs() -> u64 {
