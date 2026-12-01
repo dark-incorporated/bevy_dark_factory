@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ns19-declare-queued** `fc1aaa7a` A queued edit is asked the sentences of the turn it was written in *No clip: internal wiring; proved by a_queued_edit_is_asked_its_own_turns_sentences*
 - **ns19-declare-review** `637a5928` The turn's declared statements are asked by the after-edit runner, the card draws them, and each limit is named *No clip: internal wiring and bounds; proved by a_note_shows_what_it_meant_to_touch_against_what_it_touched and a_note_card_draws_what_it_meant_to_touch*
 
 ## 2026-11-30

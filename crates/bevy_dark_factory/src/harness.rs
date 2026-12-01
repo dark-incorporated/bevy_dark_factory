@@ -269,13 +269,37 @@ pub fn brp_port() -> u16 {
         .unwrap_or(bevy::remote::http::DEFAULT_PORT)
 }
 
+/// **Give a headless editor a `PrimaryWindow`, so a system gated on one can be driven.**
+///
+/// The harness builds with `primary_window: None` (no winit, no device), and several systems return
+/// early when there is no window — `after_edit::start_checks` among them, because a picture of the editor
+/// is what it waits for. A test that must exercise such a system needs the gate to pass, and spawning a
+/// bare `Window` + `PrimaryWindow` is what the editor's own windowed build has: the window is a component
+/// and a resource, not a surface, so nothing here asks for a device or a pixel.
+///
+/// **It is a test's tool**: the running editor gets its primary window from `DefaultPlugins`, and two of
+/// them would be a window nobody draws into. Call it once, after the harness, before the frames that must
+/// see it.
+pub fn install_a_primary_window(app: &mut App) {
+    use bevy::window::{PrimaryWindow, Window};
+    let already = {
+        let world = app.world_mut();
+        let mut windows = world.query_filtered::<Entity, With<PrimaryWindow>>();
+        windows.iter(world).next().is_some()
+    };
+    if already {
+        return;
+    }
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+}
+
 /// **Resize the headless surface**, for a test that needs a window shape the default is not.
 ///
 /// The windowed app resizes through `fit_surface_to_window`, which needs a `PrimaryWindow`; a
 /// headless run has none, so this writes the image the way that system would. Everything follows
 /// from the image — the cameras render into it and the UI lays out against it — so the caller only
 /// has to step a few frames afterwards for the new geometry to land. Sizes are physical texels; at
-/// the harness's `UiScale` of 1.2, divide by 1.2 for logical pixels.
+// the harness's `UiScale` of 1.2, divide by 1.2 for logical pixels.
 pub fn resize_surface(app: &mut App, width: u32, height: u32) -> Result<(), String> {
     let handle = app
         .world()

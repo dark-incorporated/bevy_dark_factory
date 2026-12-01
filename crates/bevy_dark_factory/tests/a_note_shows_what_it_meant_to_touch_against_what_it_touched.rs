@@ -10,7 +10,7 @@
 //! outside what it said it would touch is the thing a person needs to hear about.
 //!
 //! **The declaration is the agent's, made once; the measurement is the editor's.** `note_claim` takes an
-//! optional `writes` (the placements it expects to touch) and up to [`DECLARATIONS_MAX`] declarative
+//! optional `writes` (the placements it expects to touch) and up to `STATEMENTS_MAX` declarative
 //! `statements` (what the finished result will hold). Nothing refuses a write for going undeclared — the
 //! fence already refuses ground the person never gave; this is the second, quieter account, kept so the
 //! person can see the difference between *said* and *done*.

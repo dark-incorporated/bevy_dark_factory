@@ -70,6 +70,29 @@ impl DeclaredForTurns {
     pub fn for_seq(&self, seq: u64) -> Vec<String> {
         self.by_seq.get(&seq).cloned().unwrap_or_default()
     }
+
+    /// **What the turn behind `edits` declared** (#714, NS-19): every statement of every line's own note,
+    /// each once, in the order the lines come.
+    ///
+    /// **The one reading both production systems make.** The promise belongs to the line that was queued,
+    /// not to the note held when the checks happen to run — a claim resolved, released or superseded by a
+    /// second claim would otherwise have the run ask a different turn's sentences (or, after a release,
+    /// none). So the answer is a function of the edits alone, and `None` (no record at all) reads as no
+    /// promise rather than as an error.
+    pub fn for_edits(declared: Option<&DeclaredForTurns>, edits: &[AgentEdit]) -> Vec<String> {
+        let Some(declared) = declared else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = Vec::new();
+        for edit in edits {
+            for statement in declared.for_seq(edit.seq) {
+                if !out.contains(&statement) {
+                    out.push(statement);
+                }
+            }
+        }
+        out
+    }
 }
 
 /// **The checks owed, oldest first.**
@@ -90,6 +113,14 @@ pub const CHECK_VIEW: &str = "check view";
 pub struct CheckViewButton;
 
 impl AfterEditQueue {
+    /// **The last log sequence the queue has looked at.** `None` before its first look, which is worth
+    /// telling apart from "looked and found nothing owed": the first look takes whatever the log holds as
+    /// history and checks none of it, so a caller that has just written must wait for it before its own
+    /// lines are owed anything.
+    pub fn seen(&self) -> Option<u64> {
+        self.seen
+    }
+
     /// **A person asked for the checks on the current view.** It is queued like an agent's operation,
     /// so it takes the same picture and the same path; only the person's click makes it, never an edit.
     pub fn request_view(&mut self) {
@@ -308,13 +339,18 @@ pub fn checks_with_the_turn(checks: Checks, statements: &[String]) -> Checks {
 /// **One declared statement as a check**: the words the turn's question record carries for it, so a
 /// finding here and the label there are about one sentence, and the threshold a check's own default —
 /// there is no calibration for a sentence nobody has answered before.
+///
+/// **It needs the facts and no picture**, which is the one shape both paths that start the checks can
+/// satisfy: the facts are the line's own record, always in hand, while the `after` picture exists only on
+/// the path that takes a screenshot (`launch_shot_checks`). A declaration asking for a picture was
+/// reported *skipped* on the fact-only path — a promise nobody asked, which is the defect review item 1
+/// is about — so the statement is asked of what the turn recorded and of the picture when the editor has
+/// one, which is the reading a reviewer makes too.
 fn declared_check(id: &str, statement: &str) -> bevy_oracle::Check {
     bevy_oracle::Check {
         name: id.to_owned(),
         question: crate::turn_questions::Templates::CURRENT.specified.replace("{}", statement),
-        // **The after picture, and the facts beside it**: the statement is about the result, and the
-        // facts name what the turn ran.
-        images: vec!["after".to_owned()],
+        images: Vec::new(),
         facts: true,
         threshold: DECLARED_THRESHOLD,
         after_edit: true,
@@ -564,9 +600,9 @@ fn start_checks(
     mut journal: ResMut<crate::chrome::Journal>,
     view: Option<Res<crate::checks_view::ChecksView>>,
     decisions: crate::decision_model::Decisions,
-    // **What the note's claim declared** (#714, NS-19): the turn's promise, read from the note the agent
-    // holds. `Option` because a door may install no ledger, which is the ordinary headless case.
-    ledger: Option<Res<crate::turn_ledger::TurnLedger>>,
+    // **What each queued line's own note declared** (#714, NS-19), from the record `queue_after_edit`
+    // filled. `Option` because a door may install no record, which is the ordinary headless case.
+    declared_turns: Option<Res<DeclaredForTurns>>,
 ) {
     // A headless app has no window and so no picture of the editor to ask about: the owed checks stay
     // queued for whoever drains them, rather than every image check being reported as skipped.
@@ -576,8 +612,10 @@ fn start_checks(
     let Some(project) = project else {
         return;
     };
-    let declared = ledger.as_deref().map(|ledger| ledger.declared_in_flight(Some(&project), open.as_deref())).unwrap_or_default();
     let edits = std::mem::take(&mut queue.pending);
+    // **The turn behind these edits**, read before the picture is taken so both paths below ask the same
+    // sentences: the note each line was queued under, never the one held now.
+    let declared = DeclaredForTurns::for_edits(declared_turns.as_deref(), &edits);
     let checks = match crate::checks_view::checks_for(view.as_deref(), &project.root) {
         Ok(c) => c,
         Err(e) => {
@@ -653,19 +691,8 @@ fn launch_shot_checks(
         let (Ok(checks), Ok(tx)) = (crate::checks_view::checks_for(view.as_deref(), &project.root), reports.tx.lock().map(|t| t.clone())) else {
             continue;
         };
-        // **What the turn's note declared** (#714, NS-19), read from the record `queue_after_edit` filled:
-        // a turn is one unit, so its lines are asked the promise of the note they were written under.
-        let declared: Vec<String> = {
-            let mut out: Vec<String> = Vec::new();
-            for edit in &edits {
-                for statement in declared_turns.as_ref().map_or_else(Vec::new, |d| d.for_seq(edit.seq)) {
-                    if !out.contains(&statement) {
-                        out.push(statement);
-                    }
-                }
-            }
-            out
-        };
+        // **The turn's own promise**, read the one way `start_checks` reads it (#714 review, item 1).
+        let declared = DeclaredForTurns::for_edits(declared_turns.as_deref(), &edits);
         spawn_checks(edits, checks, pictures, tx, (decisions.source(), project.root.clone()), declared);
     }
 }

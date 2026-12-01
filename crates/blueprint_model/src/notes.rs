@@ -346,7 +346,7 @@ pub enum What {
 ///
 /// **Not a field of [`Note`]** (which eight protected `Note { .. }` literals construct whole), so a
 /// declaration and its measurement are two [`What`] events of the note's own append-only record. That
-/// is the shape change [`Event`] now carries: an older build reading this file meets `what: !declared`
+/// is the shape change the history now carries: an older build reading this file meets `what: !Declared`
 /// and says so by name — the file's version is unchanged because every variant added to [`What`] before
 /// it (Stopped, Widened) landed the same way, and `docs/guide/data-files.md` records the policy.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

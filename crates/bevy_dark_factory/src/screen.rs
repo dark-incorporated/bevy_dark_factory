@@ -845,6 +845,12 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
         "bevy_dark_factory::after_edit::AfterEditQueue",
         Ownership::Project,
     ),
+    // **What each owed line's note declared** (#714, NS-19): read from the notes file of the project the
+    // line was written in, so it is that project's fact and a door change clears it with the queue.
+    (
+        "bevy_dark_factory::after_edit::DeclaredForTurns",
+        Ownership::Project,
+    ),
     // The channels the check threads and screenshots answer on, and operations waiting for a picture:
     // plumbing true for as long as the app runs, never a value read off a project.
     ("bevy_dark_factory::after_edit::Reports", Ownership::Session),
