@@ -72,7 +72,9 @@ fn an_agent_line_names_the_note_it_was_written_under() {
 
     // The person: a note on cells 0,0..2,2, sent. Both go through the door's human-shaped calls because
     // a note is the person's to write and send; the source of a line is the context's, not the door's.
-    let added = apply(&mut app, "note_add", json!({"cells": [0, 0, 2, 2], "text": "tidy the wall"}));
+    // **A rectangle of ground is one Change anchor in map metres** (#705), which is the cells it covers.
+    let note = json!({"anchors": [{"subject": {"region": {"rect": [0.0, 0.0, 2.0, 2.0]}}, "role": "change"}], "text": "tidy the wall"});
+    let added = apply(&mut app, "note_add", note);
     assert_eq!(added["outcome"], "applied", "{added}");
     let sent = apply(&mut app, "note_send", json!({}));
     assert_eq!(sent["outcome"], "applied", "{sent}");

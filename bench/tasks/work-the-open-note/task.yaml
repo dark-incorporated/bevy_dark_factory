@@ -18,9 +18,12 @@ prompt: |
 
   When the note is resolved, hand the result back with blueprint_present.
 setup:
+  # **A note on a piece is one Change anchor naming it** (#705), not a `pieces` list.
   - op: note_add
     params:
-      pieces: [desk]
+      anchors:
+        - subject: {placement: desk}
+          role: change
       text: The desk is facing the wrong way. Turn it so its front faces west, and leave it where it is.
   - op: note_send
     params: {}

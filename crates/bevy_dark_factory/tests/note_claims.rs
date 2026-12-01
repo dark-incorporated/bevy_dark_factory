@@ -115,14 +115,20 @@ fn the_holder_asks_the_person_answers_and_the_resolve_record_is_kept() {
     assert!(run(&mut c, "note_ask", json!({"id": id, "agent": "other", "question": "q?", "at": 1001})).is_err());
     run(&mut c, "note_ask", json!({"id": id, "agent": "omp", "question": "Remove the barrel?", "at": 1001})).unwrap();
     assert_eq!(file(&c).get(&id).unwrap().pending_question(), Some("Remove the barrel?"));
-    let done = json!({"id": id, "agent": "omp", "summary": "tidied", "assumptions": ["wall stays"], "ops": ["op-1"], "captures": ["a.png", "b.png"], "at": 1002});
+    // **The note's operations are the log's, not a list the agent types** (#703): one write through
+    // the agent's door, stamped with the note it was made under, is what the resolve records.
+    let worked = match ops::dispatch_noted(&mut c, "placement_add", &json!({"piece": "site/wall", "at": [0.5, 0.5]}), &id) {
+        Ok(Applied::Done { operation_id, .. }) => operation_id,
+        other => panic!("the agent's write under {id} applies: {other:?}"),
+    };
+    let done = json!({"id": id, "agent": "omp", "summary": "tidied", "assumptions": ["wall stays"], "captures": ["a.png", "b.png"], "at": 1002});
     assert!(run(&mut c, "note_resolve", done.clone()).is_err(), "an unanswered question blocks the resolve");
     run(&mut c, "note_answer", json!({"id": id, "answer": "yes", "at": 1003})).unwrap();
     run(&mut c, "note_resolve", done).unwrap();
     let n = file(&c).get(&id).unwrap().clone();
     match n.state {
         State::Resolved { ops, summary, assumptions, captures } => {
-            assert_eq!((ops, summary, assumptions, captures), (vec!["op-1".to_owned()], "tidied".to_owned(), vec!["wall stays".to_owned()], vec!["a.png".to_owned(), "b.png".to_owned()]));
+            assert_eq!((ops, summary, assumptions, captures), (vec![worked.clone()], "tidied".to_owned(), vec!["wall stays".to_owned()], vec!["a.png".to_owned(), "b.png".to_owned()]));
         }
         other => panic!("{other:?}"),
     }

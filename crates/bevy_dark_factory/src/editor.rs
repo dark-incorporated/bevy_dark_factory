@@ -2540,9 +2540,15 @@ fn row_piece_under(
 fn on_anchor_chip(
     activate: On<bevy::ui_widgets::Activate>,
     chips: Query<&AnchorChip>,
-    mut note_box: ResMut<NoteBox>,
-    mut state: ResMut<EditorState>,
+    note_box: Option<ResMut<NoteBox>>,
+    state: Option<ResMut<EditorState>>,
 ) {
+    // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in the
+    // application, and in Bevy 0.20 a missing resource panics at param validation rather than
+    // skipping. The ratchet is `every_resource_says_what_a_door_does_to_it.rs`.
+    let (Some(mut note_box), Some(mut state)) = (note_box, state) else {
+        return;
+    };
     let Ok(chip) = chips.get(activate.entity) else { return };
     let Some(draft) = note_box.draft.as_mut() else { return };
     if !draft.flip_role(chip.0) {
