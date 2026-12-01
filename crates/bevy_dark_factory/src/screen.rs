@@ -412,6 +412,9 @@ door_state![
     // **Which note's card is open, and which the person shut** (#708): both are ids of *this map's*
     // `.notes.yaml`, so another map must not inherit them.
     crate::note_card::NoteCards,
+    // **The dwell card's clock** (#740): it is where *this map's* pointer has rested, over *this map's*
+    // piece, so another map must not inherit a half-paid dwell.
+    crate::note_card::Dwell,
     // **The outliner's eye** (UI-51, #237): it holds ids of *this map's* placements, so another map's rows
     // must not inherit them.
     crate::outliner::Eyes,
@@ -874,6 +877,8 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::editor::NotesFilter", Ownership::Workspace),
     // **The open and shut cards name rows of this map's notes file** (#708), like the selection beside it.
     ("bevy_dark_factory::note_card::NoteCards", Ownership::Workspace),
+    // **`Workspace`, like `NoteCards`**: a dwell on one map's piece is not a dwell on another's.
+    ("bevy_dark_factory::note_card::Dwell", Ownership::Workspace),
     // **The eye of the outliner** (UI-51, #237): the pieces a person hid are rows of the map that was open.
     ("bevy_dark_factory::outliner::Eyes", Ownership::Workspace),
     // **The outliner's locks** (UI-51, #237): ids of this map's placements, like the eye.
