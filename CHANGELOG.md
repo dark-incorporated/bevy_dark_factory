@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ux26-bands-scope** `711207b994` One key folds the menu bar, the chrome bar, the toolbar and the status band and keeps both docks, so the map takes the bands' room without losing the work *For you: Press Option+Cmd+B (Alt+Ctrl+B on Windows) and the four bars at the top and bottom fold away while your docks, the terminal and the workspace strip stay exactly where they are — so you get more map without losing your work. Press it again and they come back.* *No clip: visible, not yet recorded: fleet worker*
 - **ux01-watch-dead** The fleet watcher reports a worker whose herdr agent no longer exists, instead of never noticing it *No clip: a fix inside the fleet tooling; proved by tools/loop/fleet/test_watch.py*
 - **ux08-turn-opens-into-steps** `6144d9ff` An agent's turn opens into its plan steps in the history and on the hand-back card, with your own edits marked inside it *For you: When the agent hands a result back, you can open its turn and read the plan it worked through, step by step, and see where your own changes fell in among them.* *No clip: visible, not yet recorded: fleet worker*
 - **ux733-path-breaks** `270a99dd` A rig's mesh path breaks at a letter, so a populated ANIMATION panel stays inside its box at large text *No clip: a fix inside a dock's text; proved by a_panel_census_at_five_scales_over_populated_content*
