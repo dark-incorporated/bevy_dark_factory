@@ -132,6 +132,21 @@ pub struct PresentParams {
 /// **How many places to check is still a short list.** Three, and the refusal says why.
 pub const MAX_CHECKS: usize = 3;
 
+/// **One step of the card, and the operations that ran under it.** The step is a bullet; each operation is a line
+/// indented under it with [`STEP_LINE_PREFIX`], so the two levels are told apart by the mark alone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StepLines {
+    /// The step's words, with the agent's own status: `in progress: lay the crates in a row`.
+    pub step: String,
+    /// The operations that ran under it, in the log's own sentences. Empty for a step the agent declared and did
+    /// not get to — the plan said it, and nothing ran there.
+    pub lines: Vec<String>,
+}
+
+/// **The mark an operation under a step is drawn with**: a middle dot, indented, never the step's bullet, so a
+/// reader counts steps and never operations as the plan.
+pub const STEP_LINE_PREFIX: &str = "    · ";
+
 /// **The body the person reads**, built in one place so a test can assert the shape rather than a
 /// string literal.
 ///
@@ -145,7 +160,7 @@ pub const MAX_CHECKS: usize = 3;
 /// 10.1145/3640543.3645143: the plan is the level a reviewer approves before the agent acts through it).
 pub fn body_with_followed(
     params: &PresentParams,
-    steps: &[String],
+    steps: &[StepLines],
     replaced: &[String],
     followed: &[crate::style_followed::Followed],
     taken_back: &[serde_json::Value],
@@ -157,8 +172,14 @@ pub fn body_with_followed(
         out.push_str("Steps: none recorded\n");
     } else {
         out.push_str("Steps:\n");
-        for line in steps {
-            out.push_str(&format!("• {line}\n"));
+        // **A step is a bullet and its operations are lines under it** (UX-08, #739): the person reads the plan the
+        // agent worked through, and under each step what it actually did there, in the log's own sentences. One
+        // bullet per operation was a list you had to read to find the plan in.
+        for step in steps {
+            out.push_str(&format!("• {}\n", step.step));
+            for line in &step.lines {
+                out.push_str(&format!("{STEP_LINE_PREFIX}{line}\n"));
+            }
         }
     }
     // **A change that was taken back is named as one** (#738, UX-07): the person checking the turn has to see that

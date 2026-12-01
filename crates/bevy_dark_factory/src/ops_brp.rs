@@ -4701,11 +4701,26 @@ fn editor_present(
             return Err(format!("`{id}` is not in the operation log"));
         }
     }
-    // **The card's Steps are the plan the turn worked through** (UX-08, #739), not its operations: the agent's own
-    // steps, in its own words, read off the turn's last `plan_set` and the ones before it. The history opens the
-    // same rows, so the two surfaces cannot disagree about what the turn did.
+    // **The card's Steps are the plan the turn worked through** (UX-08, #739): the agent's own steps, in its own
+    // words, read off the turn's last `plan_set` and the ones before it — and under each, the operations that ran
+    // while the agent had marked that step. The history opens the same rows, so the two surfaces cannot disagree
+    // about what the turn did, and the operation rows are the log's own sentences, which is the level the log
+    // answers for.
     let turn = crate::turn_steps::turn_from_log(&p.title, &p.summary, &p.operation_ids, &log);
-    let card_steps: Vec<String> = turn.steps.iter().map(crate::turn_steps::TurnStep::label).collect();
+    let mut card_steps: Vec<crate::present::StepLines> = turn
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(i, step)| crate::present::StepLines {
+            step: step.label(),
+            lines: turn.lines_of(i).map(crate::turn_steps::TurnLine::label).collect(),
+        })
+        .collect();
+    // **An operation the plan named no step for is under a row that says so**, as the history draws it.
+    let without: Vec<String> = turn.lines_without_a_step().map(crate::turn_steps::TurnLine::label).collect();
+    if !without.is_empty() {
+        card_steps.push(crate::present::StepLines { step: crate::turn_steps::NO_STEP.to_owned(), lines: without });
+    }
     // **The turn is given to the history here, and taken by `group_turn`** (UX-08, #739): the entries it groups are
     // the stack's, and so are the person's own edits that fell between them, so the record is kept on the state
     // the grouping happens on rather than passed in and back out.

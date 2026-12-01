@@ -277,16 +277,22 @@ fn the_card_lists_the_steps_not_each_operation() {
         .split_once("Steps:\n")
         .map(|(_, rest)| rest.split("\n\n").next().unwrap_or(rest))
         .unwrap_or_else(|| panic!("the card has a Steps block:\n{body}"));
+    // **Two steps are two bullets**, whatever runs under them: a bullet is the plan's level, and every operation
+    // under it carries the indented mark instead.
     let bullets = block.lines().filter(|line| line.starts_with('\u{2022}')).count();
     assert_eq!(bullets, 2, "two steps are two bullets, not one per operation:\n{body}");
 
-    // **And no operation's sentence is a bullet of its own**, which is what the card used to do.
+    // **And each operation is a line under its step**, in the log's own sentence, never a bullet of its own.
     let log = the_log(&app);
     let operations = app.world().resource::<EditorState>().turn_operations();
     for sentence in the_operation_sentences(&log, &operations) {
         assert!(
             !block.lines().any(|line| line == format!("\u{2022} {sentence}")),
             "the operation `{sentence}` is a bullet of the card, not a line under a step:\n{body}"
+        );
+        assert!(
+            block.lines().any(|line| line == format!("{}{sentence}", bevy_dark_factory::present::STEP_LINE_PREFIX)),
+            "the operation `{sentence}` is a line under its step:\n{body}"
         );
     }
 }
