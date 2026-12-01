@@ -3817,7 +3817,11 @@ pub struct SectionCutParams {
 ///
 /// **A view, not map data**, for `surface_hide`'s reason: no file is written, the map is not marked dirty and no
 /// operation log line is made.
-fn section_cut(In(p): In<SectionCutParams>, mut cut: Option<ResMut<crate::view::SectionCut>>) -> Result<Value, String> {
+fn section_cut(
+    In(p): In<SectionCutParams>,
+    mut cut: Option<ResMut<crate::view::SectionCut>>,
+    mut leases: Option<ResMut<crate::view_lease::ViewLeases>>,
+) -> Result<Value, String> {
     let Some(cut) = cut.as_deref_mut() else {
         return Err("the editor has no Map camera to cut, so nothing was changed.".to_owned());
     };
@@ -3825,6 +3829,12 @@ fn section_cut(In(p): In<SectionCutParams>, mut cut: Option<ResMut<crate::view::
         None => {
             let was = cut.metres();
             cut.clear();
+            // **A view change in either direction is a lease** (UX-13, #742): an agent that puts the
+            // camera's own range back has moved the view as much as one that places a plane, and the
+            // person can be owed either back.
+            if let Some(leases) = leases.as_deref_mut() {
+                leases.record_cut(was, None);
+            }
             Ok(json!({"cut_m": null, "was": was}))
         }
         Some(metres) => {
@@ -3836,6 +3846,9 @@ fn section_cut(In(p): In<SectionCutParams>, mut cut: Option<ResMut<crate::view::
             }
             let was = cut.metres();
             cut.set(metres);
+            if let Some(leases) = leases.as_deref_mut() {
+                leases.record_cut(was, Some(metres));
+            }
             Ok(json!({"cut_m": metres, "was": was}))
         }
     }
@@ -3853,7 +3866,11 @@ fn section_cut(In(p): In<SectionCutParams>, mut cut: Option<ResMut<crate::view::
 /// **The answer names what is hidden now**, so a caller reads back the view rather than trusting its own
 /// parameters; and it names `drawn_now`, so a caller that forgot to unhide is not left wondering why its
 /// next still is empty.
-fn surface_hide(In(p): In<SurfaceHideParams>, mut eyes: Option<ResMut<crate::outliner::Eyes>>) -> Result<Value, String> {
+fn surface_hide(
+    In(p): In<SurfaceHideParams>,
+    mut eyes: Option<ResMut<crate::outliner::Eyes>>,
+    mut leases: Option<ResMut<crate::view_lease::ViewLeases>>,
+) -> Result<Value, String> {
     let wrong: Vec<&str> = p.hide.iter().map(String::as_str).filter(|s| !crate::outliner::HIDABLE.contains(s)).collect();
     if let Some(bad) = wrong.first() {
         return Err(format!(
@@ -3867,6 +3884,11 @@ fn surface_hide(In(p): In<SurfaceHideParams>, mut eyes: Option<ResMut<crate::out
     // **What stood before**, so a caller that only meant to hide something for one picture (a still, a
     // decide check) puts the view back with the same call rather than guessing what it was.
     let was = eyes.hidden_surfaces();
+    // **And what stood for each surface this call moves**, taken before the write and kept whether a
+    // `replace` shows everything first or a list adds to it: the lease is what the person's one press
+    // gives back, and it is the state before *this* call rather than a value read off the answer.
+    let before: std::collections::BTreeMap<String, bool> =
+        crate::outliner::HIDABLE.iter().map(|s| ((*s).to_owned(), eyes.surface_hidden(s))).collect();
     if p.replace {
         for surface in crate::outliner::HIDABLE {
             eyes.set_surface(surface, false);
@@ -3877,6 +3899,14 @@ fn surface_hide(In(p): In<SurfaceHideParams>, mut eyes: Option<ResMut<crate::out
         if eyes.set_surface(surface, true) {
             hid.push(surface.clone());
         }
+    }
+    // **An agent's view change is a lease the person can end with one press** (UX-13, #742): the map's
+    // own surfaces are the view `surface_hide` moves, and a surface the person changed since stops
+    // being leased in `view_lease::prune_the_leases` rather than here.
+    if let Some(leases) = leases.as_deref_mut() {
+        let after: std::collections::BTreeMap<String, bool> =
+            crate::outliner::HIDABLE.iter().map(|s| ((*s).to_owned(), eyes.surface_hidden(s))).collect();
+        leases.record_surfaces(&before, &after);
     }
     let hidden = eyes.hidden_surfaces();
     Ok(json!({
