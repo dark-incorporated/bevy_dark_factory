@@ -4,7 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
-- **ns19-queued-without-a-map** `0000000000` An agent's write is owed its checks on every workspace, not only where a map is open *No clip: a guard restored; proved by an_agent_write_is_queued_with_no_map_open*
+- **ns19-queued-without-a-map** `e3d4f811` An agent's write is owed its checks on every workspace, not only where a map is open *No clip: a guard restored; proved by an_agent_write_is_queued_with_no_map_open*
 - **ns19-declared-turns** `e260a39d` A claim's declarations live in their own module, so after-edit's cited lines stay put *No clip: a module move; proved by every_resource_is_classified, the citation test and the queued-turn tests*
 - **ns19-declare-queued-test** `fd12815a` The queued-turn test holds a write in the queue while the note changes, and fails against the live-note source *No clip: a test's own strength; proved by mutation against the held-note source*
 - **ns19-declare-queued** `fc1aaa7a` A queued edit is asked the sentences of the turn it was written in *No clip: internal wiring; proved by a_queued_edit_is_asked_its_own_turns_sentences*
