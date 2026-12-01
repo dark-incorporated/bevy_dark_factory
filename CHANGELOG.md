@@ -4,6 +4,8 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-11-30
 
+- **726** `11ee02a8b2` A headless audit measures every target the editor draws against WCAG 2.5.8 and fails on any under 24 px that is not spaced, with the owner's allow-list at docs/ui/target-allow.yaml *For you: A test now checks that every button and chip is big enough to hit, or far enough from its neighbours to be safe, and lists the few the owner has allowed to stay small.* *No clip: a headless test and an allow-list; proved by tests/every_target_is_big_enough_or_spaced.rs (every_target_is_big_enough_or_spaced and a_small_target_beside_another_fails_until_it_is_moved_clear)*
+- **729** `70a076d2a1` The shell's layout can be kept under a name, brought back from View ▸ Arrangements, and swapped with the one you had; and your layout now wins over a project's *For you: You can keep the shapes you like the docks in, under a name, bring one back in a click, and swap back to the one you had; and opening a project no longer rearranges a workspace you have already shaped.* *No clip: visible, not yet recorded: fleet worker*
 - **NS-06** `8ebdb5b1` Stop a note's work at the person's word, keeping what was already done *No clip: visible, not yet recorded: fleet worker*
 - **NS-05** `8ebdb5b1` Fence every agent write by the note it holds, not by a name the call carries *No clip: an API; proved by a_write_without_the_agent_argument_is_still_fenced*
 - **NS-04** `8ebdb5b1` Undo a note's work in one step through the log's own walk, terrain included *No clip: visible, not yet recorded: fleet worker*

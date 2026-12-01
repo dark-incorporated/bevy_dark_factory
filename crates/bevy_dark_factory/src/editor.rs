@@ -9547,6 +9547,10 @@ pub struct Fields<'w> {
     /// **The issue composer (#499)**, added with its dialog. Without this line a paragraph typed into
     /// one of its six sections dispatched every verb its letters are bound to — the same defect the
     /// `token` line above records.
+    /// **The arrangement being named** (NS-27, #729): `layout.save_arrangement` opens the box, and while
+    /// it is open `Enter` confirms a name and `Esc` abandons one — neither of which may also arm a
+    /// composition or put a piece down, the defect the two lines above record.
+    pub arrangement: Res<'w, crate::layout_arrangements::ArrangementName>,
     // **`Option`, because these reads are also a run condition's** (`not_typing`): a `SystemParam`
     // whose field is a hard `Res` fails validation when the resource is absent, and a run condition
     // that fails validation silently stops every system behind it (the rule stated on
@@ -9624,6 +9628,7 @@ impl Fields<'_> {
             || self.compose.renaming.is_some()
             || self.snip.pending.is_some()
             || self.compose_issue.as_deref().is_some_and(|c| c.open)
+            || self.arrangement.is_open()
     }
 }
 
