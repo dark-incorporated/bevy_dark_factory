@@ -15,7 +15,7 @@ tools/loop/fleet/status.sh            # FLEET_MACHINES="big bmb big_mac" by defa
 tools/loop/fleet/watch.sh             # blocks for the next FLEET-ISSUE / FLEET-RESULT / STALL line of /tmp/fleet-mgr/roster.txt
 ```
 
-**The lanes file** is JSON: `{"integ": {"<owner/repo>": "<ref>"}, "entries": [...]}`. An entry has a `name` (lower-case letters only; the herdr agent is `w<name>`), a `kind`, the `repo` it works in, its `issues`, the entries it `needs` (it waits until each is `merged`), a `base` ref (`integ[repo]`, else `origin/main`), an `extra` file appended to its brief, a `light` flag, and its `state` (`queued`, `launched`, `finished`, `merged`, `stopped`, `reaped`) with the `host` and time it was launched. `deploy.py` refuses a file with a duplicate name, a `needs` naming no entry, or an unknown state, naming the entry (exit 2).
+**The lanes file** is JSON: `{"integ": {"<owner/repo>": "<ref>"}, "entries": [...]}`. An entry has a `name` (lower-case letters only; the herdr agent is `w<name>`), a `kind`, the `repo` it works in, its `issues`, the entries it `needs` (it waits until each is `merged` or `reaped`; a task or a job it needs is `finished`), a `base` ref (`integ[repo]`, else `origin/main`), an `extra` file appended to its brief, a `light` flag, and its `state` (`queued`, `launched`, `finished`, `merged`, `stopped`, `reaped`) with the `host` and time it was launched. `deploy.py` refuses a file with a duplicate name, a `needs` naming no entry, or an unknown state, naming the entry (exit 2).
 
 **Three kinds of entry.**
 
