@@ -178,7 +178,7 @@ fn a_plan_set_blocks_nothing() {
     let planned = apply(
         &mut app,
         "plan_set",
-        json!({"items": [{"text": "raise the fence", "state": "pending"}]}),
+        json!({"items": [{"text": "raise the fence", "status": "pending"}]}),
     );
     assert_eq!(planned["outcome"], "applied", "{planned}");
 
@@ -187,16 +187,17 @@ fn a_plan_set_blocks_nothing() {
     assert!(fence_ids(&app).is_empty(), "the fence stands");
 }
 
-/// **A project the layout generator has something to lay on**, as `an_agent_can_generate_a_layout`
-/// builds one: two one-cell compositions.
+/// **A 16 m map with a 4 x 4 block of pieces**, the shape `a_layout_proposed_in_an_area_leaves_the_rest_of_the_map`
+/// builds: the `learned` generator needs something to continue, and the far placement acceptance 5a
+/// adds needs ground outside the 6 m area.
 fn layout_project(name: &str) -> std::path::PathBuf {
-    fixtures::Fixture::new(name)
-        .descriptor("floor", "alpha")
-        .descriptor("rug", "alpha")
-        .bounded_composition("tile_floor", (1.0, 1.0, 1.0), &[("floor", "floor", (0.0, 0.0))])
-        .bounded_composition("tile_rug", (1.0, 1.0, 1.0), &[("rug", "rug", (0.0, 0.0))])
-        .place("rug", (8.5, 8.5))
-        .build("m")
+    let mut fixture = fixtures::Fixture::new(name).side(16.0).descriptor("wall", "alpha");
+    for i in 0..4 {
+        for j in 0..4 {
+            fixture = fixture.place("wall", (0.5 + i as f32, 0.5 + j as f32));
+        }
+    }
+    fixture.build("m")
 }
 
 fn layout_editor(name: &str) -> App {
@@ -210,14 +211,16 @@ fn layout_editor(name: &str) -> App {
     app
 }
 
-fn kept_layout(app: &mut App, seed: u64) -> (String, Vec<String>) {
-    let proposed = apply(
-        app,
-        "layout_propose",
-        json!({"source": "declared", "seed": seed, "area": [0.0, 0.0, 6.0, 6.0]}),
-    );
-    assert_eq!(proposed["outcome"], "applied", "{proposed}");
+fn kept_layout(app: &mut App) -> (String, Vec<String>) {
     let before: Vec<String> = app.world().resource::<OpenMap>().map.placements.iter().map(|p| p.id.clone()).collect();
+    // **The first seed that lays a piece in the area**: a learned grammar of a mostly empty map can lay
+    // an empty area, and a keep that laid nothing cannot be undone.
+    let laid_any = (1..=24u64).find(|seed| {
+        let proposed = apply(app, "layout_propose", json!({"source": "learned", "seed": seed, "area": [0.0, 0.0, 6.0, 6.0]}));
+        assert_eq!(proposed["outcome"], "applied", "{proposed}");
+        app.world().resource::<bevy_dark_factory::editor::Proposal>().0.as_ref().is_some_and(|p| !p.placements.is_empty())
+    });
+    assert!(laid_any.is_some(), "no seed of 24 laid a piece in the area");
     let kept = apply(app, "layout_accept", json!({}));
     assert_eq!(kept["outcome"], "applied", "the keep did not apply: {kept}");
     let laid: Vec<String> = app
@@ -237,8 +240,8 @@ fn kept_layout(app: &mut App, seed: u64) -> (String, Vec<String>) {
 #[test]
 fn a_placement_elsewhere_does_not_refuse_the_undo_of_a_keep() {
     let mut app = layout_editor("overlap_keep_far");
-    let (kept, laid) = kept_layout(&mut app, 11);
-    let added = apply(&mut app, "placement_add", json!({"piece": "rug", "at": [14.5, 14.5]}));
+    let (kept, laid) = kept_layout(&mut app);
+    let added = apply(&mut app, "placement_add", json!({"piece": "wall", "at": [14.5, 14.5]}));
     assert_eq!(added["outcome"], "applied", "{added}");
 
     let back = undo(&mut app, &kept);
@@ -253,7 +256,7 @@ fn a_placement_elsewhere_does_not_refuse_the_undo_of_a_keep() {
 #[test]
 fn consuming_a_laid_row_refuses_the_undo_of_a_keep() {
     let mut app = layout_editor("overlap_keep_row");
-    let (kept, laid) = kept_layout(&mut app, 13);
+    let (kept, laid) = kept_layout(&mut app);
     let one = laid.first().expect("the keep laid rows").clone();
     let taken = apply(&mut app, "placement_remove", json!({"id": one}));
     assert_eq!(taken["outcome"], "applied", "{taken}");
@@ -271,7 +274,7 @@ fn consuming_a_laid_row_refuses_the_undo_of_a_keep() {
 fn a_line_declares_its_footprint_from_its_own_record() {
     let mut app = editor("overlap_declares");
     let (fence, ids) = a_fence(&mut app);
-    let plan = apply(&mut app, "plan_set", json!({"items": [{"text": "x", "state": "pending"}]}));
+    let plan = apply(&mut app, "plan_set", json!({"items": [{"text": "x", "status": "pending"}]}));
 
     let project = app.world().resource::<Project>().clone();
     let lines: Vec<Entry> = bevy_dark_factory::ops::read_entries(&bevy_dark_factory::ops::oplog_path(&project));

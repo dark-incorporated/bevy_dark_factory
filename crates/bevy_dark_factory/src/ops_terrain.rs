@@ -70,10 +70,6 @@ fn path_of(ctx: &Ctx, map: &str) -> Result<std::path::PathBuf, Refusal> {
     Ok(project.blueprint_dir.join("terrain").join(format!("{}.yaml", crate::ops::map_name(map)?)))
 }
 
-fn read(ctx: &Ctx, map: &str) -> Option<String> {
-    std::fs::read_to_string(path_of(ctx, map).ok()?).ok()
-}
-
 fn to_text(field: &Heightfield) -> Result<String, Refusal> {
     blueprint_model::yaml::to_string(field).map_err(|p| Refusal::new(format!("the terrain could not be written: {}", p.line())))
 }

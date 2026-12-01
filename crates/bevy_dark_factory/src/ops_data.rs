@@ -66,10 +66,6 @@ fn path_of(ctx: &Ctx, file: &str) -> Result<(std::path::PathBuf, data_files::Dat
     Ok((reg.resolve(&f), f))
 }
 
-fn read(ctx: &Ctx, file: &str) -> Option<String> {
-    std::fs::read_to_string(path_of(ctx, file).ok()?.0).ok()
-}
-
 /// **Set one leaf of a registered data file.**
 pub struct DataSet;
 

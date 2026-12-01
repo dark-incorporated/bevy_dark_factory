@@ -166,6 +166,9 @@ impl Params {
     }
 }
 
+/// **Where a map's forest file is**, for the one operation that writes it: `ForestScatter` under
+/// `bevy_flora`. Absent from a default build, where nothing writes a forest.
+#[cfg(feature = "bevy_flora")]
 fn forest_path(ctx: &Ctx, map: &str) -> Result<std::path::PathBuf, Refusal> {
     let Some(project) = ctx.project.as_ref() else {
         return Err(Refusal::new("no project is open, so there is no forest to plant."));

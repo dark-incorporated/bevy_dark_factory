@@ -691,12 +691,6 @@ impl Footprint {
     }
 }
 
-/// **The grid cell a world point stands in**, in (x, z) tiles — one rule for a footprint and for the
-/// history index, so a cell a change stands on and a cell asked about cannot disagree.
-pub(crate) fn cell_of(at: (f32, f32)) -> (i32, i32) {
-    ((at.0 / blueprint_model::grid::TILE).floor() as i32, (at.1 / blueprint_model::grid::TILE).floor() as i32)
-}
-
 /// **The footprint of a line that names its rows through a `RowDelta`** — the shape every row-changing
 /// operation records (`placement_add`, `placement_remove`, `fill`, `layout_accept`, a relations solve,
 /// a stamp removal's put-back).
@@ -1200,7 +1194,7 @@ pub trait Operation: 'static {
     /// **Derived from the recorded line, so old logs need no migration**: `line` is the entry the
     /// change wrote (`params`, `inverse`, `after`), and the answer is read from those fields, never
     /// from the map as it stands now.
-    fn footprint(&self, line: &Entry, map: &blueprint_model::map::Map) -> Footprint;
+    fn footprint(&self, _line: &Entry, map: &blueprint_model::map::Map) -> Footprint;
 
     /// **Whether these parameters are a change only an undo may make**, so a dispatch that is not an
     /// undo refuses them. `false` for every operation but a removal's put-back (gap 2).
@@ -1755,7 +1749,7 @@ pub mod layout_propose {
 
     impl Operation for LayoutPropose {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -2149,23 +2143,25 @@ pub mod layout_accept {
                 )));
             }
 
+            // **The rows it laid and the rows it consumed**, by id, so the keep's footprint is
+            // exactly the ground it stands on. Read from the live rows and named by what the keep did,
+            // not by what its inverse will do: `RowDelta` re-adds what a keep consumed and removes
+            // what it laid, so naming the two lists from the delta would label each with the other's
+            // name.
+            let mut laid_ids: Vec<String> = added.clone();
+            laid_ids.extend(added_stamps.iter().cloned());
+            let mut consumed_ids: Vec<String> = removed.iter().map(|a| a.row.id.clone()).collect();
+            consumed_ids.extend(unstamped.iter().map(|a| a.row.id.clone()));
+            laid_ids.sort();
+            laid_ids.dedup();
+            consumed_ids.sort();
+            consumed_ids.dedup();
             let inverse = RowDelta {
                 remove_placements: added,
                 remove_stamps: added_stamps,
                 add_placements: removed,
                 add_stamps: unstamped,
             };
-            // **The rows it laid and the rows it consumed**, by id, so the keep's footprint is
-            // exactly the ground its undo would put back (`removed`/`unstamped` are the rows it took
-            // over and will put back, which its undo re-adds, so both sides of the delta are its own).
-            let mut added_ids: Vec<String> = inverse.add_placements.iter().map(|a| a.row.id.clone()).collect();
-            added_ids.extend(inverse.add_stamps.iter().map(|a| a.row.id.clone()));
-            let mut consumed_ids: Vec<String> = inverse.remove_placements.clone();
-            consumed_ids.extend(inverse.remove_stamps.iter().cloned());
-            added_ids.sort();
-            added_ids.dedup();
-            consumed_ids.sort();
-            consumed_ids.dedup();
             Ok(Outcome {
                 summary: if taken.composes {
                     format!("kept the layout: {stamped} stamped")
@@ -2177,7 +2173,7 @@ pub mod layout_accept {
                 inverse: Some(json!({ "delta": inverse })),
                 after: Some(json!({
                     "map": open.map.name,
-                    "laid": added_ids,
+                    "laid": laid_ids,
                     "consumed": consumed_ids,
                 })),
             })
@@ -2203,7 +2199,7 @@ pub mod layout_discard {
 
     impl Operation for LayoutDiscard {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -2590,7 +2586,7 @@ pub mod snip_arm {
 
     impl Operation for SnipArm {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -2668,7 +2664,7 @@ pub mod tool_arm {
 
     impl Operation for ToolArm {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -2764,7 +2760,7 @@ pub mod view_toggle_journal {
 
     impl Operation for ViewToggleJournal {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -2839,7 +2835,7 @@ pub mod view_toggle_rigs {
 
     impl Operation for ViewToggleRigs {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -2909,7 +2905,7 @@ pub mod view_toggle_style_inspector {
 
     impl Operation for ViewToggleStyleInspector {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -2981,7 +2977,7 @@ pub mod view_toggle_ghost {
 
     impl Operation for ViewToggleGhost {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -3095,7 +3091,7 @@ pub mod sight {
 
         impl Operation for PlacementSetHidden {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -3178,7 +3174,7 @@ pub mod sight {
 
         impl Operation for LayerSetVisible {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -3254,7 +3250,7 @@ pub mod sight {
 
         impl Operation for PlacementSetLocked {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -3368,7 +3364,7 @@ pub mod composition_picker {
 
         impl Operation for CompositionPickerWalk {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -3431,7 +3427,7 @@ pub mod composition_picker {
 
         impl Operation for CompositionPickerToggle {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -3656,7 +3652,7 @@ pub mod compose_cursor {
 
         impl Operation for ComposeWalk {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -3750,7 +3746,7 @@ pub mod compose_cursor {
 
         impl Operation for ComposeFocus {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -3838,7 +3834,7 @@ pub mod compose_cursor {
 
         impl Operation for ComposeCarouselStep {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -3952,7 +3948,7 @@ pub mod list_cursors {
 
         impl Operation for RigWalk {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -4051,7 +4047,7 @@ pub mod list_cursors {
 
         impl Operation for TilePageWalk {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -4165,7 +4161,7 @@ pub mod shelf_cursors {
 
         impl Operation for PackFold {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -4256,7 +4252,7 @@ pub mod shelf_cursors {
 
         impl Operation for FilterFocus {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -4430,7 +4426,7 @@ pub mod shelf_cursors {
 
         impl Operation for ShelfFocus {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -4546,7 +4542,7 @@ pub mod shelf_cursors {
 
         impl Operation for ShelfWalk {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -4653,7 +4649,7 @@ pub mod stage {
 
         impl Operation for StagePlay {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -4749,7 +4745,7 @@ pub mod stage {
 
         impl Operation for StageScrub {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -4825,7 +4821,7 @@ pub mod stage {
 
         impl Operation for StageCamera {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -4959,7 +4955,7 @@ pub mod camera {
 
         impl Operation for CameraPan {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -5045,7 +5041,7 @@ pub mod camera {
 
         impl Operation for CameraTurn {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -5118,7 +5114,7 @@ pub mod rig_check_all {
 
     impl Operation for RigCheckAll {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -5183,7 +5179,7 @@ pub mod kit_rescan {
 
     impl Operation for KitRescan {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -5414,7 +5410,7 @@ pub mod lattice_cursor_step {
 
     impl Operation for LatticeCursorStep {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -5531,6 +5527,12 @@ pub mod tile_hand {
                 }
                 fn writes(&self) -> &'static [&'static str] {
                     &[]
+                }
+                /// **A tile-in-hand verb changes what is in hand, not the project** (UX-06, #737): it
+                /// writes no file and has no inverse, so it declares an empty footprint and blocks no
+                /// undo.
+                fn footprint(&self, _line: &Entry, _map: &blueprint_model::map::Map) -> Footprint {
+                    Footprint::nothing()
                 }
                 fn undo(&self) -> Undo {
                     Undo::None
@@ -6102,7 +6104,7 @@ pub mod tile_hand {
 
         impl Operation for TileHistoryStep {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -6166,7 +6168,7 @@ pub mod view_cycle_grid {
 
     impl Operation for ViewCycleGrid {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -6243,7 +6245,7 @@ pub mod map_save {
 
     impl Operation for MapSave {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             crate::ops::Footprint::Map
         }
 
@@ -6365,7 +6367,7 @@ pub mod map_open {
 
     impl Operation for MapOpen {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -6984,7 +6986,7 @@ pub mod piece_import {
 
     impl Operation for PieceImport {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             library_footprint("library.yaml")
         }
 
@@ -7377,7 +7379,7 @@ pub mod piece_remove {
 
     impl Operation for PieceRemove {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             library_footprint("library.yaml")
         }
 
@@ -7686,7 +7688,7 @@ pub mod piece_turn {
 
     impl Operation for PieceTurn {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             library_footprint("library.yaml")
         }
 
@@ -7951,10 +7953,6 @@ pub mod piece_set_cells {
         })
     }
 
-    fn state_json(d: &Descriptor) -> serde_json::Value {
-        json!({"id": d.id, "lattice": d.subgrid})
-    }
-
     struct Edit {
         measured: blueprint_model::library::Library,
         before: Restore,
@@ -8152,7 +8150,7 @@ pub mod piece_set_cells {
 
     impl Operation for PieceSetCells {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             library_footprint("library.yaml")
         }
 
@@ -9908,20 +9906,6 @@ fn undo_target_under(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusa
             .and_then(|m| m.as_str())
             .map(str::to_owned)
     };
-    // **The piece a library change set**, named by the `id` its recorded state carries. A map's
-    // changes have no piece, and a library change shares a scope only with its own piece. A created
-    // map's scope is its own name, so two creations never block each other.
-    let piece_of = |l: &Entry| {
-        if l.op.starts_with("note_") {
-            return Some("notes".to_owned());
-        }
-        let key = if l.op == "map_create" { "name" } else { "id" };
-        l.after
-            .as_ref()
-            .and_then(|a| a.get(key))
-            .and_then(|i| i.as_str())
-            .map(str::to_owned)
-    };
     let chain: &str = match target {
         None => {
             let Some(chain) = in_effect
@@ -10008,12 +9992,15 @@ fn undo_target_under(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusa
             here.unwrap_or("none")
         )));
     }
-    let Some(op) = find(&line.op) else {
+    // **The operation has to exist for its footprint to be read at all**: `overlaps_after` looks
+    // it up again through [`find`], and a line from a newer editor is refused here rather than
+    // silently treated as touching nothing (UX-06, #737).
+    if find(&line.op).is_none() {
         return Err(Refusal::new(format!(
             "`{}` is not an operation this editor knows.",
             line.op
         )));
-    };
+    }
     // **The one guard: a newer change whose declared footprint overlaps this line's** (UX-06, #737).
     //
     // **Overlap, not "anything newer".** A map-wide rule refused an undo whenever any later change
@@ -10244,7 +10231,7 @@ pub fn undo_under_its_own_guard(ctx: &mut Ctx, target: &str) -> Result<(UndoPlan
 /// **[`undo_under_its_own_guard`], recording which control took the change back** (#738, UX-07): a note's
 /// walk and the History strip's Undo both stand on a footprint guard and are told apart only by the route.
 pub fn undo_under_its_own_guard_by(ctx: &mut Ctx, target: &str, undo_route: &str) -> Result<(UndoPlan, Applied), Refusal> {
-    let plan = undo_target_under(ctx, Some(target), NewerChanges::StandsOnFootprints)?;
+    let plan = undo_target_under(ctx, Some(target))?;
     take_back(ctx, plan, undo_route)
 }
 
@@ -10583,7 +10570,7 @@ pub mod map_set_settings {
 
     impl Operation for MapSetSettings {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             crate::ops::Footprint::Map
         }
 
@@ -11079,17 +11066,6 @@ pub mod placement_set_yaw {
     /// **The facing a placement is stored with**: wrapped into `[0, 360)`, as the keys wrap it.
     pub(super) fn wrapped(yaw: f32) -> f32 {
         yaw.rem_euclid(360.0)
-    }
-
-    /// **The facings a map holds, as id and degrees**, which is the state an undo checks.
-    fn yaws_of(open: &OpenMap) -> serde_json::Value {
-        let yaws: Vec<serde_json::Value> = open
-            .map
-            .placements
-            .iter()
-            .map(|p| json!([p.id, p.yaw]))
-            .collect();
-        json!({"map": open.map.name, "yaws": yaws})
     }
 
     /// **Turn one placement to a facing.**
@@ -12758,7 +12734,7 @@ pub mod label_set {
 
     impl Operation for LabelSet {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             library_footprint("library.yaml")
         }
 
@@ -13064,7 +13040,7 @@ pub mod piece_set_mount {
 
     impl Operation for PieceSetMount {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             library_footprint("library.yaml")
         }
 
@@ -13306,7 +13282,7 @@ pub mod pack_set_excluded {
 
     impl Operation for PackSetExcluded {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             library_footprint("policy.yaml")
         }
 
@@ -13479,7 +13455,7 @@ pub mod brush_arm {
 
     impl Operation for BrushArm {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -13617,7 +13593,7 @@ pub mod composition_arm {
 
     impl Operation for CompositionArm {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -13870,7 +13846,7 @@ pub mod door_open {
 
     impl Operation for DoorOpen {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -14000,7 +13976,7 @@ pub mod piece_select {
 
     impl Operation for PieceSelect {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             Footprint::nothing()
         }
 
@@ -15300,7 +15276,7 @@ pub mod map_rename {
 
     impl Operation for MapRename {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             crate::ops::Footprint::Map
         }
 

@@ -115,10 +115,6 @@ fn path_of(ctx: &Ctx, map: &str) -> Result<std::path::PathBuf, Refusal> {
     Ok(project.blueprint_dir.join("volume").join(format!("{}.yaml", crate::ops::map_name(map)?)))
 }
 
-fn read(ctx: &Ctx, map: &str) -> Option<String> {
-    std::fs::read_to_string(path_of(ctx, map).ok()?).ok()
-}
-
 /// **The saved volume of the open map**, or `None` when it has none.
 pub fn volume_of(project: &crate::project::Project, open: &crate::project::OpenMap) -> Option<Volume> {
     let name = open.map_path.file_name()?.to_str()?.strip_suffix(".map.yaml")?;

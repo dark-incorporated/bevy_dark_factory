@@ -781,6 +781,12 @@ macro_rules! lease_operation {
             fn writes(&self) -> &'static [&'static str] {
                 &["notes"]
             }
+            /// **A note's state change lands in the notes file** (UX-06, #737), named by that file and
+            /// by the anchor ids the line records — so two turns on one note refuse each other's undo
+            /// and two on different notes do not.
+            fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+                crate::ops::kind_footprint(line, "notes")
+            }
             fn undo(&self) -> Undo {
                 Undo::Inverse
             }
@@ -1012,6 +1018,12 @@ macro_rules! talk_operation {
             }
             fn writes(&self) -> &'static [&'static str] {
                 &["notes"]
+            }
+            /// **A note's state change lands in the notes file** (UX-06, #737), named by that file and
+            /// by the anchor ids the line records — so two turns on one note refuse each other's undo
+            /// and two on different notes do not.
+            fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+                crate::ops::kind_footprint(line, "notes")
             }
             fn undo(&self) -> Undo {
                 Undo::Inverse

@@ -337,7 +337,7 @@ After a person takes one of your changes back, `blueprint_state.standing` names 
 
 An undo refuses, and says why, in these cases:
 
-- A newer change to the same ground is still in effect: it touched a placement, a grid cell or a project file this change touched. A change elsewhere on the map is not in the way, and the refusal names **every** change that is, so you can undo those first.
+- A newer change to the same ground is still in effect: it touched a placement, a grid cell or a project file this change touched. A change elsewhere on the map is not in the way, and the refusal names **every** change that is, so you can undo those first. Each operation declares that ground once, in its own `footprint`; an operation added without one does not compile.
 - A different map is open than the one the change was made on. The refusal names both.
 - The change was logged before undo existed, so it has nothing to put back.
 - The operation id is not in the log. `blueprint_read_oplog` lists the ids.

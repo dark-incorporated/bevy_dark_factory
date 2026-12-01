@@ -129,7 +129,7 @@ impl TilePageEnter {
 
 impl Operation for TilePageEnter {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             crate::ops::Footprint::nothing()
         }
 
@@ -190,7 +190,7 @@ impl TilePageLeave {
 
 impl Operation for TilePageLeave {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             crate::ops::Footprint::nothing()
         }
 
@@ -277,7 +277,7 @@ impl TileOpen {
 
 impl Operation for TileOpen {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             crate::ops::Footprint::nothing()
         }
 
@@ -348,7 +348,7 @@ impl TileClose {
 
 impl Operation for TileClose {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             crate::ops::Footprint::nothing()
         }
 
@@ -430,7 +430,7 @@ impl TileNew {
 
 impl Operation for TileNew {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
             crate::ops::Footprint::nothing()
         }
 

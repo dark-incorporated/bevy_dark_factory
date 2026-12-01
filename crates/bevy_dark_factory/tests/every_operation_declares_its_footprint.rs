@@ -113,6 +113,7 @@ fn every_operation_declares_its_footprint() {
         rng_seed: None,
         rules_hash: None,
         undoes: None,
+        undo_route: None,
         inverse: None,
         after: None,
         note: None,

@@ -61,10 +61,6 @@ pub(crate) fn settings_path(ctx: &Ctx, krate: &str) -> Result<std::path::PathBuf
     Ok(root.join("family").join(format!("{krate}.yaml")))
 }
 
-fn read(ctx: &Ctx, krate: &str) -> Option<String> {
-    std::fs::read_to_string(settings_path(ctx, krate).ok()?).ok()
-}
-
 /// **Set one field of a family crate's settings file.**
 pub struct FamilySet;
 

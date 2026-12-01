@@ -696,11 +696,6 @@ impl StyleEdit {
     }
 }
 
-/// **The text of a page as it is now**, for an undo's check.
-fn page_now(root: &Path, rel: &str) -> Option<String> {
-    std::fs::read_to_string(root.join(rel)).ok()
-}
-
 /// **A page's digest**, `null` when there is no page: what the log keeps of the text a change left, so an undo can tell the page is still that
 /// without the log holding every page twice.
 fn digest_of(text: Option<&str>) -> serde_json::Value {
