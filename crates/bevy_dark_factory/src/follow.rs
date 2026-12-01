@@ -882,13 +882,14 @@ fn look_at_what_is_unseen(
 ///
 /// **`note_answer` is not here even though it answers the ask**: it is the person's line, never the agent's,
 /// and the count only ever sees agent lines (`agent_view::unseen_agent_changes`).
+pub const THE_CARDS_OWN_LINES: &[&str] = &["note_ask", "note_claim"];
 
 /// **Whether the cue counts this change** (NS-16, #724).
 ///
-/// **Every change is counted except the line the note's own card is the reporter of** — see
+/// **Every change is counted except the two lines the note's own card is the reporter of** — see
 /// [`THE_CARDS_OWN_LINES`]. A change with nothing to frame is counted too, and named for the one step a
-/// Look takes (see `look_at_what_is_unseen`); only a note's ask is left out, because the Asks state and the
-/// card already show it and a count beside them is a number the person has read.
+/// Look takes (see `look_at_what_is_unseen`); only the ask and the claim are left out, because the Asks
+/// state and the card already show them and a count beside them is a number the person has read.
 pub fn counted_by_the_cue(_ctx: &crate::ops::Ctx, op: &dyn crate::ops::Operation, _change: &crate::agent_view::Change) -> bool {
     !THE_CARDS_OWN_LINES.contains(&op.name())
 }
