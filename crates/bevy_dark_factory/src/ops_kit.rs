@@ -141,6 +141,11 @@ impl KitCreate {
 }
 
 impl Operation for KitCreate {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::library_footprint("kits.yaml")
+        }
+
     fn name(&self) -> &'static str {
         "kit_create"
     }
@@ -167,12 +172,6 @@ impl Operation for KitCreate {
                 "name": {"type": "string", "description": "What the kit is called. Forced to snake_case: lowercase letters, digits and single underscores, starting with a letter. A kit is a directory under assets/blueprint with an empty library.yaml and project.yaml, bound in kits.yaml as its own namespace; the first kit of a project is also where new work lands."}
             }
         })
-    }
-    /// **The kit's directory and `kits.yaml` as an undo finds them**, against what the change recorded.
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let name = after.get("kit")?.as_str()?;
-        let root = ctx.root_or_project()?;
-        Some(json!({"kit": name, "kits": kits_text(&root).ok()?}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let p = CreateParams::parse(params)?;
@@ -240,6 +239,11 @@ fn authoring_of(root: &Path) -> Result<Option<String>, Refusal> {
 pub struct KitSetAuthoring;
 
 impl Operation for KitSetAuthoring {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::library_footprint("kits.yaml")
+        }
+
     fn name(&self) -> &'static str {
         "kit_set_authoring"
     }
@@ -266,9 +270,6 @@ impl Operation for KitSetAuthoring {
                 "kit": {"type": "string", "description": "The directory of a kit this project binds (see blueprint/state or the kits column). New imports and tiles land in it. A kit that is not bound is refused, naming the ones that are, and the kit that is already authoring is refused as a change of nothing."}
             }
         })
-    }
-    fn state_of(&self, ctx: &Ctx, _after: &serde_json::Value) -> Option<serde_json::Value> {
-        Some(json!({"authoring": authoring_of(&ctx.root_or_project()?).ok()?}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let p = AuthoringParams::parse(params)?;

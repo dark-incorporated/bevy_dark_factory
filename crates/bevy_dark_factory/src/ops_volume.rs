@@ -270,6 +270,11 @@ impl VolumeEdit {
 }
 
 impl Operation for VolumeEdit {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "volume")
+        }
+
     fn name(&self) -> &'static str {
         "volume_edit"
     }
@@ -287,10 +292,6 @@ impl Operation for VolumeEdit {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let map = after.get("map")?.as_str()?;
-        Some(json!({"map": map, "text": read(ctx, map)}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let o = Self::apply(ctx, params, false)?;
@@ -435,6 +436,11 @@ impl VolumeSet {
 }
 
 impl Operation for VolumeSet {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "volume")
+        }
+
     fn name(&self) -> &'static str {
         "volume_set"
     }
@@ -452,10 +458,6 @@ impl Operation for VolumeSet {
     }
     fn schema(&self) -> serde_json::Value {
         SetParams::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let map = after.get("map")?.as_str()?;
-        Some(json!({"map": map, "text": read(ctx, map)}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let o = Self::apply(ctx, params, false)?;

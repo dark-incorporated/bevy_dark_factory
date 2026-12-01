@@ -163,6 +163,11 @@ impl TerrainStroke {
 }
 
 impl Operation for TerrainStroke {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "terrain")
+        }
+
     fn name(&self) -> &'static str {
         "terrain_stroke"
     }
@@ -200,10 +205,6 @@ impl Operation for TerrainStroke {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let map = after.get("map")?.as_str()?;
-        Some(json!({"map": map, "text": read(ctx, map)?}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let o = Self::apply(ctx, params, false)?;
@@ -327,6 +328,11 @@ impl TerrainImport {
 }
 
 impl Operation for TerrainImport {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "terrain")
+        }
+
     fn name(&self) -> &'static str {
         "terrain_import"
     }
@@ -344,10 +350,6 @@ impl Operation for TerrainImport {
     }
     fn schema(&self) -> serde_json::Value {
         ImportParams::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let map = after.get("map")?.as_str()?;
-        Some(json!({"map": map, "text": read(ctx, map)}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let o = Self::apply(ctx, params, false)?;
@@ -478,6 +480,11 @@ impl TerrainPreset {
 
 #[cfg(feature = "bevy_elements")]
 impl Operation for TerrainPreset {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "terrain")
+        }
+
     fn name(&self) -> &'static str {
         "terrain_preset"
     }
@@ -495,10 +502,6 @@ impl Operation for TerrainPreset {
     }
     fn schema(&self) -> serde_json::Value {
         PresetParams::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let map = after.get("map")?.as_str()?;
-        Some(json!({"map": map, "text": read(ctx, map)}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let o = Self::apply(ctx, params, false)?;

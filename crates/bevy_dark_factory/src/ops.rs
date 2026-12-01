@@ -572,6 +572,281 @@ pub(crate) fn map_name(map: &str) -> Result<&str, Refusal> {
     Ok(map)
 }
 
+/// **What one logged change touched** (UX-06, #737): the rows it changed, the grid cells it moved,
+/// and the files it rewrote — or, for the few operations that rewrite the map itself, the whole map.
+///
+/// **A declared value, read from the line the change recorded, never from the map as it stands.** An
+/// undo is refused when a newer change's footprint *overlaps* the line being taken back, which is what
+/// replaces the map-wide "any newer change refuses it": DistEdit's rule of that kind "turned out to be
+/// too restrictive in practice, even though it always gave correct results" (Prakash & Knister 1994,
+/// 10.1145/198425.198427). Causality gives every command a *Targets* set — "the elements to which the
+/// command is applied or that will be modified by it" (Nancel & Cockburn 2014, 10.1145/2556288.2556990)
+/// — and a footprint is one line's targets.
+///
+/// **`Map` is a declared value, not an "unknown" default.** The operations that really rewrite the map
+/// say so, and one that changes no map data says [`Footprint::nothing`]; there is no third answer that
+/// means "we do not know", because the wrong direction of that guess either overwrites work (Atomix's
+/// too-narrow scopes committed 66 of 200 invariant violations, 10.48550/arXiv.2602.14849) or refuses
+/// everything (the rule this replaces).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Footprint {
+    /// **The change touches nothing a person can point at**: a plan entry, a note's state, a view
+    /// verb's rung. It blocks no undo.
+    #[default]
+    Nothing,
+    /// **The change lands on named things**: rows by id, grid cells, and project files by path.
+    /// Two footprints overlap when they share any one of them.
+    Named {
+        /// The placement ids the change added, removed, moved or otherwise touched.
+        rows: Vec<String>,
+        /// The grid cells a terrain stroke's `restore` named, in (x, z) tiles.
+        cells: Vec<(i32, i32)>,
+        /// The project files the change rewrote, relative to the project root.
+        files: Vec<String>,
+    },
+    /// **The change rewrites the map itself**, so its undo may put back any part of it.
+    Map,
+}
+
+impl Footprint {
+    /// **A change that touches nothing.**
+    pub fn nothing() -> Footprint {
+        Footprint::Nothing
+    }
+
+    /// **A declared footprint from its parts**, as a whole-map writer or a row writer hands them over.
+    pub fn named(rows: Vec<String>, cells: Vec<(i32, i32)>, files: Vec<String>) -> Footprint {
+        if rows.is_empty() && cells.is_empty() && files.is_empty() {
+            return Footprint::Nothing;
+        }
+        Footprint::Named { rows, cells, files }
+    }
+
+    /// **Whether this change touches nothing**, which is the plan's and a view verb's answer.
+    pub fn is_nothing(&self) -> bool {
+        matches!(self, Footprint::Nothing)
+    }
+
+    /// **Whether this change rewrites the map itself.**
+    pub fn is_map(&self) -> bool {
+        matches!(self, Footprint::Map)
+    }
+
+    /// **The rows it names**, empty for `Nothing` and for `Map`.
+    pub fn rows(&self) -> &[String] {
+        match self {
+            Footprint::Named { rows, .. } => rows,
+            _ => &[],
+        }
+    }
+
+    /// **The cells it names**, empty for `Nothing` and for `Map`.
+    pub fn cells(&self) -> &[(i32, i32)] {
+        match self {
+            Footprint::Named { cells, .. } => cells,
+            _ => &[],
+        }
+    }
+
+    /// **The files it names**, empty for `Nothing` and for `Map`.
+    pub fn files(&self) -> &[String] {
+        match self {
+            Footprint::Named { files, .. } => files,
+            _ => &[],
+        }
+    }
+
+    /// **What the two changes share, named for a reader**, or `None` when they do not overlap.
+    ///
+    /// **`Map` overlaps everything**, in both directions: a whole-map change may put back any row, so
+    /// a later change of any shape is in its way, and a narrower change's undo may be overwritten by
+    /// it. Two `Nothing`s share nothing.
+    pub fn shares_with(&self, other: &Footprint) -> Option<String> {
+        match (self, other) {
+            (Footprint::Nothing, _) | (_, Footprint::Nothing) => None,
+            (Footprint::Map, _) | (_, Footprint::Map) => Some("the map".to_owned()),
+            (Footprint::Named { rows, cells, files }, Footprint::Named { rows: r, cells: c, files: f }) => {
+                if let Some(row) = rows.iter().find(|row| r.contains(row)) {
+                    return Some(format!("placement {row}"));
+                }
+                if let Some((x, z)) = cells.iter().find(|cell| c.contains(cell)) {
+                    return Some(format!("cell ({x},{z})"));
+                }
+                files.iter().find(|file| f.contains(file)).map(|file| format!("file {file}"))
+            }
+        }
+    }
+}
+
+/// **The grid cell a world point stands in**, in (x, z) tiles — one rule for a footprint and for the
+/// history index, so a cell a change stands on and a cell asked about cannot disagree.
+pub(crate) fn cell_of(at: (f32, f32)) -> (i32, i32) {
+    ((at.0 / blueprint_model::grid::TILE).floor() as i32, (at.1 / blueprint_model::grid::TILE).floor() as i32)
+}
+
+/// **The footprint of a line that names its rows through a `RowDelta`** — the shape every row-changing
+/// operation records (`placement_add`, `placement_remove`, `fill`, `layout_accept`, a relations solve,
+/// a stamp removal's put-back).
+pub(crate) fn rows_of_line(e: &Entry) -> Vec<String> {
+    let mut rows: Vec<String> = Vec::new();
+    // **A keep records the ids it laid and consumed** (`layout_accept`, #737), where it used to
+    // record two counts, so its footprint is exact without re-reading the map.
+    for key in ["laid", "consumed"] {
+        if let Some(list) = e.after.as_ref().and_then(|a| a.get(key)).and_then(|l| l.as_array()) {
+            rows.extend(list.iter().filter_map(|i| i.as_str()).map(str::to_owned));
+        }
+    }
+    if let Some(d) = e.inverse.as_ref().and_then(RowDelta::undoing) {
+        rows.extend(d.remove_placements.iter().cloned());
+        rows.extend(d.add_placements.iter().map(|a| a.row.id.clone()));
+        rows.extend(d.remove_stamps.iter().cloned());
+        rows.extend(d.add_stamps.iter().map(|a| a.row.id.clone()));
+    }
+    rows.sort();
+    rows.dedup();
+    rows
+}
+
+/// **The ids a line names in any of its three records** (`params`, `inverse`, `after`), read from
+/// `id` and from `ids` — the shape a single-piece edit (`placement_set_yaw`), a batch
+/// (`placement_set_pose`) and a move (`placement_move`'s `ids`) all record — and from a note's
+/// placement anchors, so two notes about one piece refuse each other's undo and two about different
+/// pieces do not.
+///
+/// **Not `piece`**: a library operation's `piece` is the id of a *library* piece, and a library id and
+/// a map id are two namespaces. Putting the two in one row list would let a label on `site/wall`
+/// refuse the undo of the row `site/wall@3` that stands in that wall's own namespace; the row list is
+/// map rows, and a library change is named by its file (`library.yaml`) instead.
+pub(crate) fn ids_of_line(e: &Entry) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for v in [Some(&e.params), e.inverse.as_ref(), e.after.as_ref()].into_iter().flatten() {
+        if let Some(id) = v.get("id").and_then(|i| i.as_str()) {
+            ids.push(id.to_owned());
+        }
+        if let Some(list) = v.get("ids").and_then(|i| i.as_array()) {
+            ids.extend(list.iter().filter_map(|i| i.as_str()).map(str::to_owned));
+        }
+        if let Some(anchors) = v.get("anchors").and_then(|a| a.as_array()) {
+            for a in anchors {
+                if let Some(p) = a.pointer("/subject/placement").and_then(|p| p.as_str()) {
+                    ids.push(p.to_owned());
+                }
+            }
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// **The files a line names**, from a `path` its record carries — a data file, a style page, a note
+/// board — so two changes to one file refuse each other and a change to another does not.
+pub(crate) fn files_of_line(e: &Entry) -> Vec<String> {
+    let mut files: Vec<String> = Vec::new();
+    for v in [Some(&e.params), e.inverse.as_ref(), e.after.as_ref()].into_iter().flatten() {
+        if let Some(path) = v.get("path").and_then(|p| p.as_str()) {
+            files.push(path.to_owned());
+        }
+    }
+    files.sort();
+    files.dedup();
+    files
+}
+
+/// **The cells a line moved**, read from a terrain stroke's `restore` (cell index, height) pairs and
+/// the field its `after` records — the one record that names ground rather than a row.
+pub(crate) fn cells_of_line(e: &Entry) -> Vec<(i32, i32)> {
+    let Some(field) = e.after.as_ref().and_then(|a| a.get("text")).and_then(|t| t.as_str()).and_then(|t| blueprint_model::heightfield::Heightfield::parse(t).ok()) else {
+        return Vec::new();
+    };
+    let named: Vec<usize> = e
+        .inverse
+        .as_ref()
+        .and_then(|i| i.get("restore"))
+        .and_then(|r| r.as_array())
+        .map(|rows| rows.iter().filter_map(|r| r.as_array().and_then(|p| p.first()).and_then(|i| i.as_u64()).map(|i| i as usize)).collect())
+        .unwrap_or_default();
+    // **A stroke with no `restore`** started or replaced the whole field, which is every cell.
+    let touched: Vec<usize> = if named.is_empty() { (0..field.heights.len()).collect() } else { named };
+    let mut cells: Vec<(i32, i32)> = Vec::new();
+    for i in touched {
+        let (x, z) = ((i % field.width) as f32, (i / field.width) as f32);
+        let (x0, z0) = (field.origin.0 + x * field.cell_m, field.origin.1 + z * field.cell_m);
+        let (x1, z1) = (field.origin.0 + (x + 1.0) * field.cell_m, field.origin.1 + (z + 1.0) * field.cell_m);
+        for cx in (x0 / blueprint_model::grid::TILE).floor() as i32..=((x1 - f32::EPSILON) / blueprint_model::grid::TILE).floor() as i32 {
+            for cz in (z0 / blueprint_model::grid::TILE).floor() as i32..=((z1 - f32::EPSILON) / blueprint_model::grid::TILE).floor() as i32 {
+                cells.push((cx, cz));
+            }
+        }
+    }
+    cells.sort();
+    cells.dedup();
+    cells
+}
+
+/// **A change to map rows**, named by every id and cell its own record carries: a delta's rows, an
+/// `id`, a batch's `ids`, a note's anchors, a move's carried pieces, and a layout's laid and consumed
+/// rows.
+pub(crate) fn row_footprint(line: &Entry) -> Footprint {
+    let mut rows = rows_of_line(line);
+    rows.extend(ids_of_line(line));
+    rows.sort();
+    rows.dedup();
+    Footprint::Named { rows, cells: cells_of_line(line), files: files_of_line(line) }
+}
+
+/// **A change to one of the map's own side files** — the volume, the terrain, the runs' plan — named
+/// by that file, which is `<kind>/<map>.yaml` under the kit when the line names a map.
+pub(crate) fn kind_footprint(line: &Entry, kind: &str) -> Footprint {
+    let mut files = files_of_line(line);
+    if files.is_empty() {
+        files = named_map_file(line, kind);
+    }
+    if files.is_empty() {
+        files.push(kind.to_owned());
+    }
+    Footprint::Named { rows: ids_of_line(line), cells: cells_of_line(line), files }
+}
+
+/// **`<kind>/<map>.yaml`**, when the line's record names the map it wrote.
+fn named_map_file(line: &Entry, kind: &str) -> Vec<String> {
+    let Some(map) = line.after.as_ref().and_then(|a| a.get("map")).and_then(|m| m.as_str()) else {
+        return Vec::new();
+    };
+    vec![format!("{kind}/{}", blueprint_model::naming::map_file_name(map).trim_end_matches(".map.yaml"))]
+}
+
+/// **The footprint of a change to the library**: the kind's own file, so two label edits on one piece
+/// refuse each other and one on another piece does not (§ `a_library_change_does_not_block_another_pieces_undo`,
+/// which pins that rule and must go on holding).
+pub(crate) fn library_footprint(kind: &str) -> Footprint {
+    Footprint::Named { rows: Vec::new(), cells: Vec::new(), files: vec![kind.to_owned()] }
+}
+
+/// **The footprint of a change to one project file**, named by the path its record carries, with the
+/// row ids it also names (`placement_set_family` touches both).
+pub(crate) fn file_footprint(e: &Entry) -> Footprint {
+    let mut files = files_of_line(e);
+    if files.is_empty() {
+        // **A line that names the file it wrote by its map** (`terrain_stroke`, `volume_edit`) records
+        // no path; the index derives one from the operation's own directory, so this does too.
+        files = map_file_of_line(e);
+    }
+    Footprint::Named { rows: ids_of_line(e), cells: cells_of_line(e), files }
+}
+
+/// **The map's own file, when the line names a map and the text it saved** — the way the history
+/// index reads `terrain_stroke`, `volume_edit` and `volume_set`.
+fn map_file_of_line(e: &Entry) -> Vec<String> {
+    let Some(map) = e.after.as_ref().and_then(|a| a.get("map")).and_then(|m| m.as_str()) else {
+        return Vec::new();
+    };
+    if e.after.as_ref().and_then(|a| a.get("text")).is_none() {
+        return Vec::new();
+    }
+    vec![blueprint_model::naming::map_file_name(map)]
+}
+
 /// **One row of a map, with where it sits** — so a removal can be put back exactly where it was.
 ///
 /// An index and not just the row, because a map's order is meaningful: `at` decides nothing about
@@ -899,19 +1174,20 @@ pub trait Operation: 'static {
     /// `dispatch`, never this.
     fn commit(&self, ctx: &mut Ctx, params: &serde_json::Value) -> Result<Outcome, Refusal>;
 
-    /// **The part of the editor's state this operation's inverse restores**, named so it can be
-    /// compared: an undo is safe only while the state is still what the change left. `None` for an
-    /// operation with no inverse.
-    fn state(&self, _ctx: &Ctx) -> Option<serde_json::Value> {
-        None
-    }
-
-    /// **The same part, as the change recorded it in `after`**, for an operation whose change
-    /// touches one part of the map. An undo compares only that part, so an unrelated edit made
-    /// by hand does not block it. Defaults to the whole [`Operation::state`].
-    fn state_of(&self, ctx: &Ctx, _after: &serde_json::Value) -> Option<serde_json::Value> {
-        self.state(ctx)
-    }
+    /// **What this change touched, as its own recorded line says** (UX-06, #737): the rows it named,
+    /// the grid cells it moved, the files it rewrote, or [`Footprint::Map`] for the few operations that
+    /// rewrite the map itself. [`Footprint::nothing`] for one that changes no project data.
+    ///
+    /// **No default, so a new operation cannot skip it** — the same rule [`Self::writes`] and
+    /// [`Self::shows`] follow. The declaration is what makes an undo refuse *only* a change that
+    /// overlaps it (`tests/an_undo_is_refused_only_by_a_change_that_overlaps_it.rs`), and
+    /// `tests/every_operation_declares_its_footprint.rs` walks the whole registry so a wrong answer is
+    /// a diff to a list rather than a silent overwrite.
+    ///
+    /// **Derived from the recorded line, so old logs need no migration**: `line` is the entry the
+    /// change wrote (`params`, `inverse`, `after`), and the answer is read from those fields, never
+    /// from the map as it stands now.
+    fn footprint(&self, line: &Entry, map: &blueprint_model::map::Map) -> Footprint;
 
     /// **Whether these parameters are a change only an undo may make**, so a dispatch that is not an
     /// undo refuses them. `false` for every operation but a removal's put-back (gap 2).
@@ -1069,6 +1345,11 @@ pub mod map_create {
     impl Operation for MapCreate {
         fn name(&self) -> &'static str {
             "map_create"
+        }
+        /// **The map's own file the change made** (UX-06, #737): a create writes `maps/<name>.map.yaml`
+        /// and nothing on the map it made, so its undo is refused only by a later change to that file.
+        fn footprint(&self, line: &Entry, _map: &blueprint_model::map::Map) -> Footprint {
+            file_footprint(line)
         }
         fn shows(&self, _ctx: &Ctx, _params: &serde_json::Value) -> Shown {
             Shown::MapWhole
@@ -1460,6 +1741,11 @@ pub mod layout_propose {
     pub struct LayoutPropose;
 
     impl Operation for LayoutPropose {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "layout_propose"
         }
@@ -1636,6 +1922,11 @@ pub mod layout_accept {
     pub struct LayoutAccept;
 
     impl Operation for LayoutAccept {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            row_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "layout_accept"
         }
@@ -1718,6 +2009,15 @@ pub mod layout_accept {
                     inverse.add_placements.len() + inverse.add_stamps.len(),
                     delta.remove_placements.len(),
                 );
+                // **The ids this put back and the ids it took away**, which is what the record names.
+                let mut added_ids: Vec<String> = inverse.add_placements.iter().map(|a| a.row.id.clone()).collect();
+                added_ids.extend(inverse.add_stamps.iter().map(|a| a.row.id.clone()));
+                let mut consumed_ids: Vec<String> = delta.remove_placements.clone();
+                consumed_ids.extend(delta.remove_stamps.iter().cloned());
+                added_ids.sort();
+                added_ids.dedup();
+                consumed_ids.sort();
+                consumed_ids.dedup();
                 let Some(project) = ctx.project.as_ref() else {
                     return Err(Refusal::new("no project is open."));
                 };
@@ -1739,10 +2039,14 @@ pub mod layout_accept {
                     affected: some + delta.remove_placements.len(),
                     saved,
                     inverse: Some(json!({ "delta": inverse })),
+                    // **The ids it laid and the ids it consumed**, not two counts (#737): a count
+                    // says only that *something* changed, so one placement added anywhere refused the
+                    // keep's undo, and one of the keep's own rows consumed did not. `footprint` reads
+                    // these lists, so this record is what makes the overlap exact.
                     after: Some(json!({
                         "map": open.map.name,
-                        "placements": open.map.placements.len(),
-                        "stamps": open.map.stamps.len(),
+                        "laid": added_ids,
+                        "consumed": consumed_ids,
                     })),
                 });
             }
@@ -1838,6 +2142,17 @@ pub mod layout_accept {
                 add_placements: removed,
                 add_stamps: unstamped,
             };
+            // **The rows it laid and the rows it consumed**, by id, so the keep's footprint is
+            // exactly the ground its undo would put back (`removed`/`unstamped` are the rows it took
+            // over and will put back, which its undo re-adds, so both sides of the delta are its own).
+            let mut added_ids: Vec<String> = inverse.add_placements.iter().map(|a| a.row.id.clone()).collect();
+            added_ids.extend(inverse.add_stamps.iter().map(|a| a.row.id.clone()));
+            let mut consumed_ids: Vec<String> = inverse.remove_placements.clone();
+            consumed_ids.extend(inverse.remove_stamps.iter().cloned());
+            added_ids.sort();
+            added_ids.dedup();
+            consumed_ids.sort();
+            consumed_ids.dedup();
             Ok(Outcome {
                 summary: if taken.composes {
                     format!("kept the layout: {stamped} stamped")
@@ -1849,20 +2164,12 @@ pub mod layout_accept {
                 inverse: Some(json!({ "delta": inverse })),
                 after: Some(json!({
                     "map": open.map.name,
-                    "placements": open.map.placements.len(),
-                    "stamps": open.map.stamps.len(),
+                    "laid": added_ids,
+                    "consumed": consumed_ids,
                 })),
             })
         }
 
-        fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-            let open = ctx.open.as_ref()?;
-            Some(json!({
-                "map": open.map.name,
-                "placements": open.map.placements.len(),
-                "stamps": open.map.stamps.len(),
-            }))
-        }
     }
 }
 
@@ -1882,6 +2189,11 @@ pub mod layout_discard {
     pub struct LayoutDiscard;
 
     impl Operation for LayoutDiscard {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "layout_discard"
         }
@@ -2019,6 +2331,11 @@ pub mod fill {
     pub struct Fill;
 
     impl Operation for Fill {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            row_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "fill"
         }
@@ -2202,14 +2519,6 @@ pub mod fill {
             })
         }
 
-        fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-            let open = ctx.open.as_ref()?;
-            Some(json!({
-                "map": open.map.name,
-                "placements": open.map.placements.len(),
-            }))
-        }
-
     }
 
     /// The project's own default cell pitch, so an omitted `pitch` fills on the grid the kits are
@@ -2267,6 +2576,11 @@ pub mod snip_arm {
     pub struct SnipArm;
 
     impl Operation for SnipArm {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "snip_arm"
         }
@@ -2340,6 +2654,11 @@ pub mod tool_arm {
     pub struct ToolArm;
 
     impl Operation for ToolArm {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "tool_arm"
         }
@@ -2431,6 +2750,11 @@ pub mod view_toggle_journal {
     pub struct ViewToggleJournal;
 
     impl Operation for ViewToggleJournal {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "view_toggle_journal"
         }
@@ -2501,6 +2825,11 @@ pub mod view_toggle_rigs {
     pub struct ViewToggleRigs;
 
     impl Operation for ViewToggleRigs {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "view_toggle_rigs"
         }
@@ -2566,6 +2895,11 @@ pub mod view_toggle_style_inspector {
     pub struct ViewToggleStyleInspector;
 
     impl Operation for ViewToggleStyleInspector {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "view_toggle_style_inspector"
         }
@@ -2633,6 +2967,11 @@ pub mod view_toggle_ghost {
     pub struct ViewToggleGhost;
 
     impl Operation for ViewToggleGhost {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "view_toggle_ghost"
         }
@@ -2742,6 +3081,11 @@ pub mod sight {
         pub struct PlacementSetHidden;
 
         impl Operation for PlacementSetHidden {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "placement_set_hidden"
             }
@@ -2820,6 +3164,11 @@ pub mod sight {
         }
 
         impl Operation for LayerSetVisible {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "layer_set_visible"
             }
@@ -2891,6 +3240,11 @@ pub mod sight {
         pub struct PlacementSetLocked;
 
         impl Operation for PlacementSetLocked {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "placement_set_locked"
             }
@@ -3000,6 +3354,11 @@ pub mod composition_picker {
         }
 
         impl Operation for CompositionPickerWalk {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "composition_picker_walk"
             }
@@ -3058,6 +3417,11 @@ pub mod composition_picker {
         pub struct CompositionPickerToggle;
 
         impl Operation for CompositionPickerToggle {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "composition_picker_toggle"
             }
@@ -3278,6 +3642,11 @@ pub mod compose_cursor {
         }
 
         impl Operation for ComposeWalk {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "compose_walk"
             }
@@ -3367,6 +3736,11 @@ pub mod compose_cursor {
         }
 
         impl Operation for ComposeFocus {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "compose_focus"
             }
@@ -3450,6 +3824,11 @@ pub mod compose_cursor {
         }
 
         impl Operation for ComposeCarouselStep {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "compose_carousel_step"
             }
@@ -3559,6 +3938,11 @@ pub mod list_cursors {
         }
 
         impl Operation for RigWalk {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "rig_walk"
             }
@@ -3653,6 +4037,11 @@ pub mod list_cursors {
         }
 
         impl Operation for TilePageWalk {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "tile_page_walk"
             }
@@ -3762,6 +4151,11 @@ pub mod shelf_cursors {
         }
 
         impl Operation for PackFold {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "pack_fold"
             }
@@ -3848,6 +4242,11 @@ pub mod shelf_cursors {
         }
 
         impl Operation for FilterFocus {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "filter_focus"
             }
@@ -4017,6 +4416,11 @@ pub mod shelf_cursors {
         }
 
         impl Operation for ShelfFocus {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "shelf_focus"
             }
@@ -4128,6 +4532,11 @@ pub mod shelf_cursors {
         }
 
         impl Operation for ShelfWalk {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "shelf_walk"
             }
@@ -4230,6 +4639,11 @@ pub mod stage {
         }
 
         impl Operation for StagePlay {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "stage_play"
             }
@@ -4321,6 +4735,11 @@ pub mod stage {
         }
 
         impl Operation for StageScrub {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "stage_scrub"
             }
@@ -4392,6 +4811,11 @@ pub mod stage {
         }
 
         impl Operation for StageCamera {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "stage_camera"
             }
@@ -4521,6 +4945,11 @@ pub mod camera {
         }
 
         impl Operation for CameraPan {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "camera_pan"
             }
@@ -4602,6 +5031,11 @@ pub mod camera {
         }
 
         impl Operation for CameraTurn {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "camera_turn"
             }
@@ -4670,6 +5104,11 @@ pub mod rig_check_all {
     }
 
     impl Operation for RigCheckAll {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "rig_check_all"
         }
@@ -4730,6 +5169,11 @@ pub mod kit_rescan {
     }
 
     impl Operation for KitRescan {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "kit_rescan"
         }
@@ -4824,6 +5268,11 @@ pub mod rig_history_step {
     }
 
     impl Operation for RigHistoryStep {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            file_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "rig_history_step"
         }
@@ -4951,6 +5400,11 @@ pub mod lattice_cursor_step {
     }
 
     impl Operation for LatticeCursorStep {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "lattice_cursor_step"
         }
@@ -5634,6 +6088,11 @@ pub mod tile_hand {
         pub struct TileHistoryStep;
 
         impl Operation for TileHistoryStep {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
             fn name(&self) -> &'static str {
                 "tile_history_step"
             }
@@ -5693,6 +6152,11 @@ pub mod view_cycle_grid {
     pub struct ViewCycleGrid;
 
     impl Operation for ViewCycleGrid {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "view_cycle_grid"
         }
@@ -5765,6 +6229,11 @@ pub mod map_save {
     pub struct MapSave;
 
     impl Operation for MapSave {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::Map
+        }
+
         fn name(&self) -> &'static str {
             "map_save"
         }
@@ -5882,6 +6351,11 @@ pub mod map_open {
     pub struct MapOpen;
 
     impl Operation for MapOpen {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "map_open"
         }
@@ -6146,6 +6620,11 @@ pub mod placement_add {
     pub struct PlacementAdd;
 
     impl Operation for PlacementAdd {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            row_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "placement_add"
         }
@@ -6398,13 +6877,6 @@ pub mod placement_add {
             })
         }
 
-        fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-            let open = ctx.open.as_ref()?;
-            Some(json!({
-                "map": open.map.name,
-                "placements": open.map.placements.len(),
-            }))
-        }
     }
 }
 
@@ -6498,6 +6970,11 @@ pub mod piece_import {
     pub struct PieceImport;
 
     impl Operation for PieceImport {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            library_footprint("library.yaml")
+        }
+
         fn name(&self) -> &'static str {
             "piece_import"
         }
@@ -6886,6 +7363,11 @@ pub mod piece_remove {
     pub struct PieceRemove;
 
     impl Operation for PieceRemove {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            library_footprint("library.yaml")
+        }
+
         fn name(&self) -> &'static str {
             "piece_remove"
         }
@@ -6929,18 +7411,6 @@ pub mod piece_remove {
                     }
                 }
             })
-        }
-
-        /// **Whether the piece is out of the library now**, against what the change recorded.
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let id = after.get("id")?.as_str()?;
-            let project = ctx.project.as_ref()?;
-            let present = project.measured.descriptors.iter().any(|d| d.id == id);
-            Some(json!({
-                "id": id,
-                "removed": !present,
-                "mesh": after.get("mesh").cloned().unwrap_or(serde_json::Value::Null),
-            }))
         }
 
         fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -7202,6 +7672,11 @@ pub mod piece_turn {
     pub struct PieceTurn;
 
     impl Operation for PieceTurn {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            library_footprint("library.yaml")
+        }
+
         fn name(&self) -> &'static str {
             "piece_turn"
         }
@@ -7257,15 +7732,6 @@ pub mod piece_turn {
                     }
                 }
             })
-        }
-
-        /// **The piece's rotation now**, against the one the change recorded. A piece that has gone
-        /// missing answers nothing, so an undo cannot match it.
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let id = after.get("id")?.as_str()?;
-            let project = ctx.project.as_ref()?;
-            let d = project.measured.descriptors.iter().find(|d| d.id == id)?;
-            Some(state_json(d))
         }
 
         fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -7672,6 +8138,11 @@ pub mod piece_set_cells {
     pub struct PieceSetCells;
 
     impl Operation for PieceSetCells {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            library_footprint("library.yaml")
+        }
+
         fn name(&self) -> &'static str {
             "piece_set_cells"
         }
@@ -7749,14 +8220,6 @@ pub mod piece_set_cells {
                     }
                 }
             })
-        }
-
-        /// **The piece's lattice now**, against the one the change recorded.
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let id = after.get("id")?.as_str()?;
-            let project = ctx.project.as_ref()?;
-            let d = project.measured.descriptors.iter().find(|d| d.id == id)?;
-            Some(state_json(d))
         }
 
         fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -7865,6 +8328,11 @@ pub mod vocab_add_token {
     pub struct VocabAddToken;
 
     impl Operation for VocabAddToken {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            file_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "vocab_add_token"
         }
@@ -8045,6 +8513,11 @@ pub mod rig_adopt_measured {
     pub struct RigAdoptMeasured;
 
     impl Operation for RigAdoptMeasured {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            file_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "rig_adopt_measured"
         }
@@ -8093,13 +8566,6 @@ pub mod rig_adopt_measured {
                     }
                 }
             })
-        }
-
-        /// **Whether `rigs.yaml` is still what the change left**, against what it recorded.
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let rig = after.get("id")?.as_str()?.strip_prefix("rig:")?;
-            let text = std::fs::read_to_string(manifest(ctx.project.as_ref()?)).ok()?;
-            Some(state_json(rig, &text))
         }
 
         fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -9283,38 +9749,15 @@ pub(crate) fn chains_of<'a>(lines: impl IntoIterator<Item = &'a Entry>) -> Chain
 /// of a chain: in effect, the chain is taken back; out of effect, naming the chain's newest line
 /// puts it back (a redo), and naming an older line is refused, pointing at the newest.
 ///
-/// **Two guards, because a newer change must never be overwritten:**
-/// - a change still in effect that is newer than this chain's newest line blocks it, named;
-/// - the state must still be what the chain's newest line left ([`Operation::state`]), or
-///   something changed it outside the log (a hand-edited file the watcher adopted, the menu, or a
-///   different map open), and the undo is refused, naming what differs.
+/// **One guard, and it is a declaration** (UX-06, #737): a newer change still in effect whose
+/// [`Operation::footprint`] overlaps this line's refuses it, **every such change named**, and a change
+/// that shares none of its ground does not. There is no second, map-wide guard — a note's walk and a
+/// person's Cmd+Z ask the same question and get the same answer, so the two cannot disagree.
 pub fn undo_target(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusal> {
-    undo_target_under(ctx, target, NewerChanges::Block)
+    undo_target_under(ctx, target)
 }
 
-/// **Whether an undo gives way to a newer change, or stands on its own guard** (#704).
-///
-/// **The two guards [`undo_target`] names are map-wide**, because a person's Cmd+Z and the hand-back's
-/// Undo all mean *put the map back as it was before this line*, and a newer line anywhere in the same
-/// scope would be overwritten by that. **A note's walk is a different question**: it has already asked
-/// [`blueprint_model::notes::undo_blocker`] whether any later change touched *the ground the note's work made*, and that
-/// footprint check is what a note's all-or-nothing walk is for. So the walk says [`StandsOnFootprints`]
-/// and the two callers cannot disagree about which guard is in force — there is one function, and one
-/// named argument.
-///
-/// [`StandsOnFootprints`]: NewerChanges::StandsOnFootprints
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NewerChanges {
-    /// **A change still in effect that is newer than this line refuses the undo**, named: the default,
-    /// and what every caller but a note's walk takes.
-    Block,
-    /// **The caller has its own, narrower guard** (a note's walk: [`blueprint_model::notes::undo_blocker`] over the
-    /// footprints the note's work made), so a newer change somewhere else does not refuse this line:
-    /// the inverse puts back only what this very line changed, and a change elsewhere survives it.
-    StandsOnFootprints,
-}
-
-fn undo_target_under(ctx: &Ctx, target: Option<&str>, newer: NewerChanges) -> Result<UndoPlan, Refusal> {
+fn undo_target_under(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusal> {
     use std::collections::HashMap;
     let Some(project) = ctx.project.as_ref() else {
         return Err(Refusal::new(
@@ -9457,143 +9900,42 @@ fn undo_target_under(ctx: &Ctx, target: Option<&str>, newer: NewerChanges) -> Re
             here.unwrap_or("none")
         )));
     }
-    // **Guard 1: a newer change in the same scope, logged, still in effect.** A map's changes share
-    // the map, and a library change shares only its piece, so two label sets on different pieces
-    // never refuse each other (cycle 9 gap 3).
-    let same_scope = |other: &Entry| {
-        map_of(other) == line_map && (line_map.is_some() || piece_of(other) == piece_of(line))
-    };
-    let changed = match line_map {
-        Some(_) => "the map".to_owned(),
-        None => format!("`{}`", piece_of(line).unwrap_or_else(|| "the library".to_owned())),
-    };
-    let newer_blocks = newer == NewerChanges::Block;
-    if let Some(blocker) = newer_blocks
-        .then(|| {
-            in_effect
-                .iter()
-                .filter(|c| **c != chain && newest[*c] > newest[chain] && same_scope(&lines[newest[*c]]))
-                .map(|c| &lines[newest[c]])
-                .max_by_key(|l| l.seq)
-        })
-        .flatten()
-    {
-        return Err(Refusal::new(format!(
-            "`{}` ({} by {:?}) changed {} after `{}`, so putting the old values back would \
-             overwrite it. Undo `{}` first, or leave `{}` as it is.",
-            blocker.operation_id,
-            blocker.op,
-            blocker.source,
-            changed,
-            line.operation_id,
-            blocker.operation_id,
-            line.operation_id
-        )));
-    }
     let Some(op) = find(&line.op) else {
         return Err(Refusal::new(format!(
             "`{}` is not an operation this editor knows.",
             line.op
         )));
     };
-    // **Guard 2: the state is what the line left, or something changed it since.**
+    // **The one guard: a newer change whose declared footprint overlaps this line's** (UX-06, #737).
     //
-    // **A note's walk stands on its own footprint check instead** (#704): its inverse puts back only
-    // the ground the line it undoes made, so neither a newer line elsewhere nor a hand edit there is
-    // overwritten by it. Both guards are skipped together, because they answer one question — *is the
-    // whole map as this line left it* — and the walk's caller has already asked the narrower one.
-    if !newer_blocks {
-        let Some(inverse) = line.inverse.clone() else {
-            return Err(Refusal::new(format!(
-                "`{}` recorded no inverse (it was logged before undo existed), so it cannot be taken \
-                 back from the log.",
-                line.operation_id
-            )));
-        };
-        let plan = UndoPlan {
-            change: chain.to_owned(),
-            line: line.clone(),
-            inverse,
-            restores: !in_effect.contains(chain),
-        };
-        // **A put-back still lands among the pieces where they stand** (#500): the guard is about rows
-        // moving, not about the map being untouched, so it holds for a note's walk too.
-        if let Some(refusal) = moved_under_a_put_back(ctx, &plan, &lines, &Chains { chain_of, in_effect, newest }) {
-            return Err(refusal);
-        }
-        return Ok(plan);
-    }
-    // **Compared on the keys `state_of` reports, on both sides.** The right side is the map now; the
-    // left is the logged `after`, and that carries fields the projection does not — a fill's
-    // `truncated`, a rename's `path`. Comparing the whole logged `after` against a projection
-    // refused an undo over a field that is a report and not a fact: measured on S1.5's own fill,
-    // `truncated is null and 0000-1764 left false`, which reads to an author as "somebody edited
-    // your map" when nobody did. What this guard means is *has the part of the map this change
-    // touched moved*, and that is a comparison of two projections.
-    if let (Some(now), Some(left)) = (
-        line.after.as_ref().and_then(|a| op.state_of(ctx, a)),
-        line.after.as_ref(),
-    ) {
-        // The logged row, cut down to the fields this operation's projection describes.
-        let left = match now.as_object() {
-            Some(keys) => {
-                let mut projected = serde_json::Map::new();
-                for key in keys.keys() {
-                    projected.insert(
-                        key.clone(),
-                        left.get(key).cloned().unwrap_or(serde_json::Value::Null),
-                    );
-                }
-                serde_json::Value::Object(projected)
-            }
-            // A projection that is not an object is the whole map, which is what it guarded before.
-            None => left.clone(),
-        };
-        if left != now {
-            // **A logged change is named first**: an undo or redo of another change to this map can
-            // be what moved the state, and blaming an edit outside the log would be false.
-            if let Some(later) = lines[newest[chain] + 1..]
-                .iter()
-                .rev()
-                .find(|l| same_scope(l))
-            {
-                return Err(Refusal::new(format!(
-                    "`{}` ({} by {:?}) changed {} after `{}`, so putting the old values back \
-                     would overwrite it. Take `{}` back, or put it back, first.",
-                    later.operation_id,
-                    later.op,
-                    later.source,
-                    changed,
-                    line.operation_id,
-                    later.operation_id
-                )));
-            }
-            let differs: Vec<String> = match (left.as_object(), now.as_object()) {
-                (Some(l), Some(n)) => l
-                    .keys()
-                    .filter(|k| l.get(*k) != n.get(*k))
-                    .map(|k| {
-                        format!(
-                            "{k} is {} and `{}` left {}",
-                            n.get(k.as_str()).unwrap_or(&serde_json::Value::Null),
-                            line.operation_id,
-                            l[k.as_str()]
-                        )
-                    })
-                    .collect(),
-                _ => vec![format!(
-                    "the state is {now} and `{}` left {left}",
-                    line.operation_id
-                )],
-            };
-            return Err(Refusal::new(format!(
-                "the map has changed outside the operation log since `{}` ({}): a file edited by \
-                 hand, the menu, or a different map open. Putting the old values back would \
-                 overwrite that, so nothing was changed.",
-                line.operation_id,
-                differs.join("; ")
-            )));
-        }
+    // **Overlap, not "anything newer".** A map-wide rule refused an undo whenever any later change
+    // existed anywhere on the map, which DistEdit measured as "too restrictive in practice, even though
+    // it always gave correct results" (Prakash & Knister 1994, 10.1145/198425.198427). Causality's
+    // *Targets* — "the elements to which the command is applied or that will be modified by it"
+    // (Nancel & Cockburn 2014, 10.1145/2556288.2556990) — are what each operation declares in
+    // [`Operation::footprint`], so a change that shares none of them is not in the way.
+    //
+    // **Every blocker is named, not only the newest.** A refusal that names one at a time makes the
+    // person undo and retry to discover the rest; Azurite's selective undo halved backtracking time
+    // (386.3 s against 768.8 s, p < 0.01 — Yoon & Myers 2015, 10.1109/icse.2015.43) by showing the
+    // conflict once, so this shows all of them once.
+    let empty = blueprint_model::map::Map::default();
+    let map = ctx.open.as_ref().map(|o| &o.map).unwrap_or(&empty);
+    let blockers = overlaps_after(&lines, &Chains { chain_of: chain_of.clone(), in_effect: in_effect.clone(), newest: newest.clone() }, line, map);
+    if !blockers.is_empty() {
+        let named: Vec<String> = blockers
+            .iter()
+            .map(|b| format!("`{}` ({} by {:?}) touched {}", b.operation_id, b.op, b.source, b.shares))
+            .collect();
+        return Err(Refusal::new(format!(
+            "`{}` was not taken back: {} changed after it, so putting the old values back would \
+             overwrite {}. Undo {}, or leave {} as it is.",
+            line.operation_id,
+            named.join("; "),
+            if blockers.len() == 1 { "it" } else { "them" },
+            if blockers.len() == 1 { format!("`{}` first", blockers[0].operation_id) } else { "those first, one at a time".to_owned() },
+            line.operation_id
+        )));
     }
     let Some(inverse) = line.inverse.clone() else {
         return Err(Refusal::new(format!(
@@ -9602,18 +9944,65 @@ fn undo_target_under(ctx: &Ctx, target: Option<&str>, newer: NewerChanges) -> Re
             line.operation_id
         )));
     };
-    let plan = UndoPlan {
-        change: chain.to_owned(),
-        line: line.clone(),
-        inverse,
-        restores: !in_effect.contains(chain),
-    };
+    let plan = UndoPlan { change: chain.to_owned(), line: line.clone(), inverse, restores: !in_effect.contains(chain) };
     // **A put-back lands among the pieces where they stand now**, so one a person has moved since is
     // refused here rather than pushed along (see `moved_under_a_put_back`).
     if let Some(refusal) = moved_under_a_put_back(ctx, &plan, &lines, &Chains { chain_of, in_effect, newest }) {
         return Err(refusal);
     }
     Ok(plan)
+}
+
+/// **The newer changes still in effect whose declared footprint overlaps `line`'s**, each named with
+/// what the two share (UX-06, #737).
+///
+/// **Pure, and read from the log**: each line's footprint is [`Operation::footprint`] of its own
+/// recorded `params`, `inverse` and `after`, so a preview and the apply refuse for one reason found in
+/// one place. A line already taken back is not a blocker, and neither is the line itself.
+struct Overlap {
+    operation_id: String,
+    op: String,
+    source: Source,
+    /// What the two changes share, said the way a refusal names it: `placement site/wall@3`.
+    shares: String,
+}
+
+/// **What stands in the way of undoing one line**, by the one declaration: each later change still in
+/// effect whose footprint overlaps it, with what the two share (UX-06, #737).
+///
+/// **The strip's Undo and the log's own undo ask one question** — [`undo_target`] calls the same
+/// walk — so a row's Undo and Cmd+Z cannot disagree about what is in the way.
+pub(crate) fn blockers_after(lines: &[Entry], line_id: &str, map: &blueprint_model::map::Map) -> Vec<(String, String)> {
+    let applied: Vec<Entry> = lines.iter().filter(|e| e.outcome == "applied").cloned().collect();
+    let chains = chains_of(&applied);
+    let Some(line) = applied.iter().find(|l| l.operation_id == line_id) else { return Vec::new() };
+    overlaps_after(&applied, &chains, line, map).into_iter().map(|b| (b.operation_id, b.shares)).collect()
+}
+
+fn overlaps_after(lines: &[Entry], chains: &Chains, line: &Entry, map: &blueprint_model::map::Map) -> Vec<Overlap> {
+    let Some(mine_op) = find(&line.op) else { return Vec::new() };
+    let mine = mine_op.footprint(line, map);
+    if mine.is_nothing() {
+        return Vec::new();
+    }
+    let at = match lines.iter().position(|l| l.operation_id == line.operation_id) {
+        Some(at) => at,
+        None => return Vec::new(),
+    };
+    lines
+        .iter()
+        .skip(at + 1)
+        // **Only a line still in effect can be overwritten**, and only a change of its own (an undo
+        // line's record is the inverse it dispatched, which names the change it took back).
+        .filter(|later| later.undoes.is_none())
+        .filter(|later| chains.chain_of.get(later.operation_id.as_str()).is_some_and(|c| chains.in_effect.contains(c)))
+        .filter_map(|later| {
+            let op = find(&later.op)?;
+            let theirs = op.footprint(later, map);
+            let shares = mine.shares_with(&theirs)?;
+            Some(Overlap { operation_id: later.operation_id.clone(), op: later.op.clone(), source: later.source, shares })
+        })
+        .collect()
 }
 
 /// **An undo that would put a piece back among pieces a person has moved since is refused** (#500).
@@ -9716,14 +10105,15 @@ pub fn undo(ctx: &mut Ctx, target: Option<&str>) -> Result<(UndoPlan, Applied), 
 
 /// **Take one line back under the caller's own guard** (#704): the walk of a note's stamped lines.
 ///
-/// **The same undo as [`undo`], with [`NewerChanges::StandsOnFootprints`].** The caller has already
-/// decided that no later change touched the ground this line made ([`blueprint_model::notes::undo_blocker`]); this
-/// function still refuses a line that is not in effect, out of order, or whose own inverse the log
-/// cannot give. **What it does not do is refuse the line because a change elsewhere is newer**, or
-/// because the whole map is not as the line left it — the inverse puts back only this line's ground,
-/// and a piece a person placed far away is not on it.
+/// **An undo asked for one named line**, by the row it was made from: the same [`undo`] and the same
+/// one guard, so a caller that names a line cannot end up on a weaker rule than Cmd+Z.
+///
+/// **The name is `under_its_own_guard` for what it used to be** (#704, #716): it took a second,
+/// narrower guard of its own. Every caller now stands on the one declaration in
+/// [`Operation::footprint`] (UX-06, #737), so the function is the named-line form of [`undo`] and
+/// nothing more.
 pub fn undo_under_its_own_guard(ctx: &mut Ctx, target: &str) -> Result<(UndoPlan, Applied), Refusal> {
-    let plan = undo_target_under(ctx, Some(target), NewerChanges::StandsOnFootprints)?;
+    let plan = undo_target_under(ctx, Some(target))?;
     let note = plan.line.note.clone();
     let applied = dispatch_as(
         ctx,
@@ -10070,6 +10460,11 @@ pub mod map_set_settings {
     pub struct MapSetSettings;
 
     impl Operation for MapSetSettings {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::Map
+        }
+
         fn name(&self) -> &'static str {
             "map_set_settings"
         }
@@ -10086,10 +10481,6 @@ pub mod map_set_settings {
 
         fn schema(&self) -> serde_json::Value {
             Params::schema()
-        }
-
-        fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-            ctx.open.as_ref().map(settings_of)
         }
 
         fn plan(
@@ -10413,6 +10804,11 @@ pub mod placement_set_pin {
     pub struct PlacementSetPin;
 
     impl Operation for PlacementSetPin {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            row_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "placement_set_pin"
         }
@@ -10432,10 +10828,6 @@ pub mod placement_set_pin {
 
         fn schema(&self) -> serde_json::Value {
             Params::schema()
-        }
-
-        fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-            ctx.open.as_ref().map(pins_of)
         }
 
         fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -10582,6 +10974,11 @@ pub mod placement_set_yaw {
     pub struct PlacementSetYaw;
 
     impl Operation for PlacementSetYaw {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            row_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "placement_set_yaw"
         }
@@ -10601,21 +10998,6 @@ pub mod placement_set_yaw {
 
         fn schema(&self) -> serde_json::Value {
             Params::schema()
-        }
-
-        fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-            ctx.open.as_ref().map(yaws_of)
-        }
-
-        /// **The turned piece's facing now**, against the one its change recorded. A log line
-        /// without a piece id (written before this was scoped) falls back to the whole map.
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let Some(id) = after.get("id").and_then(serde_json::Value::as_str) else {
-                return self.state(ctx);
-            };
-            let open = ctx.open.as_ref()?;
-            let p = open.map.placements.iter().find(|q| q.id == id)?;
-            Some(json!({"id": p.id, "yaw": p.yaw}))
         }
 
         fn plan(
@@ -10799,6 +11181,11 @@ pub mod placement_set_tip {
     pub struct PlacementSetTip;
 
     impl Operation for PlacementSetTip {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            row_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "placement_set_tip"
         }
@@ -10818,27 +11205,6 @@ pub mod placement_set_tip {
 
         fn schema(&self) -> serde_json::Value {
             Params::schema()
-        }
-
-        fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-            let open = ctx.open.as_ref()?;
-            let tips: Vec<serde_json::Value> = open
-                .map
-                .placements
-                .iter()
-                .map(|p| json!([p.id, [p.tip.0, p.tip.1]]))
-                .collect();
-            Some(json!({"map": open.map.name, "tips": tips}))
-        }
-
-        /// **The tipped piece's pose now**, against the one its change recorded.
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let Some(id) = after.get("id").and_then(serde_json::Value::as_str) else {
-                return self.state(ctx);
-            };
-            let open = ctx.open.as_ref()?;
-            let p = open.map.placements.iter().find(|q| q.id == id)?;
-            Some(json!({"id": p.id, "tip": [p.tip.0, p.tip.1]}))
         }
 
         fn plan(
@@ -11024,6 +11390,11 @@ pub mod placement_set_pose {
     pub struct PlacementSetPose;
 
     impl Operation for PlacementSetPose {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            row_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "placement_set_pose"
         }
@@ -11046,42 +11417,6 @@ pub mod placement_set_pose {
 
         fn schema(&self) -> serde_json::Value {
             Params::schema()
-        }
-
-        fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-            let open = ctx.open.as_ref()?;
-            let poses: Vec<serde_json::Value> = open
-                .map
-                .placements
-                .iter()
-                .map(|p| json!([p.id, p.yaw, [p.tip.0, p.tip.1]]))
-                .collect();
-            Some(json!({"map": open.map.name, "poses": poses}))
-        }
-
-        /// **The posed pieces' facings now**, against the ones the change recorded.
-        ///
-        /// A single `id` projects to that piece alone, exactly as before. A batch projects to
-        /// `poses`, **the same list the change left**, so the undo's guard compares like with like:
-        /// the logged row is cut down to this projection's keys, and a batch whose projected shape
-        /// differed from what it wrote would refuse its own undo as "the map has changed outside the
-        /// operation log" (which it did, in the first version of this slice).
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let open = ctx.open.as_ref()?;
-            if let Some(id) = after.get("id").and_then(serde_json::Value::as_str) {
-                let p = open.map.placements.iter().find(|q| q.id == id)?;
-                return Some(json!({"id": p.id, "yaw": p.yaw, "tip": [p.tip.0, p.tip.1]}));
-            }
-            let Some(poses) = after.get("poses").and_then(serde_json::Value::as_array) else {
-                return self.state(ctx);
-            };
-            let mut now = Vec::with_capacity(poses.len());
-            for row in poses {
-                let id = row.get("id").and_then(serde_json::Value::as_str)?;
-                let p = open.map.placements.iter().find(|q| q.id == id)?;
-                now.push(json!({"id": p.id, "yaw": p.yaw, "tip": [p.tip.0, p.tip.1]}));
-            }
-            Some(json!({"poses": now}))
         }
 
         fn plan(
@@ -11314,6 +11649,11 @@ pub mod placement_set_lift {
     pub struct PlacementSetLift;
 
     impl Operation for PlacementSetLift {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            row_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "placement_set_lift"
         }
@@ -11333,27 +11673,6 @@ pub mod placement_set_lift {
 
         fn schema(&self) -> serde_json::Value {
             Params::schema()
-        }
-
-        fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-            let open = ctx.open.as_ref()?;
-            let lifts: Vec<serde_json::Value> = open
-                .map
-                .placements
-                .iter()
-                .map(|p| json!([p.id, p.lift]))
-                .collect();
-            Some(json!({"map": open.map.name, "lifts": lifts}))
-        }
-
-        /// **The lifted piece's lift now**, against the one its change recorded.
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let Some(id) = after.get("id").and_then(serde_json::Value::as_str) else {
-                return self.state(ctx);
-            };
-            let open = ctx.open.as_ref()?;
-            let p = open.map.placements.iter().find(|q| q.id == id)?;
-            Some(json!({"id": p.id, "lift": p.lift}))
         }
 
         fn plan(
@@ -11616,13 +11935,8 @@ pub mod placement_move {
         rows.into_iter().map(|(_, id)| id).collect()
     }
 
-    /// **Where those pieces stand now**, as the undo's guard reads them.
-    ///
-    /// **One shape on both sides.** The guard cuts the logged `after` down to the keys
-    /// [`PlacementMove::state_of`] reports and compares like with like, so the change records its
-    /// projection under the same name the projection uses — a `places` the change left and a `places`
-    /// the map has are the same four numbers, and a move whose logged row said `ids` instead was the
-    /// shape that refused its own undo.
+    /// **Where those pieces stand now**, written into the change's `after` for a reader who wants the
+    /// rows it left; [`Operation::footprint`] reads the ids, not this projection.
     fn places_of(ids: &[String], map: &blueprint_model::map::Map) -> serde_json::Value {
         let places: Vec<serde_json::Value> = ids
             .iter()
@@ -11706,6 +12020,11 @@ pub mod placement_move {
     pub struct PlacementMove;
 
     impl Operation for PlacementMove {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            row_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "placement_move"
         }
@@ -11769,33 +12088,6 @@ pub mod placement_move {
 
         fn schema(&self) -> serde_json::Value {
             Params::schema()
-        }
-
-        fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-            let open = ctx.open.as_ref()?;
-            let places: Vec<serde_json::Value> = open
-                .map
-                .placements
-                .iter()
-                .map(|p| json!([p.id, p.at.0, p.at.1]))
-                .collect();
-            Some(json!({"map": open.map.name, "places": places}))
-        }
-
-        /// **Where the pieces this change displaced stand now**, against the places the change left —
-        /// so an unrelated edit elsewhere on the map does not block the undo.
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let open = ctx.open.as_ref()?;
-            let Some(ids) = after.get("ids").and_then(serde_json::Value::as_array) else {
-                return self.state(ctx);
-            };
-            let mut places = Vec::with_capacity(ids.len());
-            for id in ids {
-                let id = id.as_str()?;
-                let p = open.map.placements.iter().find(|q| q.id == id)?;
-                places.push(json!([p.id, p.at.0, p.at.1]));
-            }
-            Some(json!({"places": places}))
         }
 
         fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
@@ -12343,6 +12635,11 @@ pub mod label_set {
     pub struct LabelSet;
 
     impl Operation for LabelSet {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            library_footprint("library.yaml")
+        }
+
         fn name(&self) -> &'static str {
             "label_set"
         }
@@ -12392,15 +12689,6 @@ pub mod label_set {
         /// **An undo's put-back is never a request an agent may send.**
         fn only_as_undo(&self, params: &serde_json::Value) -> bool {
             matches!(request(params), Ok(Request::Restore { .. }))
-        }
-
-        /// **The piece's state now**, against the one the change recorded. A piece that has gone
-        /// missing answers nothing, so an undo cannot match it.
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let id = after.get("id")?.as_str()?;
-            let project = ctx.project.as_ref()?;
-            let d = project.measured.descriptors.iter().find(|d| d.id == id)?;
-            Some(state_json(d))
         }
 
         fn plan(
@@ -12653,6 +12941,11 @@ pub mod piece_set_mount {
     pub struct PieceSetMount;
 
     impl Operation for PieceSetMount {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            library_footprint("library.yaml")
+        }
+
         fn name(&self) -> &'static str {
             "piece_set_mount"
         }
@@ -12696,15 +12989,6 @@ pub mod piece_set_mount {
         /// **An undo's put-back is never a request an agent may send.**
         fn only_as_undo(&self, params: &serde_json::Value) -> bool {
             matches!(request(params), Ok(Request::Restore { .. }))
-        }
-
-        /// **The piece's mount now**, against the one the change recorded. A piece that has gone
-        /// missing answers nothing, so an undo cannot match it.
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let id = after.get("id")?.as_str()?;
-            let project = ctx.project.as_ref()?;
-            let d = project.measured.descriptors.iter().find(|d| d.id == id)?;
-            Some(state_json(d))
         }
 
         fn plan(
@@ -12899,6 +13183,11 @@ pub mod pack_set_excluded {
     pub struct PackSetExcluded;
 
     impl Operation for PackSetExcluded {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            library_footprint("policy.yaml")
+        }
+
         fn name(&self) -> &'static str {
             "pack_set_excluded"
         }
@@ -12942,13 +13231,6 @@ pub mod pack_set_excluded {
                     }
                 }
             })
-        }
-
-        /// **Whether the pack is excluded now**, against what the change recorded.
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let pack = after.get("id")?.as_str()?.strip_prefix("pack:")?;
-            let project = ctx.project.as_ref()?;
-            Some(state_json(pack, is_excluded(project, pack)))
         }
 
         fn plan(
@@ -13074,6 +13356,11 @@ pub mod brush_arm {
     pub struct BrushArm;
 
     impl Operation for BrushArm {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "brush_arm"
         }
@@ -13207,6 +13494,11 @@ pub mod composition_arm {
     pub struct CompositionArm;
 
     impl Operation for CompositionArm {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "composition_arm"
         }
@@ -13455,6 +13747,11 @@ pub mod door_open {
     }
 
     impl Operation for DoorOpen {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "door_open"
         }
@@ -13580,6 +13877,11 @@ pub mod piece_select {
     }
 
     impl Operation for PieceSelect {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            Footprint::nothing()
+        }
+
         fn name(&self) -> &'static str {
             "piece_select"
         }
@@ -13878,6 +14180,11 @@ pub mod placement_remove {
     pub struct PlacementRemove;
 
     impl Operation for PlacementRemove {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            row_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "placement_remove"
         }
@@ -13919,21 +14226,6 @@ pub mod placement_remove {
 
         fn schema(&self) -> serde_json::Value {
             Params::schema()
-        }
-
-        /// **The pieces a change names, and how many the map still holds** — the part an undo checks.
-        /// A removal's undo is safe only while none of them is back on the map; a put-back's only while
-        /// all of them are.
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let open = ctx.open.as_ref()?;
-            let ids: Vec<String> = after
-                .get("ids")?
-                .as_array()?
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect();
-            let on_map = ids.iter().filter(|id| index_of(open, id).is_some()).count();
-            Some(json!({"map": open.map.name, "ids": ids, "on_map": on_map}))
         }
 
         fn plan(
@@ -14172,6 +14464,11 @@ pub mod stamp_remove {
     pub struct StampRemove;
 
     impl Operation for StampRemove {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            row_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "stamp_remove"
         }
@@ -14209,19 +14506,6 @@ pub mod stamp_remove {
 
         fn schema(&self) -> serde_json::Value {
             Params::schema()
-        }
-
-        /// **The stamps a change names, and how many the map still holds**: the part an undo checks.
-        fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-            let open = ctx.open.as_ref()?;
-            let ids: Vec<String> = after
-                .get("ids")?
-                .as_array()?
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect();
-            let on_map = ids.iter().filter(|id| index_of(open, id).is_some()).count();
-            Some(json!({"map": open.map.name, "ids": ids, "on_map": on_map}))
         }
 
         fn plan(
@@ -14646,6 +14930,11 @@ pub mod rules_set {
     }
 
     impl Operation for RulesSet {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            file_footprint(line)
+        }
+
         fn name(&self) -> &'static str {
             "rules_set"
         }
@@ -14888,6 +15177,11 @@ pub mod map_rename {
     pub struct MapRename;
 
     impl Operation for MapRename {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::Map
+        }
+
         fn name(&self) -> &'static str {
             "map_rename"
         }
@@ -14904,10 +15198,6 @@ pub mod map_rename {
 
         fn schema(&self) -> serde_json::Value {
             Params::schema()
-        }
-
-        fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-            ctx.open.as_ref().map(settings_of)
         }
 
         fn plan(

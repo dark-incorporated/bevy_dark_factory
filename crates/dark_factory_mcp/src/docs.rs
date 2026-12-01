@@ -188,10 +188,10 @@ pub const TOOLS: &[ToolDoc] = &[
                       that call returned; omit it to take back the newest change that has not been taken \
                       back. The editor applies the inverse the change recorded, writes the data file, and \
                       appends a new log line naming the line it undoes; the log is never edited. Refuses, \
-                      and changes nothing, when the change was already undone, when a newer change exists \
-                      (the answer names it; undo that one first), when the map was changed outside the log \
-                      since (a hand-edited file, the menu, or another map open; the answer names what \
-                      differs), or when the change recorded no inverse. Undoing an undo puts the change \
+                      and changes nothing, when the change was already undone, when a newer change to the \
+                      same ground exists (the answer names every one; take those back first), when a \
+                      different map is open than the one it changed, or when the change recorded no \
+                      inverse. Undoing an undo puts the change \
                       back, and the change's own id takes it back again. Set dry_run to true to see \
                       what the undo would set. Set turn to true to take back the whole result you \
                       last presented with blueprint_present, newest change first, in one call — the \

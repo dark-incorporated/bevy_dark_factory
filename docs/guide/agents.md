@@ -335,8 +335,8 @@ Every log line records whether a person or an agent made the change. The log is 
 
 An undo refuses, and says why, in these cases:
 
-- A newer change to the same map is still in effect. The refusal names that change, so you can undo it first.
-- The state no longer matches what the change left. Someone changed the map after it, and putting the old values back would overwrite that work.
+- A newer change to the same ground is still in effect: it touched a placement, a grid cell or a project file this change touched. A change elsewhere on the map is not in the way, and the refusal names **every** change that is, so you can undo those first.
+- A different map is open than the one the change was made on. The refusal names both.
 - The change was logged before undo existed, so it has nothing to put back.
 - The operation id is not in the log. `blueprint_read_oplog` lists the ids.
 

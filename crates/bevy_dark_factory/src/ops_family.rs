@@ -93,6 +93,11 @@ impl FamilySet {
 }
 
 impl Operation for FamilySet {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "family_set"
     }
@@ -110,10 +115,6 @@ impl Operation for FamilySet {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let krate = after.get("crate")?.as_str()?;
-        Some(json!({"crate": krate, "file": read(ctx, krate)?}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         Self::apply(ctx, params, false)?;
@@ -231,6 +232,11 @@ fn check_conversation(_script: &std::path::Path, _p: &PieceParams) -> Result<(),
 }
 
 impl Operation for PlacementSetFamily {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::row_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "placement_set_family"
     }
@@ -248,10 +254,6 @@ impl Operation for PlacementSetFamily {
     }
     fn schema(&self) -> serde_json::Value {
         PieceParams::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let p = PieceParams::parse(&json!({"id": after.get("id")?, "crate": after.get("crate")?})).ok()?;
-        Some(family_of(ctx.open.as_ref()?, &p.id, &p.krate))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let p = PieceParams::parse(params)?;

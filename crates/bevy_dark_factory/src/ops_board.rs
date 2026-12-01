@@ -352,6 +352,11 @@ fn apply(ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Optio
 pub struct BoardSet;
 
 impl Operation for BoardSet {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "board_set"
     }
@@ -376,9 +381,6 @@ impl Operation for BoardSet {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_of_project(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { open: ctx.open.clone(), project: ctx.project.clone(), root: ctx.root.clone(), source: ctx.source, ..Ctx::default() };

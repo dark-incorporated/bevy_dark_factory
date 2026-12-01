@@ -4361,7 +4361,8 @@ impl Plugin for OpsBridgePlugin {
                 "blueprint/operation_undo",
                 "Take one change back by its operation id: the editor dispatches the inverse the \
                  change recorded and appends a new log line naming the line it undoes. Refuses \
-                 when a newer change exists, naming it. Previews unless dry_run is false.",
+                 when a newer change to the same ground exists, naming every one. Previews unless \
+                 dry_run is false.",
             )
             .params(
                 "operation_id: the id to take back; omitted means the newest change not yet \

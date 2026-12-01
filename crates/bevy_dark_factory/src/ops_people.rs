@@ -333,6 +333,11 @@ impl PersonSet {
 }
 
 impl Operation for PersonSet {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "person_set"
     }
@@ -374,11 +379,6 @@ impl Operation for PersonSet {
                 "put_back": {"type": "object", "description": "An undo's put-back. Only an undo sends this."}
             }
         })
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let map = after.get("map")?.as_str()?;
-        let path = path_of(ctx.project.as_ref()?, map).ok()?;
-        Some(json!({"map": map, "text": std::fs::read_to_string(path).ok()}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let o = Self::apply(ctx, params, false)?;
@@ -650,6 +650,11 @@ impl PeopleRun {
 }
 
 impl Operation for PeopleRun {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::nothing()
+        }
+
     fn name(&self) -> &'static str {
         "people_run"
     }
@@ -674,9 +679,6 @@ impl Operation for PeopleRun {
                 "days": {"type": "number", "description": "Game-days to run, more than 0 and at most 7. Default 1."}
             }
         })
-    }
-    fn state_of(&self, _ctx: &Ctx, _after: &serde_json::Value) -> Option<serde_json::Value> {
-        None
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         #[cfg(feature = "bevy_society")]

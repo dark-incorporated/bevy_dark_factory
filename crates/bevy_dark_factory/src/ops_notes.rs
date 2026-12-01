@@ -226,6 +226,11 @@ impl NoteAdd {
 }
 
 impl Operation for NoteAdd {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "notes")
+        }
+
     fn name(&self) -> &'static str {
         "note_add"
     }
@@ -259,9 +264,6 @@ impl Operation for NoteAdd {
     }
     fn schema(&self) -> serde_json::Value {
         AddParams::schema()
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_of_open(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { open: ctx.open.clone(), ..Ctx::default() };
@@ -352,6 +354,11 @@ impl NoteEdit {
 }
 
 impl Operation for NoteEdit {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "notes")
+        }
+
     fn name(&self) -> &'static str {
         "note_edit"
     }
@@ -372,9 +379,6 @@ impl Operation for NoteEdit {
     }
     fn schema(&self) -> serde_json::Value {
         EditParams::schema()
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_of_open(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { open: ctx.open.clone(), ..Ctx::default() };
@@ -434,6 +438,11 @@ impl NoteRemove {
 }
 
 impl Operation for NoteRemove {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "notes")
+        }
+
     fn name(&self) -> &'static str {
         "note_remove"
     }
@@ -457,9 +466,6 @@ impl Operation for NoteRemove {
     }
     fn schema(&self) -> serde_json::Value {
         RemoveParams::schema()
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_of_open(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { open: ctx.open.clone(), ..Ctx::default() };
@@ -537,6 +543,11 @@ impl NoteSend {
 }
 
 impl Operation for NoteSend {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "notes")
+        }
+
     fn name(&self) -> &'static str {
         "note_send"
     }
@@ -558,9 +569,6 @@ impl Operation for NoteSend {
     }
     fn schema(&self) -> serde_json::Value {
         SendParams::schema()
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_of_open(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { open: ctx.open.clone(), ..Ctx::default() };
@@ -795,9 +803,6 @@ macro_rules! lease_operation {
                     None => Shown::MapWhole,
                 }
             }
-            fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-                state_of_open(ctx)
-            }
             fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
                 let mut scratch = Ctx { open: ctx.open.clone(), source: ctx.source, ..Ctx::default() };
                 $lease.apply(&mut scratch, params, false)?;
@@ -1025,9 +1030,6 @@ macro_rules! talk_operation {
                     None => Shown::MapWhole,
                 }
             }
-            fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-                state_of_open(ctx)
-            }
             fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
                 let mut scratch = Ctx { open: ctx.open.clone(), project: ctx.project.clone(), root: ctx.root.clone(), source: ctx.source, ..Ctx::default() };
                 $talk.apply(&mut scratch, params, false)?;
@@ -1087,34 +1089,33 @@ pub struct RedoLine {
     pub params: serde_json::Value,
 }
 
-/// The placement ids and cells one logged operation touched, read from what it recorded. Cells come
-/// from rows the operation names, else from where the piece stands on `map` now.
+/// **The ground one logged line made, as the note walk compares it**: read from the line's own
+/// [`crate::ops::Operation::footprint`], never re-derived here (#737).
+///
+/// **One declaration.** This helper used to rebuild ids and cells from `inverse` and the map on its
+/// own, which is a second answer to the question the undo guard asks, and the two drifted: a note's
+/// walk and Cmd+Z could disagree about the same line. A whole-map footprint is widened to the map's
+/// rows, because a note walk cannot tell what such a line touched and must treat it as on any ground.
 pub(crate) fn footprint(e: &crate::ops::Entry, map: &blueprint_model::map::Map) -> notes::Footprint {
-    let cell = |at: (f32, f32)| ((at.0 / blueprint_model::grid::TILE).floor() as i32, (at.1 / blueprint_model::grid::TILE).floor() as i32);
-    let mut ids: Vec<String> = Vec::new();
-    let mut cells: Vec<(i32, i32)> = Vec::new();
-    if let Some(d) = e.inverse.as_ref().and_then(crate::ops::RowDelta::undoing) {
-        ids.extend(d.remove_placements.iter().cloned());
-        for a in &d.add_placements {
-            ids.push(a.row.id.clone());
-            cells.push(cell(a.row.at));
-        }
-    }
-    for v in [Some(&e.params), e.inverse.as_ref(), e.after.as_ref()].into_iter().flatten() {
-        if let Some(s) = v.get("id").and_then(|s| s.as_str()) {
-            ids.push(s.to_owned());
-        }
-    }
-    ids.sort();
-    ids.dedup();
-    for id in &ids {
-        if let Some(p) = map.placements.iter().find(|p| &p.id == id) {
-            cells.push(cell(p.at));
-        }
-    }
+    let Some(op) = crate::ops::find(&e.op) else {
+        // **An operation this editor does not know is the whole map**: a line from a newer editor is
+        // never assumed to have touched nothing.
+        return notes::Footprint {
+            op: e.operation_id.clone(),
+            placements: map.placements.iter().map(|p| p.id.clone()).collect(),
+            cells: Vec::new(),
+        };
+    };
+    let (mut placements, mut cells) = match op.footprint(e, map) {
+        crate::ops::Footprint::Nothing => (Vec::new(), Vec::new()),
+        crate::ops::Footprint::Named { rows, cells, .. } => (rows, cells),
+        crate::ops::Footprint::Map => (map.placements.iter().map(|p| p.id.clone()).collect(), Vec::new()),
+    };
+    placements.sort();
+    placements.dedup();
     cells.sort();
     cells.dedup();
-    notes::Footprint { op: e.operation_id.clone(), placements: ids, cells }
+    notes::Footprint { op: e.operation_id.clone(), placements, cells }
 }
 
 fn state_with_rows(ctx: &Ctx) -> Option<serde_json::Value> {
@@ -1336,6 +1337,11 @@ impl NoteUndoWork {
 }
 
 impl Operation for NoteUndoWork {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "notes")
+        }
+
     fn name(&self) -> &'static str {
         "note_undo_work"
     }
@@ -1365,9 +1371,6 @@ impl Operation for NoteUndoWork {
                 "at": {"type": "integer", "minimum": 0, "description": "The call's time in seconds since the Unix epoch. Omit it."}
             }
         })
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_with_rows(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { open: ctx.open.clone(), project: ctx.project.clone(), source: ctx.source, ..Ctx::default() };
@@ -1456,6 +1459,11 @@ impl NoteStop {
 }
 
 impl Operation for NoteStop {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "notes")
+        }
+
     fn name(&self) -> &'static str {
         "note_stop"
     }
@@ -1485,9 +1493,6 @@ impl Operation for NoteStop {
                 "at": {"type": "integer", "minimum": 0, "description": "The call's time in seconds since the Unix epoch. Omit it."}
             }
         })
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_with_rows(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { open: ctx.open.clone(), project: ctx.project.clone(), root: ctx.root.clone(), source: ctx.source, ..Ctx::default() };
@@ -1610,6 +1615,11 @@ impl NoteWiden {
 }
 
 impl Operation for NoteWiden {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "notes")
+        }
+
     fn name(&self) -> &'static str {
         "note_widen"
     }
@@ -1652,9 +1662,6 @@ impl Operation for NoteWiden {
                 }
             }
         })
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_of_open(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx {

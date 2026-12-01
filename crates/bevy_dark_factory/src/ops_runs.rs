@@ -220,6 +220,11 @@ impl RunAdd {
 }
 
 impl Operation for RunAdd {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::row_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "run_add"
     }
@@ -246,9 +251,6 @@ impl Operation for RunAdd {
     }
     fn schema(&self) -> serde_json::Value {
         AddParams::schema()
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_of_open(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { project: ctx.project.clone(), open: ctx.open.clone(), ..Ctx::default() };
@@ -366,6 +368,11 @@ impl RunSet {
 }
 
 impl Operation for RunSet {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::row_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "run_set"
     }
@@ -387,9 +394,6 @@ impl Operation for RunSet {
     }
     fn schema(&self) -> serde_json::Value {
         SetParams::schema()
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_of_open(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { project: ctx.project.clone(), open: ctx.open.clone(), ..Ctx::default() };
@@ -445,6 +449,11 @@ impl RunRemove {
 }
 
 impl Operation for RunRemove {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::row_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "run_remove"
     }
@@ -477,9 +486,6 @@ impl Operation for RunRemove {
     }
     fn schema(&self) -> serde_json::Value {
         RemoveParams::schema()
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_of_open(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { project: ctx.project.clone(), open: ctx.open.clone(), ..Ctx::default() };
@@ -596,6 +602,11 @@ impl PlacementsToRun {
 }
 
 impl Operation for PlacementsToRun {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::row_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "placements_to_run"
     }
@@ -629,9 +640,6 @@ impl Operation for PlacementsToRun {
     }
     fn schema(&self) -> serde_json::Value {
         ToRunParams::schema()
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_with_rows(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { project: ctx.project.clone(), open: ctx.open.clone(), ..Ctx::default() };

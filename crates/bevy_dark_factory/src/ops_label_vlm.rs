@@ -89,6 +89,11 @@ fn shot(project: &Project, rel: &str) -> Result<Vec<u8>, Refusal> {
 pub struct LabelSuggest;
 
 impl Operation for LabelSuggest {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::nothing()
+        }
+
     fn name(&self) -> &'static str {
         "label_suggest"
     }
@@ -262,6 +267,11 @@ fn apply_edit(
 pub struct LabelApply;
 
 impl Operation for LabelApply {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::library_footprint("library.yaml")
+        }
+
     fn name(&self) -> &'static str {
         "label_apply"
     }
@@ -299,18 +309,6 @@ impl Operation for LabelApply {
                 "provenance": {"type": "object", "description": "label_suggest's `after.provenance`, unchanged: which model answered and when."}
             }
         })
-    }
-
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let id = after.get("id")?.as_str()?;
-        let d = ctx
-            .project
-            .as_ref()?
-            .measured
-            .descriptors
-            .iter()
-            .find(|d| d.id == id)?;
-        serde_json::to_value(d).ok()
     }
 
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
