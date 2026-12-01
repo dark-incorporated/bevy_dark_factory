@@ -1723,7 +1723,7 @@ fn agent_made_ids(ctx: &Ctx) -> Result<std::collections::HashSet<String>, crate:
 /// so the real map file, the terrain, the log and the editor's state are untouched; the two maps are
 /// then compared (and, for a terrain stroke, the two terrain files). An operation the trial itself
 /// refuses is left to the real dispatch, which gives its own reason. An operation the trial cannot
-/// run safely ([`UNTRIALLED`]) is refused outright.
+/// run safely (`UNTRIALLED`) is refused outright.
 pub fn fence_refusal(ctx: &Ctx, agent: &str, op: &str, params: &serde_json::Value) -> Option<String> {
     let open = ctx.open.as_ref()?;
     let project = ctx.project.as_ref()?;

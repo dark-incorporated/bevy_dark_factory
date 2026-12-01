@@ -25,7 +25,7 @@ const CLOSE: usize = 2;
 const CLOSEST_SHOWN: usize = 3;
 
 /// **How many characters an operation's one-line summary may use** (NS-10, #722), past which it is cut at a
-/// word and ends with [`CUT`]. The number is the issue's, and the same one the MCP tool description states.
+/// word and ends with `CUT`. The number is the issue's, and the same one the MCP tool description states.
 pub const SUMMARY_CHARS: usize = 120;
 
 /// **The mark a summary carries when it was cut**: one character, so a reader can tell a whole sentence from a
@@ -33,7 +33,7 @@ pub const SUMMARY_CHARS: usize = 120;
 const CUT: char = '…';
 
 /// **One sentence of what an operation does** (NS-10, #722): the first sentence of the schema's top-level
-/// `description`, cut at a word to at most [`SUMMARY_CHARS`] characters with [`CUT`].
+/// `description`, cut at a word to at most [`SUMMARY_CHARS`] characters with `CUT`.
 ///
 /// **The schema's own words, and the only source.** A description is where an operation says what it is, so the
 /// index cannot narrate the operation differently from its help. **An operation with no description is an

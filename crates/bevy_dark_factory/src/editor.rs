@@ -2125,7 +2125,7 @@ impl Field {
 /// being edited (none for a new one) and the text typed so far.
 ///
 /// **The anchors are the draft**, and `area` and `pieces` are derived from them by
-/// [`NoteDraft::anchors`]: a note's ground and its pieces are what its [`Anchor`]s cover, so the box and
+/// [`NoteDraft::anchors`]: a note's ground and its pieces are what its `Anchor`s cover, so the box and
 /// `note_add` cannot disagree about what the person pointed at.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NoteDraft {
@@ -9656,7 +9656,7 @@ pub fn not_typing(
 }
 
 /// **The note gesture's mouse guard** (#173): [`not_typing`], except that the note box does not count.
-/// [`drive_note_gesture`] decides which open box takes a click (a box of picked pieces takes more; any
+/// `drive_note_gesture` decides which open box takes a click (a box of picked pieces takes more; any
 /// other holds the keys and ignores the mouse). Behind `not_typing`, the first Option+Shift-click opened
 /// the box and the box then shut the gesture off, so every later pick was dropped.
 pub fn note_takes_clicks(fields: Fields, filters: Res<crate::filter::Filters>) -> bool {

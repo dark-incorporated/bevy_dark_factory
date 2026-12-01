@@ -61,7 +61,7 @@ pub struct Presented {
     /// agent's other work is (Accept, Undo, Dismiss); with it closed the modal asks as it always did.
     pub inline: bool,
     /// **The question waits for the person's gesture to end** (NS-08, #720): `true` while nothing has been asked
-    /// because they are working the view, cleared by [`ask_a_held_hand_back`] on the frame it asks. `blueprint_state`
+    /// because they are working the view, cleared by `ask_a_held_hand_back` on the frame it asks. `blueprint_state`
     /// reads it so the agent knows not to present again.
     pub held: bool,
     /// **The style lines the agent says it followed** (SG-09, #408), each checked against what `blueprint_style` served it. The text of a line is for the card;
@@ -1097,7 +1097,7 @@ pub struct HeldAsk {
 /// in the frame a question is asked; it is not a folded one, so it counts as room. Only a measured nought is a fold.
 ///
 /// **One name for the rule, read at both ends of a hold** (NS-08, #720): `blueprint/present` decides whether to ask in
-/// the block, and [`ask_a_held_hand_back`] decides again when it asks, because the block can be folded in between.
+/// the block, and `ask_a_held_hand_back` decides again when it asks, because the block can be folded in between.
 pub fn block_is_laid_out(blocks: &Query<Option<&bevy::ui::ComputedNode>, With<crate::night_shift::NightShift>>) -> bool {
     blocks.iter().any(|node| node.is_none_or(|node| node.size().min_element() > 0.0))
 }
