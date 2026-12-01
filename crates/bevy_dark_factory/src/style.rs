@@ -362,6 +362,60 @@ fn publish_spacing(next: [f32; 6]) {
     }
 }
 
+/// **The running skin's target floor now** (`skin.min_target`, logical px): WCAG 2.2 SC 2.5.8's 24 px, and
+/// P11's, read through the sheet rather than written as a literal wherever a control is spawned.
+///
+/// Process-wide like [`metrics`] and [`space`] because the spawn closures that measure with it (a chip's least
+/// height, [a tab's](#731)) hold no `Res<GooeySkin>`: `chrome::chip` is called from fourteen systems, and
+/// threading a resource through all of them to read one number is what this replaces. Only [`StylePlugin`]
+/// writes it, from the same merged sheet that writes the skin, so the two cannot disagree.
+static LIVE_TARGET: LazyLock<RwLock<f32>> = LazyLock::new(|| RwLock::new(compiled_default().skin.min_target));
+
+/// **The skin's target floor in logical px**, as the shipped sheet states it (`skin.min_target`, 24 px).
+/// A spawn that must give a control a least height reads this rather than restating the number (#731).
+pub fn target_px() -> f32 {
+    *LIVE_TARGET.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// **How much over the floor a control is asked to be so the layout cannot round it under the floor**,
+/// logical px (#731).
+///
+/// A floor asked for as `Extent::Px(target)` does **not** lay out at the target, and the measurement is why.
+/// Bevy rounds every laid-out edge to a whole physical pixel, so a node's height is the difference of two
+/// rounded edges and may land either side of the length asked for. The editor draws at
+/// `metrics.layout.ui_scale` = 1.2, so a 24 px ask is 28.8 device px and was measured at **28 — 23.33 logical
+/// px, a third under the floor it asked for** (the status band; `every_target_is_big_enough_or_spaced` listed
+/// every such row at 23 px). A floor that rounding can carry below itself is not a floor.
+///
+/// The size that cannot fall short is the floor **plus one logical pixel**, and that is provable rather than
+/// tuned. A node's height at layout scale `s` is at worst `floor((target + 1) * s) / s`, so it stays at or
+/// above the floor whenever `floor((target + 1) * s) >= target * s`, which holds wherever `s >= 1`; below that
+/// it holds down to `s` = [`SCALE_RANGE`](crate::settings::SCALE_RANGE)'s floor times the design's own
+/// `ui_scale` (0.6), where `floor(25 x 0.6) = 15 >= 14.4` still. One logical pixel is therefore enough across
+/// every scale the settings allow, and the worst case is the floor again, never under it.
+const ROUNDING_SLACK_PX: f32 = 1.0;
+
+/// **The least height a control is asked for, in logical px, that the layout will not round under the
+/// floor** (#731): [`target_px`] plus the [`ROUNDING_SLACK_PX`] that absorbs Bevy's edge rounding.
+pub fn target_floor_px() -> f32 {
+    target_px() + ROUNDING_SLACK_PX
+}
+
+/// **The target floor as a `Sizing` a control carries**, for a spawn site that draws a control gooey would
+/// otherwise size from its own `target()` — which `Density::Compact` caps at the floor itself and writes
+/// unsnapped, so it lands a third of a pixel under (see [`ROUNDING_SLACK_PX`]). `Sizing` is what `apply_skin`
+/// writes *after* a role's own arm, so it is the one lever that wins over that arm.
+pub fn target_floor() -> bevy_gooey::Sizing {
+    bevy_gooey::Sizing { min_height: Some(bevy_gooey::Extent::Px(target_floor_px())), ..default() }
+}
+
+fn publish_target(next: f32) {
+    let mut held = LIVE_TARGET.write().unwrap_or_else(PoisonError::into_inner);
+    if *held != next {
+        *held = next;
+    }
+}
+
 // ── a layer ──────────────────────────────────────────────────────────────────────────────────────
 
 /// What a layer must read as, whole, before any of it is merged: the check that names a bad key's path.
@@ -900,6 +954,7 @@ pub fn apply_style(
     let previous = watch.applied.clone().unwrap_or_else(compiled_default);
     if previous.skin != style.skin {
         publish_spacing(style.skin.spacing);
+        publish_target(style.skin.target());
         let mut skin = style.skin.clone();
         if let Some(scale) = text_scale {
             skin.text_scale = scale;
@@ -992,6 +1047,76 @@ pub fn publish_host_paints(skin: Option<Res<GooeySkin>>, revision: Res<StyleRevi
     }
 }
 
+/// **Every control the layout draws is at least the target floor tall, with the rounding slack** (#731).
+///
+/// gooey sizes a `Role::Button`, `Chip`, `Tab`, `IconTab`, `GroupOption`, `StatusItem`, `ToastAction` and
+/// `ListRow` from `skin.target()`, and `Density::Compact` caps that at the floor itself, so the height asked
+/// for **is** 24 px. Bevy rounds every laid-out edge to a whole physical pixel, so at the editor's 1.2
+/// density a 24 px ask is 28.8 device px and lays out at **28 — 23.33 logical, a third under the floor it
+/// asked for** (the status band; `every_target_is_big_enough_or_spaced` listed every such row at 23 px).
+///
+/// The fix is [`target_floor_px`]: the floor plus [`ROUNDING_SLACK_PX`], a height the layout cannot round
+/// under. This system writes it into a control's `Sizing`, which `apply_skin` applies **after** the role's
+/// own arm, so it is the lever that wins over the skin's `target()` — and it writes only when the control's
+/// own ask would promise less than the floor, so a control already tall enough, or one sized by
+/// [`bevy_gooey::ControlSize`], is left exactly as its spawner chose.
+///
+/// It runs every frame because a control may be spawned at any time, but a control it has already floored
+/// is skipped by the same comparison that made it insert: `Px(target_floor_px())` promises the floor, so
+/// the second look is a read.
+fn floor_every_control(
+    mut commands: Commands,
+    controls: Query<(Entity, &bevy_gooey::Role, Option<&bevy_gooey::Sizing>, Option<&bevy_gooey::ControlSize>)>,
+) {
+    let floor = target_floor_px();
+    for (entity, role, sizing, sized) in &controls {
+        if !is_a_control(role) {
+            continue;
+        }
+        // **A height the host already gave it stands**: a floor is a lower bound, never a replacement for a
+        // choice someone made.
+        if sizing.is_some_and(|sizing| sizing.height.is_some()) {
+            continue;
+        }
+        // **What the control's own ask promises**, in px: `None` and `Auto` promise nothing, so a chip left on
+        // `Auto` is the 20 px the audit found; `LinesCeil` and the other text-relative extents follow the
+        // person's text size and are another owner's decision (`the_receipt_row_reserves_its_two_lines_rounded_up`
+        // pins one), so they are left alone; a `Px` promises exactly itself.
+        let promised = match sizing.and_then(|sizing| sizing.min_height) {
+            None | Some(bevy_gooey::Extent::Auto) => 0.0,
+            Some(bevy_gooey::Extent::Px(px)) => px,
+            Some(_) => f32::INFINITY,
+        };
+        // A control sized by `ControlSize` stands at `max(size, target)`, so `Large` is 36 px on purpose and a
+        // `Small` — exactly the target — is the case this floor exists for.
+        let sized = sized.map_or(0.0, |size| size.height(target_px()));
+        if promised >= floor || sized >= floor {
+            continue;
+        }
+        // **Asked in gooey's own extent**, so the skin's `apply_skin` writes it after the role's arm and the
+        // number lands on a whole device pixel instead of a fraction under the floor.
+        commands
+            .entity(entity)
+            .insert(bevy_gooey::Sizing { min_height: Some(bevy_gooey::Extent::Px(floor)), ..sizing.copied().unwrap_or_default() });
+    }
+}
+
+/// **Is this role one gooey sizes from `skin.target()`**, and so one the floor has to reach?
+fn is_a_control(role: &bevy_gooey::Role) -> bool {
+    matches!(
+        role,
+        bevy_gooey::Role::Button
+            | bevy_gooey::Role::GlyphButton
+            | bevy_gooey::Role::Band
+            | bevy_gooey::Role::Chip
+            | bevy_gooey::Role::Tab
+            | bevy_gooey::Role::IconTab
+            | bevy_gooey::Role::ToastAction
+            | bevy_gooey::Role::StatusItem
+            | bevy_gooey::Role::ListRow
+    )
+}
+
 /// **The live style sheet**: follows the layers' files through the file indexes and applies their sum before
 /// gooey's cascade.
 pub struct StylePlugin;
@@ -1014,6 +1139,19 @@ impl Plugin for StylePlugin {
                     .after(crate::settings::sync_settings)
                     .after(crate::ui_skin::skin_scope)
                     .before(bevy_gooey::GooeySystems::Cascade),
+            )
+            // **Every control is at least the target floor tall, whatever gooey wrote.** gooey sizes a
+            // button, a chip, a tab and a row from `skin.target()`, which `Density::Compact` caps at the floor
+            // itself, and writes it straight into `Node.min_height` — a length taffy's whole-pixel edge
+            // rounding can carry a third of a pixel under (#731; `ROUNDING_SLACK_PX` has the measurement).
+            // `Sizing` is what `apply_skin` writes *after* a role's own arm, so writing it here, after every
+            // styler, is the one place that reaches a control the editor did not spawn — the toolbar's icon
+            // buttons, the activity bar's tabs — as well as one it did.
+            .add_systems(
+                Update,
+                floor_every_control
+                    .after(crate::ui_skin::skin_scope)
+                    .before(bevy_gooey::apply_skin),
             );
     }
 }
