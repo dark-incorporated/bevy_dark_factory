@@ -66,10 +66,6 @@ fn path_of(ctx: &Ctx, file: &str) -> Result<(std::path::PathBuf, data_files::Dat
     Ok((reg.resolve(&f), f))
 }
 
-fn read(ctx: &Ctx, file: &str) -> Option<String> {
-    std::fs::read_to_string(path_of(ctx, file).ok()?.0).ok()
-}
-
 /// **Set one leaf of a registered data file.**
 pub struct DataSet;
 
@@ -111,6 +107,11 @@ impl DataSet {
 }
 
 impl Operation for DataSet {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "data_set"
     }
@@ -139,10 +140,6 @@ impl Operation for DataSet {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let file = after.get("file")?.as_str()?;
-        Some(json!({"file": file, "text": read(ctx, file)?}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let p = Params::parse(params)?;

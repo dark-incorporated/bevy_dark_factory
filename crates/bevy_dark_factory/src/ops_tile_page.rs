@@ -128,6 +128,11 @@ impl TilePageEnter {
 }
 
 impl Operation for TilePageEnter {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::nothing()
+        }
+
     fn name(&self) -> &'static str {
         "tile_page_enter"
     }
@@ -184,6 +189,11 @@ impl TilePageLeave {
 }
 
 impl Operation for TilePageLeave {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::nothing()
+        }
+
     fn name(&self) -> &'static str {
         "tile_page_leave"
     }
@@ -266,6 +276,11 @@ impl TileOpen {
 }
 
 impl Operation for TileOpen {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::nothing()
+        }
+
     fn name(&self) -> &'static str {
         "tile_open"
     }
@@ -332,6 +347,11 @@ impl TileClose {
 }
 
 impl Operation for TileClose {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::nothing()
+        }
+
     fn name(&self) -> &'static str {
         "tile_close"
     }
@@ -409,6 +429,11 @@ impl TileNew {
 }
 
 impl Operation for TileNew {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::nothing()
+        }
+
     fn name(&self) -> &'static str {
         "tile_new"
     }

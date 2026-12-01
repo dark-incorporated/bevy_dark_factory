@@ -11,8 +11,8 @@
 //! The change records each file's text from before as its inverse (`restore`), so one undo puts every file
 //! back **byte for byte**, including a file whose own spelling (a `1.50` a writer would have shortened) the
 //! replace never touched. Like `data_set`'s put-back it is the operation's own parameters, and only an undo
-//! may send it ([`Operation::only_as_undo`]). An undo is refused when a file has changed since the replace
-//! (`state_of`): a newer change is never overwritten.
+//! may send it ([`Operation::only_as_undo`]). An undo is refused when a later change overlaps the file the replace wrote
+//! ([`crate::ops::Operation::footprint`], UX-06 #737): a newer change is never overwritten.
 //!
 //! `restore` carries whole texts, so the log line of a replace over many large files is large; the replace is
 //! limited to files of at most [`crate::files::MAX_FILE_BYTES`] for that reason too.
@@ -172,6 +172,11 @@ impl FilesReplace {
 }
 
 impl Operation for FilesReplace {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "files_replace"
     }
@@ -231,15 +236,6 @@ impl Operation for FilesReplace {
             inverse: Some(json!({"restore": before})),
             after: Some(json!({"files": after})),
         })
-    }
-
-    /// **The files, as they are on disk now**: an undo is refused when one is not what the change left.
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let root = ctx.root_or_project()?;
-        let files = after.get("files")?.as_object()?;
-        let now: serde_json::Map<String, serde_json::Value> =
-            files.keys().map(|rel| (rel.clone(), current(&root, rel).map_or(serde_json::Value::Null, serde_json::Value::from))).collect();
-        Some(json!({"files": now}))
     }
 
     fn only_as_undo(&self, params: &serde_json::Value) -> bool {
@@ -456,6 +452,11 @@ impl FileEdit {
 }
 
 impl Operation for FileEdit {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "file_edit"
     }
@@ -491,12 +492,6 @@ impl Operation for FileEdit {
             inverse: Some(json!({"path": p.path, "restore": old})),
             after: Some(json!({"path": p.path, "text": new})),
         })
-    }
-
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let root = ctx.root_or_project()?;
-        let path = after.get("path")?.as_str()?;
-        Some(json!({"path": path, "text": current(&root, path)?}))
     }
 
     fn only_as_undo(&self, params: &serde_json::Value) -> bool {
