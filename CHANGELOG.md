@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ux12-reveal-budget** `fdd5e393d1` Every transient overlay is bounded to the first render after its cause *No clip: visible, not yet recorded: fleet worker*
 - **ux-deploy-reaped-need** `2f36737be65ca6e9657bc17c707d7ded2683a488` deploy.py up treats an entry whose need was reaped as satisfied *No clip: tooling only; proved by tools/loop/fleet/test_deploy.py*
 - **ux13-view-lease** `d206ce93` A view the Night Shift changed is a lease, and one press gives it back *No clip: visible, not yet recorded: fleet worker*
 - **ux733-not-paid-emptied** `9c7d04cacd` The window sweep holds the map's reserve at every cell, with no unpaid cell named *No clip: a test's own list; proved by the_shell_keeps_its_floors_at_every_window*

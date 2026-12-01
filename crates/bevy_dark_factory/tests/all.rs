@@ -85,6 +85,7 @@ mod back_and_forward_returns_to_a_cue_and_a_file;
 mod every_comment_names_what_exists;
 mod every_overlay_over_the_viewport_carries_floats;
 mod every_family_feature_is_a_name_the_host_knows;
+mod every_transient_overlay_appears_in_the_first_frame_after_its_cause;
 mod fixtures;
 mod floating_chips_stay_legible_over_any_art;
 mod index_view_support;
