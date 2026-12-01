@@ -89,8 +89,10 @@ def main() -> int:
         issue = fetch(repo, number)
         if issue is None:
             return 1
-        issues.append(issue)
-        listed.append(f"#{issue['number']}" if repo == a.repo else f"{repo}#{issue['number']}")
+        # The heading names an issue of another repository the way the ISSUES line does; a lane's own keeps `#N`.
+        label = f"#{issue['number']}" if repo == a.repo else f"{repo}#{issue['number']}"
+        issues.append((label, issue))
+        listed.append(label)
     extra = Path(a.extra).read_text() if a.extra else ""
     template_path = template_for(a.repo, task_file)
     if not template_path.is_file():
@@ -98,7 +100,7 @@ def main() -> int:
         return 1
     values = {
         "ISSUES": ", ".join(listed),
-        "ISSUE_BODIES": "".join(f"## Issue #{i['number']}: {i['title']}\n\n{i['body'] or ''}\n\n" for i in issues),
+        "ISSUE_BODIES": "".join(f"## Issue {label}: {i['title']}\n\n{i['body'] or ''}\n\n" for label, i in issues),
         "CLUSTER": a.cluster,
         "BRANCH": a.branch,
         "WORKTREE": a.worktree,

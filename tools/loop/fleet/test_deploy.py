@@ -236,6 +236,79 @@ class Reap(Scratch):
         self.assertIn(".cargo-target-fleet/alpha", scripts[0])
 
 
+class DryRunSpreads(Scratch):
+    def test_a_dry_run_places_entries_as_the_real_run_does(self):
+        """Director review #735: a dry run consumed no slot, so every entry printed the host that had the most free."""
+        names = ["alpha", "beta", "gamma"]
+        planned = self.lanes([entry(n) for n in names])
+        real = self.lanes([entry(n) for n in names])
+        rows = rows_all(big=host_row(busy=0), bmb=host_row(busy=0), big_mac=host_row(busy=0))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(deploy.cmd_up(str(planned), runner=FakeRunner(rows), dry_run=True), 0)
+        plan = [line.split()[0] for line in out.getvalue().splitlines() if line]
+        fake = FakeRunner(rows)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(deploy.cmd_up(str(real), runner=fake), 0)
+        went = [c[2] for c in fake.calls if c[0][0] == "ssh" and "MemAvailable" in (c[1] or "")]
+        self.assertEqual(len(went), 3)
+        launched = [e["host"] for e in json.loads(real.read_text())["entries"]]
+        self.assertEqual(plan, launched)
+
+
+class ReapPatterns(Scratch):
+    """The reap script's file move, run for real against a scratch /tmp/fleet and the names it must not take."""
+
+    def moved(self, record: dict, files: list[str]) -> list[str]:
+        fake = FakeRunner(rows_all())
+        deploy.reap_remote(record, fake, "big")
+        script = next(c[1] for c in fake.calls if c[0][0] == "ssh" and c[1] and "worktree remove" in c[1])
+        fleet = self.dir / "fleet"
+        fleet.mkdir(exist_ok=True)
+        for name in files:
+            (fleet / name).write_text("x\n")
+        block = "\n".join(line for line in script.splitlines()
+                          if ("shopt -s nullglob" in line) or line.startswith("for f in ") or "done" == line.strip()
+                          or "mkdir -p" in line or "[ -e \"$f\" ]" in line)
+        block = block.replace("/tmp/fleet", str(fleet))
+        subprocess.run(["bash", "-c", block], check=True)
+        return sorted(p.name for p in (fleet / "done").iterdir())
+
+    def test_reaping_ab_leaves_a_longer_entry_s_files_alone(self):
+        """Director review #735: `brief-<name>*` also took `abc`'s files when `ab` was reaped."""
+        record = entry("ab", state="merged", host="big")
+        moved = self.moved(record, ["brief-ab.md", "result-ab.md", "brief-abc.md", "result-abc.md",
+                                    "predone-ab.log", "job-ab.sh", "job-ab.log"])
+        self.assertEqual(moved, ["brief-ab.md", "job-ab.log", "job-ab.sh", "predone-ab.log", "result-ab.md"])
+
+    def test_reaping_a_job_removes_its_job_worktree_and_no_branch(self):
+        """Director review #735: a job's worktree is `<repo>-job-<name>`, and it has no branch to delete."""
+        fake = FakeRunner(rows_all())
+        deploy.reap_remote(entry("beta", kind="job", state="finished", host="big"), fake, "big")
+        script = next(c[1] for c in fake.calls if c[0][0] == "ssh" and c[1] and "worktree remove" in c[1])
+        self.assertIn("worktrees/bevy_dark_factory-job-beta", script)
+        self.assertNotIn("bevy_dark_factory-fleet-beta", script)
+        self.assertNotIn("branch -D", script)
+
+    def test_reaping_a_lane_still_removes_its_lane_worktree_and_its_branch(self):
+        fake = FakeRunner(rows_all())
+        deploy.reap_remote(entry("alpha", state="merged", host="big"), fake, "big")
+        script = next(c[1] for c in fake.calls if c[0][0] == "ssh" and c[1] and "worktree remove" in c[1])
+        self.assertIn("worktrees/bevy_dark_factory-fleet-alpha", script)
+        self.assertIn("branch -D fleet/alpha", script)
+
+
+class ExtraParagraph(Scratch):
+    def test_a_rule_after_an_extra_without_a_trailing_newline_starts_its_own_paragraph(self):
+        """Director review #735: `text + rule` glued the rule to the extra file's last line."""
+        extra = self.write("extra.md", "Read the README first.")
+        self.state.mkdir(parents=True)
+        record = entry("alpha", extra=str(extra))
+        text = deploy.write_extra(record, "big").read_text()
+        self.assertTrue(text.startswith("Read the README first.\n\nRun every cargo"), text[:120])
+        self.assertIn("\n\n", text)
+
+
 class Malformed(Scratch):
     def refused(self, entries, fragment):
         path = self.lanes(entries)
@@ -273,6 +346,34 @@ class Templates(unittest.TestCase):
         self.assertTrue(family.startswith("# Fleet worker brief: cluster c, repository dark-incorporated/bevy_gooey"))
 
 
+class CrossRepoIssue(Scratch):
+    """Director review #735: another repository's issue read `## Issue #32:` and lost the repository it came from."""
+
+    def gh_stub(self) -> Path:
+        stub = self.dir / "stub-bin"
+        stub.mkdir()
+        script = stub / "gh"
+        script.write_text(
+            "#!/bin/bash\n"
+            "# gh issue view <n> -R <repo> --json number,title,body\n"
+            "printf '{\"number\": %s, \"title\": \"a title from %s\", \"body\": \"b\"}\\n' \"$3\" \"$5\"\n")
+        script.chmod(0o755)
+        return stub
+
+    def test_a_cross_repo_issue_heading_names_its_repository(self):
+        out = self.dir / "brief.md"
+        env = dict(os.environ, PATH=f"{self.gh_stub()}:{os.environ['PATH']}")
+        proc = subprocess.run([sys.executable, str(HERE / "brief.py"), "735", "dark-incorporated/bevy_siren#32",
+                               "--cluster", "uxprobe", "--branch", "fleet/uxprobe",
+                               "--worktree", str(self.dir / "wt"), "--host", "big", "--out", str(out)],
+                              capture_output=True, text=True, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        text = out.read_text()
+        self.assertIn("## Issue dark-incorporated/bevy_siren#32: a title from dark-incorporated/bevy_siren", text)
+        self.assertIn("## Issue #735: a title from dark-incorporated/bevy_dark_factory", text)
+        self.assertIn("issues #735, dark-incorporated/bevy_siren#32", text)
+
+
 class TaskBrief(Scratch):
     def brief(self, *extra, out=None):
         out = out or self.dir / "brief.md"
@@ -298,6 +399,73 @@ class TaskBrief(Scratch):
     def test_neither_a_task_nor_an_issue_is_refused(self):
         proc, _out = self.brief()
         self.assertEqual(proc.returncode, 2, proc.stderr)
+
+
+class JobLaunch(unittest.TestCase):
+    """Director review #735 items 5 and 6: the job's command is a file on the host, and the marker is written there."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix=f"joblaunch-{self._testMethodName}-{os.getpid()}-"))
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        self.rec = self.dir / "calls.txt"
+        self.copied = self.dir / "copied"
+        self.copied.mkdir()
+        self.rec.touch()
+        self.stub("ssh", """#!/bin/bash
+{ printf 'ssh'; for a in "$@"; do printf ' %s' "$a"; done; printf '\n'; } >> "$REC"
+if [ "${2:-}" = "printf %s \"$HOME\"" ]; then printf /home/stub; fi
+if [ "${2:-}" = "bash" ]; then cat >> "$REC.stdin"; fi
+exit 0
+""")
+        self.stub("scp", """#!/bin/bash
+{ printf 'scp'; for a in "$@"; do printf ' %s' "$a"; done; printf '\n'; } >> "$REC"
+cp "$2" "$COPIED/$(basename "$3")"
+exit 0
+""")
+        self.stub("hc", """#!/bin/bash
+{ printf 'hc'; for a in "$@"; do printf ' %s' "$a"; done; printf '\n'; } >> "$REC"
+exit 0
+""")
+
+    def stub(self, name, text):
+        path = self.bin / name
+        path.write_text(text)
+        path.chmod(0o755)
+
+    def launch(self, host):
+        cmd = self.dir / "cmd.sh"
+        cmd.write_text("echo 'a quoted command' >> /tmp/fleet/job-uxprobe.log\n")
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", FLEET_DEPLOY="1",
+                   FLEET_REPO=EDITOR, FLEET_HOST_SLOTS="3", FLEET_LIGHT="0",
+                   REC=str(self.rec), COPIED=str(self.copied))
+        proc = subprocess.run(["bash", str(HERE / "launch.sh"), "--job", host, "uxprobe", "origin/main", str(cmd)],
+                              capture_output=True, text=True, env=env, timeout=60)
+        return proc, cmd.read_text()
+
+    def test_the_marker_is_written_on_the_host_and_never_locally(self):
+        proc, _text = self.launch("bmb")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        calls = self.rec.read_text()
+        self.assertIn("ssh bmb printf '%s\\n' uxprobe > /tmp/fleet/brief-uxprobe.md", calls)
+        local = Path("/tmp/fleet/brief-uxprobe.md")
+        self.assertFalse(local.exists() and "printed by launch.sh" in local.read_text())
+
+    def test_the_command_travels_as_a_file_and_runs_from_it(self):
+        proc, text = self.launch("bmb")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual((self.copied / "job-uxprobe.sh").read_text(), text)
+        hc = next(line for line in self.rec.read_text().splitlines() if line.startswith("hc run"))
+        self.assertIn("bash /tmp/fleet/job-uxprobe.sh", hc)
+        self.assertIn("CARGO_BUILD_JOBS=8", hc)
+
+    def test_on_big_the_job_runs_under_the_lock_and_the_ram_cap(self):
+        proc, _text = self.launch("big")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        hc = next(line for line in self.rec.read_text().splitlines() if line.startswith("hc run"))
+        self.assertIn("flock -s /tmp/fleet/big-heavy.lock gpu-tenant capped --who ux-uxprobe@big --mem 12G -- "
+                      "bash /tmp/fleet/job-uxprobe.sh", hc)
 
 
 if __name__ == "__main__":

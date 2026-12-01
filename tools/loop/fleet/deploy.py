@@ -106,8 +106,10 @@ def clone_home(repo: str) -> str:
     return f"dark-incorporated/{repo_name(repo)}"
 
 
-def worktree_of(repo: str, cluster: str) -> str:
-    return f"worktrees/{repo_name(repo)}-fleet-{cluster}"
+def worktree_of(repo: str, name: str, kind: str = "lane") -> str:
+    """launch.sh's own worktree name: a job is `<repo>-job-<name>`, a lane or task `<repo>-fleet-<name>`."""
+    suffix = "job" if kind == "job" else "fleet"
+    return f"worktrees/{repo_name(repo)}-{suffix}-{name}"
 
 
 def parse_probe(stdout: str) -> dict:
@@ -257,7 +259,9 @@ def write_extra(record: dict, host: str) -> Path:
     path = STATE_DIR / f"extra-{record['name']}.md"
     text = Path(record["extra"]).read_text() if record.get("extra") else ""
     if host == "big" and not record["light"]:
-        text = text + big_cargo_rule(record["name"]) + "\n"
+        # A blank line between the entry's own notes and the rule: `text + rule` glued the rule to a last line that had
+        # no trailing newline, and the worker read one run-on sentence.
+        text = f"{text.rstrip(chr(10))}\n\n{big_cargo_rule(record['name'])}\n"
     path.write_text(text)
     return path
 
@@ -356,6 +360,10 @@ def cmd_up(lanes_path: str, runner: Runner, dry_run: bool = False) -> int:
         base = entry_base(record, doc)
         if dry_run:
             print(f"{host} {record['name']} {base}")
+            # A plan is a plan of the real run: the entry takes its slot here too, or every entry would print the host
+            # that has the most free now and the real run would spread them.
+            if not record["light"]:
+                probes[host]["free_slots"] -= 1
             continue
         extra = write_extra(record, host)
         brief = write_brief(record, host, base, extra, runner)
@@ -393,24 +401,38 @@ def cmd_mark(lanes_path: str, name: str, state: str) -> int:
     return 0
 
 
-def reap_remote(repo: str, name: str, runner: Runner, host: str) -> None:
-    """Take one finished entry's lane off its host: worktree, local branch, target dir and /tmp/fleet files."""
+# The /tmp/fleet files a reap moves aside. Each pattern takes the name exactly (`brief-ab.md`) or a `-` extension of it
+# (`brief-ab-2.ndjson`); a bare `<kind>-<name>*` also took a longer entry's files (`ab` vs `abc`, director review #735).
+REAP_KINDS = ("brief", "light", "result", "predone", "job")
+
+
+def reap_remote(entry: dict, runner: Runner, host: str) -> None:
+    """Take one finished entry off its host: its worktree, its local branch (not a job's), target dir and files."""
+    repo, name, kind = entry["repo"], entry["name"], entry["kind"]
     home = HOMES[host]
     clone = f"{home}/{clone_home(repo)}"
-    worktree = f"{home}/{worktree_of(repo, name)}"
-    script = "\n".join([
+    worktree = f"{home}/{worktree_of(repo, name, kind)}"
+    lines = [
         "export PATH=/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH",
         f"git -C {shlex.quote(clone)} worktree remove --force {shlex.quote(worktree)} || "
         f"echo \"no worktree {worktree}\" >&2",
-        f"git -C {shlex.quote(clone)} branch -D {shlex.quote('fleet/' + name)} || "
-        f"echo \"no branch fleet/{name}\" >&2",
+    ]
+    if kind != "job":
+        # A job is a detached worktree with no branch of its own; deleting fleet/<name> there would be a lie.
+        lines.append(f"git -C {shlex.quote(clone)} branch -D {shlex.quote('fleet/' + name)} || "
+                     f"echo \"no branch fleet/{name}\" >&2")
+    patterns = " ".join(f"/tmp/fleet/{kind}-{name}.* /tmp/fleet/{kind}-{name}-*" for kind in REAP_KINDS)
+    lines += [
         f"rm -rf {shlex.quote(home + '/.cargo-target-fleet/' + name)}",
         "mkdir -p /tmp/fleet/done",
-        f"for f in /tmp/fleet/{{brief,light,result,predone,job}}-{name}*; do",
-        '  [ -e "$f" ] && mv "$f" /tmp/fleet/done/ || true',
+        # nullglob (bash 3.2 on the Macs has it too): an unmatched pattern is no word, so no `|| true` is needed.
+        "shopt -s nullglob",
+        "for f in " + patterns + "; do",
+        '  [ -e "$f" ] && mv "$f" /tmp/fleet/done/',
         "done",
         "",
-    ])
+    ]
+    script = "\n".join(lines)
     proc = runner.run(["ssh", host, "bash -s"], stdin=script)
     if proc.returncode != 0:
         print(f"reap of '{name}' on {host} failed: {(proc.stderr or proc.stdout).strip()}", file=sys.stderr)
@@ -424,7 +446,7 @@ def cmd_reap(lanes_path: str, runner: Runner) -> int:
         done = record["state"] == "merged" if record["kind"] == "lane" else record["state"] in ("finished", "merged")
         if not done or not record.get("host"):
             continue
-        reap_remote(record["repo"], record["name"], runner, record["host"])
+        reap_remote(record, runner, record["host"])
         record["state"] = "reaped"
         save_lanes(path, doc)
         print(f"reaped {record['name']} on {record['host']}")

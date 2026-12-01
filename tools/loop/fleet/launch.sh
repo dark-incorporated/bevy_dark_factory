@@ -82,29 +82,28 @@ fi
 SH
 
 if [ "$job" = 1 ]; then
-  # A job has no brief: a one-line marker is all a slot scan needs.
-  printf '%s\n' "$cluster" > "/tmp/fleet/brief-$cluster.md"
-  scp -q "/tmp/fleet/brief-$cluster.md" "$host:/tmp/fleet/brief-$cluster.md"
-else
-  scp -q "$brief" "$host:/tmp/fleet/$briefname.md"
-fi
-
-if [ "$job" = 1 ]; then
-  cmdtext=$(cat "$cmdfile")
+  # A job has no brief: a one-line marker is all a slot scan needs, and it is written on the host, whose /tmp/fleet
+  # the remote script above has just made (a `set -e` script writing it locally dies when /tmp/fleet is absent).
+  ssh "$host" "printf '%s\n' $cluster > /tmp/fleet/brief-$cluster.md"
+  # The command travels as a file, not as a quoted string: a command holding a single quote cannot survive `bash -c`.
+  scp -q "$cmdfile" "$host:/tmp/fleet/job-$cluster.sh"
+  cmd="/tmp/fleet/job-$cluster.sh"
   if [ "$host" = big ]; then
     # big is swap-bound: a heavy command takes the shared lock and a RAM cap. $VAR, never ${VAR}: systemd-run expands
     # ${...} itself (brief rule 2, which deploy.py writes into every big worker's EXTRA section).
-    cmdtext="flock -s /tmp/fleet/big-heavy.lock gpu-tenant capped --who ux-$cluster@big --mem 12G -- bash -c '$cmdtext'"
+    cmd="flock -s /tmp/fleet/big-heavy.lock gpu-tenant capped --who ux-$cluster@big --mem 12G -- bash $cmd"
   fi
   # shellcheck disable=SC2016  # $HOME is expanded by the host's bash, not here
-  env='export CARGO_TARGET_DIR=$HOME/.cargo-target-fleet/'"$cluster"' CARGO_INCREMENTAL=1 RUSTC_WRAPPER= PATH=/opt/homebrew/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH'
+  env='export CARGO_TARGET_DIR=$HOME/.cargo-target-fleet/'"$cluster"' CARGO_INCREMENTAL=1 RUSTC_WRAPPER= CARGO_BUILD_JOBS=8 PATH=/opt/homebrew/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH'
   hc run --on "$host" --bg --no-parent --no-notify --outlive-parent --name "j$cluster" --cwd "$worktree" -- \
-    bash -lc "$env; $cmdtext; rc=\$?; echo \"FLEET-RESULT $cluster FINISHED rc=\$rc\" >> /tmp/fleet/result-$cluster.md" || {
+    bash -lc "$env; bash $cmd; rc=\$?; echo \"FLEET-RESULT $cluster FINISHED rc=\$rc\" >> /tmp/fleet/result-$cluster.md" || {
     echo "job $cluster started on $host but is not shown in Herdr: hc run failed" >&2; exit 1
   }
   echo "launched job $cluster on $host worktree $worktree"
   exit 0
 fi
+
+scp -q "$brief" "$host:/tmp/fleet/$briefname.md"
 
 if [ "$host" = local ]; then H=(herdr); else H=(herdr --machine "$host"); fi
 js() { python3 -c "import json,sys; d=json.load(sys.stdin); $1"; }
