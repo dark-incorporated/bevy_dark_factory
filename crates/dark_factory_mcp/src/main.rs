@@ -97,8 +97,8 @@ pub struct ListParams {
     /// **What was pointed at**, to keep only the operations that fit it (#725, NS-21): `placement` (a placed
     /// piece), `cell` or `region` (ground, which is carved, textured and stamped), or `style_area` (a page's
     /// area). With it, the same compact rows in registry order, ranked by `query` when one is given; `kind`
-    /// with `operation` is refused. A Night Shift holding a note on a piece reads this instead of searching
-    /// 137 operations for the verbs that apply to one.
+    /// with `operation` is refused. A Night Shift holding a note on a piece reads this instead of scanning
+    /// the whole index for the verbs that apply to one.
     #[serde(default)]
     pub kind: Option<String>,
 }
@@ -1184,7 +1184,9 @@ impl Blueprint {
                        holder, lease_until); pass note=<id> for that note's brief, bounded so a big map costs the same \
                        as a small one: focus (each anchor in full — the piece, its transform, its look and \
                        who last touched it), sentence (the note and its roles in one line), near (the \
-                       pieces within reach, capped), far (the rest of the map counted per kind), the kinds \
+                       pieces within reach, capped, nearest first), far (the rest of the map counted per kind, with \
+                       in_reach_after_near saying how many of the note's own reach the cap could not name), the \
+                       kinds \
                        they hold (where the kit's whole palette used to be) and the operations that fit the \
                        note's Change anchors, at most eight, best match to its words first. \
                        repetition names up to 10 visible repeats (the same piece at one yaw and tip \

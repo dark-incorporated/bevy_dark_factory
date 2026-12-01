@@ -90,6 +90,12 @@ impl AnchorKind {
     }
 
     /// **Every kind, in the order a refusal lists them.**
+    ///
+    /// **`of` is the authority, and it is an exhaustive match with no `_` arm**: a `Subject` variant added later
+    /// fails to compile there rather than being classed as some other kind. `ALL` is the list a refusal prints and
+    /// a test walks, and `every_kind_is_in_all_and_round_trips_through_its_word` in
+    /// `operations_fit_what_was_pointed_at` holds it to `of`: every variant's `of` is a member of `ALL`, and every
+    /// member's `id` names it back (#725 review, item 4).
     pub const ALL: [AnchorKind; 4] = [AnchorKind::Placement, AnchorKind::Cell, AnchorKind::Region, AnchorKind::StyleArea];
 }
 

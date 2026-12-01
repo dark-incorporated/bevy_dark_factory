@@ -8302,24 +8302,35 @@ pub fn find(name: &str) -> Option<Box<dyn Operation>> {
 /// **The name prefixes of the operations that fit what was pointed at** (#725, NS-21).
 ///
 /// **One table, and it is the whole answer.** A Night Shift holding a note on a piece searched the registry —
-/// 137 operations in a default build — for the verbs that apply to it, and the bench's wishes ask "which
+/// 138 operations in a default build — for the verbs that apply to it, and the bench's wishes ask "which
 /// operation places this". The table says which family a kind of thing belongs to, and
-/// `blueprint_list_operations kind=` filters the index by it; the note's brief (NS-20, #715) names the rows
-/// that fit its Change anchors.
+/// `blueprint_list_operations kind=` filters the index by it; the note's brief (NS-20, #715) names the rows that
+/// fit its Change anchors.
 ///
 /// | Kind | Name prefixes |
 /// |---|---|
 /// | `placement` | `placement_` |
-/// | `cell`, `region` | `terrain_`, `volume_`, `stamp_` |
+/// | `cell`, `region` | `terrain_`, `volume_`, `stamp_`, `fill`, `forest_scatter`, `water_`, `repetition_vary`, `tree_edit` |
 /// | `style_area` | `style_`, `design_area_` |
 ///
 /// **What each family holds today**, so a reader can check the table against the registry rather than trust a
-/// count: eleven `placement_*` operations (`add`, `move`, `remove`, and the `set_*` verbs); `terrain_import`,
-/// `terrain_preset` and `terrain_stroke`; `volume_edit` and `volume_set`; `stamp_add` and `stamp_remove`;
+/// count: the eleven `placement_*` operations; `terrain_import`, `terrain_stroke`, the two `volume_*` and the two
+/// `stamp_*`; `fill`, `forest_scatter`, `water_place`, `water_run`, `repetition_vary` and `tree_edit`;
 /// `style_edit` and `design_area_set`.
 ///
 /// **A cell and a region are one family** because both are ground an operation writes into the same way — a
-/// carve, a terrain stroke, a stamp. A placement is a row the map holds and gets the verbs that move a row.
+/// carve, a terrain stroke, a stamp, a fill, a forest. **`fill` is ground, not a piece**: #725's own table gives a
+/// piece `placement_` alone and its acceptance test holds `kind: "placement"` to exactly that, and it is also
+/// what a fill does — it lays one piece over the open floor a flood reaches, so what it is *about* is the ground.
+///
+/// **`piece_*` and `run_*` are in [`NO_KIND`]**: the first edits a library piece or a row the Meshes shelf names
+/// by id rather than the thing a note points at, and the second is a run of pieces along a path, which no single
+/// pointed thing is. An agent finds both through `query`.
+///
+/// **Every registered operation is in a family or in [`NO_KIND`]**, which
+/// `every_operation_fits_a_kind_or_says_it_has_none` in `operations_fit_what_was_pointed_at` holds. The map from
+/// kind to operations is therefore total: an operation cannot fall out of `kind=` in silence, which is what
+/// `fill`, `forest_scatter` and `water_place` did before that test existed (review of #725, item 4).
 ///
 /// Research, the passage this is taken from (quoted in the series' tracking issue, #730):
 /// - 10.48550/arxiv.2505.03275 (Gan et al. 2025), p3 l31: "The key idea of RAG-MCP is to avoid presenting all
@@ -8328,8 +8339,10 @@ pub fn find(name: &str) -> Option<Box<dyn Operation>> {
 pub fn families(kind: blueprint_model::notes::AnchorKind) -> &'static [&'static str] {
     use blueprint_model::notes::AnchorKind;
     const PLACEMENT: &[&str] = &["placement_"];
-    const GROUND: &[&str] = &["terrain_", "volume_", "stamp_"];
+    const GROUND: &[&str] = &["terrain_", "volume_", "stamp_", "fill", "forest_scatter", "water_", "repetition_vary", "tree_edit"];
     const STYLE: &[&str] = &["style_", "design_area_"];
+    // **An exhaustive match with no `_` arm**, so a `Subject` variant added later is a compile error here rather
+    // than an anchor that quietly belongs to no family.
     match kind {
         AnchorKind::Placement => PLACEMENT,
         AnchorKind::Cell | AnchorKind::Region => GROUND,
@@ -8337,15 +8350,170 @@ pub fn families(kind: blueprint_model::notes::AnchorKind) -> &'static [&'static 
     }
 }
 
+/// **The registered operations that fit no kind of thing a note points at** (#725, NS-21), by name.
+///
+/// **A decision, not an omission.** A person points at a piece, a cell, a region or a style area; these
+/// operations act on something else — a file, a note, a library piece, the project's settings, the editor's own
+/// view, a process — so a `kind=` filter has nothing to say about them and a note's brief does not offer them.
+/// They are named here so the totality of [`families`] is a fact with a test behind it: an operation in neither a
+/// family nor this list fails `every_operation_fits_a_kind_or_says_it_has_none`, which is how `fill`,
+/// `forest_scatter` and `water_place` were found missing a family rather than staying missing it.
+///
+/// **`play` and `game_build` are here** though a note can ask for a playtest: they run a process on the whole map,
+/// not on the thing pointed at, and an agent that wants them asks `blueprint_list_operations` with `query`.
+pub const NO_KIND: &[&str] = &[
+    // The project's files and folders.
+    "data_set",
+    "file_create",
+    "file_delete",
+    "file_edit",
+    "file_rename",
+    "files_replace",
+    "kit_create",
+    "kit_rescan",
+    "kit_set_authoring",
+    "map_create",
+    "map_open",
+    "map_rename",
+    "map_save",
+    "map_set_settings",
+    "relations_add",
+    "relations_solve",
+    "rules_set",
+    "vocab_add_token",
+    // The library's pieces, which are what may be placed rather than a thing on the map.
+    "label_apply",
+    "label_set",
+    "label_suggest",
+    "labels_abandon",
+    "labels_suggest",
+    "labels_walk",
+    "pack_fold",
+    "pack_set_excluded",
+    "piece_edit",
+    "piece_import",
+    "piece_remove",
+    "piece_select",
+    "piece_set_cells",
+    "piece_set_mount",
+    "piece_set_note",
+    "piece_set_width",
+    "piece_turn",
+    "rig_adopt_measured",
+    "rig_check_all",
+    "rig_history_step",
+    "rig_walk",
+    "shelf_focus",
+    "shelf_walk",
+    // The notes and the person's plan for them.
+    "note_add",
+    "note_answer",
+    "note_ask",
+    "note_claim",
+    "note_edit",
+    "note_keep",
+    "note_release",
+    "note_remove",
+    "note_renew",
+    "note_resolve",
+    "note_send",
+    "note_stop",
+    "note_undo_work",
+    "plan_set",
+    // A whole map, a region's population, or a process: not the thing pointed at. `light_map`, `light_pool`,
+    // `crowd_preview` and the two `destructible_*` are in the same class: they lay a field over the map, or a
+    // family crate's settings over it, rather than act on one thing.
+    "board_set",
+    "crowd_preview",
+    "destructible_hit",
+    "destructible_set",
+    "light_map",
+    "light_pool",
+    "camera_pan",
+    "camera_turn",
+    "family_set",
+    "game_build",
+    "layer_set_visible",
+    "placements_to_run",
+    "play",
+    "play_stop",
+    "people_run",
+    "person_set",
+    "run_add",
+    "run_remove",
+    "run_set",
+    "trigger_set",
+    // The editor's own view and its tools: no map data at all.
+    "brush_arm",
+    "compose_carousel_step",
+    "compose_focus",
+    "compose_walk",
+    "composition_arm",
+    "composition_define",
+    "composition_picker_toggle",
+    "composition_picker_walk",
+    "composition_rename",
+    "composition_set_envelope",
+    "dialogue_preview",
+    "door_open",
+    "filter_focus",
+    "lattice_cursor_step",
+    "layout_accept",
+    "layout_discard",
+    "layout_propose",
+    "snip_arm",
+    "stage_camera",
+    "stage_play",
+    "stage_scrub",
+    "tile_clear",
+    "tile_close",
+    "tile_grid_deepen",
+    "tile_hand_arm",
+    "tile_history_step",
+    "tile_member_drop",
+    "tile_member_flush",
+    "tile_member_focus",
+    "tile_member_nudge",
+    "tile_member_remove",
+    "tile_member_turn",
+    "tile_new",
+    "tile_open",
+    "tile_page_enter",
+    "tile_page_leave",
+    "tile_page_walk",
+    "tile_slot_drop",
+    "tool_arm",
+    "view_cycle_grid",
+    "view_toggle_ghost",
+    "view_toggle_journal",
+    "view_toggle_rigs",
+    "view_toggle_style_inspector",
+];
+
+/// **Whether this registered name fits a kind of thing, or says it fits none** (#725, NS-21). The two tests that
+/// hold the table to the registry are on `blueprint_list_operations kind=` and on the brief.
+pub fn has_no_kind(name: &str) -> bool {
+    NO_KIND.contains(&name)
+}
+
+/// **Whether one operation fits one kind of thing** (#725, NS-21): the one place the family rule is written.
+///
+/// The `blueprint_list_operations kind=` answer, a note's brief and the totality test all ask this, so none of
+/// them can name a different family (review of #725, item 5).
+pub fn fits(name: &str, kind: blueprint_model::notes::AnchorKind) -> bool {
+    families(kind).iter().any(|prefix| name.starts_with(prefix))
+}
+
+/// **Whether one operation fits any of `kinds`**, for a note whose Change anchors are of more than one kind.
+pub fn fits_any(name: &str, kinds: &[blueprint_model::notes::AnchorKind]) -> bool {
+    kinds.iter().any(|kind| fits(name, *kind))
+}
+
 /// **The registered operations that fit a kind of thing, in registry order** (#725, NS-21): the names
 /// [`families`] gives, filtered and never re-sorted. A `query` ranks them elsewhere — `blueprint/operation_list`
 /// does that with [`search`], which already returns registry order among equals.
 pub fn fitting(kind: blueprint_model::notes::AnchorKind) -> Vec<Box<dyn Operation>> {
-    let prefixes = families(kind);
-    registry()
-        .into_iter()
-        .filter(|op| prefixes.iter().any(|p| op.name().starts_with(p)))
-        .collect()
+    registry().into_iter().filter(|op| fits(op.name(), kind)).collect()
 }
 
 /// **The operations a query names, best first** (#141).

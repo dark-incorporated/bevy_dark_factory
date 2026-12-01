@@ -1,6 +1,6 @@
 //! **Operations are found by the kind of thing the person pointed at** (#725, NS-21).
 //!
-//! A Night Shift holding a note on a piece searched the registry — 137 operations in a default build — for
+//! A Night Shift holding a note on a piece searched the registry — 138 operations in a default build — for
 //! the verbs that apply to it, and the bench's wishes ask "which operation places this". The answer is a
 //! table from what was pointed at to the operations that fit it: `ops::families(AnchorKind)`.
 //!
@@ -154,7 +154,102 @@ fn the_briefs_operations_fit_the_piece_the_note_points_at() {
     let list = state["brief"]["operations"].as_array().unwrap_or_else(|| panic!("the brief names the operations that fit: {state}"));
     assert!(!list.is_empty(), "the brief names at least one operation: {state}");
     assert!(list.len() <= BRIEF_OPERATIONS, "at most {BRIEF_OPERATIONS} rows: {state}");
+    // **The family is the one the issue's table names for a piece**: `placement_` and nothing else, which the
+    // registry's other piece-editing verbs (`piece_*`, `run_*`) do not answer, because they edit a library piece
+    // or a run rather than the row a note points at.
     let listed: Vec<&str> = list.iter().filter_map(|r| r["operation"].as_str()).collect();
     assert!(listed.iter().all(|n| n.starts_with("placement_")), "every row fits a piece: {listed:?}");
     assert_eq!(listed.first().copied(), Some("placement_remove"), "the note says \"remove this crate\", so the remove is first: {listed:?}");
+}
+
+/// **6. Every registered operation fits a kind or says it has none** (#725 review, item 4).
+///
+/// The table is a hand-kept list of prefixes, so nothing said a new operation had one: `fill`,
+/// `forest_scatter` and `water_place` were registered and in no family, and fell out of `kind=` and out of a
+/// note's brief in silence. This walks the compiled registry, so an operation behind a feature this build turns
+/// on is covered too.
+#[test]
+fn every_operation_fits_a_kind_or_says_it_has_none() {
+    // **One list, read off the registry**, so the failure names everything missing at once rather than the first.
+    let mut homeless: Vec<&'static str> = Vec::new();
+    for op in ops::registry() {
+        let name = op.name();
+        let in_a_family = AnchorKind::ALL.iter().any(|kind| ops::fits(name, *kind));
+        if !in_a_family && !ops::has_no_kind(name) {
+            homeless.push(name);
+        }
+        // **And never both**: an operation the point does not fit, listed as fitting none, must not also answer a
+        // `kind=`, or the two answers would disagree about it.
+        assert!(
+            !(in_a_family && ops::has_no_kind(name)),
+            "`{name}` is in a family and in NO_KIND at once: one answer, not two"
+        );
+    }
+    assert!(
+        homeless.is_empty(),
+        "these operations fit no kind and say so nowhere, so `blueprint_list_operations kind=` and a note's brief \
+         drop them in silence: {homeless:?}. Add each to `ops::families` (a family that can make it) or to \
+         `ops::NO_KIND` (a decision that a note's point does not name what it acts on)."
+    );
+    // **And `NO_KIND` names no operation that is not registered**, so a renamed operation cannot rot in it.
+    let registered: Vec<&'static str> = ops::registry().iter().map(|op| op.name()).collect();
+    let ghosts: Vec<&&str> = ops::NO_KIND.iter().filter(|n| !registered.contains(n)).collect();
+    assert!(ghosts.is_empty(), "`NO_KIND` names operations this build does not register: {ghosts:?}");
+}
+
+/// **7. Every kind is in `ALL` and names itself back** (#725 review, item 4).
+///
+/// `AnchorKind::of` is the authority and is an exhaustive match with no `_` arm, so a new `Subject` variant fails
+/// to compile there. This holds the other half — `ALL`, which a refusal prints and every test walks — to it.
+#[test]
+fn every_kind_is_in_all_and_round_trips_through_its_word() {
+    let subjects = [
+        blueprint_model::notes::Subject::Placement("p".to_owned()),
+        blueprint_model::notes::Subject::Cell(0, 0),
+        blueprint_model::notes::Subject::Region { rect: [0.0, 0.0, 1.0, 1.0] },
+        blueprint_model::notes::Subject::StyleArea("design/x".to_owned()),
+    ];
+    for subject in &subjects {
+        let kind = AnchorKind::of(subject);
+        assert!(AnchorKind::ALL.contains(&kind), "{kind:?} is a kind `of` gives and `ALL` leaves out: {:?}", AnchorKind::ALL);
+        assert_eq!(AnchorKind::named(kind.id()), Some(kind), "{:?} does not read back from its own word `{}`", kind, kind.id());
+    }
+    assert_eq!(AnchorKind::ALL.len(), subjects.len(), "`ALL` names one kind per `Subject` variant: {:?} against {subjects:?}", AnchorKind::ALL);
+    assert_eq!(AnchorKind::named("tile"), None, "a word that is not a kind names nothing");
+}
+
+/// **8. Every operation that writes a row of the map fits a kind**, which is the set an agent working a note needs:
+/// the operations that change what stands on the map. The ones that write the map as a *file* — `map_save`,
+/// `map_create`, `relations_solve` — are not about a thing on it, and `NO_KIND` names them.
+#[test]
+fn every_operation_that_changes_what_stands_on_the_map_fits_a_kind() {
+    // **The map's own file writes, and the note's walk**, which read or rewrite the whole map rather than one of
+    // its things.
+    const WHOLE_MAP: &[&str] = &[
+        "composition_rename",
+        "layout_accept",
+        "map_create",
+        "map_rename",
+        "map_save",
+        "map_set_settings",
+        "note_undo_work",
+        "placements_to_run",
+        "relations_solve",
+        "run_add",
+        "run_remove",
+        "run_set",
+    ];
+    let writers: Vec<&'static str> = ops::registry()
+        .iter()
+        .filter(|op| op.writes().contains(&"map"))
+        .map(|op| op.name())
+        .filter(|name| !WHOLE_MAP.contains(name))
+        .collect();
+    assert!(writers.len() >= 10, "the registry holds the map's writers: {writers:?}");
+    let homeless: Vec<&&str> = writers.iter().filter(|name| !AnchorKind::ALL.iter().any(|kind| ops::fits(name, *kind))).collect();
+    assert!(
+        homeless.is_empty(),
+        "these change what stands on the map and fit no kind, so a note's brief cannot offer them: {homeless:?}. \
+         A family that can make them, or `ops::NO_KIND` with the reason."
+    );
 }

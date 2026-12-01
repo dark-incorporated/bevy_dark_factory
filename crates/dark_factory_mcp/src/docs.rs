@@ -276,7 +276,9 @@ pub const TOOLS: &[ToolDoc] = &[
                        holder, lease_until); pass note=<id> for that note's brief, bounded so a big map costs the same \
                        as a small one: focus (each anchor in full — the piece, its transform, its look and \
                        who last touched it), sentence (the note and its roles in one line), near (the \
-                       pieces within reach, capped), far (the rest of the map counted per kind), the kinds \
+                       pieces within reach, capped, nearest first), far (the rest of the map counted per kind, with \
+                       in_reach_after_near saying how many of the note's own reach the cap could not name), the \
+                       kinds \
                        they hold (where the kit's whole palette used to be) and the operations that fit the \
                        note's Change anchors, at most eight, best match to its words first. \
                        repetition names up to 10 visible repeats (the same piece at one yaw and tip \
