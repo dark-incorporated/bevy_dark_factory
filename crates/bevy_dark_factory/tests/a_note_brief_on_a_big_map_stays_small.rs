@@ -35,6 +35,21 @@ const PLACEMENTS: usize = 2_000;
 /// **The largest the brief may be**, in bytes: the issue's number.
 const BRIEF_BYTES: usize = 8 * 1024;
 
+/// **How many descriptors the kit holds**: the palette the old bundle carried whole. Two hundred is a small
+/// kit — the editor's shipped ones are larger — and at roughly 70 bytes a row the bundle's palette alone is
+/// past [`BRIEF_BYTES`], which is what makes this test's bound a claim about the code rather than about a
+/// fixture that was too small to matter.
+const PALETTE: usize = 200;
+
+/// **How many earlier notes the map carries**: the history the old bundle repeated, with its text and result.
+const EARLIER_NOTES: usize = 40;
+
+/// **One id of the synthetic palette**, by index. `site/`, because a kit is one namespace and this fixture's
+/// kit is the one that provides `site`.
+fn palette_id(n: usize) -> String {
+    format!("site/filler_{n}")
+}
+
 /// **A small fixture project**, two pieces and room for a third.
 fn ctx(tag: &str) -> Ctx {
     let root = fixtures::Fixture::new(tag)
@@ -50,11 +65,16 @@ fn ctx(tag: &str) -> Ctx {
 /// **The same fixture with the big map written over it**: one wall the note points at and 1,999 crates
 /// spread over the ground, so a bundle that listed what was within reach would have thousands of rows.
 fn big_ctx(tag: &str) -> Ctx {
-    let root = fixtures::Fixture::new(tag)
+    let mut fixture = fixtures::Fixture::new(tag)
         .descriptor("site/wall", "alpha")
         .descriptor("site/crate", "alpha")
-        .side(64.0)
-        .build("m");
+        .side(64.0);
+    // **A kit the old bundle would have listed whole**: the palette is one of the two things a note on a
+    // single piece made the bundle carry without a bound.
+    for n in 0..PALETTE {
+        fixture = fixture.descriptor(&palette_id(n), "alpha");
+    }
+    let root = fixture.build("m");
     let path = root.join("assets/blueprint/maps/m.map.yaml");
     fixtures::edit_map(&path, |map| {
         map.placements.clear();
@@ -68,7 +88,31 @@ fn big_ctx(tag: &str) -> Ctx {
             });
         }
     });
-    opened(&root)
+    let ctx = opened(&root);
+    // **The map's other notes, and their results**: the bundle repeated each one's text and what came of it,
+    // which is the second thing a note made it carry without a bound. Written through the model, so the file
+    // is the one the editor reads.
+    let mut notes = Notes::default();
+    for n in 0..EARLIER_NOTES {
+        notes.notes.push(blueprint_model::notes::Note {
+            id: format!("n{}", n + 2),
+            anchors: vec![Anchor { subject: Subject::Placement("the-wall".to_owned()), role: Role::Change }],
+            text: format!("an earlier note about the wall, number {n}: tidy it, and keep the mortar courses level with the course above the doorway so the opening still takes the door frame"),
+            state: blueprint_model::notes::State::Resolved {
+                ops: vec![format!("000{n}-test")],
+                summary: "tidied the wall".to_owned(),
+                assumptions: vec!["the wall keeps its height".to_owned()],
+                captures: vec!["before.png".to_owned(), "after.png".to_owned()],
+            },
+            site: None,
+            picture: None,
+            history: Vec::new(),
+            auto: false,
+        });
+    }
+    notes.save(&blueprint_model::notes::path_for_map(&root.join("assets/blueprint/maps/m.map.yaml")))
+        .unwrap_or_else(|e| panic!("the earlier notes were written: {e}"));
+    ctx
 }
 
 fn opened(root: &std::path::Path) -> Ctx {
@@ -101,19 +145,66 @@ fn a_note_brief_on_a_big_map_stays_small() {
     });
     run(&mut ctx, "note_add", note).unwrap();
     run(&mut ctx, "note_send", serde_json::json!({})).unwrap();
-    run(&mut ctx, "note_claim", serde_json::json!({"id": "n1", "agent": "omp", "at": 1000})).unwrap();
+    // **The note's id follows the earlier notes'**, which the fixture wrote first, so it is read back rather
+    // than guessed: the sent list names it.
+    let open = ctx.open.as_ref().expect("the fixture opens a map");
+    let library = ctx.project.as_ref().map(|p| &p.library);
+    let sent = bevy_dark_factory::ops_notes::state_json(open, library, None, 1001);
+    let id = sent["sent"]
+        .as_array()
+        .and_then(|list| list.iter().find(|n| n["holder"].is_null()).or_else(|| list.first()))
+        .and_then(|n| n["id"].as_str())
+        .unwrap_or_else(|| panic!("the new note is sent: {sent}"))
+        .to_owned();
+    run(&mut ctx, "note_claim", serde_json::json!({"id": id, "agent": "omp", "at": 1000})).unwrap();
     // **The wall's last author is the newest line that touched it**: an agent's move, stamped with the note it
     // held — the door `dispatch_noted` is the agent's, and the stamp is the editor's own finding (#703).
-    ops::dispatch_noted(&mut ctx, "placement_move", &serde_json::json!({"id": "the-wall", "at": [1.0, 0.0]}), "n1")
+    ops::dispatch_noted(&mut ctx, "placement_move", &serde_json::json!({"id": "the-wall", "at": [1.0, 0.0]}), &id)
         .unwrap_or_else(|e| panic!("the move applied: {}", e.0));
 
     let open = ctx.open.as_ref().unwrap();
     let library = ctx.project.as_ref().map(|p| &p.library);
-    let state = bevy_dark_factory::ops_notes::state_json(open, library, Some("n1"), 1001);
+    let state = bevy_dark_factory::ops_notes::state_json(open, library, Some(&id), 1001);
+    // **The map's notes, read back** for the measurement below; the brief's own copy is not used.
+    let notes = Notes::load(&blueprint_model::notes::path_for_map(&open.map_path)).unwrap_or_else(|e| panic!("{e}"));
     let brief = &state["brief"];
     let bytes = brief.to_string().len();
     assert!(brief.is_object(), "the note answers with a brief: {state}");
     assert!(bytes <= BRIEF_BYTES, "the brief is {bytes} bytes on a {PLACEMENTS}-placement map, not at most {BRIEF_BYTES}: {brief}");
+    // **The bound is a claim about the code, not about a fixture too small to matter.** Both things the old
+    // bundle listed whole — the kit's palette, and every earlier note with its text and result — are measured
+    // here in the shape that bundle gave them, and each is already past the bound on its own.
+    let library = ctx.project.as_ref().expect("the fixture has a project").library.clone();
+    let palette: Vec<serde_json::Value> = library.descriptors.iter().map(|d| serde_json::json!({"id": d.id, "extent": d.extent})).collect();
+    let palette_bytes = serde_json::to_string(&palette).unwrap_or_default().len();
+    assert!(palette_bytes > BRIEF_BYTES, "the kit's palette is {palette_bytes} bytes listed whole, past {BRIEF_BYTES}");
+    // **The shape the bundle wrote**: each earlier note with its text, its status and what became of it, which
+    // is `result` — ops, summary, assumptions and captures. Measured so, not as a smaller object.
+    let earlier: Vec<serde_json::Value> = notes
+        .notes
+        .iter()
+        .filter(|n| n.id != id)
+        .map(|n| {
+            serde_json::json!({
+                "id": n.id,
+                "text": n.text,
+                "status": n.status(),
+                "result": match &n.state {
+                    blueprint_model::notes::State::Resolved { ops, summary, assumptions, captures }
+                    | blueprint_model::notes::State::Kept { ops, summary, assumptions, captures } => {
+                        serde_json::json!({"ops": ops, "summary": summary, "assumptions": assumptions, "captures": captures})
+                    }
+                    _ => serde_json::Value::Null,
+                },
+            })
+        })
+        .collect();
+    let earlier_bytes = serde_json::to_string(&earlier).unwrap_or_default().len();
+    assert!(earlier_bytes > BRIEF_BYTES, "the map's earlier notes are {earlier_bytes} bytes listed whole, past {BRIEF_BYTES}");
+    // **And the brief carries neither**: no palette key, and none of an earlier note's text.
+    assert!(brief.get("palette").is_none(), "the palette is shed: {brief}");
+    let written = brief.to_string();
+    assert!(!written.contains("an earlier note about the wall"), "no earlier note's text is in the brief: {brief}");
 
     // **`focus` names the wall and who last touched it**, which the bundle never said.
     let focus = brief["focus"].as_array().unwrap_or_else(|| panic!("the brief has a focus list: {brief}"));
@@ -127,7 +218,7 @@ fn a_note_brief_on_a_big_map_stays_small() {
     assert!(wall.get("look").is_some(), "focus carries the piece's look: {wall}");
     assert_eq!(wall["last_author"]["source"], "agent", "the wall's author is the line that last moved it: {wall}");
     assert_eq!(wall["last_author"]["op"], "placement_move", "the line that touched it is named: {wall}");
-    assert_eq!(wall["last_author"]["note"], "n1", "the line was stamped with the note the agent held: {wall}");
+    assert_eq!(wall["last_author"]["note"].as_str(), Some(id.as_str()), "the line was stamped with the note the agent held: {wall}");
     assert_eq!(wall["at"], serde_json::json!([1.0, 0.0]), "focus reads the piece as it stands now, not as the note found it: {wall}");
 
     // **The palette is gone and the kinds near the anchors took its place.**
