@@ -1142,7 +1142,9 @@ impl NoteUndoWork {
                 // replay through the plain dispatch would leave lines the note does not own, and the
                 // next Undo this note would find nothing to walk.
                 let applied = match p.id.as_deref() {
-                    Some(note) => crate::ops::dispatch_noted(ctx, &line.op, &line.params, note),
+                    // **The agent's own entrance, so a re-made line carries the note it re-makes** (#704):
+                    // the lease is held again by the time a redo runs, and `dispatch_for_agent` reads it.
+                    Some(_note) => crate::ops::dispatch_for_agent(ctx, &line.op, &line.params),
                     None => crate::ops::dispatch(ctx, &line.op, &line.params),
                 };
                 if !matches!(applied, Ok(crate::ops::Applied::Done { .. })) {

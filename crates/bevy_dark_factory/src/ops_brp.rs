@@ -2705,9 +2705,9 @@ fn operation_apply(
     let before = crate::checks::before(&p.operation, &ctx);
     // **The note the agent holds is stamped on the line** (#703), read from the lease and not from
     // the call: a line filed under a note the agent does not hold would let it speak for work it never
-    // did. [`ops::dispatch`] does that for every entrance — this door, the editor's own calls and a
-    // walk re-dispatching a note's recorded parameters — so the finding lives there and not here.
-    let applied = ops::dispatch(&mut ctx, &p.operation, &params);
+    // did. [`ops::dispatch_for_agent`] is the one entrance that stamps — this door, and a walk that
+    // re-dispatches a note's own recorded parameters — so the finding lives there and not here.
+    let applied = ops::dispatch_for_agent(&mut ctx, &p.operation, &params);
     // **And what is there now**, while `ctx` still owns both. `None` unless the operation applied and
     // changes a document: a refusal changed nothing, and a preview never reaches here.
     let checks = (checked && matches!(applied, Ok(ops::Applied::Done { .. })))

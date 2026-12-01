@@ -8781,16 +8781,13 @@ pub const UI_ENTRY_POINTS: &[(&str, &str)] = &[
 /// **And the log is written here, once**, so an operation cannot be applied without being
 /// recorded — which is what makes the log a source of truth rather than a report.
 pub fn dispatch(ctx: &mut Ctx, name: &str, params: &serde_json::Value) -> Result<Applied, Refusal> {
-    // **The line says which note's work it is, and the editor finds that out, never the call** (#703).
-    // Read here, at the one entrance every front end and every registry caller comes through, so a
-    // walk that re-dispatches a note's own recorded parameters (`note_undo_work`'s redo, the hand-back's
-    // replay) writes lines carrying the note too — a stamp only the BRP door knew about left those
-    // lines unstamped, and the note's next walk found nothing of its own to undo.
-    let note = stamp(ctx, name);
-    dispatch_as(ctx, name, params, None, When::Once, note.as_deref())
+    // **The stamp is the agent door's, and no other entrance's** (#703): a person's line carries no note
+    // whatever an agent holds on the map, so the finding is not in this shared function. An agent's
+    // line, and a line an agent's walk re-dispatches for itself, come through [`dispatch_noted`].
+    dispatch_as(ctx, name, params, None, When::Once, None)
 }
 
-/// **The note this line's work belongs to**, found from the lease on the open map — or `None`.
+/// **Whether a line's work belongs to a note, read from the lease and never from the call** (#703).
 ///
 /// **A note's own bookkeeping carries none**: resolving, asking, keeping and undoing a note are the
 /// agent talking about its work under the lease it already holds, not the work itself, and undoing a
@@ -8800,6 +8797,16 @@ fn stamp(ctx: &Ctx, name: &str) -> Option<String> {
     (!name.starts_with("note_"))
         .then(|| crate::ops_notes::held_note(ctx).map(|(id, _)| id))
         .flatten()
+}
+
+/// **[`dispatch`] as the agent's own write**, with the note its lease holds stamped on the line.
+///
+/// **One entrance for every one of the agent's writes and its own walk's**, so a line that re-makes a
+/// note's work is stamped like the line it re-makes. A person's door and the editor's own calls take
+/// [`dispatch`] and carry no note.
+pub fn dispatch_for_agent(ctx: &mut Ctx, name: &str, params: &serde_json::Value) -> Result<Applied, Refusal> {
+    let note = stamp(ctx, name);
+    dispatch_as(ctx, name, params, None, When::Once, note.as_deref())
 }
 
 /// **[`dispatch`] for the agent's door, with the note the calling agent holds stamped on the line**

@@ -46,6 +46,15 @@ fn run(ctx: &mut Ctx, op: &str, p: Value) -> Result<(String, String), String> {
     }
 }
 
+/// **One agent write under the note this test works** (#703): the line carries the note, which is what
+/// the note's work is read from. The claim's own timestamp is long past, so the lease is found by name.
+fn worked(ctx: &mut Ctx, op: &str, p: Value) -> Result<(String, String), String> {
+    match ops::dispatch_noted(ctx, op, &p, "n1") {
+        Ok(Applied::Done { outcome, operation_id, .. }) => Ok((outcome.summary, operation_id)),
+        Ok(Applied::Refused(e)) | Err(e) => Err(e.0),
+    }
+}
+
 fn ids(ctx: &Ctx) -> Vec<String> {
     ctx.open.as_ref().unwrap().map.placements.iter().map(|p| p.id.clone()).collect()
 }
@@ -57,7 +66,7 @@ fn worked_note(ctx: &mut Ctx, rect: [f64; 4]) -> String {
     run(ctx, "note_send", json!({})).unwrap();
     run(ctx, "note_claim", json!({"id": "n1", "agent": "omp", "at": 1000})).unwrap();
     for x in [4.5, 5.5, 6.5] {
-        run(ctx, "placement_add", json!({"piece": "site/wall", "at": [x, 4.5]})).unwrap();
+        worked(ctx, "placement_add", json!({"piece": "site/wall", "at": [x, 4.5]})).unwrap();
     }
     run(ctx, "note_resolve", json!({"id": "n1", "agent": "omp", "summary": "walls", "captures": ["b.png", "a.png"], "at": 1010})).unwrap();
     "n1".to_owned()
@@ -78,7 +87,8 @@ fn a_later_unrelated_change_survives_a_notes_undo_and_one_undo_puts_the_three_ba
     let mut ctx = ctx("notes_undo_own_ground_keeps_unrelated");
     let id = worked_note(&mut ctx, [4.0, 4.0, 6.0, 6.0]);
     assert_eq!(ids(&ctx).len(), 4, "the fixture's piece and the note's three");
-    // **The person places a piece twenty cells away**, after the note was done.
+    // **The person places a piece twenty cells away**, after the note was done. The person's door is
+    // `run`, and its line carries no note (#703), which is what makes it a later change off the ground.
     run(&mut ctx, "placement_add", json!({"piece": "site/wall", "at": [20.5, 20.5]})).unwrap();
     assert_eq!(ids(&ctx).len(), 5);
 
