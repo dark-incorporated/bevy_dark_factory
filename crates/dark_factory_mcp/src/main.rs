@@ -94,6 +94,13 @@ pub struct ListParams {
     /// Ask with `query` or with `operation`, not both.
     #[serde(default)]
     pub operation: Option<String>,
+    /// **What was pointed at**, to keep only the operations that fit it (#725, NS-21): `placement` (a placed
+    /// piece), `cell` or `region` (ground, which is carved, textured and stamped), or `style_area` (a page's
+    /// area). With it, the same compact rows in registry order, ranked by `query` when one is given; `kind`
+    /// with `operation` is refused. A Night Shift holding a note on a piece reads this instead of scanning
+    /// the whole index for the verbs that apply to one.
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 /// **The parameters of `blueprint_schema`.**
@@ -532,10 +539,12 @@ pub struct StateParams {
     /// more than 50 pins, the answer's `pinned_next` names the value to pass for the next page.
     #[serde(default)]
     pub pinned_from: usize,
-    /// **A sent note's id, to read everything needed to work it** (the answer's `notes.bundle`): its
-    /// text, its area and margin, the pieces near it, the kit's palette, the camera the person had,
-    /// how to get a picture of the area, and the earlier notes and how they turned out. Claim the note
-    /// first with `note_claim`; `notes.sent` lists what can be claimed.
+    /// **A sent note's id, to read the bounded brief to work it** (the answer's `notes.brief`, #715): its
+    /// `focus` (each anchor in full — the piece, its transform, its look, and who last touched it), its
+    /// `sentence`, the pieces `near` and the rest of the map `far`, the kinds of things the anchors hold, and
+    /// the `operations` that fit them. Bounded by its own caps, so a map of twenty thousand pieces costs the
+    /// same as a map of ten, and built when you read it rather than stored. Claim the note first with
+    /// `note_claim`; `notes.sent` lists what can be claimed, and `before` carries the frame you were shown.
     #[serde(default)]
     pub note: Option<String>,
 }
@@ -969,7 +978,10 @@ impl Blueprint {
                        as data_set) for that one operation's parameters and one example call, a few \
                        hundred bytes rather than the whole list. A name that is not an operation is \
                        refused with the closest ones. Ask with query or with operation, not both \
-                       — operation is the one place parameters come back.",
+                       — operation is the one place parameters come back. kind keeps only the operations that fit the \
+                       point: placement (a placed piece), cell or region (ground: carve, texture, stamp), \
+                       style_area (a page's area). With kind alone, that family in registry order, ranked \
+                       by query when one is given. Ask kind with operation, never both.",
         annotations(
             title = "List the editor's operations",
             read_only_hint = true,
@@ -982,7 +994,13 @@ impl Blueprint {
         &self,
         Parameters(p): Parameters<ListParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        match self.editor.call("blueprint/operation_list", json!({"query": p.query, "operation": p.operation})).await {
+        // **`kind` goes on the wire only when it was asked for**, so the two older forms keep the exact body they
+        // always sent: a null would be a third shape for a question that has two answers.
+        let mut body = json!({"query": p.query, "operation": p.operation});
+        if let Some(kind) = &p.kind {
+            body["kind"] = json!(kind);
+        }
+        match self.editor.call("blueprint/operation_list", body).await {
             Ok(v) => Ok(CallToolResult::structured(v)),
             Err(e) => Ok(refusal(&e)),
         }
@@ -1170,8 +1188,14 @@ impl Blueprint {
                        clock: frame_ms (wall time between frames), busy_ms (work done inside one \
                        frame) and fps; a high frame_ms with a low busy_ms is the machine, not the \
                        editor. The notes section lists the sent and claimed notes (id, \
-                       holder, lease_until); pass note=<id> for that note's bundle: text, area and \
-                       margin, nearby pieces, the palette, the camera, a picture recipe and earlier notes. \
+                       holder, lease_until); pass note=<id> for that note's brief, bounded so a big map costs the same \
+                       as a small one: focus (each anchor in full — the piece, its transform, its look and \
+                       who last touched it), sentence (the note and its roles in one line), near (the \
+                       pieces within reach, capped, nearest first), far (the rest of the map counted per kind, with \
+                       in_reach_after_near saying how many of the note's own reach the cap could not name), the \
+                       kinds \
+                       they hold (where the kit's whole palette used to be) and the operations that fit the \
+                       note's Change anchors, at most eight, best match to its words first. \
                        repetition names up to 10 visible repeats (the same piece at one yaw and tip \
                        within 6 m; any yaw for a round kind), the one a player notices first first: \
                        descriptor, patched, role (clutter or structure), pieces, pairs, score; total \

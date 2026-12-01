@@ -1317,6 +1317,10 @@ struct Loaded<'w> {
     /// so a seventeenth is not one.
     pause: Option<Res<'w, crate::night_shift::AgentPause>>,
     pause_refusals: Option<Res<'w, crate::night_shift::PauseRefusals>>,
+    /// **The turn ledger**, for the before picture a note's brief carries (NS-20, #715): a claim opens a turn
+    /// and the ledger asks for that picture then, so the note reads it here rather than asking for a second
+    /// readback of the same frame. A read, so it belongs in this bundle and not in the seventeenth parameter.
+    turns: Option<Res<'w, crate::turn_ledger::TurnLedger>>,
 }
 
 /// **The parameters of `blueprint/state`.** Only the pin page is a parameter; the rest of the summary is
@@ -1328,8 +1332,9 @@ pub struct StateParams {
     pub pinned_from: usize,
     /// The first library id to name, counted in library order. `0` is the start of the list.
     pub descriptors_from: usize,
-    /// A sent or claimed note's id, to get everything needed to work it (#91): its text, area and
-    /// margin, the pieces near it, the kit's palette, the camera, how to get a picture, earlier notes.
+    /// A sent or claimed note's id, to get the bounded brief to work it (#91, #715): its `focus` (each anchor
+    /// in full), `sentence`, `near`, `far`, `kinds` and the ledger's `before` picture. Every list in it is
+    /// capped, so the answer does not grow with the map.
     pub note: Option<String>,
 }
 
@@ -1395,7 +1400,7 @@ fn editor_state(
     #[cfg(feature = "bevy_elements")] clock: Option<Res<bevy_elements::WorldClock>>,
     #[cfg(feature = "bevy_elements")] scrub: Option<Res<crate::environment::ClockScrub>>,
 ) -> Result<Value, String> {
-    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals } = loaded;
+    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns } = loaded;
     // **Is the workbench the screen?** Read once, because two fields ask it: `screen` names the screen and
     // `mode` only means anything while this holds (#601).
     // **The viewport is the marked node; the window is the widest unmarked one** ([`measure_rects`], the
@@ -1621,12 +1626,25 @@ fn editor_state(
         "ui": ui,
         "terminal": terminal_state,
         "jobs": working,
-        // **The notes an agent can claim, and with `note` the bundle to work one** (#91).
-        "notes": open.as_ref().map(|o| crate::ops_notes::state_json(
+        // **The notes an agent can claim, and with `note` the bounded brief to work one** (#91, #715).
+        "notes": open.as_ref().map(|o| crate::ops_notes::state_json_with_before(
             o,
             project.as_ref().map(|p| &p.library),
             params.note.as_deref(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+            // **The picture, with the file an agent can open** (review of #715, item 2): the ledger names a
+            // picture by its digest, and the folder it sits in is the ledger's own, so the door adds the path.
+            turns.as_deref().and_then(|ledger| {
+                let shot = ledger.open_turn_before()?;
+                let mut value = serde_json::to_value(shot).ok()?;
+                if let Some(sha) = shot.image.as_ref().map(|i| i.sha256.as_str())
+                    && let Some(path) = ledger.picture_path(sha)
+                    && let Some(object) = value.as_object_mut()
+                {
+                    object.insert("path".to_owned(), json!(path.to_string_lossy()));
+                }
+                Some(value)
+            }),
         )),
         // **The dream boards** (SG-03, #402): the open map's level, and every place that has one, each picture with its
         // caption and whether its file is on this machine. It took the place of `references`.
@@ -2316,12 +2334,37 @@ fn staged_panels(_: In<Value>, screen: Option<Res<State<crate::screen::Screen>>>
 /// **`{"operation": "data_set"}` answers for one operation** (#444): its parameters and one example call
 /// ([`crate::ops_help::help`]), a few hundred bytes — **and it is the only form that returns parameters**. The name is exact; one that is
 /// not an operation is refused naming the closest ones. `operation` and `query` are two ways to ask, and asking both is refused.
+///
+/// **`{"kind": "placement"}` filters to the family that fits what was pointed at** (#725, NS-21): the same
+/// compact rows, in registry order, ranked by `query` when one is given. `kind` with `operation` is refused —
+/// one is a filter and the other is a name — and a kind that is not one of `placement`, `cell`, `region` or
+/// `style_area` is refused naming all four.
 fn operation_list(In(p): In<serde_json::Value>) -> Result<Value, String> {
     let query = match p.get("query") {
         None | Some(Value::Null) => None,
         Some(Value::String(q)) if q.trim().is_empty() => None,
         Some(Value::String(q)) => Some(q.clone()),
         Some(other) => return Err(format!("`query` is text to search for, not {other}.")),
+    };
+    let kind = match p.get("kind") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(k)) if k.trim().is_empty() => {
+            return Err(format!(
+                "`kind` is what was pointed at — {} — and it is blank.",
+                blueprint_model::notes::AnchorKind::ALL.iter().map(|k| k.id()).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        Some(Value::String(k)) => match blueprint_model::notes::AnchorKind::named(k.trim()) {
+            Some(kind) => Some(kind),
+            None => {
+                return Err(format!(
+                    "`{}` is not a kind of thing a note points at. The kinds are {}.",
+                    k.trim(),
+                    blueprint_model::notes::AnchorKind::ALL.iter().map(|k| k.id()).collect::<Vec<_>>().join(", ")
+                ));
+            }
+        },
+        Some(other) => return Err(format!("`kind` is what was pointed at, not {other}.")),
     };
     let operation = match p.get("operation") {
         None | Some(Value::Null) => None,
@@ -2335,34 +2378,49 @@ fn operation_list(In(p): In<serde_json::Value>) -> Result<Value, String> {
         if query.is_some() {
             return Err("`operation` names one operation and `query` searches them all: ask one or the other.".to_owned());
         }
+        if kind.is_some() {
+            return Err("`operation` names one operation and `kind` filters them by what was pointed at: ask one or the other.".to_owned());
+        }
         let Some(op) = ops::find(&name) else {
             return Err(crate::ops_help::unknown(&name));
         };
         return Ok(crate::ops_help::help(op.as_ref()));
     }
-    // **A compact row: the name, one sentence of what it does, and how it is undone** (NS-10, #722).
-    // **No schema**, which is the whole point of the index; `operation=` above is where parameters are.
-    let row = |op: &dyn ops::Operation| -> Result<Value, String> {
-        Ok(json!({
-            "operation": op.name(),
-            "summary": crate::ops_help::summary(op)?,
-            "undo": match op.undo() {
-                ops::Undo::None => "none",
-                ops::Undo::Inverse => "inverse",
-                ops::Undo::Snapshot => "snapshot",
-            },
-        }))
+    // **A compact row** (NS-10, #722): `crate::ops_help::row`, the one builder, so a note's brief and this index
+    // name an operation the same way and a row without a sentence is an error in both (#725 review, item 5).
+    let row = crate::ops_help::row;
+    // **A kind filters, a query ranks, and the two compose** (#725, NS-21): `kind` alone is the family in
+    // registry order; `kind` with `query` is that family best match first. The family is the filter, never a
+    // second ranking, so a query cannot lift an operation the point does not fit.
+    let listed: Vec<Box<dyn ops::Operation>> = match kind {
+        Some(kind) => ops::fitting(kind),
+        None => ops::registry(),
     };
     let Some(query) = query else {
-        let list: Vec<Value> = ops::registry().iter().map(|op| row(op.as_ref())).collect::<Result<_, _>>()?;
-        return Ok(json!({ "total": list.len(), "operations": list }));
+        let list: Vec<Value> = listed.iter().map(|op| row(op.as_ref())).collect::<Result<_, _>>()?;
+        return Ok(match kind {
+            Some(kind) => json!({ "kind": kind.id(), "total": list.len(), "operations": list }),
+            None => json!({ "total": list.len(), "operations": list }),
+        });
     };
-    let found: Vec<Value> = ops::search(&query).iter().map(|op| row(op.as_ref())).collect::<Result<_, _>>()?;
-    Ok(json!({
-        "query": query,
-        "total": ops::registry().len(),
-        "operations": found,
-    }))
+    let found: Vec<Value> = match kind {
+        // **The family's order, ranked within it**: a query word that scores nothing leaves an operation out,
+        // and a tie keeps the order `fitting` gave — so a word can never lift in what the point does not fit.
+        Some(_) => {
+            let scored = ops::search(&query);
+            let family: Vec<&str> = listed.iter().map(|op| op.name()).collect();
+            scored
+                .iter()
+                .filter(|op| family.contains(&op.name()))
+                .map(|op| row(op.as_ref()))
+                .collect::<Result<_, _>>()?
+        }
+        None => ops::search(&query).iter().map(|op| row(op.as_ref())).collect::<Result<_, _>>()?,
+    };
+    Ok(match kind {
+        Some(kind) => json!({ "kind": kind.id(), "query": query, "total": listed.len(), "operations": found }),
+        None => json!({ "query": query, "total": ops::registry().len(), "operations": found }),
+    })
 }
 
 /// **`blueprint/operation_preview` — what an operation would change, and nothing changed.**
@@ -4114,10 +4172,18 @@ impl Plugin for OpsBridgePlugin {
         app.add_debug_command(
             DebugCommandInfo::new(
                 "blueprint/operation_list",
-                "Every operation this editor knows, with its parameters' JSON schema and how it is \
-                 undone. Read this before calling `blueprint/operation_apply`.",
+                "The operation index: each operation's name, one sentence of what it does and how it is \
+                 undone, with no parameters. `query` searches them best first, `operation` answers for one \
+                 with its parameters and an example, and `kind` filters to the family that fits what a note \
+                 points at (placement, cell, region or style_area). Read this before calling \
+                 `blueprint/operation_apply`.",
             )
-            .example(json!({})),
+            .params(
+                "query: words to search for, best match first. operation: one operation's exact name, for its \
+                 parameters and one example call. kind: placement, cell, region or style_area, the family that \
+                 fits what was pointed at. Ask with one of the three, or query with kind.",
+            )
+            .example(json!({"kind": "placement"})),
             operation_list,
         );
 
