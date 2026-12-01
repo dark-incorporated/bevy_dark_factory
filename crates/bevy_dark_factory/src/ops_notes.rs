@@ -1402,8 +1402,11 @@ impl Operation for NoteStop {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WidenParams {
-    pub id: String,
+    /// The note to widen. `None` only for the undo, which names the note inside [`Self::restore`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// The pieces to add as Change anchors, by id as the map names them.
+    #[serde(default)]
     pub pieces: Vec<String>,
     /// Undo only: what the note's anchors and site were before the widening, put back whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1436,7 +1439,6 @@ impl NoteWiden {
             return Err(Refusal::new("no map is open, so there is no note to widen. Nothing was changed."));
         };
         let mut notes = Notes::load(&path).map_err(Refusal::new)?;
-        let before = notes.get(&p.id).cloned();
         let summary;
         let inverse;
         if let Some(restore) = &p.restore {
@@ -1446,36 +1448,38 @@ impl NoteWiden {
                 .position(|n| n.id == restore.id)
                 .ok_or_else(|| Refusal::new(format!("note {} is gone, so the widening was not taken back.", restore.id)))?;
             let id = restore.id.clone();
+            // **The redo is the widening itself**, so Cmd+Z on the undo puts it back: the inverse of
+            // this dispatch is the note as the undo found it.
+            let widened = notes.notes[at].clone();
             notes.notes[at] = (**restore).clone();
             summary = format!("took back the widening of note {id}");
-            inverse = json!({});
+            inverse = json!({"restore": widened});
         } else {
+            let id = p.id.clone().ok_or_else(|| Refusal::new("note_widen names the note by `id`. Nothing was changed."))?;
             if ctx.source == crate::ops::Source::Agent {
                 return Err(Refusal::new(format!(
                     "note_widen is the person's: a person widens a note to the things the fence named, so an \
                      agent cannot widen the one it holds. Ask with note_ask and say what you need beside \
-                     note {}. Nothing was changed.",
-                    p.id
+                     note {id}. Nothing was changed."
                 )));
             }
             // **Each named piece must stand on this map**: a widening to an id nothing carries would
             // leave the note pointing at a thing nobody can work, and the fence would keep refusing.
             let mut pieces = Vec::with_capacity(p.pieces.len());
-            for id in &p.pieces {
+            for piece in &p.pieces {
                 let cell = |v: f32| (v / blueprint_model::grid::TILE).floor() as i32;
-                let Some(placed) = open.map.placements.iter().find(|x| &x.id == id) else {
+                let Some(placed) = open.map.placements.iter().find(|x| &x.id == piece) else {
                     return Err(Refusal::new(format!(
-                        "the map has no placement {id}, so note {} was not widened. Nothing was changed.",
-                        p.id
+                        "the map has no placement {piece}, so note {id} was not widened. Nothing was changed."
                     )));
                 };
-                pieces.push(notes::Outside { id: id.clone(), cell: (cell(placed.at.0), cell(placed.at.1)) });
+                pieces.push(notes::Outside { id: piece.clone(), cell: (cell(placed.at.0), cell(placed.at.1)) });
             }
-            let added = notes.widen(&p.id, pieces).map_err(Refusal::new)?;
+            let before = notes.get(&id).cloned();
+            let added = notes.widen(&id, pieces).map_err(Refusal::new)?;
             let count = added.len();
             summary = format!(
-                "widened note {} to {count} thing{}: {}",
-                p.id,
+                "widened note {id} to {count} thing{}: {}",
                 if count == 1 { "" } else { "s" },
                 added.join(", ")
             );

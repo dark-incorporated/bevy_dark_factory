@@ -98,7 +98,7 @@ fn bytes(app: &bevy::prelude::App) -> (Vec<u8>, Vec<u8>) {
     let open = app.world().resource::<OpenMap>();
     let project = app.world().resource::<Project>();
     let map = std::fs::read(&open.map_path).unwrap_or_else(|e| panic!("the map file: {e}"));
-    let log = std::fs::read(ops::oplog_path(&project)).unwrap_or_default();
+    let log = std::fs::read(ops::oplog_path(project)).unwrap_or_default();
     (map, log)
 }
 
@@ -185,6 +185,28 @@ fn the_persons_widening_of_the_piece_beside_makes_the_same_write_land() {
     assert_eq!(fence_answer(&c), None, "the person widened the note to the piece the write touches");
     let mut c = editor_ctx(&app);
     run(&mut c, "placement_set_yaw", the_write());
+
+    // **And the widening itself is undone in one step**, through the log's own undo: `note_widen`
+    // answers with an inverse, and Cmd+Z on it dispatches that inverse — the note as it stood.
+    let widen_line = ops::read_entries_strict(&c.project.clone().expect("a project"), "which line the widening left")
+        .unwrap_or_else(|e| panic!("{}", e.0))
+        .into_iter()
+        .filter(|e| e.op == "note_widen")
+        .map(|e| e.operation_id)
+        .next()
+        .expect("the widening is a line of the log");
+    let mut c = editor_ctx(&app);
+    ops::undo(&mut c, Some(&widen_line)).unwrap_or_else(|e| panic!("the widening's own undo was refused: {}", e.0));
+    if let Some(open) = c.open.take() {
+        *app.world_mut().resource_mut::<OpenMap>() = open;
+    }
+    let on_disk = blueprint_model::notes::Notes::load(&path).unwrap_or_else(|e| panic!("{e}"));
+    let note = on_disk.get("n1").expect("the note is still on the map");
+    assert!(
+        !note.anchors.iter().any(|a| a.subject.placement() == Some(BESIDE)),
+        "the undo took the widened anchor back: {:?}",
+        note.anchors
+    );
 }
 
 /// **4. The card offers the widening, and its press is the person's `note_widen`.**
@@ -196,7 +218,7 @@ fn the_persons_widening_of_the_piece_beside_makes_the_same_write_land() {
 #[test]
 fn the_note_card_offers_the_widening_and_its_press_adds_the_piece() {
     use bevy::prelude::*;
-    use bevy_dark_factory::editor::{EditorState, NoteLeaseButton};
+    use bevy_dark_factory::editor::NoteLeaseButton;
     use bevy_dark_factory::note_card::NoteCard;
 
     let root = root("card_offers");
@@ -237,7 +259,6 @@ fn the_note_card_offers_the_widening_and_its_press_adds_the_piece() {
         app.update();
     }
 
-    eprintln!("WIDENING STATE: {:?}", app.world().resource::<bevy_dark_factory::editor::EditorState>().widening);
     // **The card is open on the held note** — the person opened it, the state a person is in when the
     // agent's write was refused — and it carries the Widen button.
     app.world_mut().resource_mut::<bevy_dark_factory::note_card::NoteCards>().open("n1");
@@ -249,28 +270,6 @@ fn the_note_card_offers_the_widening_and_its_press_adds_the_piece() {
         let mut q = world.query::<(Entity, &NoteCard)>();
         q.iter(world).map(|(e, c)| (e, c.0.clone())).next()
     };
-    eprintln!(
-        "PILLS {:?} OPEN {:?} CARDS {:?} LEASES {:?} NOTES {:?}",
-        {
-            let world = app.world_mut();
-            let mut q = world.query_filtered::<Entity, bevy::prelude::With<bevy_dark_factory::note_card::NotePill>>();
-            q.iter(world).count()
-        },
-        app.world().resource::<bevy_dark_factory::note_card::NoteCards>().open_of(app.world().resource::<bevy_dark_factory::notes_view::NotesView>().notes()),
-        {
-            let world = app.world_mut();
-            let mut q = world.query::<Entity>();
-            let _ = &mut q;
-            let mut q = world.query_filtered::<Entity, bevy::prelude::With<NoteCard>>();
-            q.iter(world).count()
-        },
-        {
-            let world = app.world_mut();
-            let mut q = world.query::<&NoteLeaseButton>();
-            q.iter(world).map(|b| (b.op, b.widen.clone())).collect::<Vec<_>>()
-        },
-        app.world().resource::<bevy_dark_factory::notes_view::NotesView>().notes().notes.len(),
-    );
     let widen: Vec<(Entity, NoteLeaseButton)> = {
         let world = app.world_mut();
         let mut q = world.query::<(Entity, &NoteLeaseButton)>();
@@ -285,7 +284,7 @@ fn the_note_card_offers_the_widening_and_its_press_adds_the_piece() {
         let mut at = widen[0].0;
         let mut reached = false;
         for _ in 0..10 {
-            let Ok(parent) = parents.get(&app.world(), at) else { break };
+            let Ok(parent) = parents.get(app.world(), at) else { break };
             at = parent.parent();
             if at == card_entity {
                 reached = true;
@@ -309,5 +308,4 @@ fn the_note_card_offers_the_widening_and_its_press_adds_the_piece() {
         note.anchors
     );
     assert!(note.history.iter().any(|e| matches!(&e.what, blueprint_model::notes::What::Widened { .. })), "the note's history records the widening");
-    let _ = app.world().resource::<EditorState>();
 }

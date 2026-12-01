@@ -109,7 +109,7 @@ layouts are per workspace rather than one shared one:
 | Workspace | Default | Panels |
 |---|---|---|
 | Project | the page takes the centre (#694) | the project page: maps, kits and the agent guide, inside the workbench (NV-08, #385). `Screen::Project` stays the page of a project with no door open (chosen on the launcher, or Close project) |
-| Map | inspector 22%, viewport, library | viewport, outliner, inspector, place, notes, checks. **A note is a pill at its anchor that opens a card there** (NS-12, #708): the NOTES section stays as the index, and its rows frame the anchor and open the card |
+| Map | inspector 22%, viewport, library | viewport, outliner, inspector, place, notes, checks. **A note is a pill at its anchor that opens a card there** (NS-12, #708): the NOTES section stays as the index, and its rows frame the anchor and open the card. A refusal that names pieces outside a note puts **Widen to N things** on that card, which adds them as Change anchors — the person's answer to a fence, and the one note verb an agent may not call (NS-13, #713) |
 | World | viewport over the inspector | terrain, and the environment, lights and light map in a build that has those crates (NV-08, #385). `WATER` and `FOREST` list what the map's plan and forest files hold; they are placed on the terrain line (NV-11, #393, #394) |
 | Kit | inspector 30%, viewport, library | Meshes, Tiles, Compose, and the library browser (UI-52), asked for by View ▸ Show library, which is offered only in Kit and no longer toggles a section of the Map's inspector (NV-08, #385) |
 | Animation | inspector 28%, viewport, library | the rig bench |
