@@ -328,6 +328,13 @@ pub fn spawn_the_block(commands: &mut Commands, pause: bool, here: bool) -> Enti
                 Name::new("audit rows"),
                 (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class()),
             ));
+            // **The agent's question about an undo** (#744): a row per question with the lines the undo would take and the
+            // person's Yes and No, filled by `undo_ask_view` from the log.
+            block.spawn((
+                crate::undo_ask_view::UndoAskRows,
+                Name::new("undo ask rows"),
+                (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class()),
+            ));
         })
         .id()
 }

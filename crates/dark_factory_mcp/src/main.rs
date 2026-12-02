@@ -2397,8 +2397,9 @@ impl Blueprint {
         description = "Take back one change made through blueprint_apply_operation. Pass \
                        operation_id, the id that call returned; omit it to take back the newest \
                        change the agent made that has not been taken back — never a person's, so an \
-                       agent cannot revert the crate a person just dragged; naming an id takes that \
-                       change back, whoever made it. The editor applies the inverse the change recorded, writes \
+                       agent cannot revert the crate a person just dragged; naming the id of a \
+                       person's change takes it back only after the person has answered yes to an \
+                       undo_ask about it (the refusal says so); an agent's own change needs no ask. The editor applies the inverse the change recorded, writes \
                        the data file, and appends a new log line naming the line it undoes; the \
                        log is never edited. Refuses, and changes nothing, when the change was \
                        already undone, when a newer change to the same ground exists — the same \

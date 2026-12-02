@@ -317,6 +317,17 @@ impl EditorState {
         self.undo.len()
     }
 
+    /// **The operation-log line the newest undo entry stands for**, when it has one (#744).
+    ///
+    /// A logged change, a pin and a settings change each name their line; a click's placement, a group and every
+    /// other entry record none, so there is nothing an agent could ask about and `None` is the answer.
+    pub fn newest_undo_line(&self) -> Option<&str> {
+        match self.undo.last()? {
+            Undo::Logged { line, .. } | Undo::Pin { line, .. } | Undo::Settings { line, .. } if !line.is_empty() => Some(line),
+            _ => None,
+        }
+    }
+
     /// **The newest undo, named**, for the INSPECTOR's UNDO row and `blueprint/state`.
     pub fn undo_next(&self, map: &blueprint_model::map::Map) -> Option<String> {
         self.undo.last().map(|op| op.describe(map, false))
@@ -3248,6 +3259,9 @@ impl Plugin for EditorPlugin {
         // **The AGENT block's rows** (#354): the list a wish is a row of, its answers, and the status
         // band's count of them while the block is hidden. Beside the block because it fills the block.
         app.add_plugins(crate::wish_view::WishViewPlugin);
+        // **The agent's question about an undo** (#744): a row in the block with the lines the undo would take and the
+        // person's yes or no.
+        app.add_plugins(crate::undo_ask_view::UndoAskViewPlugin);
         // **The person's audit** (DL-07, #466): a few questions a week, answered in one press, as the human holdout.
         app.add_plugins(crate::audit_view::AuditPlugin);
         // **The watched rebuild** (GD-09, #371): `game_build`, its background job, its problems and the
