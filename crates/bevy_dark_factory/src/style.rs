@@ -57,6 +57,10 @@ pub const STYLE_VERSION: u32 = 1;
 /// The reload registry's kind for every style layer (`blueprint_model::reload::KINDS`).
 pub const KIND: &str = "editor_style";
 
+/// **The least opaque a floating dock may be** (UX-43, #765): half. Harrison et al. 1995 (`10.1145/215585.215669`)
+/// found 50 per cent and fully opaque about equally good and 90 per cent transparent unusable.
+pub const FLOAT_ALPHA_FLOOR: f32 = 0.5;
+
 /// **A project's style layer**, under the project's blueprint directory, beside its `editor.yaml` settings.
 pub const PROJECT_FILE: &str = "editor_style.yaml";
 
@@ -203,6 +207,12 @@ pub struct LayoutMetrics {
     /// **How far a ground fill steps back (its alpha) while the shortcut key is held**, so a badge is plainly
     /// the nearest thing and the panel plainly behind it. Only the fill: words keep their opacity.
     pub ground_held: f32,
+    /// **A floating dock's fill, as an alpha** (UX-43, #765): a dock the person has floated over the room is drawn
+    /// this opaque, and never under [`FLOAT_ALPHA_FLOOR`] — *"In most cases transparency levels of 50% and 0%
+    /// (opaque) seem to work about equally well"*, and 90 per cent transparent was unusable (Harrison et al. 1995,
+    /// `10.1145/215585.215669`). A style file giving a value outside that range is refused naming this field
+    /// ([`read_layer`]) and the last good value stays.
+    pub float_alpha: f32,
     /// How far the world's own wireframe steps back (its alpha) while the shortcut key is held: deeper than a
     /// ground, because a line crossing a badge reads as a leader.
     pub world_held: f32,
@@ -241,6 +251,7 @@ impl Default for LayoutMetrics {
             snip_edge_w: 3.0,
             edge_w: 1.0,
             ground_held: 0.55,
+            float_alpha: 0.88,
             world_held: 0.25,
             window_min_w: 1024.0,
             window_min_h: 640.0,
@@ -604,7 +615,19 @@ pub fn read_layer(name: &str, text: &str) -> Result<StyleLayer, Refusal> {
         .iter()
         .filter_map(|rule| at.get(&format!("rules.{}", rule.selector.text())).map(|line| (rule.selector.text().to_owned(), *line)))
         .collect();
-    Ok(StyleLayer { name: name.to_owned(), skin, metrics: section("metrics"), seed, rules, lines })
+    let metrics = section("metrics");
+    // **A floating dock is never under half opaque**, so a layer that says otherwise is refused by the field's name,
+    // the way a seed that cannot be read is (#754): the layer keeps its last good reading and the sheet's sum is
+    // not touched.
+    if let Some(alpha) = metrics.get("layout").and_then(|layout| layout.get("float_alpha")).and_then(Value::as_f64)
+        && !(f64::from(FLOAT_ALPHA_FLOOR)..=1.0).contains(&alpha)
+    {
+        return Err(refuse(
+            Some("metrics.layout.float_alpha"),
+            format!("float_alpha {alpha} is outside {FLOAT_ALPHA_FLOOR} to 1: a floating dock is never under half opaque"),
+        ));
+    }
+    Ok(StyleLayer { name: name.to_owned(), skin, metrics, seed, rules, lines })
 }
 
 /// Lays `over`'s keys onto `under`; a key named in `deep` merges one level further (its own keys replace).

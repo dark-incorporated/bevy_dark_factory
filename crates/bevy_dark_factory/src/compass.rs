@@ -86,8 +86,28 @@ impl Plugin for CompassPlugin {
         // `Update`, not `FixedUpdate`: this is chrome, and it follows a camera that eases.
         .add_systems(
             Update,
-            (follow_the_camera, show_by_tab).run_if(in_state(crate::screen::Screen::Editor)),
+            (follow_the_camera, show_by_tab, keep_clear_of_floating_docks).run_if(in_state(crate::screen::Screen::Editor)),
         );
+    }
+}
+
+/// **The gizmo stands in the corner the Floating docks leave** (UX-43, #765): its inset from the viewport's left edge is the
+/// padding plus the share of the viewport's width a Floating left dock covers, so a dock drawn over the room does not sit on
+/// the gizmo. Written only when it differs.
+fn keep_clear_of_floating_docks(
+    cover: Option<Res<crate::dock_float::RoomCover>>,
+    frame: Option<Res<crate::chrome::Frame>>,
+    laid: Query<&bevy::ui::ComputedNode>,
+    mut gizmos: Query<&mut bevy_gooey::PlacedAt, With<Compass>>,
+) {
+    let (Some(cover), Some(frame)) = (cover, frame) else { return };
+    let Ok(viewport) = laid.get(frame.viewport) else { return };
+    let wide = viewport.size().x * viewport.inverse_scale_factor();
+    let left = Val::Px(space(STEP_PAD) + cover.left * wide);
+    for mut at in &mut gizmos {
+        if at.0.left != left {
+            at.0.left = left;
+        }
     }
 }
 

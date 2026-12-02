@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-02
 
+- **ux-43-docks-float** `5022f4cce4` Docks float over the room: unpin a dock and it stays its width over the art, never under half opaque; pin docks it, fold sends it to its rail *No clip: visible, not yet recorded: fleet worker*
 - **ux10-ask-before-undo** `734805bece` The agent asks before it undoes a person's edit: undo_ask and undo_answer, a row in the AGENT block with the lines the undo would take, and edit.undo held the same way *No clip: visible, not yet recorded: fleet worker*
 - **one-line-of-chrome** `818bcfae` The folded bands show one 24 px line: the editor's menu, the project, map, workspace, selection, the Art control, the problems and jobs counts and one overflow glyph (#768) *No clip: visible, not yet recorded: fleet worker*
 - **ux-45-pie-at-the-cursor** `1927dc57` A right-press on a piece, a note or a library row opens a pie of eight verbs at the pointer, in fixed places (UX-45, #767) *No clip: visible, not yet recorded: fleet worker*

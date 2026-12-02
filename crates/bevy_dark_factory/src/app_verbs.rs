@@ -248,11 +248,15 @@ fn reset_the_layout(world: &mut World) {
         }
     }
     if let Some(settings) = world.get_resource_mut::<crate::settings::EditorSettings>() {
-        settings.into_inner().workspace_layout.remove(workspace.id());
+        let settings = settings.into_inner();
+        settings.workspace_layout.remove(workspace.id());
+        // **The pins go with the arrangement** (UX-43, #765): a reset is the workspace as it opens.
+        settings.dock_floats.remove(workspace.id());
     }
     let Some(file) = world.get_resource::<crate::settings::UserSettingsFile>().map(|f| f.0.clone()) else { return };
     if let Err(why) = crate::setting_catalogue::edit_layer(&file, |layer| {
         layer.workspace_layout.remove(workspace.id());
+        layer.dock_floats.remove(workspace.id());
         Ok(())
     }) {
         world.resource_mut::<EditorState>().status.problem(format!("cannot reset the layout: {why}"));

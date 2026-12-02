@@ -4208,10 +4208,12 @@ fn frame_view(
     mut following: Option<ResMut<crate::follow::Following>>,
     keys_live: Option<Res<crate::keys::Live>>,
     time: Res<bevy::time::Time<bevy::time::Real>>,
+    cover: Option<Res<crate::dock_float::RoomCover>>,
 ) -> Result<Value, String> {
     fn refused(why: impl Into<String>) -> Value {
         json!({"outcome": "refused", "why": why.into()})
     }
+    let cover = cover.as_deref().copied().unwrap_or_default();
     let (Some(project), Some(open), Some(mut rig)) = (project, open, rig) else {
         return Ok(refused("no map is open, so there is nothing to frame"));
     };
@@ -4271,7 +4273,7 @@ fn frame_view(
             },
         }));
     }
-    let (focus, height) = crate::editor::apply_frame(&mut rig, &framing, aspect, &open, crate::view::FRAME_MARGIN);
+    let (focus, height) = crate::editor::apply_frame(&mut rig, &framing, aspect, &open, crate::view::FRAME_MARGIN, cover);
     if let Some(mut state) = state {
         state.status.note(format!(
             "an agent framed {} ({:.0} x {:.0} m)",

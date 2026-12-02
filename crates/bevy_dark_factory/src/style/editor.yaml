@@ -118,6 +118,7 @@ metrics:
     snip_edge_w: 3.0
     edge_w: 1.0
     ground_held: 0.55          # a ground's alpha while the shortcut key is held
+    float_alpha: 0.88          # a floating dock's fill alpha; a file under 0.5 is refused by name (Harrison et al. 1995)
     world_held: 0.25           # the world's wireframe's alpha while it is held
     window_min_w: 1024.0
     window_min_h: 640.0

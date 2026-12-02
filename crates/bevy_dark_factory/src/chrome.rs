@@ -1266,6 +1266,7 @@ fn light_the_focused_panel(mut panels: Query<(&mut BorderColor, Has<Focused>), W
 /// The floor is the sheet's `dock_min_w` per side. A window narrower than the two floors can afford does not
 /// get a smaller interface, it gets the viewport it has left — the docks cannot lie about their
 /// content by becoming narrower than a row.
+#[allow(clippy::too_many_arguments)]
 fn fit_docks_to_the_window(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     ui_scale: Res<UiScale>,
@@ -1274,6 +1275,7 @@ fn fit_docks_to_the_window(
     collapsed: Query<(), (With<ShellSplit>, With<bevy_gooey::SplitSaved>)>,
     bars: Query<&ComputedNode, With<crate::activity_bar::ActivityBar>>,
     workspace: Option<Res<crate::workspace::Workspace>>,
+    floating: Option<Res<crate::dock_float::FloatingDocks>>,
 ) {
     let Ok(window) = windows.single() else {
         return;
@@ -1305,9 +1307,13 @@ fn fit_docks_to_the_window(
     // collapse and move the viewport again when a peek showed the panel. The panel is out of the layout (its dock is
     // `Display::None`) and is what the right dock's share was worked out against, so that is still the answer.
     let left_stands = !collapsed.is_empty();
+    // **A Floating dock is not the row's demand** (UX-43, #765): it is over the room and keeps the width it had.
+    let floats = floating.as_deref().map_or([false; 2], |f| {
+        [f.left == crate::dock_float::Over::Floating, f.right == crate::dock_float::Over::Floating]
+    });
     for (want, node, _, computed) in &panels {
         let counted = node.display != Display::None && (computed.size().x > 0.0 || (left_stands && want.side == Side::Left));
-        if !counted || (centred && want.side == Side::Left) {
+        if !counted || (centred && want.side == Side::Left) || floats[usize::from(want.side == Side::Right)] {
             continue;
         }
         let side = usize::from(want.side == Side::Right);
@@ -1350,6 +1356,9 @@ fn fit_docks_to_the_window(
         // ([`the_left_panel_follows_its_pane`]); writing its width here too would be two systems
         // disagreeing about one number every frame.
         if (person_owns_the_split || centred) && want.side == Side::Left {
+            continue;
+        }
+        if floats[usize::from(want.side == Side::Right)] {
             continue;
         }
         // **The dock's wish is its widest panel's**, so every panel in a dock keeps the same fraction of
@@ -3910,6 +3919,7 @@ fn paint_name_box(
 /// the viewport's edge that is the interface, so it answers the pointer there; an open split's does not.
 ///
 /// **Idempotent**, because the frame is spawned on each door.
+#[allow(clippy::too_many_arguments)]
 fn adopt_the_shell_split(
     mut commands: Commands,
     frame: Option<Res<Frame>>,
@@ -3918,6 +3928,7 @@ fn adopt_the_shell_split(
     has_hover: Query<(), With<Hovered>>,
     pickable: Query<&bevy::picking::Pickable>,
     tree: (Query<&Children>, Query<&ChildOf>),
+    floating_docks: Query<(), With<crate::dock_float::FloatingDock>>,
 ) {
     let (children, parents) = tree;
     let Some(frame) = frame else { return };
@@ -3954,6 +3965,10 @@ fn adopt_the_shell_split(
         let [first, second] = panes[..] else { continue };
         for (pane, region) in [(first, frame.left), (second, frame.viewport)] {
             if parents.get(region).map(|p| p.parent()) == Ok(pane) {
+                continue;
+            }
+            // A Floating left dock was moved onto the body on purpose ([`crate::dock_float::float_the_docks`]).
+            if floating_docks.contains(region) {
                 continue;
             }
             commands.entity(region).insert(ChildOf(pane));
@@ -4081,6 +4096,10 @@ fn the_left_panel_follows_its_pane(
     }
     let Some(frame) = frame else { return };
     let Ok(pane) = parents.get(frame.left).map(|p| p.parent()) else { return };
+    // A Floating left dock stands on the body, not in a pane: its width is its own ([`crate::dock_float`]).
+    if pane == frame.body {
+        return;
+    }
     let Ok(node) = panes.get(pane) else { return };
     let wide = node.size().x * node.inverse_scale_factor();
     if wide <= 0.0 {
@@ -5113,6 +5132,7 @@ fn stand_down_the_back_chord(
 /// Compares before writing: `BackgroundColor` is change-detected, and touching every panel every
 /// frame would mark the whole interface dirty sixty times a second for one held key
 /// (`tests/no_system_writes_every_frame.rs`).
+#[allow(clippy::type_complexity)]
 pub fn dim_the_ground(
     keyboard: Res<ButtonInput<KeyCode>>,
     live: Res<keys::Live>,
@@ -5121,11 +5141,13 @@ pub fn dim_the_ground(
     // `panel_root`'s six callers have no `Res<GooeySkin>`. A `None` skin (a headless harness that
     // never ran `EditorUiPlugin`) keeps the constant, which is the shipped table.
     skin: Option<Res<bevy_gooey::GooeySkin>>,
-    mut grounds: Query<(&Ground, Option<&PanelGround>, Option<&BandGround>, &mut BackgroundColor)>,
+    mut grounds: Query<(&Ground, Option<&PanelGround>, Option<&BandGround>, Option<&PanelWidth>, &mut BackgroundColor)>,
+    floating: Option<Res<crate::dock_float::FloatingDocks>>,
 ) {
     let held = keys::pressed(&keyboard, *live, keys::Action::Shortcuts);
     let fills = PanelFills::of(skin.as_deref());
-    for (ground, is_panel, is_band, mut bg) in &mut grounds {
+    let floats = crate::style::metrics().layout.float_alpha.clamp(crate::style::FLOAT_ALPHA_FLOOR, 1.0);
+    for (ground, is_panel, is_band, width, mut bg) in &mut grounds {
         // A panel's and a band's rest colour follow the skin; anything else carries its own. Reading
         // the skin *here* rather than at spawn is what makes a theme edit reach a panel that was built
         // before it — the whole point of a skin being data.
@@ -5136,6 +5158,12 @@ pub fn dim_the_ground(
         } else {
             ground.0
         };
+        // **A panel on a dock drawn over the room is the sheet's `float_alpha` and never under half** (UX-43, #765): the
+        // room shows through enough to be read as a room, and the panel stays as legible as 50 per cent transparency leaves it
+        // (Harrison et al. 1995, 10.1145/215585.215669).
+        let over = is_panel.is_some()
+            && width.zip(floating.as_deref()).is_some_and(|(width, floating)| floating.of(width.side) != crate::dock_float::Over::Not);
+        let rest = if over { rest.with_alpha(rest.alpha() * floats) } else { rest };
         let want = if held { rest.with_alpha(rest.alpha() * crate::style::metrics().layout.ground_held) } else { rest };
         if bg.0 != want {
             bg.0 = want;

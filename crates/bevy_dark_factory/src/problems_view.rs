@@ -310,8 +310,10 @@ fn on_problem_go_to(
     state: Option<ResMut<EditorState>>,
     rig: Option<ResMut<Rig>>,
     cameras: Query<&Camera, With<MainCamera>>,
+    cover: Option<Res<crate::dock_float::RoomCover>>,
 ) {
     let Ok(go) = buttons.get(activate.entity) else { return };
+    let cover = cover.as_deref().copied().unwrap_or_default();
     let (Some(open), Some(mut lock), Some(mut selection), Some(mut state)) = (open, lock, selection, state) else { return };
     let ids: Vec<String> = go.pieces.iter().filter(|id| open.map.placements.iter().any(|p| &p.id == *id)).cloned().collect();
     let Some(primary) = ids.first().and_then(|id| open.map.placements.iter().find(|p| p.id == *id)) else {
@@ -331,7 +333,7 @@ fn on_problem_go_to(
     };
     match resolve_frame(&FrameTarget::Placements(ids), &project, &open, None) {
         Ok(frame) => {
-            apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN);
+            apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
             state.status.note(format!("went to {joined}"));
         }
         Err(why) => state.status.problem(why),
