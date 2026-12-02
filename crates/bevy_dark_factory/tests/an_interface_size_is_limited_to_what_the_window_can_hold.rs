@@ -16,7 +16,7 @@
 //! | 480  | 100% | 1.00 | 1.25 |
 //! | 480  | 150% | 0.75 | 1.00 |
 //! | 480  | 200% | 0.50 | 0.75 |
-//! | 802 (the capture's) | 100% | 2.00 | 2.25 |
+//! | 802 (the capture's) | 100% | 1.75 | 2.00 |
 //! | 802  | 150% | 1.50 | 1.75 |
 //! | 802  | 200% | 1.00 | 1.25 |
 //! | 1200 | 100% | 2.75 | 3.00 |
@@ -42,12 +42,23 @@ const WIDTH: f32 = 1280.0;
 
 /// `(window height, text size, largest size the floors held at, first size they failed at)`: the measured table above. `None` where the measured
 /// grid is not a ladder (text 300%), so only the lower bound is a measurement.
+///
+/// **The table is a measurement of the layout, not a copy of the function's answers.** Its numbers are
+/// `surface::LAYOUT_BY_TEXT_SIZE`'s `need` at the text size plus the Kit's tab row, which
+/// `a_panel_census_at_five_scales_over_populated_content::the_layout_table_behind_the_limit_is_what_the_layout_measures`
+/// re-measures from the drawn layout on every run (a row may stand at most 8 layout units above the
+/// reading and 0.5 below it) — so a row that drifted from the layout fails that test before this one
+/// reads it. At text 100% that is 307 + 35 = 342 layout units, and the capture's 802 px window holds
+/// `802 / (1.2 * 342) = 1.954`, which is why its row holds at 1.75 and first fails at 2.00. That the
+/// floors hold in the real editor at the limit the function gives is proved separately, by
+/// `the_floors_hold_in_a_shorter_and_a_taller_window_at_the_top_of_the_range` in the census file
+/// (`a_panel_census_at_five_scales_over_populated_content.rs`), which draws every window height at the top of the range and reads the census's own floors.
 const MEASURED: [(f32, f32, f32, Option<f32>); 12] = [
     (480.0, 1.0, 1.0, Some(1.25)),
     (480.0, 1.5, 0.75, Some(1.0)),
     (480.0, 2.0, 0.5, Some(0.75)),
     (480.0, 3.0, 0.5, None),
-    (802.0, 1.0, 2.0, Some(2.25)),
+    (802.0, 1.0, 1.75, Some(2.0)),
     (802.0, 1.5, 1.5, Some(1.75)),
     (802.0, 2.0, 1.0, Some(1.25)),
     (802.0, 3.0, 0.5, None),
@@ -138,14 +149,14 @@ fn the_slider_says_when_the_window_limits_it_and_stops_when_it_does_not() {
     for _ in 0..6 {
         app.update();
     }
-    // 802 px, text 100%: the measured floors held at 2.00 and failed at 2.25.
+    // 802 px, text 100%: the floors held at 1.75 and failed at 2.00, so the window says it limits to between the two.
     let said = note(&mut app);
     let percent: u32 = said
         .strip_prefix("Limited to ")
         .and_then(|rest| rest.strip_suffix("% by this window."))
         .and_then(|n| n.parse().ok())
         .unwrap_or_else(|| panic!("the line is not 'Limited to N% by this window.': {said:?}"));
-    assert!((200..225).contains(&percent), "{said}");
+    assert!((175..200).contains(&percent), "{said}");
     // The editor draws at that size, and the choice is still the person's.
     let drawn = app.world().resource::<UiScale>().0;
     assert!((drawn - 1.2 * percent as f32 / 100.0).abs() < 0.03, "UiScale {drawn} for {said}");

@@ -141,7 +141,7 @@ impl AddParams {
         json!({
             "type": "object",
             "additionalProperties": false,
-            "description": "Leave a draft note on one or more anchors of the map (a piece, a cell, a region or a style area), each a Change to work or a Like to match, for an agent to work.",
+            "description": "Leave a draft note on one or more anchors (a placement, a cell, a region, a style area or a library piece), each a Change to work or a Like to match, for an agent to work.",
             "required": ["text", "anchors"],
             "properties": {
                 "anchors": {
@@ -151,12 +151,13 @@ impl AddParams {
                         "type": "object", "additionalProperties": false, "required": ["subject", "role"],
                         "properties": {
                             "subject": {
-                                "description": "One of `{placement: id}`, `{cell: [x, z]}`, `{region: {rect: [x0, z0, x1, z1]}}` in map metres, or `{style_area: path}`.",
+                                "description": "One of `{placement: id}`, `{cell: [x, z]}`, `{region: {rect: [x0, z0, x1, z1]}}` in map metres, `{style_area: path}`, or `{library_piece: id}` for a piece in the kit.",
                                 "oneOf": [
                                     {"type": "object", "additionalProperties": false, "required": ["placement"], "properties": {"placement": {"type": "string"}}},
                                     {"type": "object", "additionalProperties": false, "required": ["cell"], "properties": {"cell": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2}}},
                                     {"type": "object", "additionalProperties": false, "required": ["region"], "properties": {"region": {"type": "object", "additionalProperties": false, "required": ["rect"], "properties": {"rect": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}}}}},
-                                    {"type": "object", "additionalProperties": false, "required": ["style_area"], "properties": {"style_area": {"type": "string"}}}
+                                    {"type": "object", "additionalProperties": false, "required": ["style_area"], "properties": {"style_area": {"type": "string"}}},
+                                    {"type": "object", "additionalProperties": false, "required": ["library_piece"], "properties": {"library_piece": {"type": "string", "description": "The library piece's id, as the Kit's shelf and `library.yaml` name it."}}}
                                 ]
                             },
                             "role": {"type": "string", "enum": ["change", "like"], "description": "`change` is the thing to act on; `like` is the model the person is matching, read and never written."}
@@ -1116,6 +1117,7 @@ pub(crate) fn footprint(e: &crate::ops::Entry, map: &blueprint_model::map::Map) 
             op: e.operation_id.clone(),
             placements: map.placements.iter().map(|p| p.id.clone()).collect(),
             cells: Vec::new(),
+            ..Default::default()
         };
     };
     let (mut placements, mut cells) = match op.footprint(e, map) {
@@ -1123,11 +1125,29 @@ pub(crate) fn footprint(e: &crate::ops::Entry, map: &blueprint_model::map::Map) 
         crate::ops::Footprint::Named { rows, cells, .. } => (rows, cells),
         crate::ops::Footprint::Map => (map.placements.iter().map(|p| p.id.clone()).collect(), Vec::new()),
     };
+    // **The piece a library change names is the row it declares** (#732, #737): a library piece has no
+    // map row, so its only ground is the `library:<id>` row [`crate::ops::library_piece_footprint`] puts
+    // in the line's own footprint. Reading it from there, and not from a second scope key, is what keeps
+    // the note walk and the undo guard answering from one declaration.
+    //
+    // A `library:<id>` row is moved out of `placements` and into `library_pieces` with the prefix
+    // stripped, because the note's two lists are two namespaces: `site/wall` the library piece is not
+    // `site/wall` the map row.
+    let mut library_pieces: Vec<String> = Vec::new();
+    placements.retain(|row| match row.strip_prefix(crate::ops::LIBRARY_ROW_PREFIX) {
+        Some(id) => {
+            library_pieces.push(id.to_owned());
+            false
+        }
+        None => true,
+    });
     placements.sort();
     placements.dedup();
     cells.sort();
     cells.dedup();
-    notes::Footprint { op: e.operation_id.clone(), placements, cells }
+    library_pieces.sort();
+    library_pieces.dedup();
+    notes::Footprint { op: e.operation_id.clone(), placements, cells, library_pieces }
 }
 
 fn state_with_rows(ctx: &Ctx) -> Option<serde_json::Value> {
@@ -2158,6 +2178,25 @@ pub fn fence_refusal_naming(
     // `other` with nothing looked at — the hole #706 closed for the `agent` field. Every volume file
     // the trial wrote is compared with the real one, so whatever map a call named is measured.
     change.carves = carves_written(&project.blueprint_dir, &blueprint_dir);
+    // **The library pieces the trial wrote** (#732, #737), read from the line's own declared
+    // footprint — the same declaration the undo guard and the note's walk read, so the fence cannot
+    // disagree with them about which piece a call touched. A library write changes no map row, so
+    // without this the change would be an empty one and the fence would wave it through; the piece is
+    // the `library:<id>` row `library_piece_footprint` names, and a family that writes no piece names
+    // none, so a placement's `id` is never taken for one.
+    if let Ok(outcome) = &ran
+        && let Some(wrote) = crate::ops::find(op)
+    {
+        let line = crate::ops::line_for(op, params, outcome, None, ctx.source, &ctx.session);
+        let ground = wrote.footprint(&line, &after.map);
+        change.library_pieces.extend(
+            ground
+                .rows()
+                .iter()
+                .filter_map(|row| row.strip_prefix(crate::ops::LIBRARY_ROW_PREFIX))
+                .map(str::to_owned),
+        );
+    }
     let _ = std::fs::remove_dir_all(&scratch_root);
     ran.ok()?;
     if change == notes::Change::default() {

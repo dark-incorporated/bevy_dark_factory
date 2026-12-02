@@ -8924,9 +8924,12 @@ pub fn find(name: &str) -> Option<Box<dyn Operation>> {
 /// piece `placement_` alone and its acceptance test holds `kind: "placement"` to exactly that, and it is also
 /// what a fill does — it lays one piece over the open floor a flood reaches, so what it is *about* is the ground.
 ///
-/// **`piece_*` and `run_*` are in [`NO_KIND`]**: the first edits a library piece or a row the Meshes shelf names
-/// by id rather than the thing a note points at, and the second is a run of pieces along a path, which no single
-/// pointed thing is. An agent finds both through `query`.
+/// **A library piece is its own kind** (#732), `library_piece`: the verbs that write a piece's own definition.
+/// They were in [`NO_KIND`] — "the thing a note points at" was the map and the ground only — until the owner
+/// decided a note may point at a kit piece, and a note that points at one needs the operations that edit it.
+///
+/// **`run_*` stays in [`NO_KIND`]**: a run is pieces along a path, which no single pointed thing is. An agent
+/// finds them through `query`.
 ///
 /// **Every registered operation is in a family or in [`NO_KIND`]**, which
 /// `every_operation_fits_a_kind_or_says_it_has_none` in `operations_fit_what_was_pointed_at` holds. The map from
@@ -8942,19 +8945,39 @@ pub fn families(kind: blueprint_model::notes::AnchorKind) -> &'static [&'static 
     const PLACEMENT: &[&str] = &["placement_"];
     const GROUND: &[&str] = &["terrain_", "volume_", "stamp_", "fill", "forest_scatter", "water_", "repetition_vary", "tree_edit"];
     const STYLE: &[&str] = &["style_", "design_area_"];
+    // **The operations that write one library piece** (#732, #737): each declares its piece as a
+    // `library:<id>` row in its own footprint ([`library_piece_footprint`]), which is what
+    // `ops_notes::footprint` reads for a note's walk and what the fence holds against the note's anchors.
+    // The rest of the library's verbs — `labels_*`, `rig_*`, `pack_fold`, `piece_select`, `piece_edit` —
+    // walk, propose, select or open and write no piece. `pack_set_excluded` is **not** here: it names a
+    // pack (`pack:<name>`) in its footprint, so a note on a piece could never fence it, and a family that
+    // named it would promise a coverage the fence does not have. `rig_adopt_measured` is not here either:
+    // it writes `rigs`, which is its own subject.
+    const LIBRARY: &[&str] = &[
+        "label_apply",
+        "label_set",
+        "piece_import",
+        "piece_remove",
+        "piece_set_cells",
+        "piece_set_mount",
+        "piece_set_note",
+        "piece_set_width",
+        "piece_turn",
+    ];
     // **An exhaustive match with no `_` arm**, so a `Subject` variant added later is a compile error here rather
     // than an anchor that quietly belongs to no family.
     match kind {
         AnchorKind::Placement => PLACEMENT,
         AnchorKind::Cell | AnchorKind::Region => GROUND,
         AnchorKind::StyleArea => STYLE,
+        AnchorKind::LibraryPiece => LIBRARY,
     }
 }
 
 /// **The registered operations that fit no kind of thing a note points at** (#725, NS-21), by name.
 ///
-/// **A decision, not an omission.** A person points at a piece, a cell, a region or a style area; these
-/// operations act on something else — a file, a note, a library piece, the project's settings, the editor's own
+/// **A decision, not an omission.** A person points at a placement, a cell, a region, a style area or a library
+/// piece; these operations act on something else — a file, a note, the project's settings, the editor's own
 /// view, a process — so a `kind=` filter has nothing to say about them and a note's brief does not offer them.
 /// They are named here so the totality of [`families`] is a fact with a test behind it: an operation in neither a
 /// family nor this list fails `every_operation_fits_a_kind_or_says_it_has_none`, which is how `fill`,
@@ -8982,24 +9005,19 @@ pub const NO_KIND: &[&str] = &[
     "relations_solve",
     "rules_set",
     "vocab_add_token",
-    // The library's pieces, which are what may be placed rather than a thing on the map.
-    "label_apply",
-    "label_set",
+    // **The library's own view and its proposals**: a walk, a filter, or a model's guess at a piece's
+    // labels, none of which writes a piece (#732 put the verbs that do in the `library_piece` family).
     "label_suggest",
     "labels_abandon",
     "labels_suggest",
     "labels_walk",
     "pack_fold",
+    // **A pack is a heading of the kit's policy, not a piece** (#732): `pack_set_excluded` records
+    // `pack:<name>` and writes `policy`, so no note on a library piece can fence it and `library_piece`
+    // must not claim it. A Kit row's pack heading has no subject of its own.
     "pack_set_excluded",
     "piece_edit",
-    "piece_import",
-    "piece_remove",
     "piece_select",
-    "piece_set_cells",
-    "piece_set_mount",
-    "piece_set_note",
-    "piece_set_width",
-    "piece_turn",
     "rig_adopt_measured",
     "rig_check_all",
     "rig_history_step",
@@ -9798,26 +9816,7 @@ fn dispatch_as(
     // operation's answer and other surfaces read its fields.
     let mut after = outcome.after.clone();
     let footprint = op.footprint(
-        &Entry {
-            version: OPLOG_VERSION,
-            seq: 0,
-            operation_id: String::new(),
-            at: String::new(),
-            source: ctx.source,
-            session: ctx.session.clone(),
-            op: name.to_owned(),
-            params: params.clone(),
-            outcome: "applied".to_owned(),
-            refusal: None,
-            result: None,
-            rng_seed: None,
-            rules_hash: None,
-            undoes: undoes.map(str::to_owned),
-            inverse: outcome.inverse.clone(),
-            after: outcome.after.clone(),
-            undo_route: None,
-            note: None,
-        },
+        &line_for(name, params, &outcome, undoes, ctx.source, &ctx.session),
         ctx.open.as_ref().map(|o| &o.map).unwrap_or(&blueprint_model::map::Map::default()),
     );
     if let Some(ground) = ground_of(&footprint, ctx.open.as_ref(), ctx.project.as_ref()) {
@@ -9864,6 +9863,44 @@ fn dispatch_as(
         entry: Box::new(entry),
         shown,
     })
+}
+
+/// **The line a change will be logged as, built before it is appended**, so a footprint can be read
+/// from the same three records the log will hold (`params`, `inverse`, `after`) — once, in one place
+/// (#737). [`dispatch_as`] records the ground with it; the fence
+/// ([`crate::ops_notes::fence_refusal_naming`]) reads the same line for a change it only tried.
+///
+/// **The bookkeeping fields are empty on purpose**: `seq`, `operation_id` and `at` are the appender's,
+/// and no [`Operation::footprint`] reads them. A trial's `after` is the trial's own, never the real
+/// project's.
+pub(crate) fn line_for(
+    name: &str,
+    params: &serde_json::Value,
+    outcome: &Outcome,
+    undoes: Option<&str>,
+    source: Source,
+    session: &str,
+) -> Entry {
+    Entry {
+        version: OPLOG_VERSION,
+        seq: 0,
+        operation_id: String::new(),
+        at: String::new(),
+        source,
+        session: session.to_owned(),
+        op: name.to_owned(),
+        params: params.clone(),
+        outcome: "applied".to_owned(),
+        refusal: None,
+        result: None,
+        rng_seed: None,
+        rules_hash: None,
+        undoes: undoes.map(str::to_owned),
+        inverse: outcome.inverse.clone(),
+        after: outcome.after.clone(),
+        undo_route: None,
+        note: None,
+    }
 }
 
 /// **A change whose log line cannot be written is taken back, or the refusal says it stayed.**
@@ -10055,7 +10092,7 @@ fn undo_target_under(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusa
         // **A note's own operations are the notes file's, not the map's** (#703, #704): they carry
         // the open map's name only because every note is filed beside its map, and a person undoing
         // a note's work must not be blocked by the agent's own `note_resolve` sitting in the map's
-        // scope. [`piece_of`] gives them one scope of their own.
+        // scope.
         if l.op == "map_create" || l.op.starts_with("note_") {
             return None;
         }
