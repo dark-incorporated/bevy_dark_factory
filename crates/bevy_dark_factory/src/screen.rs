@@ -955,6 +955,8 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::checks_view::ChecksView", Ownership::Project),
     // **Derived from the open project's `oplog.jsonl`**: what the editor last found when it read the log (#200). Another project's log starts it afresh.
     ("bevy_dark_factory::oplog_view::OplogView", Ownership::Project),
+    // **Derived from the open project's `oplog.jsonl`**: the agent's standing undo questions (#744) are read off the log and keyed by its stamp, so another project's log starts them afresh.
+    ("bevy_dark_factory::undo_ask_view::UndoAsks", Ownership::Project),
     // **The footprint index of #712** is the log and the open map read off disk, so a door change may
     // drop it: its key names both files, and a rebuild costs one read of the log.
     ("bevy_dark_factory::oplog_index::FootprintIndex", Ownership::Project),
