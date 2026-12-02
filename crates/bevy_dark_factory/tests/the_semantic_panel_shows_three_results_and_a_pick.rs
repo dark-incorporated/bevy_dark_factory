@@ -277,7 +277,13 @@ fn each_list_has_an_empty_a_loading_and_a_failed_state() {
     // **Loading**: the library is working, and the list says so until it answers.
     let (gated, release) = Fake::gated();
     let mut app = editor("semantic_loading", Library::of(gated));
-    describe(&mut app, "rain");
+    // The Search button, not Enter: the field's value is typed, and the button is what asks.
+    let field = one_of::<DescriptionField>(&mut app);
+    app.world_mut().commands().trigger(ValueChange { source: field, value: "rain".to_owned(), is_final: false });
+    app.update();
+    assert_eq!(app.world().resource::<SemanticPanel>().results, Listing::Empty, "typing alone asks nothing of the library");
+    let search = one_of::<SearchButton>(&mut app);
+    activate(&mut app, search);
     settle_support::settle(&mut app);
     assert_eq!(app.world().resource::<SemanticPanel>().results, Listing::Loading);
     assert_eq!(drawn::<ResultsList>(&mut app), vec!["Searching…".to_owned()], "a search that has not answered says it is working");
