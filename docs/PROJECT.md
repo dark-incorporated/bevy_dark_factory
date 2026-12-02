@@ -33,7 +33,7 @@ The answer is structural: **there is one way to change anything**, a typed opera
 
 ## 3. What it is made of
 
-About 405,000 lines of Rust (`find crates -name '*.rs' | xargs cat | wc -l` per crate: source, tests and examples) in 13 crates, 844 Rust files under `crates/*/tests/` (`ls crates/*/tests/*.rs | wc -l`), both as counted at `198b82ae`, **32 MCP tools**, and 146 entries in the operation registry (`ops::registry()`; 139 in a default build, because the family crates' operations are behind cargo features: `bevy_dark_factory --print-operations` lists the ones a build has).
+About 405,000 lines of Rust (`find crates -name '*.rs' | xargs cat | wc -l` per crate: source, tests and examples) in 13 crates, 844 Rust files under `crates/*/tests/` (`ls crates/*/tests/*.rs | wc -l`), both as counted at `198b82ae`, **32 MCP tools**, and 148 entries in the operation registry (`ops::registry()`; 139 in a default build, because the family crates' operations are behind cargo features: `bevy_dark_factory --print-operations` lists the ones a build has).
 
 | Crate | Lines (at `198b82ae`) | On crates.io | What it is |
 |---|---:|---|---|
