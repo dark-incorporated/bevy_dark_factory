@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-02
 
+- **ux-43-docks-float** `5022f4cce4` Docks float over the room: unpin a dock and it stays its width over the art, never under half opaque; pin docks it, fold sends it to its rail *No clip: visible, not yet recorded: fleet worker*
 - **ux42-compact-opens** `87deb2a492` The editor opens Compact: the four bands folded and both docks on rails, so the art has 0.90 of the window on Map, and Option+Cmd+L brings the Classic layout back *For you: The editor now opens with just the art and a thin rail at each edge. Rest the pointer on a rail to peek at its panel, click its icon to dock it, and press Option+Cmd+L (Alt+Ctrl+L on Windows) for the full layout; press it again to return.* *No clip: visible, not yet recorded: fleet worker*
 
 ## 2026-12-01
