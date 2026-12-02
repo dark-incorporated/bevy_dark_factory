@@ -119,6 +119,11 @@ pub struct TypeMetrics {
     /// One glyph's advance at `body`, logical px: the shipped face is monospace, so `chars * body_char_w` is
     /// exact.
     pub body_char_w: f32,
+    /// **How far the person is taken to sit from the screen, millimetres** (#755): the distance the smallest
+    /// role's angle is measured from. Nobody had stated one, so stating it is the first act: 600 mm is an
+    /// arm's length at a desk, the viewing distance ISO 9241-303 measures a display at. A person at a wall
+    /// display or a couch changes this one key.
+    pub viewing_distance_mm: f32,
 }
 
 impl Default for TypeMetrics {
@@ -133,6 +138,7 @@ impl Default for TypeMetrics {
             hint: 9.0,
             line_height_factor: 1.2,
             body_char_w: 6.6,
+            viewing_distance_mm: 600.0,
         }
     }
 }
@@ -452,13 +458,55 @@ fn publish_target(next: f32) {
 
 // ── a layer ──────────────────────────────────────────────────────────────────────────────────────
 
+/// **The three colours a skin is derived from** (`skin.seed`): the `PaletteSeed` `GooeySkin::from_seed` takes,
+/// read from a layer.
+///
+/// **One key more than gooey's type**, so the refusal names the field: an absent seed colour would derive a
+/// black one and nothing would say why, and `PaletteSeed` itself carries no `serde` derive.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SeedColours {
+    /// Behind everything; the ladder of surfaces steps away from it.
+    pub background: Color,
+    /// Text, and the ink that hover, press, borders and secondary text are made of.
+    pub text: Color,
+    /// The primary button's fill, a meter's fill and a toast's mark.
+    pub accent: Color,
+}
+
+impl Default for SeedColours {
+    fn default() -> Self {
+        let seed = bevy_gooey::PaletteSeed::desk();
+        SeedColours { background: seed.background, text: seed.text, accent: seed.accent }
+    }
+}
+
+impl SeedColours {
+    /// The seed gooey derives a skin from.
+    pub fn seed(&self) -> bevy_gooey::PaletteSeed {
+        bevy_gooey::PaletteSeed { background: self.background, text: self.text, accent: self.accent }
+    }
+
+    /// The three colours, as `blueprint_state.skin.seed` spells them: `{background, text, accent}` in hex.
+    pub fn json(&self) -> Value {
+        let hex = |colour: Color| bevy::color::Srgba::from(colour).to_hex();
+        serde_json::json!({ "background": hex(self.background), "text": hex(self.text), "accent": hex(self.accent) })
+    }
+}
+
 /// What a layer must read as, whole, before any of it is merged: the check that names a bad key's path.
+///
+/// **`skin` is only skimmed here.** gooey's `GooeySkin` denies an unknown field and has no `seed`, so the
+/// section is read as the plain JSON [`blueprint_model::yaml::to_json`] makes of it — a tag as a one-key object,
+/// which is how gooey's own `Color` spells `!Srgba {..}` — and [`StyleLayerCheck::skin_without_seed`] reads it
+/// there, after the seed is taken off (#754). `metrics` and `rules` gooey's types read directly.
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct StyleLayerCheck {
     version: u32,
+    /// Read in [`read_layer`] from the same text's JSON, not here: a YAML tag is not a `serde_json` value.
     #[allow(dead_code)]
-    skin: GooeySkin,
+    skin: Option<serde::de::IgnoredAny>,
     #[allow(dead_code)]
     metrics: EditorMetrics,
     rules: StyleRules,
@@ -466,8 +514,47 @@ struct StyleLayerCheck {
 
 impl Default for StyleLayerCheck {
     fn default() -> Self {
-        StyleLayerCheck { version: STYLE_VERSION, skin: GooeySkin::default(), metrics: EditorMetrics::default(), rules: StyleRules::default() }
+        StyleLayerCheck { version: STYLE_VERSION, skin: None, metrics: EditorMetrics::default(), rules: StyleRules::default() }
     }
+}
+
+/// **A layer's `skin` section, as the sheet reads it**: gooey's own skin with `skin.seed` taken off, and the seed
+/// when the layer states one, or why the section is not a skin's (#754).
+///
+/// gooey's `GooeySkin` is what reads the rest, so a key that is not one of its fields is refused with the field
+/// named, and this file defines no second skin schema.
+fn read_skin(json: &Value) -> Result<(Map<String, Value>, Option<SeedColours>), Refusal> {
+    let mut rest = match json.get("skin") {
+        Some(Value::Object(map)) => map.clone(),
+        _ => Map::new(),
+    };
+    let seed = match rest.remove("seed") {
+        Some(value) => Some(read_seed(&value)?),
+        None => None,
+    };
+    let text = serde_json::to_string(&Value::Object(rest.clone())).map_err(|e| refused(None, e.to_string()))?;
+    let mut de = serde_json::Deserializer::from_str(&text);
+    if let Err(e) = serde_path_to_error::deserialize::<_, GooeySkin>(&mut de) {
+        let at = e.path().to_string();
+        return Err(refused((at != ".").then(|| format!("skin.{at}")), e.inner().to_string()));
+    }
+    Ok((rest, seed))
+}
+
+/// **A layer's `skin.seed` as the three colours it states**, or why it is not one: the field is the serde path
+/// under `skin.seed` (`skin.seed.text`), so a `text:` that is not a colour names itself.
+fn read_seed(value: &Value) -> Result<SeedColours, Refusal> {
+    let text = value.to_string();
+    let mut de = serde_json::Deserializer::from_str(&text);
+    serde_path_to_error::deserialize::<_, SeedColours>(&mut de).map_err(|e| {
+        let at = e.path().to_string();
+        refused((at != ".").then(|| format!("skin.seed.{at}")), e.inner().to_string())
+    })
+}
+
+/// A refusal about a layer's own `skin` section, before the layer's name is known.
+fn refused(field: Option<String>, reason: String) -> Refusal {
+    Refusal { kind: KIND, file: String::new(), field, reason }
 }
 
 /// **One layer that read**: the keys it states, its rules and the line each rule stands on.
@@ -478,6 +565,10 @@ pub struct StyleLayer {
     pub name: String,
     skin: Map<String, Value>,
     metrics: Map<String, Value>,
+    /// **The three colours a skin is derived from** (`skin.seed`), when this layer states one (#754): the seed
+    /// replaces the skin's colours, and [`merge`] derives them, so a seed cannot state a field a derivation
+    /// does not make.
+    seed: Option<SeedColours>,
     rules: StyleRules,
     /// Each rule's selector and the line (from 1) its key stands on.
     lines: BTreeMap<String, usize>,
@@ -497,6 +588,12 @@ pub fn read_layer(name: &str, text: &str) -> Result<StyleLayer, Refusal> {
         Some(Value::Object(map)) => map.clone(),
         _ => Map::new(),
     };
+    // **A seed the layer states is read once, here**, so a bad one is refused with its field before anything
+    // merges — the same gate a skin field gets (#754).
+    let (skin, seed) = read_skin(&json).map_err(|mut refusal| {
+        refusal.file = name.to_owned();
+        refusal
+    })?;
     let mut rules = check.rules;
     for rule in &mut rules.0 {
         rule.source = name.to_owned();
@@ -507,7 +604,7 @@ pub fn read_layer(name: &str, text: &str) -> Result<StyleLayer, Refusal> {
         .iter()
         .filter_map(|rule| at.get(&format!("rules.{}", rule.selector.text())).map(|line| (rule.selector.text().to_owned(), *line)))
         .collect();
-    Ok(StyleLayer { name: name.to_owned(), skin: section("skin"), metrics: section("metrics"), rules, lines })
+    Ok(StyleLayer { name: name.to_owned(), skin, metrics: section("metrics"), seed, rules, lines })
 }
 
 /// Lays `over`'s keys onto `under`; a key named in `deep` merges one level further (its own keys replace).
@@ -535,6 +632,9 @@ pub struct EditorStyle {
     pub rules: StyleRules,
     /// `(layer name, selector)` → the line the rule's key stands on, from 1.
     pub lines: BTreeMap<(String, String), usize>,
+    /// **The seed the sum's skin derives from**, when a layer states one, and `None` for the sheet's literal
+    /// colours (UX-33, #754).
+    pub seed: Option<SeedColours>,
 }
 
 /// **The layers, merged in order** (later wins), or why the sum does not read as a skin or metrics.
@@ -545,13 +645,24 @@ pub struct EditorStyle {
 /// `skin.text_size`, and so editing `metrics.type.body` left one window with two body sizes — 14 px beside
 /// 11 px, the split #518 measured at 550 of 602 texts. Deriving here means a layer may still write a skin scale
 /// (a theme does not, and a person should not) but it cannot disagree with the metrics.
+///
+/// **A layer's `skin.seed` replaces the skin's colours, derived by gooey, and a seed whose derivation fails a
+/// rule is refused by name** (UX-33, #754). The seed is the last one any layer states; the sizes, the ladder's
+/// length and the tones stay the sheet's, because a seed states exactly the three colours gooey derives a look
+/// from (While et al. 2024, `10.1109/vis55277.2024.00050`: no polarity is best for everyone, so the check runs
+/// on whatever a layer picked; Linear states base, accent and contrast, web `c9b8c0271cc1dfb943cb54f3f438b68a`).
+/// The refusal names the failing pair (`text on surface 3.9:1`), not the word "unreadable".
 pub fn merge(layers: &[&StyleLayer]) -> Result<EditorStyle, String> {
     let (mut skin, mut metrics) = (Map::new(), Map::new());
+    let mut seed = None;
     let mut rules = StyleRules::default();
     let mut lines = BTreeMap::new();
     for layer in layers {
         lay(&mut skin, &layer.skin, |key| key == "tones");
         lay(&mut metrics, &layer.metrics, |_| true);
+        if layer.seed.is_some() {
+            seed = layer.seed;
+        }
         rules.0.extend(layer.rules.0.iter().cloned());
         lines.extend(layer.lines.iter().map(|(selector, line)| ((layer.name.clone(), selector.clone()), *line)));
     }
@@ -560,7 +671,82 @@ pub fn merge(layers: &[&StyleLayer]) -> Result<EditorStyle, String> {
     skin.text_size = metrics.r#type.body;
     skin.heading_size = metrics.r#type.title;
     skin.type_scale = type_scale_of(&metrics.r#type);
-    Ok(EditorStyle { skin, metrics, rules, lines })
+    if let Some(seed) = seed {
+        let derived = seed_skin(seed)?;
+        skin = GooeySkin {
+            // **The sheet's sizes, density, motion and tones stay**: a seed states three colours, and the
+            // editor's own tones (a key's ink, a grid line) are not ones `from_seed` derives.
+            text_size: skin.text_size,
+            heading_size: skin.heading_size,
+            type_scale: skin.type_scale,
+            text_scale: skin.text_scale,
+            gap: skin.gap,
+            padding: skin.padding,
+            radius: skin.radius,
+            border: skin.border,
+            meter_height: skin.meter_height,
+            min_target: skin.min_target,
+            density: skin.density,
+            spacing: skin.spacing,
+            radii: skin.radii,
+            motion: skin.motion,
+            syntax_theme: skin.syntax_theme,
+            tones: skin.tones,
+            ..derived
+        };
+    }
+    Ok(EditorStyle { skin, metrics, rules, lines, seed })
+}
+
+/// **The skin `seed` makes, or the pairs that refuse it** (UX-33, #754): gooey's own derivation, checked by its
+/// own [`GooeySkin::problems`], so a seed whose text cannot be read on its own surfaces is refused rather than
+/// adjusted. The reason names each failing pair as `text on surface 3.9:1`.
+pub fn seed_skin(seed: SeedColours) -> Result<GooeySkin, String> {
+    GooeySkin::from_seed(seed.seed()).map_err(|problems| {
+        let named: Vec<String> = problems
+            .iter()
+            .map(|problem| match problem {
+                bevy_gooey::SkinProblem::LowContrast { pair, ratio, .. } => format!("{pair} {ratio:.1}:1"),
+                other => other.to_string(),
+            })
+            .collect();
+        seed_failure(&named)
+    })
+}
+
+/// The sentence a seed's refusal opens with, and the marker [`seed_pairs`] reads the pairs back off.
+const SEED_FAILS: &str = "the seed's skin fails: ";
+
+/// **The sentence a refused seed says**: [`SEED_FAILS`] and the pairs, so a person reads which two colours.
+fn seed_failure(pairs: &[String]) -> String {
+    format!("{SEED_FAILS}{}", pairs.join(", "))
+}
+
+/// **The failing pairs a refused seed named**, or `None` for a reason that is not a seed's.
+pub fn seed_pairs(reason: &str) -> Option<Vec<String>> {
+    reason.strip_prefix(SEED_FAILS).map(|pairs| pairs.split(", ").map(str::to_owned).collect())
+}
+
+/// **Which seed the running skin was derived from, and the pairs the last one failed with** (#754): the
+/// `skin` field of `blueprint_state`, so an agent reads *"is the skin a seed's, and did mine land?"* rather than
+/// guessing from the colours it can see.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct SeedState {
+    /// The three colours the running skin derives from, or `None` while the sheet's literal colours are drawn.
+    pub seed: Option<SeedColours>,
+    /// The pairs the last seed to fail named (`text on surface 3.9:1`), empty when none has failed since the
+    /// running skin was applied.
+    pub refused: Vec<String>,
+}
+
+impl SeedState {
+    /// **The `skin` field of `blueprint_state`**: `{seed: {background, text, accent} | null, refused: [pairs]}`.
+    pub fn json(&self) -> Value {
+        serde_json::json!({
+            "seed": self.seed.as_ref().map(SeedColours::json),
+            "refused": self.refused,
+        })
+    }
 }
 
 /// **The skin's `type_scale`, as the five steps `metrics.type` names**, smallest first.
@@ -840,6 +1026,10 @@ pub struct StyleTargets<'w> {
     sheet: Option<ResMut<'w, StyleSheet>>,
     revision: ResMut<'w, StyleRevision>,
     lines: ResMut<'w, StyleLines>,
+    /// **Which seed the running skin derives from, and the last one's failing pairs** (UX-33, #754): read by
+    /// `blueprint_state.skin`. Optional for the same reason every other resource here is: a harness without
+    /// [`StylePlugin`] still answers.
+    seed: Option<ResMut<'w, SeedState>>,
     rebuild: MessageWriter<'w, RebuildPanels>,
 }
 
@@ -971,6 +1161,14 @@ pub fn apply_style(
     let style = match merge(&layers) {
         Ok(style) => style,
         Err(reason) => {
+            // **A seed's failure is named by the pairs it failed on** (UX-33, #754), in
+            // `blueprint_state.skin.refused`, as well as on the layer's own verdict below.
+            if let Some(pairs) = seed_pairs(&reason)
+                && let Some(seed) = targets.seed.as_deref_mut()
+                && seed.refused != pairs
+            {
+                seed.refused = pairs;
+            }
             let verdict = KindVerdict::refused(KIND, "merged", None, format!("{reason}; the last good style stays"));
             if let Some(state) = state.as_deref_mut() {
                 state.status.problem(format!("{}: refused", verdict.sentence()));
@@ -1004,7 +1202,16 @@ pub fn apply_style(
     if previous.metrics != style.metrics && metrics() != style.metrics {
         let was = swap_metrics(style.metrics);
         targets.revision.metrics_revision += 1;
-        if was.layout != style.metrics.layout || was.z != style.metrics.z {
+        // **The two measures a file edit shows in place are not a reason to rebuild** (UX-35, #756): the bands
+        // rewrite their own `Sizing.height` from `bar_h` and the shell split rewrites its `SplitThickness` from
+        // `divider_w` on the same revision (`chrome::a_band_takes_the_sheets_height`,
+        // `chrome::the_seam_takes_the_sheets_width`). Every other layout measure is still read where a panel is
+        // spawned, and that one asks for the door in place.
+        // Both sides take the new `bar_h` and `divider_w`, so only the other measures decide it.
+        let (new, old) = (style.metrics.layout, was.layout);
+        let moved_layout = LayoutMetrics { bar_h: new.bar_h, divider_w: new.divider_w, ..old }
+            != LayoutMetrics { bar_h: new.bar_h, divider_w: new.divider_w, ..new };
+        if moved_layout || was.z != style.metrics.z {
             targets.rebuild.write(RebuildPanels);
         }
     }
@@ -1028,6 +1235,14 @@ pub fn apply_style(
     let lines = StyleLines { lines: style.lines.clone(), paths };
     if *targets.lines != lines {
         *targets.lines = lines;
+    }
+    // **The seed that was drawn, and no failure beside it**: a sum that merged is a seed that passed, so the
+    // pairs a previous one left are cleared (UX-33, #754).
+    if let Some(state) = targets.seed.as_deref_mut() {
+        let drawn = SeedState { seed: style.seed, refused: Vec::new() };
+        if *state != drawn {
+            *state = drawn;
+        }
     }
     watch.applied = Some(style);
 }
@@ -1190,6 +1405,7 @@ impl Plugin for StylePlugin {
         app.add_message::<RebuildPanels>()
             .init_resource::<StyleWatch>()
             .init_resource::<StyleRevision>()
+            .init_resource::<SeedState>()
             .init_resource::<StyleLines>()
             .init_resource::<bevy_gooey::HostPaints>()
             .insert_resource(StyleSheet { rules: style.rules, revision: 0 })

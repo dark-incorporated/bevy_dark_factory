@@ -1434,6 +1434,9 @@ struct Loaded<'w> {
     /// and the ledger asks for that picture then, so the note reads it here rather than asking for a second
     /// readback of the same frame. A read, so it belongs in this bundle and not in the seventeenth parameter.
     turns: Option<Res<'w, crate::turn_ledger::TurnLedger>>,
+    /// **Which seed the running skin derives from, and the last one's failing pairs** (UX-33, #754): a read, so
+    /// it belongs here beside the reloads it is decided with, not in a parameter of its own.
+    seed: Option<Res<'w, crate::style::SeedState>>,
 }
 
 /// **The parameters of `blueprint/state`.** Only the pin page is a parameter; the rest of the summary is
@@ -1513,7 +1516,7 @@ fn editor_state(
     #[cfg(feature = "bevy_elements")] clock: Option<Res<bevy_elements::WorldClock>>,
     #[cfg(feature = "bevy_elements")] scrub: Option<Res<crate::environment::ClockScrub>>,
 ) -> Result<Value, String> {
-    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns } = loaded;
+    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns, seed } = loaded;
     // **Is the workbench the screen?** Read once, because two fields ask it: `screen` names the screen and
     // `mode` only means anything while this holds (#601).
     // **The viewport is the marked node; the window is the widest unmarked one** ([`measure_rects`], the
@@ -1881,6 +1884,11 @@ fn editor_state(
         // **The editor's own verdicts** on the files it watches and draws (#200, H3): `{ok, seq, kinds}`,
         // one entry per file with its kind, path, `applied` or `refused`, and the field and reason.
         "reloads": reloads.as_deref().map_or(Value::Null, |r| r.state_json()),
+        // **The skin a seed derives, and the pairs a refused one named** (UX-33, #754): `{seed, refused}`. `seed`
+        // is the three colours the running skin was derived from, or null while the sheet's literal colours are
+        // drawn; `refused` lists every failing pair (`text on surface 3.9:1`) the last seed named. Null with no
+        // style plugin, the same answer every resource here gives a harness without one.
+        "skin": seed.as_deref().map_or(Value::Null, crate::style::SeedState::json),
         // **What became of each file's latest edit, as a running game says it** (#203, H6): `{now_unix_ms,
         // game: {connected, watching, at_unix_ms, seq}, files}`, one entry per file of the open project with its
         // kind, path, `state` (`no_game_connected`, `pending`, `game_applied`, `game_refused`,

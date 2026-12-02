@@ -50,6 +50,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("serde", "derives on every schema type this crate reads and writes"),
     ("dirs", "the platform's own data directory, where the user's recent-projects list lives (UI-11, #217); no family crate finds platform directories"),
     ("serde_json", "the body of the editor's own HTTP calls (`update.rs`'s releases, `wish_view.rs`'s search, `ops_play.rs`'s BRP) and the labeller's proposals"),
+    ("serde_path_to_error", "a style layer's refusal names the field it is wrong at (`style::read_skin`, #754), through the same crate `blueprint_model::reload_check` uses for a project file's, so a layer's refusal path and a file's cannot be two spellings"),
     ("ureq", "the editor's own HTTP client — a release check, a wish search, a BRP call, each one blocking POST from a task-pool thread"),
     ("base64", "data-URI image parts for the booth renders"),
     ("image", "encodes the booth's RGBA readback to PNG"),

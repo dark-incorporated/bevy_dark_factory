@@ -1112,6 +1112,70 @@ pub struct Ground(pub Color);
 #[derive(Component)]
 pub struct PanelGround;
 
+/// **A band's height is the sheet's `bar_h` now, rewritten when the file moves it** (UX-35, #756).
+///
+/// The chrome bar and the status band read `metrics.layout.bar_h` **once**, where they are spawned, so a person who
+/// edited `bar_h` saw every colour and type size change at once and the bands stayed 26 px until a workspace switch —
+/// the only thing that respawns the door, at 205 to 275 ms (`docs/loop/iterations/2026-11-27-review.md:106`). The
+/// editor's own principle P3 says a file change shows in the UI live, and Linear's small token set regenerates the
+/// whole theme when one changes (web `c9b8c0271cc1dfb943cb54f3f438b68a`).
+///
+/// `a_band_takes_the_sheets_height` carries this marker and rewrites the node's `Sizing.height`, which `apply_skin`
+/// writes after the role's own arm — **no respawn, and the `Frame` entity is the one it was**, because a rebuild at a
+/// file edit is the 205–275 ms the issue is about.
+#[derive(Component)]
+pub struct BandHeight;
+
+/// **The chrome bar and the status band were spawned at one height and the sheet's `bar_h` is another**: write it into
+/// their own `Sizing` (UX-35, #756).
+///
+/// A settled editor costs one read of the revision and a compare per band. **Not `bottom_dock_h` or any other layout
+/// measure**: those are read where a panel is spawned (a dock's height, a dock's width), and a panel is not a band —
+/// `the_style_sheet_reloads_live::a_layout_measure_asks_for_a_rebuild_and_a_type_size_does_not` keeps that one a
+/// rebuild, untouched. Only `bar_h`, and only on the two nodes carrying [`BandHeight`].
+fn a_band_takes_the_sheets_height(
+    revision: Option<Res<crate::style::StyleRevision>>,
+    mut written: Local<Option<u64>>,
+    mut bands: Query<&mut bevy_gooey::Sizing, With<BandHeight>>,
+) {
+    let seen = revision.map_or(0, |r| r.metrics_revision);
+    if *written == Some(seen) {
+        return;
+    }
+    *written = Some(seen);
+    let bar_h = crate::style::metrics().layout.bar_h;
+    let height = Some(bevy_gooey::Extent::Px(bar_h));
+    for mut sizing in &mut bands {
+        if sizing.height != height {
+            sizing.height = height;
+        }
+    }
+}
+
+/// **The shell split's seam is the sheet's `divider_w` now, rewritten when the file moves it** (UX-35, #756).
+///
+/// The split carries `SplitThickness(divider_w)` from [`spawn_frame`], read once. Editing it in a layer left the seam
+/// at 12 px until a respawn, and the file's new number never reached gooey's `update_splits`, which keeps the divider's
+/// width through every restyle. This replaces the component in place, which is the one lever `update_splits` reads, so
+/// the pane arithmetic and the drawn seam move together in the same frame — with no respawn.
+fn the_seam_takes_the_sheets_width(
+    revision: Option<Res<crate::style::StyleRevision>>,
+    mut written: Local<Option<u64>>,
+    mut splits: Query<&mut bevy_gooey::SplitThickness, With<ShellSplit>>,
+) {
+    let seen = revision.map_or(0, |r| r.metrics_revision);
+    if *written == Some(seen) {
+        return;
+    }
+    *written = Some(seen);
+    let want = crate::style::metrics().layout.divider_w;
+    for mut thickness in &mut splits {
+        if thickness.0 != want {
+            thickness.0 = want;
+        }
+    }
+}
+
 /// **This ground is a band's** — the chrome bar and the status bar. Painted from
 /// [`PanelFills::band`], which is the skin's `"bar_bg"` tone, through the same system that paints a
 /// panel's, so a project's skin restyles both and the editor keeps one place that decides a ground.
@@ -1376,6 +1440,7 @@ pub fn spawn_frame(
     let chrome_bar = commands
         .spawn((
             bar(bevy_gooey::Sides { bottom: Some(1.0), ..default() }),
+            BandHeight,
             BackgroundColor(ink().bar_bg),
             Ground(ink().bar_bg),
             BandGround,
@@ -1512,6 +1577,7 @@ pub fn spawn_frame(
     let status = commands
         .spawn((
             bar(bevy_gooey::Sides { top: Some(1.0), ..default() }),
+            BandHeight,
             AccessibleLabel::new("Status bar"),
             BackgroundColor(ink().bar_bg),
             Ground(ink().bar_bg),
@@ -4116,6 +4182,17 @@ impl Plugin for ChromePlugin {
                 size_the_shell_split
                     .after(fit_docks_to_the_window)
                     .after(adopt_the_shell_split)
+                    .run_if(in_state(crate::screen::Screen::Editor)),
+            )
+            // **The two measures a file edit shows without a rebuild** (UX-35, #756): the bands' `bar_h` and the
+            // seam's `divider_w`, written into the nodes they stand on when the sheet's metrics move. Before gooey
+            // styles, so the frame the file lands is the frame the bar is the new height and the seam is the new
+            // width — and after `size_the_shell_split`, which measures the room the divider leaves.
+            .add_systems(
+                Update,
+                (a_band_takes_the_sheets_height, the_seam_takes_the_sheets_width)
+                    .after(size_the_shell_split)
+                    .before(bevy_gooey::GooeySystems::Style)
                     .run_if(in_state(crate::screen::Screen::Editor)),
             )
             .add_systems(
