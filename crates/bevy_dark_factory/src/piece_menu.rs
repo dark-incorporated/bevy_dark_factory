@@ -1,12 +1,13 @@
-//! **The menu of a placed piece** (UI-36, #230): right-click a piece and its verbs open at the pointer.
+//! **The menu of a placed piece** (UI-36, #230): the pie's *More* slice (UX-45, #767) opens its verbs at the pointer.
 //!
 //! The menu is `bevy_gooey`'s own `context_menu`, spawned once and named on the pieces with
 //! `ContextMenu`; this module builds nothing of its own. Two things are the editor's:
 //!
 //! - **Finding the piece.** The editor's pieces are scenes with no colliders, so no picking backend
-//!   can hit one. The right-click is resolved the way the keys resolve "the piece under the cursor"
-//!   (`editor::under_cursor_target`: the ray's first volume, then the `H` lock) and handed to gooey as
-//!   the secondary `PointerClick` its guide says a host sends when it does its own picking.
+//!   can hit one. The right-press is resolved by [`crate::pie`] the way the keys resolve "the piece under
+//!   the cursor" (`editor::under_cursor_target`: the ray's first volume, then the `H` lock), and its *More*
+//!   slice hands the piece to `open_menu_on`, the secondary `PointerClick` gooey's guide says a host
+//!   sends when it does its own picking.
 //! - **What the items do.** Each item is the verb a key already has (`editor::piece_verb`), by the
 //!   piece's id and through the operation registry, so a menu choice is one log line and one `Cmd+Z`,
 //!   the same as the key. Move arms the move tool with this piece in hand (`editor::carry_piece`); Note
@@ -22,15 +23,14 @@ use bevy::picking::events::{Pointer, PointerClick};
 use bevy::picking::pointer::{Location, PointerButton, PointerId};
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
-use bevy::window::{PrimaryWindow, WindowRef};
+use bevy::window::WindowRef;
 use bevy_gooey::{ContextMenu, ContextTarget, context_menu, menu_item, separator};
 
 use crate::commands;
 use crate::editor::{
-    CloneDrag, EditorState, MoveDrag, NoteBox, PieceVerb, Placement, Rung, TargetLock, carry_piece, note_pick_piece,
-    piece_verb, snap_level, ui_blocks_gesture,
+    CloneDrag, EditorState, MoveDrag, NoteBox, PieceVerb, Placement, Rung, carry_piece, note_pick_piece, piece_verb,
+    snap_level,
 };
-use crate::view::MainCamera;
 use crate::keys::Action;
 use crate::project::{OpenMap, Project};
 
@@ -73,8 +73,7 @@ impl Plugin for PieceMenuPlugin {
     fn build(&self, app: &mut App) {
         // **On entering the editor, not at startup**: leaving a door despawns everything it made
         // (`screen::close_the_door`), the menu with it, and the next door needs its own.
-        app.add_systems(OnEnter(crate::screen::Screen::Editor), spawn_menu)
-            .add_systems(Update, open_on_right_click.run_if(crate::editor::in_map_mode));
+        app.add_systems(OnEnter(crate::screen::Screen::Editor), spawn_menu);
     }
 }
 
@@ -142,70 +141,27 @@ fn spawn_menu(mut commands: Commands) {
     }
 }
 
-/// A right-click over a piece names the menu on it and sends the click gooey opens a menu on.
+/// **Open `menu` on `target` at `at`**, the secondary `PointerClick` gooey's guide says a host sends when it
+/// does its own picking (UX-45, #767: the pie's *More* slice).
 ///
-/// On the release, so the press that gooey's "a press outside closes" rule reads is over before the
-/// menu exists. A cursor over the interface is not a click on the map, the same rule the placing and
-/// removal tools follow.
-#[allow(clippy::too_many_arguments)]
-fn open_on_right_click(
-    mouse: Res<ButtonInput<MouseButton>>,
-    over_ui: Res<crate::view::OverUi>,
-    pointer: Res<crate::view::Pointer>,
-    camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
-    window: Option<Single<(Entity, &Window), With<PrimaryWindow>>>,
-    menu: Query<Entity, With<PieceMenu>>,
-    project: Option<Res<Project>>,
-    open: Option<Res<OpenMap>>,
-    mut lock: Option<ResMut<TargetLock>>,
-    placed: Query<(Entity, &Placement)>,
-    mut commands: Commands,
-) {
-    if !mouse.just_released(MouseButton::Right) {
-        return;
-    }
-    let (Ok(menu), Some(project), Some(open), Some(lock), Some(window)) =
-        (menu.single(), project, open, lock.as_deref_mut(), window)
-    else {
+/// The menu is named on the target first, because gooey opens the menu a clicked entity names. `at` is the
+/// window's logical pixels, where the menu's corner goes; `window` is the primary window's entity.
+pub(crate) fn open_menu_on(commands: &mut Commands, target: Entity, menu: Entity, window: Entity, at: Vec2) {
+    let Some(render_target) = WindowRef::Primary.normalize(Some(window)) else {
         return;
     };
-    if ui_blocks_gesture(over_ui.0, false) {
-        return;
-    }
-    let Some(index) = crate::editor::under_cursor_target(lock, *pointer, camera, &project, &open)
-    else {
-        return;
-    };
-    let Some(id) = open.map.placements.get(index).map(|p| p.id.as_str()) else {
-        return;
-    };
-    let Some((piece, _)) = placed.iter().find(|(_, p)| p.0 == id) else {
-        return;
-    };
-    let (window_entity, window) = *window;
-    // The window's own cursor, or the pointer the editor sensed when that is injected (an agent driving
-    // the editor over BRP never moves the window's cursor).
-    let Some(at) = window
-        .cursor_position()
-        .or_else(|| pointer.0.map(|p| p / window.scale_factor().max(1.0)))
-    else {
-        return;
-    };
-    let Some(target) = WindowRef::Primary.normalize(Some(window_entity)) else {
-        return;
-    };
-    commands.entity(piece).insert(ContextMenu(menu));
+    commands.entity(target).insert(ContextMenu(menu));
     commands.trigger(PointerClick {
-        entity: piece,
+        entity: target,
         pointer: Pointer::new(
             PointerId::Mouse,
             Location {
-                target: NormalizedRenderTarget::Window(target),
+                target: NormalizedRenderTarget::Window(render_target),
                 position: at,
             },
         ),
         button: PointerButton::Secondary,
-        hit: HitData::new(window_entity, 0.0, None, None),
+        hit: HitData::new(window, 0.0, None, None),
         duration: std::time::Duration::ZERO,
         count: 1,
     });

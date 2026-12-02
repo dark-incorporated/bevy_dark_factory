@@ -269,6 +269,7 @@ mod a_person_shift_clicks_two_pieces_into_one_note;
 mod a_person_snips_an_area_of_the_editor;
 mod a_person_types_a_terrain_preset;
 mod a_persons_turn_is_one_undo_step;
+mod a_pie_opens_at_the_cursor;
 mod a_piece_lands_where_the_pointer_is;
 mod a_placement_in_a_doorway_says_so;
 mod a_placement_in_reserved_space_says_so;

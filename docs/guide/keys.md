@@ -128,6 +128,25 @@ These keys work in the Map workspace.
 | `Enter` | While a derivation waits | Keep this layout. |
 | `Esc` | While a derivation waits | Throw the layout away. |
 
+### The pie at the pointer
+
+The right mouse button is not a key, so it has no row above: it opens a **pie** at the pointer. Right-press on a placed piece, on a note's pill, or on a palette row (a library piece), and hold. A pie of eight verbs is drawn round the pointer after a quarter of a second; **release over a slice** to do it, or **flick toward a slice and release before the pie is drawn**, which an expert's hand does without ever seeing the pie. `Esc`, or a release in the middle, closes the pie and changes nothing. A right-press on empty ground opens nothing.
+
+The eight places never move, whatever you point at, whatever is selected and however often you use a verb. Clockwise from the top:
+
+| Place | Verb | Does | Same as |
+| --- | --- | --- | --- |
+| 1 (top) | Move | Picks the piece up with the move tool; the next click puts it down. | `B` |
+| 2 | Turn | Turns the piece right, 15°. | `T` |
+| 3 | Scale | Has its place and no verb yet: a placed piece has no scale. Always shown dimmed. | |
+| 4 | Note | Opens the note box on the piece, or the note's card, or notes the library piece. | `Option`-click |
+| 5 | Copy | Takes a copy of the piece into hand with the clone tool; the next click stamps it. | `Shift+B` |
+| 6 | Delete | Removes the piece, takes the note off the map, or sends the library piece back out of the kit. | `X`, then a click |
+| 7 | Frame | Frames the camera on the piece, or on the ground a note stands on. | `Home` |
+| 8 | More | Opens the piece's (or the palette row's) context menu. | `Shift+F10` |
+
+A verb that does not apply to what you pointed at is shown dimmed in its place and does nothing: a note has no piece to turn, a library piece has nowhere on the map to frame. Every verb is the operation its key already runs, so each is one line in the operation log and one `Cmd+Z`; the pie adds none. The toolbar and the menu bar keep every button and entry they have.
+
 ## Meshes
 
 These keys work on the Meshes panel of the Kit workspace.

@@ -2993,7 +2993,7 @@ fn undo_note_work(project: Option<&mut Project>, open: &mut OpenMap, state: &mut
 }
 
 /// **Take a note off the map through the registry.**
-fn remove_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut EditorState, id: &str) {
+pub(crate) fn remove_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut EditorState, id: &str) {
     dispatch_note(project, open, state, "note_remove", serde_json::json!({"id": id}), "remove a note");
 }
 
@@ -3188,6 +3188,7 @@ impl Plugin for EditorPlugin {
         // lease whose value no longer stands.
         app.add_plugins(crate::view_lease::ViewLeasePlugin);
         app.add_plugins(crate::piece_menu::PieceMenuPlugin);
+        app.add_plugins(crate::pie::PiePlugin);
         app.add_plugins(crate::palette_menu::PaletteMenuPlugin);
         app.add_plugins(crate::command_palette::CommandPalettePlugin);
         // **Go to anything** (NV-05, #382): the index the everything-finder searches, and the `>` that
@@ -16777,6 +16778,31 @@ pub(crate) fn carry_piece(
     clone_drag.held = None;
     move_drag.held = Some(Held::Piece(id.to_owned()));
     state.status.note(format!("{id} in hand — click to put it down, Esc to put it back"));
+}
+
+/// **Take a copy of the placement `id` into hand**, as the clone tool's box would have, for a pie that
+/// already knows which piece it means (UX-45, #767). The set is the one piece, anchored where the box
+/// capture anchors it (`set_of_placements`), and the clone tool is armed with it as the `Shift+B` key
+/// arms it: the brush is put down, a piece in hand on the move tool is dropped, and the next click stamps
+/// the copy (`placement_add`, one `Cmd+Z`).
+pub(crate) fn copy_piece(
+    project: &Project,
+    open: &OpenMap,
+    state: &mut EditorState,
+    move_drag: &mut MoveDrag,
+    clone_drag: &mut CloneDrag,
+    id: &str,
+) {
+    match set_of_placements(project, &open.map, &[id.to_owned()]) {
+        Ok(set) => {
+            state.tool = Tool::Clone;
+            state.brush = None;
+            move_drag.held = None;
+            clone_drag.held = Some(set);
+            state.status.note(format!("a copy of {id} in hand — click to stamp it, Esc to put it away"));
+        }
+        Err(why) => state.status.problem(why),
+    }
 }
 
 /// **A carried piece leaves its spot.**
