@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ux731-exact-floor** Every control's height is a whole number of device pixels, so no layout scale rounds it under the 24 px floor *No clip: a fix inside the sheet's reading of the floor; proved by the_sweep_of_layout_scales_keeps_the_floor*
 - **ux737-undo-keeps-its-guards** `dcee7b2a` An undo keeps its guards: a library piece's own change refuses it, a redo is refused by a newer logged change, and an edit made outside the log still blocks it *No clip: invisible: the undo guard's precision and safety, restored from the one footprint declaration; proved by a_library_change_does_not_block_another_pieces_undo, an_agent_can_take_its_own_change_back, data_set_is_an_operation and the_journal_is_gooeys_notification_centre*
 - **fleet-slots-and-where** A lanes file sets each host's slot cap, and an entry can name its host *No clip: tooling only; proved by tools/loop/fleet/test_deploy.py*
 - **ux735-job-on-big** A fleet job on big runs its command, not the string bash flock, so it stops exiting 126 without doing anything *No clip: a fix inside the fleet tooling; proved by tools/loop/fleet/test_job_command.py*

@@ -457,7 +457,9 @@ pub struct InterfaceFit {
 ///
 /// Measured by running the census's own floors on the capture's window height (802 logical) at each text size, and checked in
 /// `the_layout_table_behind_the_limit_is_what_the_layout_measures` (the census file), which re-measures both columns from the layout and fails when
-/// they drift. The text-size rows are a quarter step apart.
+/// they drift. **Both columns are rounded to the nearest layout unit**: the check allows a reading half a unit above or below its row, so a
+/// reading 1.26 units over its row's integer would fail, and the integer nearest the reading is what the check is about. The text-size rows are a
+/// quarter step apart.
 /// A row is not linear in the text size (wrapping and snapping to whole pixels: the last quarter step adds 145 units), so the table is not fitted:
 /// between two rows the need of the row above and the chrome of the row below are used, the safe side of each.
 ///
@@ -465,17 +467,17 @@ pub struct InterfaceFit {
 /// the Kit's tab row ([`TAB_ROW_BY_TEXT_SIZE`]) shorter above the body than the Kit's, whose three tabs keep their row. [`fit_interface_scale`]
 /// adds that row back to both, so the limit holds on the Kit too and the dock comes where the shell's own rule brings it.
 pub const LAYOUT_BY_TEXT_SIZE: [(f32, f32, f32); 11] = [
-    (0.5, 108.0, 240.0),
-    (0.75, 112.0, 267.0),
-    (1.0, 118.0, 299.0),
+    (0.5, 109.0, 240.0),
+    (0.75, 113.0, 281.0),
+    (1.0, 119.0, 307.0),
     (1.25, 126.0, 343.0),
-    (1.5, 136.0, 376.0),
+    (1.5, 136.0, 375.0),
     (1.75, 145.0, 450.0),
-    (2.0, 154.0, 516.0),
-    (2.25, 163.0, 588.0),
+    (2.0, 155.0, 516.0),
+    (2.25, 164.0, 588.0),
     (2.5, 173.0, 637.0),
     (2.75, 183.0, 694.0),
-    (3.0, 192.0, 839.0),
+    (3.0, 193.0, 839.0),
 ];
 
 /// **The Kit's tab row, measured** (#670): `(text size, row)`, the laid-out height of the door strip that holds the Kit's three tabs, in layout

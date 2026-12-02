@@ -377,42 +377,70 @@ pub fn target_px() -> f32 {
     *LIVE_TARGET.read().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// **How much over the floor a control is asked to be so the layout cannot round it under the floor**,
-/// logical px (#731).
+/// **The device pixels `24 x s` rounds to when the layout cannot carry a control under the floor** (#731).
 ///
-/// A floor asked for as `Extent::Px(target)` does **not** lay out at the target, and the measurement is why.
-/// Bevy rounds every laid-out edge to a whole physical pixel, so a node's height is the difference of two
-/// rounded edges and may land either side of the length asked for. The editor draws at
-/// `metrics.layout.ui_scale` = 1.2, so a 24 px ask is 28.8 device px and was measured at **28 — 23.33 logical
-/// px, a third under the floor it asked for** (the status band; `every_target_is_big_enough_or_spaced` listed
-/// every such row at 23 px). A floor that rounding can carry below itself is not a floor.
+/// A node's laid height is the difference of two edges taffy rounds to whole device pixels
+/// (`taffy`'s `round_layout`: `round(y + h*s) - round(y)` for an ask of `h` logical px at layout scale `s`),
+/// so it is either `floor(h*s)/s` or `ceil(h*s)/s` — never the ask itself. A floor asked as
+/// `Extent::Px(target)` therefore misses: at the editor's 1.2 density a 24 px ask is 28.8 device px and lays
+/// out at 28 — **23.33 logical px, a third under the floor** (the status band;
+/// `every_target_is_big_enough_or_spaced` listed every such row at 23 px), and asking 25 (the lane's first
+/// fix) trades that for nine bands just under 1.0 where `floor(25*s)/s < 24`, the worst `s = 0.6395` laying
+/// 23.46 px. Neither is a floor.
 ///
-/// The size that cannot fall short at the scales the editor is drawn at is the floor **plus one logical
-/// pixel**. A node's height at layout scale `s` is the difference of two rounded edges, so at worst
-/// `floor((target + 1) * s) / s`, and it stays at or above the floor whenever `floor((target + 1) * s) >=
-/// target * s`. That holds for every `s >= 1`, which includes the design's own 1.2. It does **not** hold for
-/// every `s` below 1: a sweep of `s` from 0.6 to 6.0 in steps of 0.0005 finds nine bands under 1.0 (0.6255 to
-/// 0.64, 0.667 to 0.68, 0.7085 to 0.72, 0.7505 to 0.76, 0.792 to 0.80, 0.8335 to 0.84, 0.8755 to 0.88, 0.917
-/// to 0.92, 0.9585 to 0.96) where a control is laid up to 0.54 logical px under the floor, worst at
-/// `s` = 0.6395, where `25 x s` = 15.99 floors to 15 device px. `s` is the interface size
-/// ([`SCALE_RANGE`](crate::settings::SCALE_RANGE), 0.5 to 3.0) times the design's `ui_scale` (1.2) times the
-/// window's scale factor, so a layout scale under 1.0 is an interface size under about 83 percent on a
-/// display at scale factor 1. That is a known, measured limit. The exact fix is to ask a whole number of
-/// device pixels, `ceil(target * s) / s`, which needs the live scale where the control is laid out.
-const ROUNDING_SLACK_PX: f32 = 1.0;
+/// **What cannot be rounded under is a whole number of device pixels.** With `D = ceil(target*s)` device
+/// pixels, the ask is `h = D / s` logical px, so `h*s = D` exactly up to a float's last bit, and both
+/// rounding outcomes are at least `D` device px: `D / s >= target`, for every `s`, with no band anywhere.
+/// Measured over `s` 0.6..6.0 in steps of 0.001 (5,401 samples, `f32`, both rounding outcomes at edge
+/// fractional offsets 0.0/0.25/0.5/0.75): the worst laid height is 24.00001 logical px and none is under the
+/// floor. It grows a control by under one device pixel — at `s = 1.2`, `D = 29`, `h = 24.1667`, a 29 px
+/// control, where asking 25 laid 30. (The ask is pushed [`TARGET_DEVICE_GUARD_PX`] past `D`, without which
+/// `f32` loses a whole device pixel at the largest scales; that constant carries the measurement.)
+///
+/// **`TARGET_ROUNDING_TOL_PX` keeps a float from over-asking.** `target * s` computed in `f32` can land a
+/// hair over an integer it means exactly, and a bare `ceil` would then demand one device pixel more than the
+/// floor needs. Subtracting this tolerance before the `ceil` asks the integer the arithmetic means. It is
+/// small on purpose: it must be smaller than the closest `target * s` comes to an integer on the side a
+/// genuine pixel boundary sits, or a scale that wants one more pixel would be under-asked. Measured over `s`
+/// 0.6..6.0 in steps of 0.001: `24 * s` comes no closer than 7.6e-6 **above** an integer (the side the `ceil`
+/// moves) and no closer than 1.7e-5 **below** one (the side the tolerance could wrongly cross). A 1e-5
+/// tolerance is under the first and never reaches the second; the arithmetic test sweeps every sample and
+/// names the two margins, failing if either stops holding.
+const TARGET_ROUNDING_TOL_PX: f32 = 1e-5;
 
-/// **The least height a control is asked for, in logical px, that the layout will not round under the
-/// floor** (#731): [`target_px`] plus the `ROUNDING_SLACK_PX` that absorbs Bevy's edge rounding.
-pub fn target_floor_px() -> f32 {
-    target_px() + ROUNDING_SLACK_PX
-}
+/// **How far past the device pixel the ask is pushed so `f32` cannot lose it**, logical px (#731).
+///
+/// The construction is `h = D / s` for `D` device pixels, so `h * s` should be `D` exactly — but both the
+/// division and the multiplication are `f32`, and `h * s` can land a hair **under** `D` (measured at
+/// `s = 5.2778`: `h = 24.063`, `h * s = 118.99999`). A rounding then takes `floor(h * s) = D - 1` and the
+/// control lays a whole device pixel short — 23.87 logical px at that scale. Pushing the ask this far past `D`
+/// keeps `h * s` above `D` at every scale, and costs at most `1e-4 / s` logical px over the ask, which is a
+/// hundredth of a device pixel, far inside the one-device-pixel ceiling the floor allows.
+const TARGET_DEVICE_GUARD_PX: f32 = 1e-4;
 
-/// **The target floor as a `Sizing` a control carries**, for a spawn site that draws a control gooey would
-/// otherwise size from its own `target()` — which `Density::Compact` caps at the floor itself and writes
-/// unsnapped, so it lands a third of a pixel under (see `ROUNDING_SLACK_PX`). `Sizing` is what `apply_skin`
-/// writes *after* a role's own arm, so it is the one lever that wins over that arm.
-pub fn target_floor() -> bevy_gooey::Sizing {
-    bevy_gooey::Sizing { min_height: Some(bevy_gooey::Extent::Px(target_floor_px())), ..default() }
+/// **The least height a control is asked for, in logical px, that the layout cannot round under the floor**
+/// (#731): the floor as a whole number of device pixels at layout scale `scale`.
+///
+/// [`target_px`] is `target`; this is `ceil(target * scale) / scale`, one whole device pixel's worth of
+/// height, which both of taffy's roundings of an edge reach — plus a `1e-4`-logical-px guard and less a
+/// `1e-5`-px tolerance, so `f32` neither loses a device pixel nor asks one it does not mean. Two private
+/// constants, `TARGET_DEVICE_GUARD_PX` and `TARGET_ROUNDING_TOL_PX`, are where those two numbers and their
+/// measurements are written down; the arithmetic test sweeps every layout scale from 0.6 to 6.0 and fails
+/// if either stops holding.
+///
+/// A `scale` that is zero, negative or not finite (a control not yet laid out reports `1.0` through its
+/// `ComputedNode`) is the floor itself: the ask is then exact, and the next frame, once the scale is real,
+/// lifts it if it must.
+pub fn target_floor_at(scale: f32) -> f32 {
+    let target = target_px();
+    if !scale.is_finite() || scale <= 0.0 {
+        return target;
+    }
+    let device = (target * scale - TARGET_ROUNDING_TOL_PX).ceil();
+    if !device.is_finite() || device <= 0.0 {
+        return target;
+    }
+    ((device + TARGET_DEVICE_GUARD_PX) / scale).max(target)
 }
 
 fn publish_target(next: f32) {
@@ -1053,29 +1081,49 @@ pub fn publish_host_paints(skin: Option<Res<GooeySkin>>, revision: Res<StyleRevi
     }
 }
 
-/// **Every control the layout draws is at least the target floor tall, with the rounding slack** (#731).
+/// **Every control the layout draws is at least the target floor tall, asked as a whole number of device
+/// pixels, on the frame it first appears** (#731).
 ///
-/// gooey sizes a `Role::Button`, `Chip`, `Tab`, `IconTab`, `GroupOption`, `StatusItem`, `ToastAction` and
-/// `ListRow` from `skin.target()`, and `Density::Compact` caps that at the floor itself, so the height asked
-/// for **is** 24 px. Bevy rounds every laid-out edge to a whole physical pixel, so at the editor's 1.2
-/// density a 24 px ask is 28.8 device px and lays out at **28 — 23.33 logical, a third under the floor it
-/// asked for** (the status band; `every_target_is_big_enough_or_spaced` listed every such row at 23 px).
+/// gooey sizes a `Role::Button`, `GlyphButton`, `Band`, `Chip`, `Tab`, `IconTab`, `ToastAction`, `StatusItem`
+/// and `ListRow` from `skin.target()`, and `Density::Compact` caps that at the floor itself, so the height
+/// asked for **is** 24 px — and a 24 px ask lays out a third of a pixel under it, because a laid edge is
+/// rounded to a whole device pixel ([`TARGET_ROUNDING_TOL_PX`] carries the measurement). This system writes
+/// [`target_floor_at`] — `ceil(24 * s) / s`, a whole number of device pixels at the control's own layout
+/// scale `s` — straight into the control's `Node.min_height`, the box taffy lays out from.
 ///
-/// The fix is [`target_floor_px`]: the floor plus [`ROUNDING_SLACK_PX`], a height the layout cannot round
-/// under. This system writes it into a control's `Sizing`, which `apply_skin` applies **after** the role's
-/// own arm, so it is the lever that wins over the skin's `target()` — and it writes only when the control's
-/// own ask would promise less than the floor, so a control already tall enough, or one sized by
-/// [`bevy_gooey::ControlSize`], is left exactly as its spawner chose.
+/// **Why `Node.min_height` and not gooey's `Sizing`.** `Sizing` is what `apply_skin` writes after a role's
+/// own arm, so it wins over the skin's `target()` — but `apply_skin` runs in `Update`, a whole frame before
+/// the layout, so a control spawned this frame lays out at its unfloored height and jumps a pixel next frame
+/// (`a_settings_change_updates_only_its_row` caught the jump). It is also written through `Commands`, and a
+/// command for an entity another system despawned in the same frame panics the ECS's default handler
+/// (`an_agent_writes_a_levels_style…` died on exactly that). This system runs **in `PostUpdate`**, after
+/// bevy has given every node its real layout scale and before the layout pass, and writes the field
+/// **directly**, so the floor is on the node the first time taffy sees it and there is no command to outlive
+/// its entity.
 ///
-/// It runs every frame because a control may be spawned at any time, but a control it has already floored
-/// is skipped by the same comparison that made it insert: `Px(target_floor_px())` promises the floor, so
-/// the second look is a read.
-fn floor_every_control(
-    mut commands: Commands,
-    controls: Query<(Entity, &bevy_gooey::Role, Option<&bevy_gooey::Sizing>, Option<&bevy_gooey::ControlSize>)>,
-) {
-    let floor = target_floor_px();
-    for (entity, role, sizing, sized) in &controls {
+/// **`s` is the control's own**, read from its [`bevy::ui::ComputedUiRenderTargetInfo`] — the scale the
+/// layout is about to use — so a second window or camera with another scale factor gets its own right height,
+/// and the value is right the first frame. Only when that has not propagated to a node yet is the control's
+/// laid [`bevy::ui::ComputedNode`] fallback read; a control still reporting `1.0` is floored at `1.0` and
+/// rewritten the next frame, once, before it has ever been drawn at the wrong height for a person to see.
+///
+/// It writes only when the control's own ask would promise less than the floor, so a control already tall
+/// enough, or one sized by [`bevy_gooey::ControlSize`], is left exactly as its spawner chose; a control it
+/// has already floored is skipped by the same comparison, so the second look is a read and nothing flickers.
+/// **What the floor reads off a control and writes back**: its role, the ask its spawner gave it (gooey's
+/// `Sizing`, and its own raw `Node` field for a gooey role with neither), the skin size it stands at, the scale
+/// the layout is about to use, and the box taffy lays out from.
+type ControlUnderTheFloor<'w, 's> = (
+    &'static bevy_gooey::Role,
+    Option<&'static bevy_gooey::Sizing>,
+    Option<&'static bevy_gooey::ControlSize>,
+    Option<&'static bevy::ui::ComputedUiRenderTargetInfo>,
+    Option<&'static bevy::ui::ComputedNode>,
+    &'static mut Node,
+);
+
+fn floor_every_control(mut controls: Query<ControlUnderTheFloor>) {
+    for (role, sizing, sized, target, node, mut style) in &mut controls {
         if !is_a_control(role) {
             continue;
         }
@@ -1084,26 +1132,33 @@ fn floor_every_control(
         if sizing.is_some_and(|sizing| sizing.height.is_some()) {
             continue;
         }
-        // **What the control's own ask promises**, in px: `None` and `Auto` promise nothing, so a chip left on
-        // `Auto` is the 20 px the audit found; `LinesCeil` and the other text-relative extents follow the
-        // person's text size and are another owner's decision (`the_receipt_row_reserves_its_two_lines_rounded_up`
-        // pins one), so they are left alone; a `Px` promises exactly itself.
+        // **The ask the control carries**, in px, from gooey's extent or from a raw `Node`: `Auto` promises
+        // nothing, so a chip left on `Auto` is the 20 px the audit found; `LinesCeil` and the other
+        // text-relative extents follow the person's text size and are another owner's decision
+        // (`the_receipt_row_reserves_its_two_lines_rounded_up` pins one), so they are left alone; a `Px`
+        // promises exactly itself, and a raw `Node`'s own `Px` (a gooey role with no `Sizing`) is its floor.
         let promised = match sizing.and_then(|sizing| sizing.min_height) {
-            None | Some(bevy_gooey::Extent::Auto) => 0.0,
             Some(bevy_gooey::Extent::Px(px)) => px,
+            Some(bevy_gooey::Extent::Auto) | None => match style.min_height {
+                Val::Px(px) => px,
+                _ => 0.0,
+            },
             Some(_) => f32::INFINITY,
         };
         // A control sized by `ControlSize` stands at `max(size, target)`, so `Large` is 36 px on purpose and a
-        // `Small` — exactly the target — is the case this floor exists for.
+        // `Small` — exactly the target — is the case this floor exists for: it is floored like any other.
         let sized = sized.map_or(0.0, |size| size.height(target_px()));
+        let scale = target
+            .map(|target| target.scale_factor())
+            .or_else(|| node.map(|node| node.inverse_scale_factor().recip()))
+            .filter(|scale| scale.is_finite() && *scale > 0.0)
+            .unwrap_or(1.0);
+        let floor = target_floor_at(scale);
         if promised >= floor || sized >= floor {
             continue;
         }
-        // **Asked in gooey's own extent**, so the skin's `apply_skin` writes it after the role's arm and the
-        // number lands on a whole device pixel instead of a fraction under the floor.
-        commands
-            .entity(entity)
-            .insert(bevy_gooey::Sizing { min_height: Some(bevy_gooey::Extent::Px(floor)), ..sizing.copied().unwrap_or_default() });
+        // **The field taffy lays out from, written directly**: no command, so no entity can be gone under it.
+        style.min_height = Val::Px(floor);
     }
 }
 
@@ -1149,15 +1204,17 @@ impl Plugin for StylePlugin {
             // **Every control is at least the target floor tall, whatever gooey wrote.** gooey sizes a
             // button, a chip, a tab and a row from `skin.target()`, which `Density::Compact` caps at the floor
             // itself, and writes it straight into `Node.min_height` — a length taffy's whole-pixel edge
-            // rounding can carry a third of a pixel under (#731; `ROUNDING_SLACK_PX` has the measurement).
-            // `Sizing` is what `apply_skin` writes *after* a role's own arm, so writing it here, after every
-            // styler, is the one place that reaches a control the editor did not spawn — the toolbar's icon
-            // buttons, the activity bar's tabs — as well as one it did.
+            // rounding can carry a third of a pixel under (#731; `TARGET_ROUNDING_TOL_PX` has the
+            // measurement).
+            //
+            // **In `PostUpdate`, between the scale's propagation and the layout.** The floor needs each
+            // node's real layout scale, which bevy gives it in `UiSystems::Propagate`, and it must be on the
+            // node before `UiSystems::Layout` reads its `Node` — the same frame the control was spawned, so it
+            // never first draws at its unfloored height and jumps (`a_settings_change_updates_only_its_row`).
             .add_systems(
-                Update,
-                floor_every_control
-                    .after(crate::ui_skin::skin_scope)
-                    .before(bevy_gooey::apply_skin),
+                PostUpdate,
+                floor_every_control.before(bevy::ui::UiSystems::Layout),
             );
     }
 }
+
