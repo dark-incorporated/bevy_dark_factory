@@ -424,6 +424,7 @@ mod b027_the_pin_reason_names_its_piece;
 mod before_picture_is_the_last_after;
 mod brush_arm_is_an_operation;
 mod camera_is_an_operation;
+mod candidates_are_previewed_and_only_the_pick_is_written;
 mod carved_ground_is_drawn;
 mod census_is_the_one_counter;
 mod check_view_asks_the_checks_on_demand;

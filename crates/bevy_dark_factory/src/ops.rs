@@ -92,6 +92,29 @@ pub fn oplog_path_at(root: &std::path::Path) -> PathBuf {
     root.join("assets/blueprint").join("oplog.jsonl")
 }
 
+/// **Whether the log holds an applied removal by `removal_op` whose recorded inverse is the put-back
+/// `want`** (the proof an undo's put-back is the log's own, not an invention). A removal is either its
+/// own line, or a step a `note_answer` pick committed (UX-14, #745): the pick is one log line, so the
+/// steps' recorded inverses are carried in its inverse's `unpick` list, and a Cmd+Z of the pick has to
+/// find the removal there.
+pub(crate) fn log_holds_removal(project: &Project, removal_op: &str, want: &serde_json::Value) -> bool {
+    let text = std::fs::read_to_string(oplog_path(project)).unwrap_or_default();
+    text.lines().filter_map(|l| serde_json::from_str::<Entry>(l).ok()).filter(|e| e.outcome == "applied").any(|e| {
+        let own = e.op == removal_op && e.inverse.as_ref().and_then(|i| i.get("put_back")) == Some(want);
+        let in_pick = e.op == "note_answer"
+            && e.inverse
+                .as_ref()
+                .and_then(|i| i.get("unpick"))
+                .and_then(|steps| steps.as_array())
+                .is_some_and(|steps| {
+                    steps.iter().any(|s| {
+                        s.get("operation").and_then(|o| o.as_str()) == Some(removal_op) && s.pointer("/inverse/put_back") == Some(want)
+                    })
+                });
+        own || in_pick
+    })
+}
+
 /// **Who did it.**
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -14646,14 +14669,7 @@ pub mod placement_remove {
         let Ok(want) = serde_json::to_value(pb) else {
             return false;
         };
-        let text = std::fs::read_to_string(oplog_path(project)).unwrap_or_default();
-        text.lines()
-            .filter_map(|l| serde_json::from_str::<Entry>(l).ok())
-            .any(|e| {
-                e.op == "placement_remove"
-                    && e.outcome == "applied"
-                    && e.inverse.as_ref().and_then(|i| i.get("put_back")) == Some(&want)
-            })
+        log_holds_removal(project, "placement_remove", &want)
     }
 
     /// **The rows a put-back restores, checked before anything is written.** Each must be a piece
@@ -14989,14 +15005,7 @@ pub mod stamp_remove {
         let Ok(want) = serde_json::to_value(pb) else {
             return false;
         };
-        let text = std::fs::read_to_string(oplog_path(project)).unwrap_or_default();
-        text.lines()
-            .filter_map(|l| serde_json::from_str::<Entry>(l).ok())
-            .any(|e| {
-                e.op == "stamp_remove"
-                    && e.outcome == "applied"
-                    && e.inverse.as_ref().and_then(|i| i.get("put_back")) == Some(&want)
-            })
+        log_holds_removal(project, "stamp_remove", &want)
     }
 
     /// **The stamp a put-back restores, checked before anything is written.** The log must hold the
