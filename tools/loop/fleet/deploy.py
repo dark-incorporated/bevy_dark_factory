@@ -515,6 +515,9 @@ def end_viewer(entry: dict, runner: Runner, host: str) -> None:
     ref = f"{host}/{terminal}"
     removed = runner.run(["hc", "rm", ref])
     if removed.returncode != 0:
+        # A lane whose agent already ended has no terminal left: `hc rm` answers `not_found`, which is the goal reached.
+        if hc_error_kind(removed) == HC_NOT_FOUND:
+            return
         if "live" not in (removed.stderr + removed.stdout).lower():
             stop_reap(host, f"hc rm {ref}", name, (removed.stderr or removed.stdout).strip())
         killed = runner.run(["hc", "kill", ref])
@@ -523,6 +526,21 @@ def end_viewer(entry: dict, runner: Runner, host: str) -> None:
         again = runner.run(["hc", "rm", ref])
         if again.returncode != 0:
             stop_reap(host, f"hc rm {ref}", name, (again.stderr or again.stdout).strip())
+
+
+HC_NOT_FOUND = "not_found"
+
+
+def hc_error_kind(proc: subprocess.CompletedProcess) -> str | None:
+    """The `error.kind` of an `hc` failure printed as `{"error":{"kind":...}}`, or None when it is not that JSON."""
+    for text in (proc.stdout, proc.stderr):
+        try:
+            kind = json.loads(text)["error"]["kind"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if isinstance(kind, str):
+            return kind
+    return None
 
 
 def stop_reap(host: str, command: str, name: str, detail: str) -> None:

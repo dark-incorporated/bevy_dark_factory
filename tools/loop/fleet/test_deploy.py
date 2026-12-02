@@ -45,7 +45,7 @@ class FakeRunner:
     """Stands in for every `ssh`, `hc`, `gh`, `git`, `herdr` and `launch.sh` call; records each one and answers."""
 
     def __init__(self, hosts, launch_rc=0, launch_err="", agent_gone=False, fail_close=False, live=(), fail_kill=False,
-                 fail_label=False, fail_label_list=True, fail_issue_edit=False):
+                 fail_label=False, fail_label_list=True, fail_issue_edit=False, rm_error=None):
         self.hosts = hosts
         self.calls = []
         self.launch_rc = launch_rc
@@ -58,6 +58,7 @@ class FakeRunner:
         self.fail_close = fail_close      # `herdr ... tab close` exits 1
         self.live = set(live)             # hc terminals that are still live: `hc rm` refuses until `hc kill`
         self.fail_kill = fail_kill        # `hc kill` exits 1
+        self.rm_error = rm_error          # JSON `error.kind` that `hc rm` answers with (exit 1), e.g. "not_found"
 
     def run(self, argv, stdin=None, env=None, cwd=None):
         self.calls.append((list(argv), stdin, dict(env or {}), cwd))
@@ -124,6 +125,9 @@ class FakeRunner:
                 return subprocess.CompletedProcess(argv, 1, "", "hc kill failed")
             self.live.discard(ref)
             return subprocess.CompletedProcess(argv, 0, "", "")
+        if verb == "rm" and self.rm_error is not None:
+            body = json.dumps({"error": {"kind": self.rm_error, "message": f"{ref}: {self.rm_error}"}})
+            return subprocess.CompletedProcess(argv, 1, body, "")
         if ref in self.live:
             return subprocess.CompletedProcess(argv, 1, "", f"{ref} is still live")
         return subprocess.CompletedProcess(argv, 0, "", "")
@@ -558,6 +562,29 @@ class Reap(Scratch):
         scripts = [c[1] for c in fake.calls if c[0][0] == "ssh" and c[1] and "worktree remove" in c[1]]
         self.assertEqual(len(scripts), 1, "a reaped entry has nothing left to take off its host")
         self.assertIn("fleet-review", scripts[0])
+
+    def test_a_not_found_hc_rm_lets_the_reap_finish_and_another_error_stops_it(self):
+        """The 2026-12-02 `uxscopetwo`/`uxpie` stop: a finished lane's terminal is gone, and `hc rm` says `not_found`."""
+        path = self.lanes([entry("alpha", state="merged", host="big"), entry("beta", state="merged", host="big")])
+        fake = FakeRunner(rows_all(), rm_error="not_found")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(deploy.cmd_reap(str(path), runner=fake), 0)
+        states = [e["state"] for e in json.loads(path.read_text())["entries"]]
+        self.assertEqual(states, ["reaped", "reaped"])
+        scripts = [c[1] for c in fake.calls if c[0][0] == "ssh" and c[1] and "worktree remove" in c[1]]
+        self.assertEqual(len(scripts), 2)
+
+        path = self.lanes([entry("gamma", state="merged", host="big"), entry("delta", state="merged", host="big")])
+        fake = FakeRunner(rows_all(), rm_error="timeout")
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
+                self.assertRaises(SystemExit):
+            deploy.cmd_reap(str(path), runner=fake)
+        self.assertIn("reap of 'gamma' on big stopped", err.getvalue())
+        self.assertIn("timeout", err.getvalue())
+        states = [e["state"] for e in json.loads(path.read_text())["entries"]]
+        self.assertEqual(states, ["merged", "merged"])
+        self.assertFalse([c for c in fake.calls if c[0][0] == "ssh" and c[1] and "worktree remove" in c[1]])
 
 
 class DryRunSpreads(Scratch):
