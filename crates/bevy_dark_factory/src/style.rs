@@ -1316,9 +1316,15 @@ fn floor_every_control(
         }
         // **Asked in gooey's own extent**, so the skin's `apply_skin` writes it after the role's arm and the
         // number lands on a whole device pixel instead of a fraction under the floor.
+        //
+        // **`try_insert`, because the control may be gone by the time this command runs** (#754's whole-suite
+        // run found it): `floor_every_control` runs before `apply_skin`, and a panel this frame replaced — a
+        // settings page rebuilt, a door's panel respawned — despawns the control between the query and the
+        // flush. An `insert` there panics the frame's flush (`Entity despawned`), which took a test down for a
+        // control nobody wanted floored, and a control that no longer exists has no height to hold.
         commands
             .entity(entity)
-            .insert(bevy_gooey::Sizing { min_height: Some(bevy_gooey::Extent::Px(floor)), ..sizing.copied().unwrap_or_default() });
+            .try_insert(bevy_gooey::Sizing { min_height: Some(bevy_gooey::Extent::Px(floor)), ..sizing.copied().unwrap_or_default() });
     }
 }
 
