@@ -1,13 +1,17 @@
-//! **A right-click on a piece can also pick it up to move it, or leave a note on it** (UI-36, #230).
+//! **A right-press on a piece can also pick it up to move it, or leave a note on it** (UI-36, #230).
 //!
 //! Move and Note are the two verbs that are tools, not one-shot operations: choosing Move arms the move
 //! tool with this piece already in hand (the next click puts it down, one `placement_move`), and Note
 //! arms the Note tool with the note box open on this piece, so the person types and Enter saves a
-//! `note_add` about that piece. Both are the keys' own tools, entered on the piece the menu was for.
+//! `note_add` about that piece. Both are the keys' own tools, entered on the piece the menu was for; the menu
+//! itself opens from the pie's **More** slice (#767): press on the piece, hold past 250 ms, release over More.
+
+use std::time::Duration;
 
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::{ButtonInput, ButtonState, InputSystems};
 use bevy::prelude::*;
+use bevy::time::TimeUpdateStrategy;
 use bevy::ui_widgets::Activate;
 use bevy::window::{PrimaryWindow, Window};
 use bevy_gooey::{ContextTarget, MenuItem, MenuPanel};
@@ -98,6 +102,7 @@ fn editor(tag: &str) -> App {
         .build("m");
     let mut app = harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
     app.init_resource::<Script>();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(FRAME_MS)));
     app.world_mut().spawn((Window::default(), PrimaryWindow));
     app.add_systems(PreUpdate, drive.after(InputSystems));
     for _ in 0..8 {
@@ -106,18 +111,28 @@ fn editor(tag: &str) -> App {
     app
 }
 
-/// A right press and release over one spot: one right-click.
-fn right_click(app: &mut App, at: Vec2) {
-    for down in [true, false] {
-        step(
-            app,
-            Frame {
-                pointer: Some(at),
-                mouse: Some((MouseButton::Right, down)),
-                ..default()
-            },
-        );
+/// **How long a held right button waits before the pie is drawn**, milliseconds (the issue's number).
+const PIE_DELAY_MS: u64 = 250;
+/// One frame of the editor's own clock, milliseconds: five of them are the delay.
+const FRAME_MS: u64 = 50;
+/// How many slices the pie has, clockwise from the top.
+const SLICE_COUNT: usize = 8;
+/// The place of the **More** slice on the ring: the last of the eight.
+const MORE_SLICE: usize = 7;
+/// How far from the press a release over a slice is, logical pixels: well outside the centre.
+const REACH_PX: f32 = 90.0;
+
+/// **Opens the piece menu the way a person does**: the right button goes down on the piece, is held past
+/// the pie's delay, and comes up over the pie's More slice.
+fn open_the_menu_from_the_pie(app: &mut App, at: Vec2) {
+    step(app, Frame { pointer: Some(at), mouse: Some((MouseButton::Right, true)), ..default() });
+    for _ in 0..PIE_DELAY_MS / FRAME_MS {
+        app.update();
     }
+    let angle = MORE_SLICE as f32 * std::f32::consts::TAU / SLICE_COUNT as f32;
+    let more = at + Vec2::new(angle.sin(), -angle.cos()) * REACH_PX;
+    step(app, Frame { pointer: Some(more), ..default() });
+    step(app, Frame { pointer: Some(more), mouse: Some((MouseButton::Right, false)), ..default() });
     app.update();
 }
 
@@ -150,7 +165,7 @@ fn item(app: &mut App, label: &str) -> Entity {
 fn moving_from_the_menu_picks_that_piece_up_and_the_next_click_puts_it_down() {
     let mut app = editor("piece_menu_move");
     let over_second = pixel_over(&mut app, (3.0, 0.0));
-    right_click(&mut app, over_second);
+    open_the_menu_from_the_pie(&mut app, over_second);
     let mv = item(&mut app, "Move");
     app.world_mut().commands().trigger(Activate { entity: mv });
     app.update();
@@ -179,7 +194,7 @@ fn moving_from_the_menu_picks_that_piece_up_and_the_next_click_puts_it_down() {
 fn noting_from_the_menu_opens_the_note_box_on_that_piece_and_enter_saves_a_note_about_it() {
     let mut app = editor("piece_menu_note");
     let over_second = pixel_over(&mut app, (3.0, 0.0));
-    right_click(&mut app, over_second);
+    open_the_menu_from_the_pie(&mut app, over_second);
     let note = item(&mut app, "Note");
     app.world_mut().commands().trigger(Activate { entity: note });
     app.update();

@@ -783,6 +783,8 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::style::SeedState", Ownership::Session),
     // **`Session`**: whether the style inspector is open is a person's tool over the whole window, kept across doors.
     ("bevy_dark_factory::style_inspect::StyleInspector", Ownership::Session),
+    // **`Session`**: which view the compact default opens on (UX-42) is decided once per process, true for as long as the app runs.
+    ("bevy_dark_factory::shell_view::OpeningView", Ownership::Session),
     // **`Session`**: whether this run opens no addresses (it records them instead) is the run's own fact, true for as long as the app runs.
     // **`Session`**: whether this run opens a browser is the run's own fact, true for as long as the
     // app runs. The harness inserts it so a stepped editor records an address instead of launching
