@@ -99,27 +99,70 @@ pub struct ShellView {
     /// pointer resting on it floats the dock over the room. Compact is the layout that has this on; Classic is today's,
     /// where a folded left panel leaves a seam and nothing else.
     pub rails: bool,
+    /// **The left dock is unpinned: Floating, not Docked, whenever it is not folded** (UX-43, #765). The person's
+    /// own choice, kept per workspace in their settings (`EditorSettings::dock_floats`) and remembered across a fold:
+    /// folding a Floating dock and showing it again returns it to Floating. Only the Compact layout floats
+    /// ([`ShellView::dock_state`]); Classic is the full layout, and in it nothing overlaps.
+    pub left_floats: bool,
+    /// **The right dock is unpinned** (UX-43, #765): see [`ShellView::left_floats`].
+    pub right_floats: bool,
 }
 
 impl ShellView {
     /// **Classic**: today's layout, every band and both docks where Work leaves them. It is also `default()`, which
     /// is what a stepped editor opens in: see [`OpeningView`].
-    pub const CLASSIC: ShellView =
-        ShellView { left_hidden: false, zen: false, bands_hidden: false, reload_shown: false, right_hidden: false, rails: false };
+    pub const CLASSIC: ShellView = ShellView {
+        left_hidden: false,
+        zen: false,
+        bands_hidden: false,
+        reload_shown: false,
+        right_hidden: false,
+        rails: false,
+        left_floats: false,
+        right_floats: false,
+    };
 
     /// **Compact** (UX-42, #764): the menu bar, the chrome bar, the toolbar and the status band folded with the
     /// lighter scope of #747, the left dock on its rail and the right dock on its rail, and the room the rest.
-    pub const COMPACT: ShellView =
-        ShellView { left_hidden: true, zen: false, bands_hidden: true, reload_shown: false, right_hidden: true, rails: true };
+    pub const COMPACT: ShellView = ShellView {
+        left_hidden: true,
+        zen: false,
+        bands_hidden: true,
+        reload_shown: false,
+        right_hidden: true,
+        rails: true,
+        left_floats: false,
+        right_floats: false,
+    };
 
-    /// This view as Classic: every fold given back, and the bottom dock's own ask left as the person made it.
+    /// This view as Classic: every fold given back, and the bottom dock's own ask and the person's pins left as they
+    /// made them (a pin is the person's choice of what a dock is when it is shown, not a fold).
     pub fn into_classic(self) -> ShellView {
-        ShellView { reload_shown: self.reload_shown, ..ShellView::CLASSIC }
+        ShellView { reload_shown: self.reload_shown, left_floats: self.left_floats, right_floats: self.right_floats, ..ShellView::CLASSIC }
     }
 
-    /// This view as Compact, the bottom dock's own ask left as the person made it.
+    /// This view as Compact, the bottom dock's own ask and the person's pins left as they made them.
     pub fn into_compact(self) -> ShellView {
-        ShellView { reload_shown: self.reload_shown, ..ShellView::COMPACT }
+        ShellView { reload_shown: self.reload_shown, left_floats: self.left_floats, right_floats: self.right_floats, ..ShellView::COMPACT }
+    }
+
+    /// **What a dock is right now: Docked, Floating or Folded** (UX-43, #765).
+    ///
+    /// Folded is the fold (`left_hidden`, `right_hidden`; Zen folds both). A dock that is shown is Floating when the
+    /// person unpinned it **and the layout floats** (Compact, [`ShellView::rails`]), and Docked otherwise: Classic is
+    /// today's layout and takes room from the room.
+    pub fn dock_state(self, side: crate::chrome::Side) -> DockState {
+        let (hidden, floats) = match side {
+            crate::chrome::Side::Left => (self.left_is_hidden(), self.left_floats),
+            crate::chrome::Side::Right => (self.right_is_hidden(), self.right_floats),
+        };
+        if hidden {
+            DockState::Folded
+        } else if floats && self.rails {
+            DockState::Floating
+        } else {
+            DockState::Docked
+        }
     }
 
     /// Is the right dock's column out of the layout? Zen takes it with everything else.
@@ -155,6 +198,21 @@ impl ShellView {
 #[derive(Component, Debug)]
 pub struct Folded(pub Display);
 
+/// **What a dock is: Docked, Floating or Folded** (UX-43, #765). Per dock and per workspace; [`ShellView::dock_state`]
+/// reads it off the view.
+///
+/// - **Docked** takes its room from the room (Classic).
+/// - **Floating** is drawn out of the flow over the room: it keeps its width, carries [`crate::chrome::Floats`] so
+///   `rects.art_share_net` takes it off the art, and is never under half opaque ([`crate::style::FLOAT_ALPHA_FLOOR`]).
+/// - **Folded** leaves its rail at the window's edge (UX-42); resting the pointer on the rail floats it for as long as
+///   the pointer stays, which is a peek and not a state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockState {
+    Docked,
+    Floating,
+    Folded,
+}
+
 /// The View menu's tick for the left panel.
 #[derive(Component)]
 pub struct LeftPanelItem;
@@ -185,12 +243,16 @@ impl Plugin for ShellViewPlugin {
             .add_observer(reopen_the_folded_dock)
             .add_observer(the_art_share_flips_the_view)
             .add_observer(crate::shell_rails::open_the_dock_a_rail_stands_for)
+            .add_observer(crate::dock_float::press_a_dock_control)
+            .init_resource::<crate::dock_float::FloatingDocks>()
+            .init_resource::<crate::dock_float::RoomCover>()
             .add_systems(
                 Update,
                 (
                     // **Once per run, on the first editor frame, after the settings files have been read**: the
                     // view the editor opens in (UX-42, #764). A person's saved layout is in `EditorSettings` only by then.
                     open_in_the_opening_view.after(crate::settings::sync_settings),
+                    follow_the_saved_floats,
                     toggle_on_the_chords,
                     collapse_the_left_pane.after(FrameSystems),
                     give_the_bottom_dock_its_room.after(FrameSystems),
@@ -198,6 +260,10 @@ impl Plugin for ShellViewPlugin {
                     crate::shell_rails::peek_the_right_dock,
                     fold_the_shell.after(FrameSystems),
                     crate::shell_rails::show_the_rails,
+                    crate::dock_float::keep_the_dock_pins.after(FrameSystems),
+                    crate::dock_float::float_the_docks,
+                    crate::dock_float::show_the_dock_pins,
+                    crate::dock_float::measure_the_cover,
                     float_the_art_share,
                     paint_the_art_share,
                     tick_the_menu_rows,
@@ -338,6 +404,31 @@ fn open_in_the_opening_view(
             }
         }
         Err(e) => warn!("the Classic chord is not said: {e}"),
+    }
+}
+
+/// **A workspace's pins are the person's settings** (UX-43, #765): the docks a person unpinned in this workspace are
+/// Floating whenever the layout floats and the dock is shown, and the view follows the saved entry whenever the
+/// workspace or the settings move. A workspace with no entry is pinned, so a person who never unpinned anything has no
+/// key in their file.
+///
+/// **Compared before writing**, and remembered by what was last applied rather than by change detection: the pin
+/// gesture writes the view and the entry together, so a settled editor finds nothing to do.
+fn follow_the_saved_floats(
+    settings: Option<Res<crate::settings::EditorSettings>>,
+    workspace: Option<Res<crate::workspace::Workspace>>,
+    mut view: ResMut<ShellView>,
+    mut applied: Local<Option<(&'static str, crate::settings::DockFloats)>>,
+) {
+    let workspace = workspace.as_deref().copied().unwrap_or_default();
+    let saved = settings.as_deref().and_then(|s| s.dock_floats.get(workspace.id()).copied()).unwrap_or_default();
+    if *applied == Some((workspace.id(), saved)) {
+        return;
+    }
+    *applied = Some((workspace.id(), saved));
+    if view.left_floats != saved.left || view.right_floats != saved.right {
+        view.left_floats = saved.left;
+        view.right_floats = saved.right;
     }
 }
 
@@ -542,7 +633,10 @@ fn collapse_the_left_pane(
     let Some(divider) = kids.iter().find(|kid| matches!(roles.get(*kid), Ok(Role::SplitDivider))) else { return };
     // **Not where the panel takes the centre** (#694): there the first pane is the body itself, and hiding it would leave
     // nothing, so `Cmd+B` waits for a workspace with a viewport to give the room to.
-    let want = view.left_is_hidden() && !workspace.is_some_and(|w| w.panel_takes_the_centre());
+    // **A Floating left dock shuts the pane too** (UX-43, #765): the dock stands over the room on the body
+    // ([`crate::dock_float::float_the_docks`]) and the pane it left is shut to the rail's width, as a Folded dock's is, so the
+    // room is what the split has left and the dock takes none of it.
+    let want = (view.left_is_hidden() || view.dock_state(crate::chrome::Side::Left) == DockState::Floating) && !workspace.is_some_and(|w| w.panel_takes_the_centre());
     match *state {
         Collapse::Open if want => {
             // Laid out, or there is no room to answer for: gooey's collapse reads the same room and does nothing without it.
@@ -984,12 +1078,14 @@ pub fn spawn_the_art_share(band: &mut ChildSpawnerCommands) {
 /// **The label follows the measurement, and the hover and the accessible name follow the view.** Measured only
 /// when the viewport or the window was laid out anew, the view changed or the control is new, so a settled shell
 /// costs two change checks; written only on a change.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn paint_the_art_share(
     view: Res<ShellView>,
     frame: Option<Res<Frame>>,
     laid: Query<Ref<ComputedNode>>,
     rects: Query<crate::ops_brp::RectNode>,
+    docks: Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<crate::dock_float::FloatingDock>>,
+    floating: Res<crate::dock_float::FloatingDocks>,
     mut controls: Query<(Entity, Ref<ArtShare>, &Children, &mut bevy_gooey::Tooltip)>,
     mut texts: Query<&mut Text>,
     mut commands: Commands,
@@ -997,13 +1093,18 @@ fn paint_the_art_share(
     let Some(frame) = frame else { return };
     let moved = [frame.viewport, frame.root].into_iter().any(|node| laid.get(node).is_ok_and(|node| node.is_changed()));
     let fresh = controls.iter().any(|(_, control, _, _)| control.is_added());
-    if !(moved || fresh || view.is_changed()) {
+    if !(moved || fresh || view.is_changed() || floating.is_changed()) {
         return;
     }
     let (viewport, window) = crate::ops_brp::measure_rects(
         rects.iter().map(|(node, at, is_viewport, has_parent, _, _)| (node, at, is_viewport, has_parent)),
     );
-    let words = art_share_words(crate::ops_brp::art_share(viewport, window));
+    // **The label reads the art net of the floating docks** (UX-43, #765): a dock drawn over the room covers art the
+    // person cannot see, so the control says what is left. Only docks: the chips and cards that float over the art
+    // (NS-25) stay in `rects.art_share_net` alone, as before.
+    let covering: Vec<crate::ops_brp::NodeRect> =
+        docks.iter().map(|(node, at)| crate::ops_brp::node_rect(node, at)).filter(|r| r.w > 0.0 && r.h > 0.0).collect();
+    let words = art_share_words(crate::ops_brp::art_share_net(viewport, window, &covering));
     let next = next_press_words(*view);
     let tip = format!("{next} — {}", crate::terminal_pane::chord_words(&crate::chords::chord(crate::chords::Fixed::ShellZen)));
     for (control, _, kids, mut tooltip) in &mut controls {

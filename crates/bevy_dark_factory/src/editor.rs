@@ -7484,8 +7484,11 @@ fn on_notes_click(
     cameras: Query<&Camera, With<MainCamera>>,
     // **The note's card, which a row's press opens at the anchor** (#708): the Inspector's list is the
     // index of the map's notes, so a press on a row goes where the note is and shows it there.
-    cards: Option<ResMut<crate::note_card::NoteCards>>,
+    // The cards, and the room the Floating docks leave (UX-43, #765): one parameter, because an observer holds sixteen.
+    cards_and_cover: (Option<ResMut<crate::note_card::NoteCards>>, Option<Res<crate::dock_float::RoomCover>>),
 ) {
+    let (cards, cover) = cards_and_cover;
+    let cover = cover.as_deref().copied().unwrap_or_default();
     let (Some(mut filter), Some(mut open), Some(mut state)) = (filter, open, state) else {
         return;
     };
@@ -7540,7 +7543,7 @@ fn on_notes_click(
         }
         match resolve_frame(&FrameTarget::Placements(ids.clone()), &project, &open, None) {
             Ok(frame) => {
-                apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN);
+                apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
                 state.status.note(format!("framed the {} piece(s) operation {} changed", ids.len(), button.op));
             }
             Err(why) => state.status.problem(why),
@@ -7575,7 +7578,7 @@ fn on_notes_click(
         };
         match resolve_frame(&target, &project, &open, None) {
             Ok(frame) => {
-                apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN);
+                apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
                 state.status.note(format!("framed note {} ({})", note.id, note.status()));
             }
             Err(why) => state.status.problem(why),
@@ -8715,21 +8718,30 @@ pub fn aspect_of(camera: &Camera) -> Option<f32> {
 ///
 /// `margin` is passed through to [`crate::view::frame_box_with_margin`]: [`crate::view::FRAME_MARGIN`] for a frame
 /// a person asked for, [`crate::follow::FOLLOW_MARGIN_FRAC`] for a change the editor is showing them.
+///
+/// **The box goes in the part of the room the Floating docks leave** (UX-43, #765): `cover` is
+/// [`crate::dock_float::RoomCover`], the share of the viewport's width each side's Floating dock covers. The box is fitted to the
+/// uncovered share of the width, and the focus is moved along the camera's right axis so the box's centre is the uncovered part's
+/// centre, which is where the person sees the room. No cover is the whole viewport, as it always was.
 pub fn apply_frame(
     rig: &mut crate::view::Rig,
     framing: &Framing,
     aspect: f32,
     open: &OpenMap,
     margin: f32,
+    cover: crate::dock_float::RoomCover,
 ) -> (Vec3, f32) {
-    let (focus, height) = crate::view::frame_box_with_margin(
+    let (centre, height) = crate::view::frame_box_with_margin(
         rig,
         framing.centre,
         framing.size,
-        aspect,
+        aspect * cover.uncovered(),
         crate::view::max_zoom(Some(open), aspect),
         margin,
     );
+    // The box's centre should stand `centre_offset` of the viewport's width right of the viewport's centre, so the camera looks
+    // that far left of the box: an orthographic view is `height * aspect` wide.
+    let focus = centre - crate::view::camera_right(rig) * (cover.centre_offset() * height * aspect);
     rig.focus = focus;
     rig.height = height;
     (focus, height)
@@ -8800,7 +8812,9 @@ pub(crate) fn frame_map_on_open(
     project: Option<Res<Project>>,
     open: Option<Res<OpenMap>>,
     cameras: Query<&Camera, With<MainCamera>>,
+    cover: Option<Res<crate::dock_float::RoomCover>>,
 ) {
+    let cover = cover.as_deref().copied().unwrap_or_default();
     let (Some(project), Some(open)) = (project, open) else {
         return;
     };
@@ -8824,7 +8838,7 @@ pub(crate) fn frame_map_on_open(
     framing.note_framed(&open.map_path);
     match resolve_frame(&FrameTarget::Map, &project, &open, None) {
         Ok(frame) => {
-            apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN);
+            apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
             // **The frame does not need the stack, and the author still does.** A map's own box is
             // its floor plan and its height span, so a bad stack no longer refuses the frame (B-018)
             // — but the reason it is bad is the one thing the author has to be told, and it used to
@@ -8851,10 +8865,12 @@ fn frame_on_home(
     mut rig: ResMut<crate::view::Rig>,
     cameras: Query<&Camera, With<MainCamera>>,
     mut state: ResMut<EditorState>,
+    cover: Option<Res<crate::dock_float::RoomCover>>,
 ) {
     if !keys::just_pressed(&keyboard, *live, keys::Action::FrameView) {
         return;
     }
+    let cover = cover.as_deref().copied().unwrap_or_default();
     let (Some(project), Some(open)) = (project, open) else {
         return;
     };
@@ -8879,7 +8895,7 @@ fn frame_on_home(
         );
         return;
     };
-    apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN);
+    apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
     state.status.note(format!(
         "framed {} ({:.0} x {:.0} m)",
         frame.what, frame.size.x, frame.size.z,

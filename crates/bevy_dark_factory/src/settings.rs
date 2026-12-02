@@ -380,6 +380,18 @@ impl ExternalEdits {
     }
 }
 
+/// **Which docks a person unpinned in a workspace** (UX-43, #765): a dock that is unpinned is Floating over the room
+/// whenever it is shown, and a dock that is not is Docked. Written by the pin on the dock's title and read back on the
+/// next start; a workspace with no entry has both pinned, so a person who never unpinned anything has no key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DockFloats {
+    /// The left dock is unpinned.
+    pub left: bool,
+    /// The right dock is unpinned.
+    pub right: bool,
+}
+
 /// **What the running editor uses**: the defaults with the user's file and then the project's laid over
 /// them, key by key.
 #[derive(Resource, Clone, Debug, PartialEq)]
@@ -497,6 +509,9 @@ pub struct EditorSettings {
     /// problem naming the field (`project_may_not_arrange`): a project cannot rearrange somebody's
     /// workspace behind their back — the same rule `decision_model` keeps.
     pub arrangements: BTreeMap<String, BTreeMap<String, bevy_gooey::DockLayout>>,
+    /// **Which docks a person unpinned, by workspace** (UX-43, #765): see [`DockFloats`]. Per dock and per workspace,
+    /// like the dock's width, and kept in the person's file.
+    pub dock_floats: BTreeMap<String, DockFloats>,
     /// **Which decision model is asked** (DM-03, #454): Local (d3-flash on the LAN) or Remote (Perplexity's, through
     /// OpenRouter, which sends pictures off the LAN). The one setting the editor, its labeller and checks, and the MCP server
     /// all read.
@@ -634,6 +649,7 @@ impl Default for EditorSettings {
             terminal_shell_args: Vec::new(),
             workspace_layout: BTreeMap::new(),
             arrangements: BTreeMap::new(),
+            dock_floats: BTreeMap::new(),
             decision_model: DecisionModel::default(),
             capture_issue: false,
             capture_issue_repo: String::new(),
@@ -732,6 +748,10 @@ pub struct SettingsLayer {
     /// person's file may state one: [`SettingsLayer::read`] refuses a project's, naming the field.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub arrangements: BTreeMap<String, BTreeMap<String, bevy_gooey::DockLayout>>,
+    /// **Which docks a person unpinned, by workspace** (UX-43, #765): see [`DockFloats`]. The person's entry wins over a
+    /// project's, as the arrangement does.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dock_floats: BTreeMap<String, DockFloats>,
     /// **The one arrangement files had before the workspaces** (UI-33, #227), read so no existing
     /// settings file is refused for it: [`SettingsLayer::read`] moves it into
     /// `workspace_layout["map"]` (the arrangement was the Map's) unless that entry exists. Never
@@ -788,6 +808,7 @@ impl Default for SettingsLayer {
             terminal_shell_args: None,
             workspace_layout: BTreeMap::new(),
             arrangements: BTreeMap::new(),
+            dock_floats: BTreeMap::new(),
             shell_layout: None,
             decision_model: None,
             capture_issue: None,
@@ -955,6 +976,11 @@ impl EditorSettings {
         for layer in [project, user].into_iter().flatten() {
             for (workspace, layout) in &layer.workspace_layout {
                 out.workspace_layout.insert(workspace.clone(), layout.clone());
+            }
+        }
+        for layer in [project, user].into_iter().flatten() {
+            for (workspace, floats) in &layer.dock_floats {
+                out.dock_floats.insert(workspace.clone(), *floats);
             }
         }
         // **And the arrangements are the person's alone** (NS-27, #729): a project's file may not state

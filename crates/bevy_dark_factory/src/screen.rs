@@ -1094,6 +1094,10 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // **`Session`**: what the person has hidden of the shell (the left panel, Zen mode) is their call for the sitting, not a door's;
     // the next door's frame is folded the same way the frame of this one was.
     ("bevy_dark_factory::shell_view::ShellView", Ownership::Session),
+    // **`Session`, and derived**: which docks are drawn over the room and how much of the viewport they cover are read off the
+    // frame every frame (UX-43, #765), so a door change recomputes them in its first frame and has nothing of its own to carry.
+    ("bevy_dark_factory::dock_float::FloatingDocks", Ownership::Session),
+    ("bevy_dark_factory::dock_float::RoomCover", Ownership::Session),
     ("bevy_dark_factory::selection::Selection", Ownership::Session),
     // **The console's ring is the session's** (#509): the first lines of a run are written before `DefaultPlugins` and
     // before there is a project to be about (`log_file` opens at `main`'s first instruction), so a door change must not

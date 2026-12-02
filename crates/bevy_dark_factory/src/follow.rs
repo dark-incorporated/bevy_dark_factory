@@ -1251,7 +1251,10 @@ fn take_the_follow_request(
     // are ones they asked to be shown. **Only a Look clears a mark** — a follow the editor raises on its
     // own does not, because the person did not ask for it and may not have been watching.
     mut marked: Option<ResMut<crate::marked::Marked>>,
+    // **The room the Floating docks leave** (UX-43, #765): a frame lands in the part of the viewport the person can see.
+    cover: Option<Res<crate::dock_float::RoomCover>>,
 ) {
+    let cover = cover.as_deref().copied().unwrap_or_default();
     let now = time.elapsed_secs_f64();
     // **The person's hands off the view for `FOLLOW_IDLE_S`**: the follow may move again. Cleared
     // here rather than by a timer so the clock has one writer per direction — `busy_until` is set by
@@ -1280,7 +1283,7 @@ fn take_the_follow_request(
             following.leaving.push(crate::nav::Place::of(door.as_deref(), None, Some(&rig), None));
             following.ease = None;
             if let Some(open) = open.as_deref() {
-                crate::editor::apply_frame(&mut rig, &held.framing, aspect, open, crate::view::FRAME_MARGIN);
+                crate::editor::apply_frame(&mut rig, &held.framing, aspect, open, crate::view::FRAME_MARGIN, cover);
             }
             // **The map's own open-frame must not fight this one**, for the follow's reason.
             framing.settle();
@@ -1525,7 +1528,7 @@ fn take_the_follow_request(
     // parameter cap. The follow's own steps are not places: the ease writes `Rig` every frame, and a
     // push per frame would make one arrival a hundred Backs.
     following.leaving.push(crate::nav::Place::of(door.as_deref(), None, Some(&rig), None));
-    let (to_focus, to_height) = apply_frame(&mut rig, &settled, aspect, open, FOLLOW_MARGIN_FRAC);
+    let (to_focus, to_height) = apply_frame(&mut rig, &settled, aspect, open, FOLLOW_MARGIN_FRAC, cover);
     // **The map's own open-frame must not fight this one.** `frame_map_on_open` frames the whole map
     // once per door entry; a change that arrives just after a switching would be framed by the follow
     // and then overwritten by the whole map.

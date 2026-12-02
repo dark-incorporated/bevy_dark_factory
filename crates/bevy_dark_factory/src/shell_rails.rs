@@ -37,6 +37,7 @@ use bevy::time::Real;
 use bevy_gooey::{Activate, IconSource, Role, SplitPeek, SplitPeekSettings, SplitSaved, Tooltip};
 
 use crate::chrome::{Floats, Frame, PanelWidth, ShellSplit, Side};
+use crate::dock_float::FloatingDock;
 use crate::shell_view::ShellView;
 
 /// **How wide a rail is**, design px. The brief's ceiling is 48 and the target audit's floor for one icon is 24, so
@@ -195,10 +196,10 @@ pub fn show_the_rails(
         if let Some(pane) = kids.iter().find(|kid| roles.get(*kid).is_ok_and(|role| matches!(role, Role::SplitPane))) {
             match (peek.is_open(), floating.contains(pane)) {
                 (true, false) => {
-                    commands.entity(pane).insert(Floats);
+                    commands.entity(pane).insert((Floats, FloatingDock { side: Side::Left, peek: true }));
                 }
                 (false, true) => {
-                    commands.entity(pane).remove::<Floats>();
+                    commands.entity(pane).remove::<(Floats, FloatingDock)>();
                 }
                 _ => {}
             }
@@ -270,13 +271,13 @@ pub fn peek_the_right_dock(
             node.right = Val::Px(RAIL_W_PX);
             node.top = Val::Px(0.0);
             node.bottom = Val::Px(0.0);
-            commands.entity(frame.right).insert((RightPeeking, Floats));
+            commands.entity(frame.right).insert((RightPeeking, Floats, FloatingDock { side: Side::Right, peek: true }));
         } else {
             node.position_type = PositionType::Relative;
             node.right = Val::Auto;
             node.top = Val::Auto;
             node.bottom = Val::Auto;
-            commands.entity(frame.right).remove::<(RightPeeking, Floats)>();
+            commands.entity(frame.right).remove::<(RightPeeking, Floats, FloatingDock)>();
         }
     };
     if !wanted {
