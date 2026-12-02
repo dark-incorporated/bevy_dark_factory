@@ -1120,7 +1120,7 @@ pub struct PanelGround;
 /// editor's own principle P3 says a file change shows in the UI live, and Linear's small token set regenerates the
 /// whole theme when one changes (web `c9b8c0271cc1dfb943cb54f3f438b68a`).
 ///
-/// [`a_band_takes_the_sheets_height`] carries this marker and rewrites the node's `Sizing.height`, which `apply_skin`
+/// `a_band_takes_the_sheets_height` carries this marker and rewrites the node's `Sizing.height`, which `apply_skin`
 /// writes after the role's own arm — **no respawn, and the `Frame` entity is the one it was**, because a rebuild at a
 /// file edit is the 205–275 ms the issue is about.
 #[derive(Component)]
