@@ -45,6 +45,9 @@ pub enum Fixed {
     /// docks, the workspace strip and the divider stay exactly where they were. A level between Work and Look, as
     /// Blender's window-filling area keeps its menu bar and status bar while the deeper level keeps nothing.
     ShellBands,
+    /// **Classic, or back to Compact** (UX-42, #764): the shipped default layout folds the bands and puts both docks on
+    /// their rails, and this chord is the way to today's full layout and the same way back.
+    ShellClassic,
     TerminalFind,
     TerminalClear,
     TerminalCloseTab,
@@ -175,6 +178,10 @@ pub const CHORDS: &[NamedChord] = &[
     // `Ctrl+B` must stay the terminal's byte. Alt is the third chord on the key by the rule `keys::Binding::needs_alt`
     // states, and nothing else in the table or the census holds it.
     NamedChord { fixed: Fixed::ShellBands, id: "shell.bands", title: "Fold the bands, or bring them back", default: || primary_alt(KeyCode::KeyB) },
+    // **The Classic layout** (UX-42, #764): `Cmd`/`Ctrl`+`Option`+`L`. `L` for layout, and `Alt` on the same rule the bands
+    // chord states: `Cmd+L` is the editors' go-to-line, `Ctrl+L` must stay the terminal's clear-screen byte, and nothing
+    // else in the table or the census holds `Alt+L`.
+    NamedChord { fixed: Fixed::ShellClassic, id: "shell.classic", title: "Open the Classic layout, or return to Compact", default: || primary_alt(KeyCode::KeyL) },
     // **The terminal's own, read before the shell hears anything** (#326, #426): a shell never sees them from this pane.
     NamedChord { fixed: Fixed::TerminalFind, id: "terminal.find", title: "Find in the terminal", default: || primary(KeyCode::KeyF) },
     // **`Shift`+`Ctrl`+`K`, because plain `Ctrl+K` is taken on one platform or the other** (#637, #680).
@@ -331,7 +338,7 @@ pub fn reaches_the_shell(fixed: Fixed) -> bool {
 /// **A slice, not an array**: a new shell chord is a new rung of the same shell, and the count is not a
 /// fact any caller reads. A `[Fixed; N]` made every addition a type change, so a test pinning the list
 /// failed to *compile* rather than failing on the chord it names (#747).
-pub const SKIPPED_BY_THE_SHELL: &[Fixed] = &[Fixed::ShellLeftPanel, Fixed::ShellZen, Fixed::ShellBands];
+pub const SKIPPED_BY_THE_SHELL: &[Fixed] = &[Fixed::ShellLeftPanel, Fixed::ShellZen, Fixed::ShellBands, Fixed::ShellClassic];
 
 static LIVE_CHORDS: LazyLock<RwLock<BTreeMap<String, Shortcut>>> = LazyLock::new(|| RwLock::new(BTreeMap::new()));
 
