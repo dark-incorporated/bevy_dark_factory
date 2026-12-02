@@ -445,7 +445,7 @@ fn register_script_functions(engine: &mut Engine) {
     // does), and a function registered for `f64` is then never matched by a script's `1.0`.
     engine.register_fn("timer", |context: rhai::NativeCallContext, name: String, seconds: FLOAT| {
         if let Some(outbox) = outbox_of(&context) {
-            outbox.timer(&name, f64::from(seconds));
+            outbox.timer(&name, widen_to_seconds(seconds));
         }
     });
 }
@@ -1111,6 +1111,18 @@ fn name_of(world: &World, entity: Entity) -> Option<String> {
 /// **A float as JSON**, or `null` for one JSON cannot hold (`NaN`, an infinity).
 fn f64_json(f: f64) -> serde_json::Value {
     serde_json::Number::from_f64(f).map(serde_json::Value::Number).unwrap_or(serde_json::Value::Null)
+}
+
+/// **A rhai float as a `Duration`-friendly `f64`**, whatever width the build's `FLOAT` is.
+///
+/// `rhai::FLOAT` is `f64` unless a crate in the same graph turns on rhai's `f32_float` (`bevy_society` does, and
+/// cargo unifies features), so the width is the build's to choose, not this crate's. A conversion written at the
+/// call site cannot be right in both builds: `f64::from(f64)` is `useless_conversion` on one, `f32 as f64` is
+/// `unnecessary_cast` on the other (clippy 1.99, #763). Behind a generic parameter the source type is unknown to
+/// the lint, so each build monomorphizes to the conversion it needs and neither is an identity conversion in
+/// source. Both `f32` and `f64` reach `f64` through the blanket `From<T> for T` and `From<f32> for f64`.
+fn widen_to_seconds<T: Into<f64>>(seconds: T) -> f64 {
+    seconds.into()
 }
 
 /// **A rhai float as JSON.** `rhai::FLOAT` is `f64` unless something in the build turns on rhai's `f32_float`
