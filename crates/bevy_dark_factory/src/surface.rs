@@ -467,17 +467,17 @@ pub struct InterfaceFit {
 /// the Kit's tab row ([`TAB_ROW_BY_TEXT_SIZE`]) shorter above the body than the Kit's, whose three tabs keep their row. [`fit_interface_scale`]
 /// adds that row back to both, so the limit holds on the Kit too and the dock comes where the shell's own rule brings it.
 pub const LAYOUT_BY_TEXT_SIZE: [(f32, f32, f32); 11] = [
-    (0.5, 109.0, 240.0),
-    (0.75, 113.0, 281.0),
-    (1.0, 119.0, 307.0),
+    (0.5, 108.0, 240.0),
+    (0.75, 112.0, 267.0),
+    (1.0, 118.0, 299.0),
     (1.25, 126.0, 343.0),
-    (1.5, 136.0, 375.0),
+    (1.5, 136.0, 376.0),
     (1.75, 145.0, 450.0),
-    (2.0, 155.0, 516.0),
-    (2.25, 164.0, 588.0),
+    (2.0, 154.0, 516.0),
+    (2.25, 163.0, 588.0),
     (2.5, 173.0, 637.0),
     (2.75, 183.0, 694.0),
-    (3.0, 193.0, 839.0),
+    (3.0, 192.0, 839.0),
 ];
 
 /// **The Kit's tab row, measured** (#670): `(text size, row)`, the laid-out height of the door strip that holds the Kit's three tabs, in layout
