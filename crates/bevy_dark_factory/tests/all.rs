@@ -111,6 +111,7 @@ mod the_agent_reads_which_of_its_changes_a_person_took_back;
 mod the_state_reports_the_rects;
 mod the_state_says_agent_writes_are_paused;
 mod the_checks_view_follows_the_project_index;
+mod the_chosen_anchor_survives_a_restart_and_unknown_keys_are_kept;
 mod the_commands_never_order_a_destructive_git;
 mod the_data_view_follows_the_project_index;
 mod a_documents_citations_resolve;
