@@ -71,7 +71,7 @@ pub const PLACES_HELD_MAX: usize = 10;
 ///
 /// **Map and World only.** Those are the two workspaces whose view of the map is the person's own. Kit
 /// and Animation each own a stage camera that rewrites the rig on a tab change
-/// ([`crate::tiles::stage_camera`]), so nothing is kept for them and nothing they frame is put back.
+/// (`tiles::stage_camera`), so nothing is kept for them and nothing they frame is put back.
 ///
 /// **Keyed to the open map**: a camera is a focus in map metres and a height measured against that
 /// map's bounds, so the same metres are another room in another map. A camera is recorded against the

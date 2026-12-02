@@ -15,6 +15,8 @@
 //! | **Look** | `Shift+Cmd+M` (`shell.zen`) and the `Art NN%` chip, both through `look_or_work` | the menu bar, the chrome bar, the workspace strip, the toolbar, both docks (the terminal with them), the status band, the empty-map prompt, and the split's first pane and its divider | the viewport, drawn through the window's whole body; the `Art NN%` chip floats on the root so the way back is on screen; the note pills and an open note card, the toast layer, the compass and the dwell card, which are drawn over the viewport and not in a dock |
 //! | **The left panel shut** | `Cmd+B` (`shell.left_panel`), Enter on the divider, the divider's South button, a double press | the shell split's first pane and, once the collapse has landed with nothing peeking, the left dock | everything else, unchanged: the chrome bar, the toolbar, the status band, the right dock and the bottom dock |
 //! | **The terminal's level** | `Cmd+J` (`terminal.collapse`), the status band's `Terminal` control, a click in the pane | the terminal's own body when collapsed | the bands, both docks and the art: the terminal is a dock's page, so its four levels change only how much of the body it holds |
+//! | **Compact** (UX-42, #764) | the editor's opening view where the binary says so ([`OpeningView`]), Window ▸ Reset layout, and `Option+Cmd+L` (`shell.classic`) from Classic | the four bands (`bands_hidden`), the left dock and the right dock, each to a **rail** (`rails`, `shell_rails`): the left dock is the split's first pane shut to the rail's width, the right dock is `Display::None` | the workspace strip, the divider, the viewport (0.85 of the window at 1280 x 720 on Map), the bottom dock, the `Art NN%` chip and the Night Shift's cue, floated out of the folded status band. The pointer resting on a rail floats its dock over the room with the room's rect unchanged; a click on its icon docks it |
+//! | **Classic** | `Option+Cmd+L` from Compact | nothing: every fold given back, the layout the editor had before Compact | everything, as Work |
 //!
 //! **What is *not* in a scope's list is not folded by it.** The band set (`BandParts`, the chrome bar and the status
 //! band) and the Look set (`ZenParts`, the door strip, the right dock and the split) are separate sets for that
@@ -35,7 +37,7 @@
 //! (G-77, #88), triggered on the split: the one path the divider's own Enter, South button and double press take, so
 //! `collapse_the_left_pane` synthesises no key and reaches into nothing of gooey's.
 //!
-//! **Except on a committed press on the shell's scope** (UX-27, #748): [`land_the_committed_press`] takes that glide
+//! **Except on a committed press on the shell's scope** (UX-27, #748): `land_the_committed_press` takes that glide
 //! off in the frame it was made, so Look and the way back are one frame like reduced motion. Only `zen` counts — a
 //! `Cmd+B` press, a drag, the peek and the divider's own Enter keep their slide.
 //!
@@ -89,6 +91,41 @@ pub struct ShellView {
     /// **The bottom dock is asked for** (View ▸ Show reload panel): shown whatever the room, which is
     /// what a person on a short window with the terminal open (the default) has to do to read the reload state.
     pub reload_shown: bool,
+    /// **The right dock is folded** (UX-42, #764): the way `left_hidden` folds the left one. Where the docks fold to
+    /// rails ([`ShellView::rails`]) it leaves a rail at the window's right edge and a peek over the art; elsewhere it
+    /// folds to nothing, as the left panel does in Classic.
+    pub right_hidden: bool,
+    /// **The docks fold to rails** (UX-42, #764): a folded dock leaves its icon column at the window's edge, and the
+    /// pointer resting on it floats the dock over the room. Compact is the layout that has this on; Classic is today's,
+    /// where a folded left panel leaves a seam and nothing else.
+    pub rails: bool,
+}
+
+impl ShellView {
+    /// **Classic**: today's layout, every band and both docks where Work leaves them. It is also `default()`, which
+    /// is what a stepped editor opens in: see [`OpeningView`].
+    pub const CLASSIC: ShellView =
+        ShellView { left_hidden: false, zen: false, bands_hidden: false, reload_shown: false, right_hidden: false, rails: false };
+
+    /// **Compact** (UX-42, #764): the menu bar, the chrome bar, the toolbar and the status band folded with the
+    /// lighter scope of #747, the left dock on its rail and the right dock on its rail, and the room the rest.
+    pub const COMPACT: ShellView =
+        ShellView { left_hidden: true, zen: false, bands_hidden: true, reload_shown: false, right_hidden: true, rails: true };
+
+    /// This view as Classic: every fold given back, and the bottom dock's own ask left as the person made it.
+    pub fn into_classic(self) -> ShellView {
+        ShellView { reload_shown: self.reload_shown, ..ShellView::CLASSIC }
+    }
+
+    /// This view as Compact, the bottom dock's own ask left as the person made it.
+    pub fn into_compact(self) -> ShellView {
+        ShellView { reload_shown: self.reload_shown, ..ShellView::COMPACT }
+    }
+
+    /// Is the right dock's column out of the layout? Zen takes it with everything else.
+    pub fn right_is_hidden(self) -> bool {
+        self.right_hidden || self.zen
+    }
 }
 
 impl ShellView {
@@ -144,18 +181,26 @@ pub struct ShellViewPlugin;
 impl Plugin for ShellViewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ShellView>()
+            .init_resource::<OpeningView>()
             .add_observer(reopen_the_folded_dock)
             .add_observer(the_art_share_flips_the_view)
+            .add_observer(crate::shell_rails::open_the_dock_a_rail_stands_for)
             .add_systems(
                 Update,
                 (
+                    // **Once per run, on the first editor frame, after the settings files have been read**: the
+                    // view the editor opens in (UX-42, #764). A person's saved layout is in `EditorSettings` only by then.
+                    open_in_the_opening_view.after(crate::settings::sync_settings),
                     toggle_on_the_chords,
                     collapse_the_left_pane.after(FrameSystems),
                     give_the_bottom_dock_its_room.after(FrameSystems),
+                    crate::shell_rails::keep_the_rails.after(FrameSystems),
+                    crate::shell_rails::peek_the_right_dock,
                     fold_the_shell.after(FrameSystems),
                     // **The one line stands while the bands are folded** (UX-46, #768): spawned before the Art control is placed, so the control
                     // moves into it in the frame the fold is made, and taken down after the control has left it.
                     crate::one_line::keep_the_line_up,
+                    crate::shell_rails::show_the_rails,
                     float_the_art_share,
                     crate::one_line::drop_the_line,
                     crate::one_line::paint_the_line,
@@ -213,10 +258,12 @@ fn toggle_on_the_chords(
     let left_chord = crate::chords::chord(crate::chords::Fixed::ShellLeftPanel);
     let bands_chord = crate::chords::chord(crate::chords::Fixed::ShellBands);
     let zen_chord = crate::chords::chord(crate::chords::Fixed::ShellZen);
+    let classic_chord = crate::chords::chord(crate::chords::Fixed::ShellClassic);
     let left = left_chord.just_pressed(&keys);
     let bands = bands_chord.just_pressed(&keys);
     let zen = zen_chord.just_pressed(&keys);
-    if !(left || bands || zen) || field_has_the_keys || confirm.is_open() {
+    let classic = classic_chord.just_pressed(&keys);
+    if !(left || bands || zen || classic) || field_has_the_keys || confirm.is_open() {
         return;
     }
     if left {
@@ -228,6 +275,89 @@ fn toggle_on_the_chords(
     if zen {
         look_or_work(&mut view, &mut focus, &bindings, &mut commands, by_an_agent(hands.as_deref()));
     }
+    if classic {
+        classic_or_compact(&mut view);
+    }
+}
+
+/// **The view the editor opens in, and Window ▸ Reset layout returns to** (UX-42, #764).
+///
+/// **Compact in the binary, Classic in a stepped editor.** `main` inserts [`OpeningView::shipped`]; the harness leaves
+/// [`OpeningView::default`] (Classic, today's layout) unless a test asks for the shipped one
+/// (`harness::build_headless_as_shipped`), so the 877 files that measure something other than the first screen go on
+/// measuring what they measured. One value, read in two places (`open_in_the_opening_view` and
+/// `app_verbs::reset_the_layout`): there is no second answer to "what does a fresh editor look like".
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpeningView(pub ShellView);
+
+impl Default for OpeningView {
+    fn default() -> Self {
+        OpeningView(ShellView::CLASSIC)
+    }
+}
+
+impl OpeningView {
+    /// **What ships**: Compact.
+    pub const fn shipped() -> Self {
+        OpeningView(ShellView::COMPACT)
+    }
+}
+
+/// **Open in the opening view, unless the person has a layout of their own for this workspace** (UX-42, #764).
+///
+/// A person's saved layout, and so the arrangement they chose, wins exactly as it does in `settings::resolve_with`:
+/// the view stays Classic, which is the layout they saved, and nothing a person saved changes. **Once per run**: the
+/// view is the session's (`screen::OWNERSHIP`), so a later door finds the view the first one left, and the person's
+/// own folds are not undone by a workspace switch.
+///
+/// **The Classic chord is said once, ever** (the `changelog_seen` pattern, `Recent::classic_told`): a toast on the
+/// first Compact an editor opens, and never again, whichever run it is.
+#[allow(clippy::too_many_arguments)]
+fn open_in_the_opening_view(
+    opening: Res<OpeningView>,
+    settings: Option<Res<crate::settings::EditorSettings>>,
+    workspace: Option<Res<crate::workspace::Workspace>>,
+    recents: Option<Res<crate::recent::RecentProjects>>,
+    bindings: Res<bevy_gooey::BindingSettings>,
+    mut view: ResMut<ShellView>,
+    mut opened: Local<bool>,
+    mut commands: Commands,
+) {
+    if std::mem::replace(&mut *opened, true) {
+        return;
+    }
+    let workspace = workspace.as_deref().copied().unwrap_or_default();
+    if settings.is_some_and(|s| s.workspace_layout.contains_key(workspace.id())) {
+        return;
+    }
+    *view = opening.0;
+    if !view.rails {
+        return;
+    }
+    let Some(file) = recents.as_deref().map(|r| r.0.clone()) else { return };
+    match crate::recent::Recent::load(&file) {
+        Ok(recent) if recent.classic_told => {}
+        Ok(_) => {
+            let chord = bindings.chord(crate::chords::chord(crate::chords::Fixed::ShellClassic));
+            commands.spawn(bevy_gooey::toast(format!("Compact layout: {chord} brings the full layout back")));
+            if let Err(e) = crate::recent::mark_classic_told(&file) {
+                warn!("the Classic chord's toast was not remembered: {e}");
+            }
+        }
+        Err(e) => warn!("the Classic chord is not said: {e}"),
+    }
+}
+
+/// **The Classic layout, or back to Compact** (UX-42, #764): one function for `shell.classic`'s chord, View ▸ Classic
+/// layout and an agent's `run_command`, so the doors cannot disagree about what a press does.
+///
+/// **Classic is the folds given back, nothing else.** The dock tree on screen is the person's and is not touched: a
+/// fresh editor's tree is the workspace's default in both layouts, so Classic is today's layout exactly, and a person
+/// who has dragged a panel keeps the panel where they put it. The view is the session's and is never written to the
+/// settings file: this press is a look at the other layout, not a decision to keep it, and the next run opens as the
+/// editor opens.
+pub fn classic_or_compact(view: &mut ShellView) {
+    *view = if view.rails { view.into_classic() } else { view.into_compact() };
 }
 
 /// **The bands scope, or back to Work** (UX-26, #747): the menu bar, the chrome bar, the toolbar and the status
@@ -292,8 +422,11 @@ fn look_or_work(
 ) {
     view.zen = !view.zen;
     // **Look owns the whole window, and it ends on Work** (UX-26, #747): a bands fold that stood before Look is
-    // given back with it, so the chord that leaves Look never lands in a scope the person did not name.
-    view.bands_hidden = false;
+    // given back with it, so the chord that leaves Look never lands in a scope the person did not name. **Where
+    // the docks fold to rails it ends on Compact** (UX-42, #764): the layout the person left is the one that
+    // comes back, since the rails and the folded docks never moved and a Compact with its bands shown is not a
+    // layout either of the two names.
+    view.bands_hidden = !view.zen && view.rails;
     if view.zen {
         focus.release();
         let zen_chord = crate::chords::chord(crate::chords::Fixed::ShellZen);
@@ -348,19 +481,33 @@ fn land_the_committed_press(
     view: Res<ShellView>,
     splits: Query<Entity, With<ShellSplit>>,
     glides: Query<(), With<SplitGlide>>,
-    mut scope: Local<Option<bool>>,
+    mut scope: Local<Option<(bool, bool)>>,
+    mut seen: Local<Option<Entity>>,
+    mut opening: Local<bool>,
     mut commands: Commands,
 ) {
-    // The scope is `zen` alone: the bands fold and the left panel leave the split's room as it was, so a press
-    // on either keeps the pane's slide. A press that flips the scope is a chord, the `Art` chip, a menu row or an
-    // agent's `shell.zen`, and all of them are committed.
-    let pressed = scope.replace(view.zen).is_some_and(|before| before != view.zen);
-    if !pressed {
+    // The scope is `zen` and the layout (`rails`): the bands fold and the left panel leave the split's room as it was,
+    // so a press on either keeps the pane's slide. A press that flips the scope is a chord, the `Art` chip, a menu row
+    // or an agent's `shell.zen` or `shell.classic`, and all of them are committed.
+    let now = (view.zen, view.rails);
+    let pressed = scope.replace(now).is_some_and(|before| before != now);
+    // **A door opens in the layout it is in** (UX-42, #764): a split this system has not seen is one the frame has just
+    // spawned, and a Compact editor opens with its left dock already folded, so the collapse that follows lands where
+    // it goes rather than gliding shut over the first second of a person's work. It is asked for once the split is laid
+    // out, which may be some frames on, so the wish is kept until a glide has been taken off.
+    for split in &splits {
+        if *seen != Some(split) {
+            *seen = Some(split);
+            *opening = view.left_is_hidden();
+        }
+    }
+    if !(pressed || *opening) {
         return;
     }
     for split in &splits {
         if glides.contains(split) {
             commands.entity(split).remove::<SplitGlide>();
+            *opening = false;
         }
     }
 }
@@ -413,11 +560,17 @@ fn collapse_the_left_pane(
             }
             let floor = min.first;
             // What a restore gives back is never under the floor, so the pane opens to the width its panel needs.
+            //
+            // **Not where the docks fold to rails** (UX-42, #764): there the pane is shut by a layout and not by a person, so
+            // the fraction stays the one `size_the_shell_split` wrote, which is the one Classic opens with. Raising it
+            // would hand the pane to the person (`SplitUnsized` goes when another writer moves the fraction) and Classic,
+            // chosen from Compact, would be ten pixels wider than the layout it is named for.
             let at_least = (floor / extent).clamp(0.0, 1.0);
-            if fraction.0 < at_least {
+            if fraction.0 < at_least && !view.rails {
                 fraction.0 = at_least;
             }
-            min.first = 0.0;
+            // **Down to the rail's width where the docks fold to rails, to nothing otherwise** (UX-42, #764).
+            min.first = if view.rails { crate::shell_rails::RAIL_W_PX } else { 0.0 };
             ask_the_split(&mut commands, split, true);
             *state = Collapse::Asking(floor);
         }
@@ -432,6 +585,21 @@ fn collapse_the_left_pane(
             }
         }
         Collapse::Held(floor) => {
+            // **A rail is a width, not a fraction** (UX-42, #764). gooey collapsed the pane to its floor as a fraction of the
+            // room the split had that frame, and the room moves under it: the right dock folds in the frame a Compact
+            // press is made (the split grows by its width) and a window is resized. The fraction is held at the rail's
+            // width of the room there is now, so the pane stays the rail and the room's rect is the same on every road to
+            // Compact.
+            if collapsed && want && view.rails {
+                let bar = dividers.get(divider).map_or(0.0, |d| d.size().x * d.inverse_scale_factor());
+                let extent = node.size().x * node.inverse_scale_factor() - bar;
+                if extent > 0.0 {
+                    let rail = (crate::shell_rails::RAIL_W_PX / extent).clamp(0.0, 1.0);
+                    if fraction.0 != rail {
+                        fraction.0 = rail;
+                    }
+                }
+            }
             if collapsed && !want {
                 ask_the_split(&mut commands, split, false);
                 *state = Collapse::Giving(floor);
@@ -653,6 +821,7 @@ fn fold_the_shell(
     splits: Query<(&Children, Has<SplitSaved>, Has<SplitGlide>, &SplitPeek), With<ShellSplit>>,
     roles: Query<&Role>,
     folded: Query<(Entity, &Folded)>,
+    right_peeking: Query<(), With<crate::shell_rails::RightPeeking>>,
     mut nodes: Query<&mut Node>,
     mut commands: Commands,
 ) {
@@ -667,6 +836,12 @@ fn fold_the_shell(
         // and the divider are not asked for here, so they stand where Work left them.
         fold.extend(bands.iter());
         fold.extend([frame.chrome_bar, frame.status]);
+    }
+    // **The right dock folded** (UX-42, #764): out of the layout like the left one, and back for as long as it peeks
+    // ([`crate::shell_rails::peek_the_right_dock`] floats it over the room and says so with its marker). Zen has it
+    // in the list above already.
+    if view.right_hidden && !view.zen && right_peeking.is_empty() {
+        fold.push(frame.right);
     }
     for (kids, collapsed, gliding, peek) in &splits {
         // The children come `[pane, divider, pane]`, and the second pane holds the viewport.
@@ -896,6 +1071,9 @@ pub(crate) fn float_the_art_share(
     mut commands: Commands,
 ) {
     let Some(frame) = frame else { return };
+    // **Out of the folded status band whenever the band is folded** (UX-42, #764; UX-46, #768): Look floats the control on the root, and the
+    // bands scope (#747, and so the Compact a person opens) stands it on the one line, so a Compact editor keeps the one control that says
+    // what the art has, in the flow and taking nothing from the room.
     let look = view.the_rest_is_hidden();
     let inset = Val::Px(crate::chrome::space(crate::chrome::STEP_PAD));
     let in_band = |control: Entity| children.get(frame.status).ok().and_then(|kids| kids.iter().position(|kid| kid == control));

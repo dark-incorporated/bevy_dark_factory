@@ -475,3 +475,52 @@ fn a_picture_of_classic_and_of_compact_at_1280_by_720() {
     assert_ne!(ground(&compact, 2), ground(&compact, height.ceil() as u32 + 8), "the line is a row of its own over the room");
     assert_ne!(classic.1, compact.1, "Compact is not Classic");
 }
+
+/// **The shipped editor opens with the line at its top** (UX-42 + UX-46): the opening view the binary inserts is Compact, so on Map, Kit and
+/// World, at 1280 x 720 and 1920 x 1080, the top of the window is the one 24 px line and none of the old three bars has a rect. Each
+/// frame is written to `/tmp/fleet/uxline-compact-<workspace>-<w>x<h>.png` for a person to open; skipped, and said so, with no GPU.
+#[test]
+fn the_shipped_compact_has_the_line_at_the_top_of_every_workspace() {
+    if !harness::real_device_available() {
+        eprintln!("SKIPPED: no wgpu adapter on this host, so no frame can be rendered or read back");
+        return;
+    }
+    for (mode, what) in [(bevy_dark_factory::tiles::Mode::Map, "map"), (bevy_dark_factory::tiles::Mode::Tiles, "kit"), (bevy_dark_factory::tiles::Mode::World, "world")] {
+        for size in [(1280u32, 720u32), (1920, 1080)] {
+            let root = fixtures::Fixture::new(&format!("one_line_shipped_{what}_{}_{}", size.0, std::process::id()))
+                .side(32.0)
+                .descriptor("site/wall", "alpha")
+                .place("site/wall", (8.5, 8.5))
+                .build("m");
+            let mut app = harness::build_stepped_at(&root, "m", None, mode, Device::Real).unwrap_or_else(|e| panic!("{e}"));
+            app.insert_resource(bevy_dark_factory::shell_view::OpeningView::shipped());
+            let window = app.world_mut().spawn((Window { resolution: WindowResolution::new(size.0, size.1), ..default() }, PrimaryWindow)).id();
+            app.world_mut().get_mut::<Window>(window).expect("the window just spawned").resolution.set_scale_factor_override(Some(DISPLAY_FACTOR));
+            harness::resize_surface(&mut app, size.0, size.1).unwrap_or_else(|e| panic!("{e}"));
+            settle_support::settle(&mut app);
+
+            let view = *app.world().resource::<ShellView>();
+            assert!(view.bands_hidden && !view.zen, "{what} {size:?}: the shipped editor opens with the bands folded: {view:?}");
+            let line = one_of::<OneLine>(&mut app);
+            let (x, y, width, height) = rect_of(&app, line);
+            let floor = bevy_dark_factory::style::target_px();
+            assert!(
+                (x, y) == (0.0, 0.0) && height >= floor - FLOOR_SLACK_PX && height <= floor + 1.0,
+                "{what} {size:?}: the line is the top of the window, 24 px tall: {:?}",
+                (x, y, width, height)
+            );
+            let frame = slots(&app);
+            let menu = one_of::<EditorMenuBar>(&mut app);
+            let toolbar = one_of::<Toolbar>(&mut app);
+            for (name, entity) in [("menu bar", menu), ("chrome bar", frame.0), ("toolbar", toolbar), ("status band", frame.1)] {
+                assert!(has_no_rect(&app, entity), "{what} {size:?}: the {name} of the old three bars has a rect: {:?}", rect_of(&app, entity));
+            }
+
+            let picture = harness::capture(&mut app).unwrap_or_else(|e| panic!("{e}"));
+            let path = format!("/tmp/fleet/uxline-compact-{what}-{}x{}.png", size.0, size.1);
+            std::fs::create_dir_all("/tmp/fleet").unwrap_or_else(|e| panic!("{e}"));
+            picture.try_into_dynamic().unwrap_or_else(|e| panic!("the capture is a picture: {e:?}")).to_rgba8().save(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+            eprintln!("the captured frame: {path}");
+        }
+    }
+}

@@ -145,7 +145,8 @@ fn hidden(app: &App, entity: Entity) -> bool {
     app.world().get::<Node>(entity).is_none_or(|node| node.display == Display::None)
 }
 
-/// **The key folds the four bands and the docks do not move**, and a second press is Work's rects exactly.
+/// **The key folds the four bands and the docks do not move**, and a second press is Work's rects exactly. The four bands' place is not
+/// all given back: one 24 px line stands at the top while they are folded (UX-46, #768), so the viewport grows by their sum less the line.
 #[test]
 fn the_bands_fold_on_one_key_and_the_docks_do_not_move() {
     let mut app = editor("bands_fold");
@@ -172,10 +173,18 @@ fn the_bands_fold_on_one_key_and_the_docks_do_not_move() {
     for (what, entity) in [("menu bar", menu), ("chrome bar", framed(&app, |f| f.chrome_bar)), ("toolbar", toolbar), ("status band", framed(&app, |f| f.status))] {
         assert!(hidden(&app, entity), "the {what} is out of the layout in the bands scope");
     }
+    // **The line stands in the bands' place** (UX-46, #768): the viewport grew by the four bands' sum less the one line, which is the
+    // 24 px target floor as the test scales it (at most a device pixel over, the floor being asked in whole device pixels).
+    let line = one_of(&mut app, "line", |world| world.query_filtered::<Entity, With<bevy_dark_factory::one_line::OneLine>>().iter(world).next());
+    let line_height = size_of(&app, line).y;
+    assert!(
+        line_height >= bevy_dark_factory::style::target_px() - SLACK_PX && line_height <= bevy_dark_factory::style::target_px() + SLACK_PX,
+        "the bands' place is one line of the 24 px floor: {line_height}"
+    );
     let grew = viewport(&app).y - work_viewport.y;
     assert!(
-        (grew - sum).abs() <= SLACK_PX,
-        "the viewport grew by the folded bands exactly: {grew} against {sum} from {heights:?}"
+        (grew - (sum - line_height)).abs() <= SLACK_PX,
+        "the viewport grew by the folded bands less the one line exactly: {grew} against {sum} less {line_height} from {heights:?}"
     );
     // **The docks' own readings are what the scope may not change**: a column's place across the window and its
     // width, and the bottom dock's row. Their heights follow the body, which is the fold working.

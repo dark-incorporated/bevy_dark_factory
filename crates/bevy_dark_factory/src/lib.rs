@@ -101,6 +101,7 @@ pub mod agent_view;
 pub mod audit_view;
 // **A hand-back the person kept becomes a benchmark task draft** (BM-07, #417).
 pub mod bench_draft;
+pub mod shell_rails;
 pub mod shell_view;
 pub mod app_verbs;
 pub mod menu_bar;
@@ -188,6 +189,7 @@ pub mod light_view;
 pub mod fixture;
 pub mod layout_arrangements;
 pub mod palette_menu;
+pub mod pie;
 pub mod piece_menu;
 pub mod theme_ink;
 pub mod ui;
