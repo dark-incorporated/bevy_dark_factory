@@ -4,6 +4,8 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ux732-note-on-a-kit-piece** `69c0a0ad` A note can point at a library piece, picked from a Kit row or the Inspector, and an agent's write to that piece is admitted under a Change anchor *No clip: visible, not yet recorded: fleet worker*
+- **ux732-note-on-a-kit-piece** An Option-click on a Kit row or an Inspector row opens a note anchored on a library piece, and the fence admits a write to that piece under a Change anchor *No clip: visible, not yet recorded: fleet worker*
 - **ux01-watch-dead** The fleet watcher reports a worker whose herdr agent no longer exists, instead of never noticing it *No clip: a fix inside the fleet tooling; proved by tools/loop/fleet/test_watch.py*
 - **ux08-turn-opens-into-steps** `6144d9ff` An agent's turn opens into its plan steps in the history and on the hand-back card, with your own edits marked inside it *For you: When the agent hands a result back, you can open its turn and read the plan it worked through, step by step, and see where your own changes fell in among them.* *No clip: visible, not yet recorded: fleet worker*
 - **ux733-path-breaks** `270a99dd` A rig's mesh path breaks at a letter, so a populated ANIMATION panel stays inside its box at large text *No clip: a fix inside a dock's text; proved by a_panel_census_at_five_scales_over_populated_content*
