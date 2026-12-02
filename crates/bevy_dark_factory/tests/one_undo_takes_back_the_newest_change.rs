@@ -457,6 +457,37 @@ fn cmd_z_after_an_agent_puts_back_a_turn_takes_that_turn_back_and_not_the_resize
         .expect("the id")
         .to_owned();
 
+    // **The line is the person's** (Cmd+Z wrote it), so the agent asks before it puts it back
+    // (#744), and the person says yes. The test is about what Cmd+Z takes back after the put-back,
+    // so it takes the ask first.
+    let asked = agent_call(
+        &mut app,
+        "blueprint/operation_apply",
+        serde_json::json!({
+            "operation": "undo_ask",
+            "parameters": {"operation_id": undo_line},
+            "dry_run": false,
+        }),
+    );
+    assert_eq!(asked["outcome"], "applied", "the agent's ask: {asked}");
+    let mut person = bevy_dark_factory::ops::Ctx {
+        project: Some(app.world().resource::<bevy_dark_factory::project::Project>().clone()),
+        open: Some(app.world().resource::<OpenMap>().clone()),
+        source: bevy_dark_factory::ops::Source::Human,
+        session: "person".to_owned(),
+        ..bevy_dark_factory::ops::Ctx::default()
+    };
+    match bevy_dark_factory::ops::dispatch(
+        &mut person,
+        "undo_answer",
+        &serde_json::json!({"operation_id": undo_line, "answer": "yes"}),
+    ) {
+        Ok(bevy_dark_factory::ops::Applied::Done { .. }) => {}
+        Ok(bevy_dark_factory::ops::Applied::Refused(e)) | Err(e) => {
+            panic!("the person's yes was refused: {}", e.0)
+        }
+    }
+
     let put_back = agent_call(
         &mut app,
         "blueprint/operation_undo",
