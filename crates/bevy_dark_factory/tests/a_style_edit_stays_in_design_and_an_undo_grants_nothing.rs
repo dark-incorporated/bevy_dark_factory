@@ -59,6 +59,21 @@ fn read(root: &Path, page: &str) -> String {
     std::fs::read_to_string(root.join(page)).unwrap_or_else(|e| panic!("{page}: {e}"))
 }
 
+/// **The agent asks, and the person says yes** (#744): an agent's undo by id of a person's line is refused until an `undo_ask` about that
+/// line has been answered yes. What these tests are about is what an *allowed* undo writes or grants, so each takes the ask first.
+fn the_person_says_yes_to_the_agents_ask(project: &Project, store: &Path, id: &str) {
+    let mut agent = ctx(project, store, Source::Agent);
+    match ops::dispatch(&mut agent, "undo_ask", &json!({"operation_id": id})) {
+        Ok(Applied::Done { .. }) => {}
+        Ok(Applied::Refused(e)) | Err(e) => panic!("the ask about {id} was refused: {}", e.0),
+    }
+    let mut person = ctx(project, store, Source::Human);
+    match ops::dispatch(&mut person, "undo_answer", &json!({"operation_id": id, "answer": "yes"})) {
+        Ok(Applied::Done { .. }) => {}
+        Ok(Applied::Refused(e)) | Err(e) => panic!("the person's yes about {id} was refused: {}", e.0),
+    }
+}
+
 /// **A cloned project's `style_edit` line with a put-back of its own is not an undo**: neither an agent's nor the person's writes it, and nothing is granted.
 #[test]
 fn an_undo_of_a_line_a_clone_shipped_writes_nothing_and_grants_nothing() {
@@ -77,6 +92,9 @@ fn an_undo_of_a_line_a_clone_shipped_writes_nothing_and_grants_nothing() {
         let page_before = read(&root, LEVEL_PAGE);
         let store_before = std::fs::read(&store).expect("the store");
 
+        if source == Source::Agent {
+            the_person_says_yes_to_the_agents_ask(&project, &store, &id);
+        }
         let mut undo_ctx = ctx(&project, &store, source);
         let why = match ops::undo(&mut undo_ctx, Some(&id)) {
             Ok((_, Applied::Done { .. })) => panic!("{source:?}: the undo of a shipped line was applied"),
@@ -112,6 +130,7 @@ fn an_agents_undo_does_not_write_a_game_page_or_a_path_that_is_no_page() {
     let (root, store, project) = ready("style_undo_kind");
     let mut human = ctx(&project, &store, Source::Human);
     let id = applied(&mut human, json!({"path": GAME_PAGE, "edits": [{"find": "Warm light.", "replace": "Cold light."}]}));
+    the_person_says_yes_to_the_agents_ask(&project, &store, &id);
     let mut agent = ctx(&project, &store, Source::Agent);
     let why = match ops::undo(&mut agent, Some(&id)) {
         Ok((_, Applied::Done { .. })) => panic!("an agent's undo wrote the game's page"),
@@ -200,6 +219,9 @@ fn a_hostile_put_back_of_nothing_does_not_delete_a_page() {
         lines.last_mut().expect("logged")["inverse"]["put_back"]["text"] = Value::Null;
         std::fs::write(&log, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).expect("the log is rewritten");
         let before = read(&root, page);
+        if source == Source::Agent {
+            the_person_says_yes_to_the_agents_ask(&project, &store, &id);
+        }
 
         let mut undo_ctx = ctx(&project, &store, source);
         let why = match ops::undo(&mut undo_ctx, Some(&id)) {
