@@ -89,6 +89,8 @@ Regions, top to bottom and left to right:
 | status bar                                                   |
 ```
 
+**One line of chrome while the bands are folded** (UX-46, #768). `ShellView::bands_hidden` folds the menu bar, the chrome bar, the toolbar and the status band, and puts one line, the target floor (24 px) tall, at the top of the window in their place (`one_line`). It is the three bars' words in one row, left to right: the editor's name, whose menu holds every menu of the full bar as a submenu (the first control, and the one `F10` reaches); the project, the map, the workspace and what is selected; the Night Shift's cue as words (the chip with its buttons stays the one cue to act on); the Art control; the problems and jobs counts, which are never behind the overflow; and one glyph with a tooltip for the live link, the reloads and the key hint. The line exists only while the bands are folded, so Classic, with the bands standing, is the three bars as they were.
+
 **The toolbar** — the map's tool modes, Fill, undo, redo, save and the view helpers — stands under the chrome bar on
 Map, World and Kit, and on no other workspace (#690): a workspace without the map's tools draws no bar, and its panels
 have the room. A control is enabled where its key works, so on World and Kit only Save and the snip can be pressed and

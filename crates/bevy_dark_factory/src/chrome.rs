@@ -2259,11 +2259,14 @@ pub fn problem_toast(mut commands: Commands, frame: Res<Frame>) {
 ///
 /// **Ungated by screen**: the tour's offer is raised on `OnEnter(Screen::Editor)` before this pass's
 /// first `Update`, and a toast can be raised on any screen.
+#[allow(clippy::type_complexity)]
 pub fn keep_toasts_under_the_menu_bar(
     mut settings: ResMut<bevy_gooey::ToastSettings>,
-    bars: Query<&ComputedNode, With<crate::menu_bar::EditorMenuBar>>,
+    // **The bar that is drawn**: the menu bar, or the one line while the bands are folded (UX-46, #768) — the other is out of the layout and
+    // lays out to nothing, so the first with a height is the one a toast must keep clear of.
+    bars: Query<&ComputedNode, Or<(With<crate::menu_bar::EditorMenuBar>, With<crate::one_line::OneLine>)>>,
 ) {
-    let Some(bar) = bars.iter().next().filter(|bar| bar.size().y > 0.0) else { return };
+    let Some(bar) = bars.iter().find(|bar| bar.size().y > 0.0) else { return };
     // Physical in, logical out: `ComputedNode::size` is surface pixels and `UiScale` multiplies
     // every `Val::Px`, so this is the height the bar's own `Val::Px` adds up to.
     let want = bevy_gooey::ToastInset::top(bar.size().y * bar.inverse_scale_factor());
@@ -5154,10 +5157,20 @@ pub fn light_the_back_button(
 
 /// **Where the way out goes, in words**: the project's folder name, which is the page `Cmd+O` and the
 /// back button return to (`project_page.rs`), and `Projects` when no project is open.
-fn back_name(project: Option<&crate::project::Project>) -> String {
+pub(crate) fn back_name(project: Option<&crate::project::Project>) -> String {
     project
         .and_then(|p| p.root.file_name())
         .map_or_else(|| "Projects".to_owned(), |n| n.to_string_lossy().into_owned())
+}
+
+/// **What the key hint says**, once, for the status band's line and for the one line's overflow tooltip (UX-46, #768): the two cannot say
+/// different things about the shortcuts key and the way out.
+pub fn shortcut_hint_words(back: &str) -> String {
+    format!(
+        "Hold {} — every key lands on what it does   ·   {} back to {back}",
+        keys::chord(keys::Action::Shortcuts),
+        keys::chord(keys::Action::MainMenu),
+    )
 }
 
 pub fn shortcut_hint(parent: &mut ChildSpawnerCommands, back: &str) {
@@ -5174,11 +5187,7 @@ pub fn shortcut_hint(parent: &mut ChildSpawnerCommands, back: &str) {
         // it labels the interface in place. "For shortcuts" described a document, and the whole
         // reason the document was replaced is that a reader had to carry a phrase from it back to
         // something on screen.
-        Text::new(format!(
-            "Hold {} — every key lands on what it does   ·   {} back to {back}",
-            keys::chord(keys::Action::Shortcuts),
-            keys::chord(keys::Action::MainMenu),
-        )),
+        Text::new(shortcut_hint_words(back)),
         TextColor(ink().label),
         typed(text::LABEL),
         // **And holding it puts that key's own badge on this line.** The one control whose verb is
