@@ -647,34 +647,3 @@ fn write_the_edit(world: &mut World, inspector: Entity, path: &str) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A month or a day a person typed outside the calendar is kept inside it, a float keeps its point,
-    /// and the hour is never a written field.
-    #[test]
-    fn a_typed_month_is_kept_inside_the_year() {
-        let mut view = FamilyView::of(CRATE, &ElementsSettings::defaults()).expect("the crate this build holds");
-        view.month = 0;
-        assert_eq!(view.ron_value("month").as_deref(), Some("1"));
-        view.month = 40;
-        assert_eq!(view.ron_value("month").as_deref(), Some("12"));
-        view.day = 0;
-        assert_eq!(view.ron_value("day").as_deref(), Some("1"));
-        view.time_scale = 60.0;
-        assert_eq!(view.ron_value("time_scale").as_deref(), Some("60.0"), "the file keeps the field's type");
-        assert_eq!(view.ron_value("hour"), None, "the hour is a scrub, never a written field");
-        assert_eq!(*MONTHS.start(), 1.0);
-        assert_eq!(*DAYS.end(), 31.0);
-    }
-
-    /// A crate with no settings type in this build has no view, which is what sends its block to the YAML
-    /// text instead of an empty panel.
-    #[test]
-    fn a_crate_this_build_has_no_type_for_has_no_view() {
-        assert!(FamilyView::of("bevy_siren", &ElementsSettings::defaults()).is_none());
-        assert!(FamilyView::of(CRATE, &ElementsSettings::defaults()).is_some());
-    }
-}

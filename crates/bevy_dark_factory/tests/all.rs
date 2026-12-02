@@ -199,7 +199,6 @@ mod a_dream_board_for_every_place;
 mod an_agent_cannot_copy_a_host_file_onto_a_board;
 mod a_dropped_image_becomes_a_reference;
 mod a_dressed_camera_leaves_the_world_on_the_surface;
-mod a_family_panel_is_the_crates_own_settings;
 mod a_file_says_what_the_game_made_of_its_edit;
 mod a_file_that_does_not_read_is_never_overwritten;
 mod a_fold_chevron_is_the_control_that_folds;

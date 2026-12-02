@@ -131,7 +131,7 @@ fn inspector_of<T: Resource + Reflect>(app: &mut App) -> Entity {
 
 /// **What gooey does after a person edits a number field**: it writes the field, then triggers the change
 /// on the inspector with the field's reflect path.
-fn edit_number<T: Resource + Reflect>(app: &mut App, path: &str, value: f64) {
+fn edit_number<T: Resource<Mutability = bevy::ecs::component::Mutable> + Reflect>(app: &mut App, path: &str, value: f64) {
     {
         let mut setup = app.world_mut().get_resource_mut::<T>().unwrap_or_else(|| panic!("{} is in the world", std::any::type_name::<T>()));
         let field = setup.reflect_path_mut(format!(".{path}").as_str()).unwrap_or_else(|e| panic!("{path}: {e}"));
