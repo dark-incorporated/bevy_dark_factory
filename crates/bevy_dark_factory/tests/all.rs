@@ -669,6 +669,7 @@ mod the_sweep_is_finished;
 mod the_toast_is_on_screen;
 mod the_viewport_keeps_a_usable_width_in_a_narrow_window;
 mod the_way_back_actually_goes_back;
+mod the_way_back_from_look_is_one_frame;
 mod the_whole_map_is_inside_the_cameras_depth;
 mod tree_editor;
 mod triggers;

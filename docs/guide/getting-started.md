@@ -74,6 +74,8 @@ Press Home to frame the view. With a locked placement, Home frames that placemen
 
 **Give the map more room, in three steps.** The shell has three scopes and each one folds a set you can name. `Option+Cmd+B` (`Alt+Ctrl+B` elsewhere) folds the **bands** — the menu bar, the chrome bar, the toolbar and the status band — and keeps both docks, the terminal and the workspace strip exactly where they are, so the viewport grows by the height of the four. `Shift+Cmd+M` (`Shift+Ctrl+M` elsewhere) is **Look**: everything but the map goes, and the `Art NN%` chip in the corner brings the editor back. `Cmd+B` (`Ctrl+B` elsewhere) is the **left panel** alone. Leaving Look lands on Work whatever the shell was before, so no press leaves you in a scope you did not ask for. The four sets are listed once, in one table, at the top of `crates/bevy_dark_factory/src/shell_view.rs`; the [keys page](keys.md) names the chords.
 
+**A press on Look is a jump, not a slide.** The chord, the `Art NN%` chip and View ▸ Zen mode put the whole shell — bars, docks and the left panel — at its Work or Look size in the frame you press them, the way reduced motion lands a press, so the map never animates in after a stroke you have already committed. `Cmd+B` and a drag on the divider are different: a slide is what makes them readable, and they keep it.
+
 ## Undo and redo
 
 1. Press Cmd+Z. The second placement disappears.

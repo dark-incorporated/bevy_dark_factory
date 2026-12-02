@@ -35,6 +35,10 @@
 //! (G-77, #88), triggered on the split: the one path the divider's own Enter, South button and double press take, so
 //! `collapse_the_left_pane` synthesises no key and reaches into nothing of gooey's.
 //!
+//! **Except on a committed press on the shell's scope** (UX-27, #748): [`land_the_committed_press`] takes that glide
+//! off in the frame it was made, so Look and the way back are one frame like reduced motion. Only `zen` counts — a
+//! `Cmd+B` press, a drag, the peek and the divider's own Enter keep their slide.
+//!
 //! **Two numbers are the shell's to hold while it is collapsed.** The pane's floor ([`SplitMin::first`], which keeps a dragged
 //! pane wide enough for a panel) is put to nothing so the pane can shut, and given back when a restore has landed; the
 //! fraction a restore returns to is raised to that floor first, so the pane opens to the width the panel needs and the
@@ -155,6 +159,16 @@ impl Plugin for ShellViewPlugin {
                 )
                     .chain()
                     .run_if(in_state(Screen::Editor)),
+            )
+            // **After the frame's own ask, before gooey steps it**: the glide that ask inserted is the
+            // one this takes off, and the edge to `update_split_glides` is what puts a sync point
+            // between the two so layout reads the fraction where the press put it (#748).
+            .add_systems(
+                Update,
+                land_the_committed_press
+                    .after(collapse_the_left_pane)
+                    .before(bevy_gooey::update_split_glides)
+                    .run_if(in_state(Screen::Editor)),
             );
     }
 }
@@ -257,6 +271,11 @@ fn by_an_agent(hands: Option<&crate::hands::Hands>) -> bool {
 /// person did not make, and the status note that would say so is inside the part Zen folds. So an agent's
 /// press names the agent in the toast, and a person's — chord, `Art` control or menu row — says what it
 /// always said.
+///
+/// **The press lands in its own frame** (UX-27, #748): [`land_the_committed_press`] reads the move of `zen` that
+/// this and the other doors to it make — View ▸ Zen mode and `bands_or_work`'s step out of Look — and takes the
+/// split's glide off, so the whole shell is at its Work or Look size in the frame the press is made rather than
+/// sliding there behind the map.
 fn look_or_work(
     view: &mut ShellView,
     focus: &mut crate::terminal_pane::TerminalFocus,
@@ -300,6 +319,43 @@ enum Collapse {
 /// `ValueChange<f32>` are the same whoever asks. Asking for the state the split is in does nothing.
 fn ask_the_split(commands: &mut Commands, split: Entity, collapsed: bool) {
     commands.trigger(CollapseSplit { entity: split, collapsed });
+}
+
+/// **A committed press on the shell's scope lands the split in its own frame** (UX-27, #748).
+///
+/// Look folds the whole shell in the press frame, and on the way back the bars returned at once while the left
+/// pane glided in on gooey's 0.3 s spring — 18 to 29 frames at 60 Hz, with the `Art NN%` label counting through
+/// shares the editor never rests at. A committed stroke that animates after it is slower and leaves people less
+/// oriented than one that lands (Declé et al. 2009, 10.1145/1613858.1613899), and reduced motion already lands a
+/// press in the frame it is made.
+///
+/// So this is the one thing the shell does with gooey's glide: **the frame a press changes the shell's scope, the
+/// glide the collapse or the restore inserted comes straight off**, and the split is laid out at the fraction the
+/// press put it at. Nothing else is touched — the collapse is still gooey's [`CollapseSplit`] and the fraction,
+/// the saved fraction and the floor are still gooey's own writes, so there is no second collapse path.
+///
+/// **What keeps its slide is what is not this press**: `Cmd+B` (the left panel alone, which never moves the
+/// zen fold and is pinned by `the_left_dock_slides_and_peeks_under_the_pointer`), the person's drag on the
+/// divider, the peek under the pointer, the divider's Enter and South button, and the bottom dock's own room.
+fn land_the_committed_press(
+    view: Res<ShellView>,
+    splits: Query<Entity, With<ShellSplit>>,
+    glides: Query<(), With<SplitGlide>>,
+    mut scope: Local<Option<bool>>,
+    mut commands: Commands,
+) {
+    // The scope is `zen` alone: the bands fold and the left panel leave the split's room as it was, so a press
+    // on either keeps the pane's slide. A press that flips the scope is a chord, the `Art` chip, a menu row or an
+    // agent's `shell.zen`, and all of them are committed.
+    let pressed = scope.replace(view.zen).is_some_and(|before| before != view.zen);
+    if !pressed {
+        return;
+    }
+    for split in &splits {
+        if glides.contains(split) {
+            commands.entity(split).remove::<SplitGlide>();
+        }
+    }
 }
 
 /// What the shell reads of its split to collapse it.
@@ -418,10 +474,18 @@ fn collapse_the_left_pane(
 /// news is `refresh_reload_list`'s answer, which is the same pass that builds the lines, so the strip
 /// and its content cannot disagree about whether there is anything to say.
 ///
-/// **Zen mode hides it, and the frame Zen ends on does not read the room.** [`fold_the_shell`] does not
-/// touch the dock, so there is no stored display to put back (that put back a stale `Flex` for one frame
-/// when the window had shrunk in Zen); and on that frame the layout is still Zen's, whose body is the
-/// whole window, so a dock nobody asked for stays hidden until the next frame has measured the real one.
+/// **Zen mode hides it, and the frame Zen ends on reads Work's room from Work's own measurement.** [`fold_the_shell`]
+/// does not touch the dock, so there is no stored display to put back (that put back a stale `Flex` for one frame
+/// when the window had shrunk in Zen). And on that frame the body is still Zen's — the whole window — so reading it
+/// would report room the Work layout does not have. So the body's height in Work is carried across the Look
+/// ([`WorkBody`]), moved by however much the window itself moved while it lasted: the dock's row is then in its
+/// Work place on the frame the press is made (#748), and a window that shrank during the Look still has no room
+/// for it (`ending_zen_in_a_window_that_shrank_leaves_the_dock_hidden_at_once`).
+///
+/// **The body's height in Work, and the window it was measured in** (both logical px), or `None` before a Work
+/// frame has been laid out — an editor opened straight into Look has nothing to answer with, and says no.
+#[derive(Default)]
+struct WorkBody(Option<(f32, f32)>);
 #[allow(clippy::too_many_arguments)]
 fn give_the_bottom_dock_its_room(
     view: Res<ShellView>,
@@ -435,12 +499,28 @@ fn give_the_bottom_dock_its_room(
     // one node this fold may take out of the layout.
     panels: Query<(Entity, &ChildOf), With<crate::editor::ReloadPanel>>,
     mut pages: Query<&mut Node, Without<BottomDock>>,
+    mut work_body: Local<WorkBody>,
     mut zen_last_frame: Local<bool>,
 ) {
     let Some(frame) = frame else { return };
     let Ok(mut dock) = docks.get_mut(frame.bottom) else { return };
     let just_left_zen = std::mem::replace(&mut *zen_last_frame, view.the_rest_is_hidden()) && !view.the_rest_is_hidden();
     let layout = crate::style::metrics().layout;
+    let interface_px = |node: &ComputedNode| node.size().y * node.inverse_scale_factor();
+    let Some(window) = laid.get(frame.root).ok().map(interface_px) else { return };
+    // **Work's body height, measured in Work**: the frame Zen ends on is still laid out as Zen (its body is the
+    // whole window), so the measurement carried across is the one that answers, moved by the window's own change.
+    let body_in_work = if view.the_rest_is_hidden() {
+        None
+    } else if just_left_zen {
+        work_body.0.map(|(window_then, body_then)| body_then + (window - window_then))
+    } else {
+        let body = laid.get(frame.body).ok().map(interface_px);
+        if let Some(body) = body {
+            work_body.0 = Some((window, body));
+        }
+        body
+    };
     // **The panel has news, or the person asked for it.**
     let reports = news.as_deref().is_none_or(crate::editor::ReloadNews::has_news) || view.reload_shown;
     let full = layout.bottom_dock_h;
@@ -449,20 +529,22 @@ fn give_the_bottom_dock_its_room(
         Display::None
     } else if view.reload_shown {
         Display::Flex
-    } else if just_left_zen {
-        Display::None
-    } else {
+    } else if let Some(body) = body_in_work {
         // **One floor, whatever the strip's height**: the room rule is a fact about the window and the
         // workbench, not about what the dock is showing. `the_bottom_dock_gives_way_in_the_reference_
         // window` pins that at 1280x720 there is no dock row at all — folded or not — and three
         // assertions in `the_reload_panel_is_a_gooey_dock_panel` pin the same floor from three sides.
         // A 29-px tab bar that slipped in under it would be a row those tests say is not there.
-        let Ok(body) = laid.get(frame.body) else { return };
-        let interface_px = |node: &ComputedNode| node.size().y * node.inverse_scale_factor();
+        //
+        // The dock's own row is added whether it is showing or not, so the two answers are one inequality and
+        // showing it cannot change the next frame's.
         let own_row = if dock.display == Display::None { 0.0 } else { laid.get(frame.bottom).map_or(0.0, interface_px) };
         let tab_row = crate::surface::tab_row_at(crate::chrome::text_scale());
         let folded_row = (tab_row - laid.get(frame.door_strip).map_or(0.0, interface_px)).max(0.0);
-        if interface_px(body) + own_row - folded_row >= layout.workbench_floor_h + layout.bottom_dock_h { Display::Flex } else { Display::None }
+        if body + own_row - folded_row >= layout.workbench_floor_h + layout.bottom_dock_h { Display::Flex } else { Display::None }
+    } else {
+        // Nothing has measured Work's body yet, so there is no room to claim.
+        Display::None
     };
     if dock.display != display {
         dock.display = display;
