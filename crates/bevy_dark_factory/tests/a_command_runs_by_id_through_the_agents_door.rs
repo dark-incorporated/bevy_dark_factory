@@ -53,6 +53,20 @@ fn lay_a_run(app: &mut App) {
     app.update();
 }
 
+/// **Lay the agent's own change through its door** (`blueprint/operation_apply`), so the newest undo entry is the agent's and
+/// its line is in the log: an `edit.undo` over it owes no ask.
+fn the_agent_lays_a_fence(app: &mut App) {
+    let answer = call(
+        app,
+        "blueprint/operation_apply",
+        json!({"operation": "placement_add", "parameters": {"piece": "fence", "at": [0.0, 0.0]}, "dry_run": false}),
+    );
+    assert_eq!(answer["outcome"], json!("applied"), "the agent's fence: {answer}");
+    for _ in 0..2 {
+        app.update();
+    }
+}
+
 /// **Cmd+Z as a person presses it.**
 fn cmd_z(app: &mut App) {
     let m = bevy_dark_factory::keys::MOD_KEYS[0];
@@ -81,15 +95,16 @@ fn run(app: &mut App, id: &str) -> serde_json::Value {
     answer
 }
 
-/// **`edit.undo` over the door undoes exactly as Cmd+Z does**, and the state says the person is in
-/// the workbench. The twin app takes the key; the two maps must be the same.
+/// **`edit.undo` over the door undoes the agent's own change exactly as Cmd+Z does**, and the state says the person is in
+/// the workbench. The run is laid through the agent's door in both apps, so no ask is owed; the twin app takes the key and the
+/// two maps must be the same.
 #[test]
 fn an_agent_runs_edit_undo_exactly_as_cmd_z_does() {
     let mut by_key = editor("cmdkey");
     let mut by_id = editor("cmdid");
     let start = map(&by_id);
     for app in [&mut by_key, &mut by_id] {
-        lay_a_run(app);
+        the_agent_lays_a_fence(app);
     }
     let laid = map(&by_id);
     assert_ne!(laid.placements.len(), start.placements.len(), "the run laid nothing; nothing to undo");
