@@ -34,7 +34,7 @@ use bevy_dark_factory::editor::{self, EditorState, HistoryTree};
 use bevy_dark_factory::history_blockers::{Asked, Picked, Who};
 use bevy_dark_factory::ops::{self, Entry, oplog_path, Source};
 use bevy_dark_factory::project::{OpenMap, Project};
-use bevy_gooey::{SectionOpen, TableRow};
+use bevy_gooey::SectionOpen;
 use serde_json::json;
 
 use crate::fixtures;
@@ -159,23 +159,6 @@ fn open_the_history(app: &mut App) {
 fn history_tree(app: &mut App) -> Entity {
     let world = app.world_mut();
     world.query_filtered::<Entity, With<HistoryTree>>().single(world).expect("the INSPECTOR draws one history list")
-}
-
-fn row_label(world: &World, entity: Entity) -> Option<String> {
-    if let Some(text) = world.get::<Text>(entity)
-        && !text.0.is_empty()
-    {
-        return Some(text.0.clone());
-    }
-    world.get::<Children>(entity)?.iter().find_map(|kid| row_label(world, kid))
-}
-
-fn drawn_rows(app: &mut App) -> Vec<(u64, String)> {
-    let tree = history_tree(app);
-    let world = app.world_mut();
-    let mut q = world.query::<(&TableRow, Entity)>();
-    let found: Vec<(u64, Entity)> = q.iter(world).filter(|(row, _)| row.table == tree).map(|(row, e)| (row.key, e)).collect();
-    found.iter().filter_map(|(key, e)| row_label(world, *e).map(|label| (*key, label))).collect()
 }
 
 fn the_log(app: &App) -> Vec<Entry> {

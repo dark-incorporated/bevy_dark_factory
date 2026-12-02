@@ -10829,7 +10829,7 @@ impl StepPlan {
 
 /// **What one step of a turn would take back, and what stands in the way** (UX-09, #743).
 ///
-/// **Pure: it reads the log and changes nothing.** The guard is [`named_lines_after`] asked of **every** line
+/// **Pure: it reads the log and changes nothing.** The guard is `named_lines_after` asked of **every** line
 /// in the step, so a step is refused by anything in the way of any of its changes — the refuse policy Prakash
 /// & Knister 1992 state (10.1145/143457.143527): an operation cannot be undone if it conflicts with a later
 /// operation unless that one is undone first. Naming all of them once is the dialog that halved Azurite's
