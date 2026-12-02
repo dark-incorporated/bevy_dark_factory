@@ -273,6 +273,10 @@ pub mod steps;
 // **A grouped agent turn, opened into its steps** (UX-08, #739): the three levels the history and the card draw,
 // read off the log once when the hand-back groups the turn.
 pub mod turn_steps;
+// **An agent asks before it takes back a person's change** (#744): `undo_ask` and `undo_answer`, the rule the two
+// doors read, and the AGENT block's row that shows the question.
+pub mod undo_ask;
+pub mod undo_ask_view;
 pub mod stages;
 pub mod surface;
 // **A shell in the editor's own window** (`Ctrl+\``): a PTY, a VTE parser and a compact dock.

@@ -4100,6 +4100,7 @@ fn run_command(
     chords: Option<ResMut<crate::command_run::Chords>>,
     settings: Option<Res<bevy_gooey::BindingSettings>>,
     state: Option<ResMut<crate::editor::EditorState>>,
+    project: Option<Res<crate::project::Project>>,
 ) -> Result<Value, String> {
     fn refused(id: &str, why: impl Into<String>) -> Value {
         json!({"outcome": "refused", "id": id, "why": why.into()})
@@ -4143,6 +4144,15 @@ fn run_command(
     let shortcut = match registered {
         crate::commands::Registered::Command(command) => {
             if let Err(why) = command.enabled(*live) {
+                return Ok(refused(command.id, why));
+            }
+            // **`edit.undo` is the person's Cmd+Z, and an agent does not press a person's change back unasked** (#744, UX-10):
+            // when the newest entry on the person's stack is not the agent's, the press waits for a yes to an `undo_ask`, the
+            // same answer `blueprint_undo_operation` by id reads. Measured before the fence: the agent's `edit.undo` took the
+            // person's own move, exactly as the chord does.
+            if command.id == "edit.undo"
+                && let Some(why) = state.as_deref().and_then(|s| crate::undo_ask::edit_undo_hold(s, project.as_deref()))
+            {
                 return Ok(refused(command.id, why));
             }
             // **An agent's chord is an agent's** (DL-02, #470): the frame it goes down in is labelled so,
