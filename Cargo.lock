@@ -3020,6 +3020,7 @@ dependencies = [
 name = "dark_factory_snip"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "image",
  "serde",
  "serde_json",

@@ -273,6 +273,8 @@ fn every_item_of_the_old_menu_bar_is_reachable_from_the_lines_first_control() {
     assert_eq!(kids(app.world(), line).first(), Some(&menu), "the menu is the line's first child");
     assert_eq!(kids(app.world(), menu).first(), Some(&first), "and its one title is the first control");
 
+    // **From nowhere**: the keyboard is on nothing, as it is when a person has not touched a control yet.
+    app.world_mut().resource_mut::<bevy::input_focus::InputFocus>().clear();
     bevy_gooey::testing::press(&mut app, KeyCode::F10);
     assert_eq!(bevy_gooey::testing::focused(&app), Some(first), "F10 puts the keyboard on the line's first control, the full bar being hidden");
     let title = find_by_label(&mut app, bevy_dark_factory::menu_bar::LINE_MENU_TITLE).unwrap_or_else(|e| panic!("{e}"));

@@ -1219,6 +1219,14 @@ impl Blueprint {
                        the compass, a balloon, the toast layer, the journal, the console, the profile and a \
                        snip), clipped to the viewport and over the window's area, from 0 to 1, null exactly \
                        when art_share is. \
+                       shell says which shell the editor is in: scope (work, bands or look), left_hidden \
+                       (the left panel is out of the layout, as Look leaves it), folded (the parts the \
+                       scope has folded, by name: menu bar, chrome bar, workspace strip, toolbar, status \
+                       band, left dock, right dock, terminal), drawn (the overlays a person can see over \
+                       the art, by name: compass, workspace mark, art share, night shift cue, note pill, \
+                       note card, toast layer, journal and the rest; one that is hidden is not listed) and \
+                       fixed_chrome_px (the window's height less the viewport's, 0 in Look, null before the \
+                       first layout). blueprint_capture_still captions its picture with the same words. \
                        skin says where the running skin comes from: seed is the three colours a person's \
                        style layer derived it from ({background, text, accent} in hex), or null while the \
                        editor's own sheet's literal colours are drawn; refused lists every pair a seed \
@@ -1610,7 +1618,12 @@ impl Blueprint {
                       size. The camera does not move, a view only: no file is written, the map is not \
                       marked dirty, no operation log line is made, and what was hidden and the near \
                       plane are both put back after the picture unless restore is false. The answer's \
-                      hid field says what the picture was taken with.",
+                      hid field says what the picture was taken with. The file is 22 px taller than the editor's \
+                      surface: a strip under the picture is captioned with the map, the workspace, the shell's \
+                      scope (work, bands or look, and whether the left panel is folded), the picture's size and \
+                      the overlays drawn over the art, read from blueprint_state.shell at the same moment; the \
+                      answer's caption is the same string. The strip is written with the file and is never part of \
+                      the surface, so blueprint_snip's rectangles are the window's own pixels.",
         annotations(
             title = "Capture a still of the editor",
             read_only_hint = false,
@@ -1675,16 +1688,29 @@ impl Blueprint {
             return Ok(refusal(&format!("{}: {e}", dir.display())));
         }
         let path = dir.join(format!("still-{}.png", self.stamp()));
-        let bytes = match base64_decode(&png) {
+        let surface = match base64_decode(&png) {
             Some(b) => b,
             None => return Ok(refusal("the editor's picture was not base64.")),
         };
+        // **The caption, read from the state taken at the same moment and written under the picture** (UX-29, #750): the strip
+        // is added here, as the file is made, and never to the editor's surface, so `blueprint_snip`'s rects and the pinned
+        // Look rects are untouched. The answer carries the same string.
+        let caption = match dark_factory_snip::picture_size(&surface).and_then(|size| dark_factory_snip::caption_of(&state, size)) {
+            Ok(caption) => caption,
+            Err(e) => return Ok(refusal(&e)),
+        };
+        let bytes = match dark_factory_snip::stamp_png(&surface, &caption) {
+            Ok(bytes) => bytes,
+            Err(e) => return Ok(refusal(&e)),
+        };
+        let png = base64_encode(&bytes);
         if let Err(e) = std::fs::write(&path, &bytes) {
             return Ok(refusal(&format!("{}: {e}", path.display())));
         }
         let answer = json!({
             "path": path.to_string_lossy(),
             "source": source,
+            "caption": caption,
             "bytes": bytes.len(),
             // **What the picture IS, so two stills can be compared without opening them (E-062).**
             //

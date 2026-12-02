@@ -10,6 +10,7 @@ categories = ["game-development"]
 rust-version = "1.88"
 
 [dependencies]
+ab_glyph = "0.2"
 image.workspace = true
 serde.workspace = true
 serde_json.workspace = true

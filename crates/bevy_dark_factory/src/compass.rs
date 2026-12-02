@@ -31,7 +31,7 @@ use crate::view::Rig;
 /// How wide the gizmo's box is, and therefore how long an arm can be.
 /// **The compass's square**, px: its own box, and the rect a chip may stand inside without costing
 /// the art a second subtraction (UX-32, #753 counts the holder's chip as a union with this).
-pub(crate) const SIZE: f32 = 84.0;
+pub const SIZE: f32 = 84.0;
 
 /// How far an unforeshortened arm reaches from the centre. Short of `SIZE / 2` so a label at the
 /// end of an arm still has room inside the box rather than clipping at its edge.
@@ -60,7 +60,7 @@ const AXES: [(Vec3, Color, &str); 3] = [
 
 /// The gizmo's root, so the whole thing shows and hides as one.
 #[derive(Component)]
-struct Compass;
+pub struct Compass;
 
 /// One axis's arm — the line from the centre outward. Carries its index into `AXES`.
 #[derive(Component)]
