@@ -281,6 +281,9 @@ pub mod steps;
 // **A grouped agent turn, opened into its steps** (UX-08, #739): the three levels the history and the card draw,
 // read off the log once when the hand-back groups the turn.
 pub mod turn_steps;
+// **The blocker table** (UX-09, #743): the changes an undo would take back or is refused by, one row each, with
+// who made it — drawn under the history by a jump's own question, and shared with the agent's ask (UX-10).
+pub mod history_blockers;
 // **An agent asks before it takes back a person's change** (#744): `undo_ask` and `undo_answer`, the rule the two
 // doors read, and the AGENT block's row that shows the question.
 pub mod undo_ask;

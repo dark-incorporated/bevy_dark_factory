@@ -564,6 +564,53 @@ impl EditorState {
         });
     }
 
+    /// **Take one step of an agent's turn off the person's stacks and leave its put-back on redo** (UX-09, #743).
+    ///
+    /// The same two rules as [`Self::record_undone_turn`], for a person's press: the taken-back changes leave
+    /// both stacks, so a Cmd+Z that reached them could not only refuse, and **one** entry goes on the redo
+    /// stack, so a single redo puts the whole step back. `lines` is `(the undo's own line, what it took back)`
+    /// in authoring order — the order the step was written — because the walk ran newest-first and a redo has to
+    /// replay oldest-first or the log refuses it for reaching a change while a newer one is in effect.
+    ///
+    /// **Unlike the agent's door the entries are the person's** (`agent: false`), so the REDO row says who
+    /// pressed the step and never claims the agent did.
+    pub(crate) fn record_step_undone(&mut self, undone: &[&str], lines: Vec<(String, String)>) {
+        self.mark_taken_back(undone);
+        for line in undone {
+            self.forget_line(line);
+        }
+        let mut ops: Vec<Undo> = lines
+            .into_iter()
+            .map(|(line, phrase)| Undo::Logged { line, phrase, agent: false })
+            .collect();
+        match ops.len() {
+            0 => {}
+            1 => self.redo.push(ops.remove(0)),
+            _ => self.redo.push(Undo::Group { ops, turn: None }),
+        }
+        self.settle();
+    }
+
+    /// **Say on the turn's own rows that these changes are gone** (UX-09, #743): a turn keeps the steps it was
+    /// grouped with, and a row that still read as standing after its step was taken back would say the
+    /// opposite of the map. Read by [`crate::turn_steps::TurnLine::label`], which adds `, taken back`.
+    fn mark_taken_back(&mut self, ids: &[&str]) {
+        fn walk(history: &mut [Undo], ids: &[&str]) {
+            for op in history {
+                if let Undo::Group { ops, turn } = op {
+                    if let Some(turn) = turn.as_deref_mut() {
+                        for line in turn.lines.iter_mut().filter(|l| !l.mine && ids.contains(&l.id.as_str())) {
+                            line.stands = false;
+                        }
+                    }
+                    walk(ops, ids);
+                }
+            }
+        }
+        walk(&mut self.undo, ids);
+        walk(&mut self.redo, ids);
+    }
+
     /// **An agent's change, on the person's receipt (B-020).**
     ///
     /// **One line naming the operation and what it did.** The receipt row is where a person looks
@@ -1474,6 +1521,12 @@ impl Undo {
 }
 
 /// **The noun of a phrase**: `8 fence` for a run of one name, `3 pieces` for a mix.
+/// **`1 change`, `3 changes`** — the words the blocker table's heading counts in, so a table and a history row
+/// that says `3 changes` cannot spell the same number two ways (UX-09, #743).
+pub(crate) fn changes_word(n: usize) -> String {
+    if n == 1 { "1 change".to_owned() } else { format!("{n} changes") }
+}
+
 fn piece_count(names: &[&str]) -> String {
     match names {
         [] => "pieces".to_owned(),
@@ -3726,7 +3779,14 @@ impl Plugin for EditorPlugin {
             .add_observer(on_crowd_field_click)
             .add_observer(on_script_row_click)
             .add_observer(on_notes_click)
-            .add_observer(history_row_clicked);
+            .add_observer(history_row_clicked)
+            .add_observer(on_undo_step_pressed)
+            .init_resource::<crate::history_blockers::Asked>()
+            .init_resource::<crate::history_blockers::Picked>()
+            .add_systems(
+                Update,
+                crate::history_blockers::draw_the_step_bar.run_if(in_state(crate::screen::Screen::Editor)),
+            );
     }
 }
 
@@ -9053,7 +9113,7 @@ fn history_block(s: &mut ChildSpawnerCommands) {
                 // **The selection stays on the line the editor stands on**, whoever moved it: a click
                 // jumps (`history_row_clicked`), and everything else gooey sends from the table is a look.
                 bevy_gooey::observe(history_selection_moved),
-            )],
+            ), crate::history_blockers::step_bar()],
         ),
         // **The section is named, so a respawn keeps its state** (`SectionStates`): the inspector is
         // rebuilt on a door change and a person's open history is theirs to keep.
@@ -9113,6 +9173,16 @@ fn history_line(state: &EditorState, position: usize, depth: usize) -> Option<St
 /// of four billion entries is not a session anyone has — the two spaces cannot meet.
 const TURN_ROW_KEY_BASE: u64 = 1 << 32;
 
+/// **What a row of a turn stands for** (UX-09, #743): a step can be picked to be taken back; an operation is a
+/// look, because half a step is not a thing a person asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnRow {
+    /// A step of the turn at `position`, or `None` for the row of operations the log named no step for.
+    Step { position: usize, step: Option<usize> },
+    /// One operation of a step.
+    Operation,
+}
+
 /// **One row of the history list, at its depth.** `key` is the row's identity — a position of the session for a
 /// session row, `TURN_ROW_KEY_BASE` and up for a turn's own.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -9124,6 +9194,8 @@ pub struct HistoryLine {
     /// followed rather than a title to click through. Closing either is one click, and each stays as they left it.
     pub open: bool,
     pub label: String,
+    /// What the row stands for when it is a turn's own; `None` for a session row, whose key is its position.
+    pub row: Option<TurnRow>,
 }
 
 /// **Every row of the session, oldest first, depth first** (UX-08, #739): one row per position, and — under a
@@ -9141,10 +9213,10 @@ pub fn history_lines(state: &EditorState) -> Vec<HistoryLine> {
     let depth = state.undo_depth();
     let mut out = Vec::new();
     let mut turn_row = 0u64;
-    let mut next = |depth: usize, open: bool, label: String| {
+    let mut next = |depth: usize, open: bool, label: String, row: TurnRow| {
         let key = TURN_ROW_KEY_BASE + turn_row;
         turn_row += 1;
-        HistoryLine { key, depth, open, label }
+        HistoryLine { key, depth, open, label, row: Some(row) }
     };
     for position in 0..=depth + state.redo_depth() {
         let Some(line) = history_line(state, position, depth) else { continue };
@@ -9154,6 +9226,7 @@ pub fn history_lines(state: &EditorState) -> Vec<HistoryLine> {
             depth: 0,
             open: turn.is_some(),
             label: line,
+            row: None,
         });
         let Some(turn) = turn else { continue };
         // **One row per step, in the plan's own order, with its operations under it** — and the person's own
@@ -9161,9 +9234,9 @@ pub fn history_lines(state: &EditorState) -> Vec<HistoryLine> {
         // declared and did not get to is drawn too: a plan item with no operation is something the person needs
         // to see, not a row to drop.
         for (i, step) in turn.steps.iter().enumerate() {
-            out.push(next(1, true, step.label()));
+            out.push(next(1, true, step.label(), TurnRow::Step { position, step: Some(i) }));
             for line in turn.lines_of(i) {
-                out.push(next(2, false, line.label()));
+                out.push(next(2, false, line.label(), TurnRow::Operation));
             }
         }
         // **And one row for the operations the log named no step for** ([`crate::turn_steps::NO_STEP`]), after
@@ -9171,13 +9244,19 @@ pub fn history_lines(state: &EditorState) -> Vec<HistoryLine> {
         // that says exactly that.
         let without: Vec<&crate::turn_steps::TurnLine> = turn.lines_without_a_step().collect();
         if !without.is_empty() {
-            out.push(next(1, true, crate::turn_steps::NO_STEP.to_owned()));
+            out.push(next(1, true, crate::turn_steps::NO_STEP.to_owned(), TurnRow::Step { position, step: None }));
             for line in without {
-                out.push(next(2, false, line.label()));
+                out.push(next(2, false, line.label(), TurnRow::Operation));
             }
         }
     }
     out
+}
+
+/// **What a turn's own row stands for**, by its key: `None` for a key no row of the list holds. Read on a click, so
+/// it builds the list once rather than keeping a second index of it.
+pub fn turn_row_at(state: &EditorState, key: u64) -> Option<TurnRow> {
+    history_lines(state).into_iter().find(|line| line.key == key).and_then(|line| line.row)
 }
 
 /// **The rows as gooey's tree**, from their depths: each row nests under the nearest row before it that stands
@@ -9259,6 +9338,10 @@ struct HistoryJump<'w, 's> {
     project: Option<ResMut<'w, Project>>,
     open: Option<ResMut<'w, OpenMap>>,
     state: Option<ResMut<'w, EditorState>>,
+    /// **The table a jump's price is shown in, and the press that answers it** (UX-09, #743).
+    asked: Option<ResMut<'w, crate::history_blockers::Asked>>,
+    /// **The step a person picked to take back** (UX-09, #743).
+    picked: Option<ResMut<'w, crate::history_blockers::Picked>>,
     placed: Query<'w, 's, (Entity, &'static Placement)>,
     /// **A drawn piece's own transform**, which is how the sweep tells a piece standing where the
     /// map wants it from one that is not (B-048).
@@ -9267,6 +9350,16 @@ struct HistoryJump<'w, 's> {
 
 /// **A click on a line of the history jumps there, as one group (E-018, UI-53).** The jump is the *click's*: it
 /// reads the row the pointer clicked (`TableRow.key` is the line's position) and nothing gooey sends from the table.
+///
+/// **A row of a turn has three keys, and each does its own thing** (UX-08, #739, UX-09, #743):
+///
+/// - a **turn's** row is the position itself, so a click jumps there — after showing its price, if it would take
+///   anything back, and only on a second press of the same row;
+/// - a **step's** row is not a position of the session (it lives above [`TURN_ROW_KEY_BASE`]), so a click on it
+///   **picks that step**: the bar under the list names it and draws "Undo step", which takes exactly that step's
+///   changes back (`on_undo_step_pressed`). A click to read is not a decision to undo;
+/// - an **operation's** row is not a position either, and it does nothing: taking one operation of a step back
+///   would leave the step half-done, which is what the step's own undo is for.
 ///
 /// **Not the selection change, which a key also makes** (N4, N-M2). gooey's own keyboard walk — an arrow, a Page key,
 /// Home, End, a type-ahead character, `*`, a held key's auto-repeat, a pad's D-pad — sends the very same
@@ -9288,17 +9381,106 @@ fn history_row_clicked(
     if !trees.contains(row.table) {
         return;
     }
-    let position = row.key as usize;
-    let HistoryJump { commands, assets, project, open, state, placed, transforms } = &mut jump_to;
+    let HistoryJump { commands, assets, project, open, state, asked, picked, placed, transforms } = &mut jump_to;
     let (Some(assets), Some(project), Some(open), Some(state)) =
         (assets.as_deref(), project.as_deref_mut(), open.as_deref_mut(), state.as_deref_mut())
     else {
         return;
     };
-    if state.leaving || position == state.undo_depth() {
+    if state.leaving {
         return;
     }
-    jump(commands, assets, project, open, state, placed, transforms, position);
+    if row.key >= TURN_ROW_KEY_BASE {
+        let (Some(asked), Some(picked)) = (asked.as_mut(), picked.as_mut()) else { return };
+        match turn_row_at(state, row.key) {
+            Some(TurnRow::Step { position, step }) => {
+                let depth = (state.undo_depth(), state.redo_depth());
+                let label = history_lines(state).into_iter().find(|line| line.key == row.key).map(|line| line.label).unwrap_or_default();
+                // **One thing on the bar at a time**: a step picked replaces a jump's table.
+                asked.clear();
+                picked.0 = Some(crate::history_blockers::PickedStep { position, step, label, asked_at: depth });
+            }
+            // **An operation's row is a look**, not an act: half a step is not a thing a person asked for.
+            Some(TurnRow::Operation) | None => {}
+        }
+        return;
+    }
+    let position = row.key as usize;
+    if position == state.undo_depth() {
+        return;
+    }
+    if let Some(picked) = picked.as_mut() {
+        picked.0 = None;
+    }
+    let Some(asked) = asked.as_mut() else {
+        jump(commands, assets, project, open, state, placed, transforms, position);
+        return;
+    };
+    jump_showing_its_price(commands, assets, project, open, state, asked, placed, transforms, position);
+}
+
+/// **"Undo step" pressed: the picked step's changes are taken back, or the press says what stands in the way**
+/// (UX-09, #743).
+///
+/// A refusal changes nothing and puts **the blockers' table** under the list, one row per change with who made
+/// it, and the sentence on the receipt. The step stays picked, so the person can take a blocker back first and
+/// press again — Prakash & Knister 1992 (10.1145/143457.143527): an operation cannot be undone if it conflicts
+/// with a later operation unless that one is undone first.
+fn on_undo_step_pressed(
+    activate: On<bevy::ui_widgets::Activate>,
+    buttons: Query<(), With<crate::history_blockers::UndoStepButton>>,
+    mut jump_to: HistoryJump,
+) {
+    if !buttons.contains(activate.entity) {
+        return;
+    }
+    let HistoryJump { commands, assets, project, open, state, asked, picked, placed, transforms } = &mut jump_to;
+    let (Some(assets), Some(project), Some(open), Some(state), Some(asked), Some(picked)) = (
+        assets.as_deref(),
+        project.as_deref_mut(),
+        open.as_deref_mut(),
+        state.as_deref_mut(),
+        asked.as_deref_mut(),
+        picked.as_deref_mut(),
+    ) else {
+        return;
+    };
+    if state.leaving {
+        return;
+    }
+    let Some(pick) = picked.0.clone() else { return };
+    answer_the_picked_step(commands, assets, project, open, state, asked, picked, placed, transforms, &pick);
+}
+
+/// **Take the picked step back and say what came of it** — the body of the button, so a test presses the same path.
+#[allow(clippy::too_many_arguments)]
+fn answer_the_picked_step(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    project: &mut Project,
+    open: &mut OpenMap,
+    state: &mut EditorState,
+    asked: &mut crate::history_blockers::Asked,
+    picked: &mut crate::history_blockers::Picked,
+    placed: &Query<(Entity, &Placement)>,
+    transforms: &Query<&Transform>,
+    pick: &crate::history_blockers::PickedStep,
+) {
+    match undo_step(commands, assets, project, open, state, placed, transforms, pick.position, pick.step) {
+        StepOutcome::Taken => {
+            asked.clear();
+            picked.0 = None;
+        }
+        StepOutcome::Refused { sentence, blockers } => {
+            state.status.problem(sentence);
+            if blockers.is_empty() {
+                asked.clear();
+            } else {
+                let depth = (state.undo_depth(), state.redo_depth());
+                asked.ask(crate::history_blockers::Question::for_a_refused_step(pick.position, pick.step, blockers, depth));
+            }
+        }
+    }
 }
 
 /// **The history's selection is the line the editor stands on, and a selection that is not a click puts it back**
@@ -13740,17 +13922,23 @@ pub fn record_agent_history_entry_for_test(state: &mut EditorState) {
 /// **A line the list is not showing is scrolled to first**, which is what a person does: the wheel travels to it,
 /// the pool rebinds, and the row under the pointer is the line they want.
 pub fn click_history_line_for_test(world: &mut World, position: usize) {
+    click_history_key_for_test(world, position as u64);
+}
+
+/// **Click the history row with `key`** — a position for a session row, or a turn's own row key, which
+/// [`step_row_key_for_test`] finds. The click is the one [`click_history_line_for_test`] describes.
+pub fn click_history_key_for_test(world: &mut World, key: u64) {
     use bevy::ecs::system::RunSystemOnce;
-    /// The key `position`'s row carries, if the pool is showing it.
-    fn shown_row(world: &mut World, position: usize) -> Option<(Entity, Entity)> {
+    /// The row carrying `key`, if the pool is showing it.
+    fn shown_row(world: &mut World, key: u64) -> Option<(Entity, Entity)> {
         world
             .run_system_once(move |rows: Query<(Entity, &bevy_gooey::TableRow)>, trees: Query<Entity, With<HistoryTree>>| {
                 let Ok(tree) = trees.single() else { return None };
-                rows.iter().find(|(_, row)| row.table == tree && row.key == position as u64).map(|(entity, _)| (entity, tree))
+                rows.iter().find(|(_, row)| row.table == tree && row.key == key).map(|(entity, _)| (entity, tree))
             })
             .unwrap_or_else(|e| panic!("click_history_line_for_test: {e}"))
     }
-    let mut row = shown_row(world, position);
+    let mut row = shown_row(world, key);
     if row.is_none() {
         // **The cursor is the list's own way to a line it is not showing**: written from code it is the row the
         // panel brings into view on the next frame (`keep_now_in_view`).
@@ -13758,17 +13946,17 @@ pub fn click_history_line_for_test(world: &mut World, position: usize) {
             .run_system_once(|trees: Query<Entity, With<HistoryTree>>| trees.single().ok())
             .unwrap_or_else(|e| panic!("click_history_line_for_test: {e}"))
         {
-            world.entity_mut(tree).insert(bevy_gooey::TableCursor(Some(position as u64)));
+            world.entity_mut(tree).insert(bevy_gooey::TableCursor(Some(key)));
         }
         for _ in 0..6 {
             world.run_schedule(bevy::app::Update);
-            row = shown_row(world, position);
+            row = shown_row(world, key);
             if row.is_some() {
                 break;
             }
         }
     }
-    let (entity, _) = row.unwrap_or_else(|| panic!("the history list draws no row for position {position}"));
+    let (entity, _) = row.unwrap_or_else(|| panic!("the history list draws no row for key {key}"));
     use bevy::picking::backend::HitData;
     use bevy::picking::events::{Pointer, PointerClick};
     use bevy::picking::pointer::{Location, PointerButton, PointerId};
@@ -13789,6 +13977,27 @@ pub fn click_history_line_for_test(world: &mut World, position: usize) {
         duration: std::time::Duration::ZERO,
         count: 1,
     });
+}
+
+/// **The key of the row for `step` of the newest turn on the history** (`None`: the row of operations the log named
+/// no step for), as the list draws it — what a test hands to [`click_history_key_for_test`].
+pub fn step_row_key_for_test(world: &World, step: Option<usize>) -> Option<u64> {
+    let state = world.get_resource::<EditorState>()?;
+    history_lines(state)
+        .into_iter()
+        .rev()
+        .find(|line| matches!(line.row, Some(TurnRow::Step { step: s, .. }) if s == step))
+        .map(|line| line.key)
+}
+
+/// **Press the bar's "Undo step" button**, through the `Activate` a click on it sends.
+pub fn press_undo_step_for_test(world: &mut World) {
+    use bevy::ecs::system::RunSystemOnce;
+    let button = world
+        .run_system_once(|buttons: Query<Entity, With<crate::history_blockers::UndoStepButton>>| buttons.single().ok())
+        .unwrap_or_else(|e| panic!("press_undo_step_for_test: {e}"))
+        .unwrap_or_else(|| panic!("no step is picked, so the bar draws no Undo step button"));
+    world.trigger(bevy::ui_widgets::Activate { entity: button });
 }
 
 /// One click of the place tool with `descriptor` as the brush, reachable from `tests/headless.rs`.
@@ -14610,6 +14819,17 @@ fn redo(
 /// jump where it is and says how far it got. The inverses that applied go on the other stack as ONE
 /// `Undo::Group`, so a single Cmd+Z reverses the whole jump. Redo replays the last one applied first,
 /// so the group is written in reverse.
+///
+/// **A jump asks its price first** (UX-09, #743): a press whose target is below the current line shows the
+/// table of what it would take back — the person's own changes among them — and runs only on a second press
+/// of the same line. The old behaviour undid every entry above the target silently, and a person who clicked
+/// one row of a list had no way to know their own edit was in the group.
+///
+/// **Why a second press rather than a dialog.** Seifried et al. 2012 (10.1145/2207676.2208690) found regional
+/// undo right in 86% of cases and global undo in 22%: the answer is to make the scope visible, not to ask a
+/// question a person answers blind. Azurite's interactive conflict dialog halved backtracking time, 386.3 s
+/// against 768.8 s (Yoon & Myers 2015, 10.1109/icse.2015.43) — the table is the dialog, and the second press
+/// is its affirmative.
 #[allow(clippy::too_many_arguments)]
 fn jump(
     commands: &mut Commands,
@@ -14666,6 +14886,225 @@ fn jump(
         state.undo.push(entry);
     } else {
         state.redo.push(entry);
+    }
+}
+
+/// **What a jump to `position` would take back**, as the table's rows, newest first (UX-09, #743).
+///
+/// **The stack's own rows, not the log's lines**: a jump applies entries, and an entry's label is what the
+/// history already shows for it — so the table and the list cannot describe one change two ways. A row on the
+/// redo side is not something a jump back would take, so it is left out.
+pub fn jump_price(state: &EditorState, position: usize) -> Vec<crate::history_blockers::Blocker> {
+    use crate::history_blockers::{Blocker, Who};
+    let depth = state.undo_depth();
+    if position >= depth {
+        return Vec::new();
+    }
+    (position + 1..=depth)
+        .rev()
+        .filter_map(|at| state.history_row(at))
+        .map(|row| {
+            // **A turn's row is one row here** (the table stays short: a long turn is one line, not forty),
+            // and every other entry is its own line.
+            Blocker::new(row.label, if row.agent { Who::TheAgent } else { Who::You })
+        })
+        .collect()
+}
+
+/// **A jump that shows its price before it runs** (UX-09, #743).
+///
+/// The first press of a line below the current one puts the table up and changes nothing; a second press of
+/// the **same** line runs the jump and takes the table down. A press anywhere else is a new question, so the
+/// table follows the pointer rather than staying about a line the person has left. A press on the current
+/// line, or above it (a redo), is no question at all: nothing would be taken back, so the jump runs as it did.
+///
+/// **[`crate::history_blockers::Asked`] is compared, not a local flag**, so the table drawn under the history
+/// and the press that answers it read one value.
+#[allow(clippy::too_many_arguments)]
+fn jump_showing_its_price(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    project: &mut Project,
+    open: &mut OpenMap,
+    state: &mut EditorState,
+    asked: &mut crate::history_blockers::Asked,
+    placed: &Query<(Entity, &Placement)>,
+    transforms: &Query<&Transform>,
+    position: usize,
+) {
+    let depth = (state.undo_depth(), state.redo_depth());
+    let target = state.undo_depth();
+    // **Nothing to price.** A press on the line the editor stands on, or one that gives changes back, never
+    // took anything away silently, so it runs at once — the rule the list had before this.
+    if position >= target {
+        asked.clear();
+        jump(commands, assets, project, open, state, placed, transforms, position);
+        return;
+    }
+    if asked.jump_asked(position, depth) {
+        asked.clear();
+        jump(commands, assets, project, open, state, placed, transforms, position);
+        return;
+    }
+    let rows = jump_price(state, position);
+    asked.ask(crate::history_blockers::Question::for_a_jump(position, rows, depth));
+}
+
+/// **What pressing "Undo step" came to.**
+enum StepOutcome {
+    /// The step's changes are taken back, and one redo puts them back.
+    Taken,
+    /// Nothing changed. `sentence` is what the receipt says; `blockers` are the changes standing in the way,
+    /// one row each with who made it, newest first — empty when the refusal is not a conflict.
+    Refused { sentence: String, blockers: Vec<crate::history_blockers::Blocker> },
+}
+
+impl StepOutcome {
+    fn nothing(sentence: impl Into<String>) -> StepOutcome {
+        StepOutcome::Refused { sentence: sentence.into(), blockers: Vec::new() }
+    }
+}
+
+/// **The context a person's step undo runs in**: the open map is moved into it, so the caller puts it back
+/// from `ctx.open` when the walk is done.
+fn step_ctx(project: &Project, open: &mut OpenMap) -> crate::ops::Ctx {
+    crate::ops::Ctx {
+        project: Some(project.clone()),
+        open: Some(std::mem::replace(open, OpenMap::new(blueprint_model::map::Map::default(), std::path::PathBuf::new()))),
+        source: crate::ops::Source::Human,
+        session: crate::ops::session_id(),
+        ..crate::ops::Ctx::default()
+    }
+}
+
+/// **One step of a turn taken back on its own, through the turn's own record** (UX-09, #743).
+///
+/// `position` is the history position holding the turn and `step` the index into its steps (`None`: the row of
+/// operations the log named no step for). The ids are the ones the turn's record names for that step, so what
+/// is taken back is exactly what the row the person pressed said it was — never a recomputation from the log
+/// that could drift from the row. A line the log no longer holds in effect is left out: it is already gone.
+///
+/// **The plan comes first, and it is the refusal.** [`crate::ops::plan_a_step`] asks the one footprint guard
+/// (UX-06, #737) about every line of the step and names every later change that overlaps one, with who made
+/// it — so a step is refused whole, naming all of them at once, rather than one at a time as each is found.
+/// That is the refuse policy of Prakash & Knister 1992 (10.1145/143457.143527) with Azurite's conflict dialog
+/// on top of it (Yoon & Myers 2015, 10.1109/icse.2015.43).
+///
+/// **The walk runs each line through [`crate::ops::undo_under_its_own_guard_by`], newest first**, and a line
+/// refused mid-walk puts back everything already taken, so a refused step changed nothing — the rule a note's
+/// walk follows (#704). What was taken is forgotten from both stacks and **one** entry goes on redo, so a
+/// single redo puts the step back ([`EditorState::record_step_undone`]).
+#[allow(clippy::too_many_arguments)]
+fn undo_step(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    project: &mut Project,
+    open: &mut OpenMap,
+    state: &mut EditorState,
+    placed: &Query<(Entity, &Placement)>,
+    transforms: &Query<&Transform>,
+    position: usize,
+    step: Option<usize>,
+) -> StepOutcome {
+    let Some(turn) = state.turn_at(position) else {
+        return StepOutcome::nothing("that line of the history is not a turn, so it has no steps");
+    };
+    let what_the_step_was = match step {
+        Some(i) => turn.steps.get(i).map(|s| s.text.clone()).unwrap_or_default(),
+        None => crate::turn_steps::NO_STEP.to_owned(),
+    };
+    let own = |line: &&crate::turn_steps::TurnLine| !line.mine && !line.id.is_empty();
+    let named: Vec<String> = match step {
+        Some(i) => turn.lines_of(i).filter(own).map(|line| line.id.clone()).collect(),
+        None => turn.lines_without_a_step().filter(own).map(|line| line.id.clone()).collect(),
+    };
+    // **Only what still stands**, read from the log now: the turn's record says what stood when it was grouped.
+    let log = crate::ops::read_entries(&crate::ops::oplog_path(project));
+    let asked: Vec<&str> = named.iter().map(String::as_str).collect();
+    let standing = crate::ops::standing(&log, &asked);
+    // **Newest first**, which is the order a walk over shared ground has to take them.
+    let ids: Vec<String> = named.iter().zip(&standing).filter(|(_, s)| s.stands).map(|(id, _)| id.clone()).rev().collect();
+    if ids.is_empty() {
+        return StepOutcome::nothing(format!("the step `{what_the_step_was}` has nothing standing, so there is nothing to take back"));
+    }
+    let mut ctx = step_ctx(project, open);
+    let plan = match crate::ops::plan_a_step(&ctx, &ids) {
+        Ok(plan) => plan,
+        Err(e) => {
+            put_the_map_back(open, project, &mut ctx);
+            return StepOutcome::nothing(e.0);
+        }
+    };
+    if !plan.can_go() {
+        put_the_map_back(open, project, &mut ctx);
+        let named: Vec<String> = plan
+            .blockers
+            .iter()
+            .map(|b| format!("`{}` ({} by {})", b.operation_id, b.says, crate::history_blockers::Who::of(Some(b.source)).word()))
+            .collect();
+        let blockers = plan.blockers.iter().map(crate::history_blockers::from_the_log).collect();
+        return StepOutcome::Refused {
+            sentence: format!(
+                "the step `{what_the_step_was}` was not taken back: {} stands in its way, so putting its old values \
+                 back would overwrite them. Undo the newest first: {}.",
+                changes_word(named.len()),
+                named.join("; ")
+            ),
+            blockers,
+        };
+    }
+    // **All or nothing.** `redo_lines` are the undo's own lines, newest first like the walk.
+    let mut walked: Vec<String> = Vec::new();
+    let mut redo_lines: Vec<(String, String)> = Vec::new();
+    let mut failure: Option<String> = None;
+    for id in &plan.ids {
+        match crate::ops::undo_under_its_own_guard_by(&mut ctx, id, crate::ops::route::STEP_UNDO) {
+            Ok((taken, crate::ops::Applied::Done { operation_id, .. })) => {
+                walked.push(id.clone());
+                redo_lines.push((operation_id, taken.line.result.clone().unwrap_or_else(|| taken.line.op.clone())));
+            }
+            Ok((_, crate::ops::Applied::Refused(e))) | Err(e) => {
+                failure = Some(e.0);
+                break;
+            }
+        }
+    }
+    put_the_map_back(open, project, &mut ctx);
+    if let Some(why) = failure {
+        put_the_step_back(project, open, &walked);
+        if let Err(e) = draw_every_placement(commands, assets, project, open, placed, transforms) {
+            state.status.problem(format!("the step was not taken back, but the map cannot be drawn: {e}"));
+        }
+        return StepOutcome::nothing(format!(
+            "the step `{what_the_step_was}` was not taken back: {why} Every change it made is still in place."
+        ));
+    }
+    // **Authoring order for the redo**: the walk ran newest-first.
+    redo_lines.reverse();
+    let undone: Vec<&str> = walked.iter().map(String::as_str).collect();
+    state.record_step_undone(&undone, redo_lines);
+    state.status.note(format!("took back the step `{what_the_step_was}`"));
+    if let Err(e) = draw_every_placement(commands, assets, project, open, placed, transforms) {
+        state.status.problem(format!("the step was taken back, but the map cannot be drawn: {e}"));
+    }
+    StepOutcome::Taken
+}
+
+/// **Take the map and the project back out of a step's context.**
+fn put_the_map_back(open: &mut OpenMap, project: &mut Project, ctx: &mut crate::ops::Ctx) {
+    if let Some(fresh) = ctx.open.take() {
+        *open = fresh;
+    }
+    carry_changes(project, ctx);
+}
+
+/// **Put back the lines a refused step's walk already took**, oldest first: an undo of an undo is a redo, and
+/// the log refuses a change while a newer one in the same scope is still in effect.
+fn put_the_step_back(project: &mut Project, open: &mut OpenMap, walked: &[String]) {
+    for id in walked.iter().rev() {
+        let mut ctx = step_ctx(project, open);
+        let _ = crate::ops::undo_under_its_own_guard_by(&mut ctx, id, crate::ops::route::STEP_UNDO);
+        put_the_map_back(open, project, &mut ctx);
     }
 }
 
