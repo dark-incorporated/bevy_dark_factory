@@ -97,8 +97,7 @@ fn kit_row_of(app: &mut App, piece: &str) -> Vec2 {
     let world = app.world_mut();
     let mut rows =
         world.query::<(Entity, &LibraryRow, &bevy::ui::ComputedNode, &bevy::ui::UiGlobalTransform)>();
-    let at = rows
-        .iter(world)
+    rows.iter(world)
         .find(|(_, row, _, _)| row.0 == piece)
         .map(|(_, _, node, tf)| {
             assert!(node.size() != Vec2::ZERO, "the shelf laid the row out: {:?}", node.size());
@@ -107,15 +106,7 @@ fn kit_row_of(app: &mut App, piece: &str) -> Vec2 {
         .unwrap_or_else(|| {
             let drawn: Vec<&str> = rows.iter(world).map(|(_, row, _, _)| row.0.as_str()).collect();
             panic!("no Kit row for `{piece}`; the shelf drew {drawn:?}")
-        });
-    at
-}
-
-/// Two presses — down, then up — with the modifier held, over `at`.
-fn option_click(app: &mut App, at: Vec2) {
-    for down in [true, false] {
-        step(app, Frame { keys: vec![modifier()], pointer: Some(at), mouse: Some(down) });
-    }
+        })
 }
 
 /// **An Option-click on the Kit row that shows `piece`**, read at the moment of each press.

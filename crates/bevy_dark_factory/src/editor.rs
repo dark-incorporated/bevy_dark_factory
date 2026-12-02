@@ -2717,7 +2717,7 @@ fn row_subject_under(
     outliner: Option<&crate::outliner::Outliner>,
     project: Option<&Project>,
 ) -> Option<blueprint_model::notes::Subject> {
-    let Some(at) = pointer else { return None };
+    let at = pointer?;
     if let Some(outliner) = outliner
         && let Some((row, _, _)) = rows.iter().find(|(_, node, tf)| row_at(node, tf, at))
         && let Some(id) = outliner.piece_of(row.key)
