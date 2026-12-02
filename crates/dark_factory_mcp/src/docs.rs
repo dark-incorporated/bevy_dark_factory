@@ -229,7 +229,14 @@ pub const TOOLS: &[ToolDoc] = &[
                       sets a property wins it) and what they add up to. x and y are surface pixels, the \
                       coordinates of blueprint_capture_still's picture; omit both for the editor's pointer. Edit \
                       the named file at the named line to change the look: the editor applies the edit about a \
-                      second after the save. Refused, saying why, where no classed node is.",
+                      second after the save. Refused, saying why, where no classed node is. The answer also \
+                      carries `art`, the art under the node's words: the picture behind the text block (grown by \
+                      one character height), read with the node hidden for a few frames, as relative luminance at \
+                      the 1st and 99th percentile (p1, p99), the mean and a texture figure, and a verdict \
+                      (legible at 4.5:1, strained at 3:1, otherwise lost) for the node's plate and ink laid over \
+                      the worse of p1 and p99. The node blinks while it is read and is not a press target then; \
+                      art: false answers the style alone and hides nothing. `art.state` is unavailable when the \
+                      editor draws no frames or the node draws no words.",
         read_only: true,
         destructive: false,
         idempotent: true,
@@ -1107,7 +1114,8 @@ pub fn schemas() -> Value {
                 "additionalProperties": false,
                 "properties": {
                     "x": {"type": ["number", "null"], "description": "Surface pixels from the window's left edge. Omit both x and y for the editor's pointer."},
-                    "y": {"type": ["number", "null"], "description": "Surface pixels from the window's top edge."}
+                    "y": {"type": ["number", "null"], "description": "Surface pixels from the window's top edge."},
+                    "art": {"type": ["boolean", "null"], "default": true, "description": "Read the art under the node's words (the node is hidden for a few frames). false answers the style alone and hides nothing."}
                 }
             }),
         );

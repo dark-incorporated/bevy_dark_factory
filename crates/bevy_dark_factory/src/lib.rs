@@ -144,6 +144,7 @@ pub mod loading;
 pub mod looked;
 pub mod present;
 pub mod style;
+pub mod art_under;
 pub mod style_inspect;
 pub mod style_proposals;
 pub mod style_followed;
