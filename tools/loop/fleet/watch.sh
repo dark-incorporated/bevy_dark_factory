@@ -96,6 +96,10 @@ while :; do
       gone=$(( ${gone:-0} + 1 ))
       printf '%s\n' "$gone" >"$key.gone"
       if [ "$gone" -ge "$GONE_POLLS" ]; then
+        # Printed, so counted again from zero: a DEAD or STALL is not recorded in $SEEN, and a counter left at the
+        # threshold made the next start print the same line at the top of its pass and exit before it reached the
+        # lanes behind this one, whose own counters then never moved (2026-12-02: three lanes unreported for 90 min).
+        printf '0\n' >"$key.gone"
         echo "DEAD $host $cluster"
         exit 0
       fi
@@ -107,6 +111,7 @@ while :; do
       if [ -n "$rev" ] && [ "$rev" = "$prev" ]; then count=$(( ${count:-0} + 1 )); else count=0; fi
       printf '%s %s\n' "$rev" "$count" >"$key"
       if [ "$count" -ge "$STALL_POLLS" ]; then
+        printf '%s 0\n' "$rev" >"$key"
         echo "STALL $host $cluster"
         exit 0
       fi
