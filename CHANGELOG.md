@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-02
 
+- **ux-18-family-reflected** `abef7d42` The family panel draws bevy_elements' own settings, one row per field the crate reflects, so a field the crate adds is a row with no editor change (UX-18, #746) *No clip: visible, not yet recorded: fleet worker*
 - **ux37-art-under-words** `97eb55b1d14d60c902709a6f145fb8ebbaef70ce` View > Inspect and blueprint_ui_style_inspect report the art under a chip's words: luminance percentiles, texture and a legibility verdict *For you: Inspect a floating chip and it now tells you what is behind its words and whether they still read there.* *No clip: visible, not yet recorded: fleet worker*
 - **ux-44-inspector-follows** `bcfd4f464d` The right dock follows the selection: in Compact it floats open over the art when a person selects a piece, a note or a library piece, and returns to its rail when nothing is; a pinned or folded dock, an agent's selection and a setting (Inspector follows the selection) leave it alone *No clip: visible, not yet recorded: fleet worker*
 - **ux-43-docks-float** `5022f4cce4` Docks float over the room: unpin a dock and it stays its width over the art, never under half opaque; pin docks it, fold sends it to its rail *No clip: visible, not yet recorded: fleet worker*

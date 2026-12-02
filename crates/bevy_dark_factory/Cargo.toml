@@ -81,7 +81,7 @@ family_all = ["bevy_carnage", "bevy_elements", "bevy_flora", "bevy_lights", "bev
 
 [dependencies]
 bevy_carnage = { git = "https://github.com/dark-incorporated/bevy_carnage", rev = "834a6e3", default-features = false, features = ["serde"], optional = true }
-bevy_elements = { git = "https://github.com/dark-incorporated/bevy_elements", rev = "cd567ea", features = ["serde"], optional = true }
+bevy_elements = { git = "https://github.com/dark-incorporated/bevy_elements", rev = "2502eac52731d2e98dbbfe11cc68baa9425dbfb8", features = ["serde"], optional = true }
 isomesh = { git = "https://github.com/dark-incorporated/isomesh", rev = "e145d17738438ae9677df60cf013e7bde74655e3", optional = true }
 bevy_lights = { git = "https://github.com/dark-incorporated/bevy_lights", rev = "b056fb6eeefdca39c4b094a3ee055e667639b8ed", features = ["serde"], optional = true }
 bevy_light_grid = { git = "https://github.com/dark-incorporated/bevy_light_grid", rev = "427cf26e521f48fe2139360509b0ea0d711105dd", optional = true }
