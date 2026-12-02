@@ -864,6 +864,19 @@ pub struct TalkParams {
     /// Undo only: the notes as they stood before, put back whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore: Option<Vec<Note>>,
+    /// `note_ask`: **the changes offered as answers**, at most [`notes::CANDIDATES_MAX`] (UX-14, #745).
+    /// Each is tried in a scratch copy before the question is asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<CandidateParam>,
+    /// `note_answer`: **the candidate the person picks**; `0` leaves things as they are (UX-14, #745).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<usize>,
+    /// Undo only: **the steps of a pick, taken back** by running each one's inverse, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unpick: Vec<Step>,
+    /// Undo only: **the steps of a pick, put back** by running each one's parameters again, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repick: Vec<Step>,
 }
 
 #[derive(Clone, Copy)]
@@ -889,10 +902,38 @@ impl Talk {
             Talk::Keep => (json!(["id"]), json!({})),
             Talk::Ask => (json!(["id", "agent", "question"]), json!({
                 "agent": {"type": "string", "description": "Your name: the holder of the note."},
-                "question": {"type": "string", "description": "What you need the person to decide. The note shows it as waiting for them."}
+                "question": {"type": "string", "description": "What you need the person to decide. The note shows it as waiting for them."},
+                "candidates": {
+                    "type": "array",
+                    "maxItems": notes::CANDIDATES_MAX,
+                    "description": "Changes you offer as answers, at most three: the person chooses between results instead of writing another instruction. Each is tried in a scratch copy of the project before you ask, and nothing is written (the map and the log stay as they are) until the person picks one; a pick commits its operations as one undo step. The card always adds 'Leave as is' as candidate 0. Refused, naming the operation, when one is not a registered operation that declares the change it makes (a note's own bookkeeping, an undo's put-back and an operation that changes no project data are not), or when the trial refuses it.",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["operations"],
+                        "properties": {
+                            "label": {"type": "string", "description": "What the card calls this candidate. Absent is 'Option N'."},
+                            "operations": {
+                                "type": "array",
+                                "minItems": 1,
+                                "description": "The operations a pick runs, in this order, as one change.",
+                                "items": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["operation"],
+                                    "properties": {
+                                        "operation": {"type": "string", "description": "A registered operation's name."},
+                                        "parameters": {"type": "object", "description": "Its parameters, exactly as blueprint_apply would take them."}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             })),
-            Talk::Answer => (json!(["id", "answer"]), json!({
-                "answer": {"type": "string", "description": "The person's answer to the question standing on the note."}
+            Talk::Answer => (json!(["id"]), json!({
+                "answer": {"type": "string", "description": "The person's answer to the question standing on the note. Give `answer` or `pick`, not both."},
+                "pick": {"type": "integer", "minimum": 0, "maximum": notes::CANDIDATES_MAX, "description": "The person's choice among the candidates the question offered: 1 to 3 commits that candidate's operations as one undo step, and 0 leaves things as they are. Only the person picks."}
             })),
             Talk::Resolve => (json!(["id", "agent", "summary", "captures"]), json!({
                 "agent": {"type": "string", "description": "Your name: the holder of the note."},
@@ -912,8 +953,18 @@ impl Talk {
 
     fn apply(self, ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Option<Outcome>, Refusal> {
         let p: TalkParams = serde_json::from_value(params.clone())
-            .map_err(|e| bad_params(self.name(), "`id`, `agent`, `question`, `answer`, `summary`, `assumptions`, `captures`", e))?;
+            .map_err(|e| bad_params(self.name(), "`id`, `agent`, `question`, `candidates`, `answer`, `pick`, `summary`, `assumptions`, `captures`", e))?;
         let source = ctx.source;
+        // **A pick, and the undo and redo of one, change the map as well as the notes** (UX-14, #745),
+        // so they run on the context itself and not inside `run`'s notes-only closure.
+        if matches!(self, Talk::Answer) {
+            if p.pick.is_some() {
+                return answer_by_pick(ctx, &p, write);
+            }
+            if p.restore.is_some() && (!p.unpick.is_empty() || !p.repick.is_empty()) {
+                return replay_pick(ctx, &p, write);
+            }
+        }
         // **Every picture on any board of the project**: a note cites one by its path (`board picture <path>`).
         let on_boards: Vec<String> = ctx
             .root_or_project()
@@ -959,7 +1010,9 @@ impl Talk {
                 }
                 Talk::Ask => {
                     let by = holder.or_else(|| p.agent.clone()).ok_or_else(|| Refusal::new(format!("{} needs a note you hold. Nothing was changed.", self.name())))?;
-                    notes.ask(id, &by, &need(&p.question, "question")?, now).map_err(Refusal::new)?;
+                    // **Each candidate is tried in a scratch copy first, and nothing is written** (UX-14, #745).
+                    let candidates = try_candidates(ctx, &p.candidates)?;
+                    notes.ask_with(id, &by, &need(&p.question, "question")?, candidates, now).map_err(Refusal::new)?;
                     format!("{by} asked on note {id}")
                 }
                 Talk::Answer => {
@@ -1023,8 +1076,8 @@ macro_rules! talk_operation {
             /// **A note's state change lands in the notes file** (UX-06, #737), named by that file and
             /// by the anchor ids the line records — so two turns on one note refuse each other's undo
             /// and two on different notes do not.
-            fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
-                crate::ops::kind_footprint(line, "notes")
+            fn footprint(&self, line: &crate::ops::Entry, map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+                talk_footprint(line, map)
             }
             fn undo(&self) -> Undo {
                 Undo::Inverse
@@ -2077,64 +2130,12 @@ pub fn fence_refusal_naming(
             Vec::new(),
         ));
     }
-    let now = now_secs();
     let notes = Notes::load(&notes::path_for_map(&open.map_path)).ok()?;
-    // A counter, not the clock: two fences in the same second in one process shared a directory, and the first to finish deleted the other's.
-    static FENCES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = FENCES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let scratch_root = std::env::temp_dir().join(format!("blueprint-fence-{}-{}-{}", std::process::id(), now, n));
-    // **A whole project skeleton, because `root`, `blueprint_dir` and the log are all asked for.**
-    let blueprint_dir = scratch_root.join("assets/blueprint");
-    if std::fs::create_dir_all(blueprint_dir.join("maps")).is_err() {
+    let Some(Trial { ctx: mut trial, root: scratch_root, blueprint_dir }) = open_trial(ctx, project, open) else {
         return Some((
             format!("the fence could not try `{op}` against note {held} (no scratch directory), so nothing was changed."),
             Vec::new(),
         ));
-    }
-    let mut trial_project = project.clone();
-    trial_project.root = scratch_root.clone();
-    trial_project.blueprint_dir = blueprint_dir.clone();
-    trial_project.maps_dir = blueprint_dir.join("maps");
-    // **Every path the project carries, and not only the map's** (#706): `project_dir` is where
-    // `rules_set` reads and writes `rules.yaml`, and `library_path` is where a piece operation
-    // rewrites `library.yaml`. A trial that left either pointing at the real project wrote the real
-    // file with nothing to show for it — a preview that changed the project, which is the one thing a
-    // preview may not do.
-    trial_project.project_dir = blueprint_dir.clone();
-    trial_project.library_path = match project.library_path.file_name() {
-        Some(name) => blueprint_dir.join(name),
-        None => project.library_path.clone(),
-    };
-    let mut trial_open = open.clone();
-    trial_open.map_path = trial_project.maps_dir.join(blueprint_model::naming::map_file_name(&trial_open.map.name));
-    // **The log the trial reads is the real one**, copied in: `agent_made_ids` and an operation that
-    // asks what the log credits must see the project's own lines, and a trial only ever appends a
-    // line it is about to lose.
-    copy_whole(&crate::ops::oplog_path(project), &crate::ops::oplog_path_at(&scratch_root));
-    // **The files read beside the map**, so an operation that reads what stands there (`rules_set`'s
-    // rewrite check, `volume_edit`'s carve, a stroke's ground) reads the same thing it would read for
-    // real. Copied, never linked: the trial's writes land in the copy. The scratch's `blueprint_dir`
-    // stands in for both the project's `assets/blueprint` (`rules.yaml` and its siblings) and the
-    // kit's own folder (`library.yaml`, `project.yaml`), because a trial needs both in one place.
-    let kit = project.blueprint_dir.clone();
-    let _ = std::fs::create_dir_all(&blueprint_dir);
-    mirror(&project.project_dir, &blueprint_dir);
-    mirror(&kit, &blueprint_dir);
-    for dir in ["terrain", "volume", "water"] {
-        let _ = std::fs::create_dir_all(blueprint_dir.join(dir));
-        mirror(&project.project_dir.join(dir), &blueprint_dir.join(dir));
-        mirror(&kit.join(dir), &blueprint_dir.join(dir));
-    }
-    let mut trial = Ctx {
-        trust_file: None,
-        decisions: None,
-        project: Some(trial_project),
-        root: None,
-        open: Some(trial_open),
-        source: ctx.source,
-        session: ctx.session.clone(),
-        proposal: ctx.proposal.clone(),
-        view: ctx.view.clone(),
     };
     let ran = operation.commit(&mut trial, params);
     let after_open = trial.open.take();
@@ -2204,6 +2205,431 @@ pub fn fence_refusal_naming(
     }
     let outside = change.outside.clone();
     notes.fence(&held, agent, &change).err().map(|why| (why, outside))
+}
+
+/// **A scratch copy of the open project, and the context that runs against it** (#706, #745).
+///
+/// The fence ([`fence_refusal_naming`]) and a question's candidates ([`try_candidates`]) both try a
+/// write on a copy and compare the maps: the copy's `root`, `blueprint_dir`, `maps_dir`, `project_dir`,
+/// `library_path` and the open map's path all point into a scratch directory, so the real map file,
+/// the terrain, the log and the editor's state are untouched. The caller removes `root` when it is done.
+struct Trial {
+    ctx: Ctx,
+    root: std::path::PathBuf,
+    blueprint_dir: std::path::PathBuf,
+}
+
+/// **Build the scratch copy**, or `None` when no scratch directory can be made.
+fn open_trial(ctx: &Ctx, project: &crate::project::Project, open: &crate::project::OpenMap) -> Option<Trial> {
+    let now = now_secs();
+    // A counter, not the clock: two fences in the same second in one process shared a directory, and the first to finish deleted the other's.
+    static FENCES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = FENCES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let scratch_root = std::env::temp_dir().join(format!("blueprint-fence-{}-{}-{}", std::process::id(), now, n));
+    // **A whole project skeleton, because `root`, `blueprint_dir` and the log are all asked for.**
+    let blueprint_dir = scratch_root.join("assets/blueprint");
+    std::fs::create_dir_all(blueprint_dir.join("maps")).ok()?;
+    let mut trial_project = project.clone();
+    trial_project.root = scratch_root.clone();
+    trial_project.blueprint_dir = blueprint_dir.clone();
+    trial_project.maps_dir = blueprint_dir.join("maps");
+    // **Every path the project carries, and not only the map's** (#706): `project_dir` is where
+    // `rules_set` reads and writes `rules.yaml`, and `library_path` is where a piece operation
+    // rewrites `library.yaml`. A trial that left either pointing at the real project wrote the real
+    // file with nothing to show for it — a preview that changed the project, which is the one thing a
+    // preview may not do.
+    trial_project.project_dir = blueprint_dir.clone();
+    trial_project.library_path = match project.library_path.file_name() {
+        Some(name) => blueprint_dir.join(name),
+        None => project.library_path.clone(),
+    };
+    let mut trial_open = open.clone();
+    trial_open.map_path = trial_project.maps_dir.join(blueprint_model::naming::map_file_name(&trial_open.map.name));
+    // **The log the trial reads is the real one**, copied in: `agent_made_ids` and an operation that
+    // asks what the log credits must see the project's own lines, and a trial only ever appends a
+    // line it is about to lose.
+    copy_whole(&crate::ops::oplog_path(project), &crate::ops::oplog_path_at(&scratch_root));
+    // **The files read beside the map**, so an operation that reads what stands there (`rules_set`'s
+    // rewrite check, `volume_edit`'s carve, a stroke's ground) reads the same thing it would read for
+    // real. Copied, never linked: the trial's writes land in the copy. The scratch's `blueprint_dir`
+    // stands in for both the project's `assets/blueprint` (`rules.yaml` and its siblings) and the
+    // kit's own folder (`library.yaml`, `project.yaml`), because a trial needs both in one place.
+    let kit = project.blueprint_dir.clone();
+    let _ = std::fs::create_dir_all(&blueprint_dir);
+    mirror(&project.project_dir, &blueprint_dir);
+    mirror(&kit, &blueprint_dir);
+    for dir in ["terrain", "volume", "water"] {
+        let _ = std::fs::create_dir_all(blueprint_dir.join(dir));
+        mirror(&project.project_dir.join(dir), &blueprint_dir.join(dir));
+        mirror(&kit.join(dir), &blueprint_dir.join(dir));
+    }
+    let trial = Ctx {
+        trust_file: None,
+        decisions: None,
+        project: Some(trial_project),
+        root: None,
+        open: Some(trial_open),
+        source: ctx.source,
+        session: ctx.session.clone(),
+        proposal: ctx.proposal.clone(),
+        view: ctx.view.clone(),
+    };
+    Some(Trial { ctx: trial, root: scratch_root, blueprint_dir })
+}
+
+/// **The answer a pick of candidate zero records**: nothing was changed, and that was the choice.
+const LEFT_AS_IS: &str = "left as it is (candidate 0)";
+
+/// **A candidate as an agent asks for it**: an optional label and the operations a pick runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CandidateParam {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub operations: Vec<notes::CandidateOp>,
+}
+
+/// **One operation a pick committed, as the log records it**: what ran, what puts it back and what it
+/// left behind. Carried in a `note_answer` line's inverse and `after`, so Cmd+Z, its redo and the undo
+/// guard's footprint all read the same record (UX-14, #745).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub operation: String,
+    pub parameters: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inverse: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<serde_json::Value>,
+}
+
+/// **Try each candidate of a question in its own scratch copy, and write nothing** (UX-14, #745).
+///
+/// **One trial per candidate, from the same real map**: candidate 2 is tried against the map as it
+/// stands, not against candidate 1's result, because the person will pick one. Each operation runs its
+/// own `commit` on the copy, the way the fence tries a write ([`fence_refusal_naming`]), so a preview
+/// cannot disagree with the pick that later runs the same operations; the real map file, the notes file
+/// and the log are never opened for writing.
+///
+/// **A candidate may hold only an operation whose change is declared** (UX-06, #737): one the registry
+/// does not know, one a trial may not run, one only an undo may make, one that records no inverse (a
+/// pick must be one Cmd+Z) and one whose footprint says it changes nothing are all refused, naming the
+/// first. Applying and undoing chains to compare candidates was rejected: it fights the append-only
+/// log and its undo guard and pollutes the shared undo history.
+///
+/// Choosing is easier than instructing — suggestion acceptance was 0.55 with one suggestion and 0.74
+/// with three (Dang et al. 2023, 10.1145/3544548.3580969).
+fn try_candidates(ctx: &Ctx, asked: &[CandidateParam]) -> Result<Vec<notes::Candidate>, Refusal> {
+    if asked.len() > notes::CANDIDATES_MAX {
+        return Err(Refusal::new(format!(
+            "a question offers at most {} candidates besides leaving things as they are, and this one offers {}. Nothing was changed.",
+            notes::CANDIDATES_MAX,
+            asked.len()
+        )));
+    }
+    // **Names first, for every candidate**, so the first operation that cannot be a candidate is the
+    // one the refusal names, whichever candidate it is in.
+    for (at, candidate) in asked.iter().enumerate() {
+        let number = at + 1;
+        if candidate.operations.is_empty() {
+            return Err(Refusal::new(format!(
+                "candidate {number} has no operations, so picking it would change nothing; leaving things as they are is already candidate 0. Nothing was changed."
+            )));
+        }
+        for named in &candidate.operations {
+            let name = named.operation.as_str();
+            let Some(op) = crate::ops::find(name) else {
+                return Err(Refusal::new(format!(
+                    "candidate {number} names `{name}`, which is not an operation this editor knows, so it declares no footprint and cannot be previewed. Nothing was changed."
+                )));
+            };
+            if !trialled(name) {
+                return Err(Refusal::new(format!(
+                    "candidate {number} names `{name}`, which cannot be tried in a scratch copy (it is a note's own bookkeeping, or it reaches outside the project), so it cannot be previewed. Nothing was changed."
+                )));
+            }
+            if op.only_as_undo(&named.parameters) {
+                return Err(Refusal::new(format!(
+                    "candidate {number} names `{name}` as an undo's put-back, which is not a change a person can pick. Nothing was changed."
+                )));
+            }
+        }
+    }
+    let (Some(project), Some(open)) = (ctx.project.as_ref(), ctx.open.as_ref()) else {
+        return Err(Refusal::new("no project and map are open, so candidates cannot be tried. Nothing was changed."));
+    };
+    let mut tried = Vec::with_capacity(asked.len());
+    for (at, candidate) in asked.iter().enumerate() {
+        let number = at + 1;
+        let Some(mut trial) = open_trial(ctx, project, open) else {
+            return Err(Refusal::new(format!("candidate {number} could not be tried (no scratch directory), so nothing was changed.")));
+        };
+        let result = (|| {
+            for named in &candidate.operations {
+                let name = named.operation.as_str();
+                let Some(op) = crate::ops::find(name) else { continue };
+                let outcome = op.commit(&mut trial.ctx, &named.parameters).map_err(|why| {
+                    Refusal::new(format!("candidate {number}'s `{name}` was refused when tried in a scratch copy: {}. Nothing was changed.", why.0))
+                })?;
+                if outcome.inverse.is_none() {
+                    return Err(Refusal::new(format!(
+                        "candidate {number}'s `{name}` records no inverse, so one Cmd+Z could not take a pick of it back. Nothing was changed."
+                    )));
+                }
+                let line = crate::ops::line_for(name, &named.parameters, &outcome, None, ctx.source, &ctx.session);
+                let ground = match trial.ctx.open.as_ref() {
+                    Some(after) => op.footprint(&line, &after.map),
+                    None => op.footprint(&line, &open.map),
+                };
+                if ground.is_nothing() {
+                    return Err(Refusal::new(format!(
+                        "candidate {number} names `{name}`, which declares a footprint of nothing: it changes no project data, so a preview of it would show nothing. Nothing was changed."
+                    )));
+                }
+            }
+            Ok(())
+        })();
+        let after = trial.ctx.open.take();
+        let _ = std::fs::remove_dir_all(&trial.root);
+        result?;
+        let change = match after.as_ref() {
+            Some(after) => measure(&open.map, &after.map, &std::collections::HashSet::new()),
+            None => notes::Change::default(),
+        };
+        tried.push(notes::Candidate {
+            label: candidate.label.clone().unwrap_or_else(|| format!("Option {number}")),
+            operations: candidate.operations.clone(),
+            pieces: change.pieces,
+            placements: change.placements,
+        });
+    }
+    Ok(tried)
+}
+
+/// **The note-and-map state a pick leaves, with the steps it ran** for [`talk_footprint`].
+fn after_of_pick(ctx: &Ctx, steps: &[Step]) -> Option<serde_json::Value> {
+    let mut after = state_of_open(ctx)?;
+    if !steps.is_empty() {
+        after["picked"] = serde_json::to_value(steps).ok()?;
+    }
+    Some(after)
+}
+
+/// **The person picks a candidate** (UX-14, #745): `note_answer` with `pick`. `0` leaves things as they
+/// are; `n` commits candidate `n`'s operations in order, each through its own `commit`, and answers the
+/// question — all in this one operation, so the log holds one line and one Cmd+Z takes the whole list
+/// back ([`replay_pick`] is that undo).
+///
+/// **The person's choice, so an agent's door may not make it**: the point of the card is that the
+/// person chooses between results, and an agent that picked its own candidate would have answered its
+/// own question. **All or nothing**: a step refused at the pick (the map moved since the trial) takes the
+/// earlier steps back and changes nothing.
+fn answer_by_pick(ctx: &mut Ctx, p: &TalkParams, write: bool) -> Result<Option<Outcome>, Refusal> {
+    let pick = p.pick.unwrap_or(0);
+    let id = p.id.as_deref().ok_or_else(|| Refusal::new("note_answer names the note by `id`. Nothing was changed."))?;
+    if p.answer.is_some() {
+        return Err(Refusal::new("note_answer takes `answer` or `pick`, not both. Nothing was changed."));
+    }
+    if ctx.source == crate::ops::Source::Agent {
+        return Err(Refusal::new(format!(
+            "the pick on note {id} is the person's: they choose between the candidates you offered, so an agent cannot answer its own question. Nothing was changed."
+        )));
+    }
+    let path = notes_path(ctx)?;
+    let notes = Notes::load(&path).map_err(Refusal::new)?;
+    let before = notes.notes.clone();
+    let note = notes.get(id).ok_or_else(|| Refusal::new(format!("no note {id} on this map. Nothing was changed.")))?;
+    if note.pending_question().is_none() {
+        return Err(Refusal::new(format!("note {id} has no question waiting, so there is nothing to pick. Nothing was changed.")));
+    }
+    let offered = note.pending_candidates();
+    let chosen = match pick {
+        0 => None,
+        n => Some(offered.get(n - 1).cloned().ok_or_else(|| {
+            Refusal::new(format!("note {id}'s question offers {} candidate(s) besides 0, which leaves things as they are, so there is no candidate {n}. Nothing was changed.", offered.len()))
+        })?),
+    };
+    if let Some(candidate) = &chosen
+        && let Some(unknown) = candidate.operations.iter().find(|o| crate::ops::find(&o.operation).is_none())
+    {
+        return Err(Refusal::new(format!("candidate {pick} names `{}`, which is not an operation this editor knows. Nothing was changed.", unknown.operation)));
+    }
+    if !write {
+        return Ok(None);
+    }
+    let now = p.at.unwrap_or_else(now_secs);
+    let steps = match &chosen {
+        Some(candidate) => commit_steps(
+            ctx,
+            candidate.operations.iter().map(|o| (o.operation.clone(), o.parameters.clone())).collect(),
+            &format!("candidate {pick}"),
+        )?,
+        None => Vec::new(),
+    };
+    let said = match &chosen {
+        Some(candidate) => format!("picked candidate {pick}: {}", candidate.label),
+        None => LEFT_AS_IS.to_owned(),
+    };
+    let written = Notes::load(&path).map_err(Refusal::new).and_then(|mut notes| {
+        notes.answer(id, &said, now).map_err(Refusal::new)?;
+        notes.save(&path).map_err(|e| Refusal::new(format!("the notes file refused the change, so nothing was written: {e}")))
+    });
+    if let Err(refusal) = written {
+        return Err(match take_steps_back(ctx, &steps) {
+            Ok(()) => refusal,
+            Err(stuck) => Refusal::new(format!("{} Taking back the pick's steps failed ({stuck}), so the map may differ from before.", refusal.0)),
+        });
+    }
+    announce_written(ctx, &path);
+    let inverse = if steps.is_empty() { json!({"id": id, "restore": before}) } else { json!({"id": id, "restore": before, "unpick": steps}) };
+    Ok(Some(Outcome {
+        summary: format!("{said} on note {id} ({} operation(s))", steps.len()),
+        affected: steps.len().max(1),
+        saved: true,
+        inverse: Some(inverse),
+        after: after_of_pick(ctx, &steps),
+    }))
+}
+
+/// **A pick taken back, or put back** (UX-14, #745): the undo and the redo of [`answer_by_pick`].
+///
+/// `unpick` runs each step's recorded inverse, newest first; `repick` runs each step's parameters
+/// again, oldest first; either way the notes go back to `restore` with it, so the map and the note
+/// move together. Each answers with the other direction as its own inverse, so Cmd+Z then Cmd+Shift+Z
+/// then Cmd+Z stays one step each.
+fn replay_pick(ctx: &mut Ctx, p: &TalkParams, write: bool) -> Result<Option<Outcome>, Refusal> {
+    let restore = p.restore.clone().ok_or_else(|| Refusal::new("a pick is taken back with the notes as they stood. Nothing was changed."))?;
+    let path = notes_path(ctx)?;
+    let before = Notes::load(&path).map_err(Refusal::new)?.notes;
+    if !write {
+        return Ok(None);
+    }
+    let (ran, picked, back) = if !p.unpick.is_empty() {
+        let wanted = p
+            .unpick
+            .iter()
+            .rev()
+            .map(|step| {
+                step.inverse
+                    .clone()
+                    .map(|inverse| (step.operation.clone(), inverse))
+                    .ok_or_else(|| Refusal::new(format!("`{}` records no inverse, so its change cannot be taken back. Nothing was changed.", step.operation)))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let ran = commit_steps(ctx, wanted, "taking the pick back")?;
+        let again: Vec<Step> = p
+            .unpick
+            .iter()
+            .map(|s| Step { operation: s.operation.clone(), parameters: s.parameters.clone(), inverse: None, after: None })
+            .collect();
+        (ran, p.unpick.clone(), json!({"repick": again}))
+    } else {
+        let wanted = p.repick.iter().map(|s| (s.operation.clone(), s.parameters.clone())).collect();
+        let ran = commit_steps(ctx, wanted, "putting the pick back")?;
+        let back = json!({"unpick": ran});
+        (ran.clone(), ran, back)
+    };
+    let written = Notes::load(&path).map_err(Refusal::new).and_then(|mut notes| {
+        notes.notes = restore;
+        notes.save(&path).map_err(|e| Refusal::new(format!("the notes file refused the change, so nothing was written: {e}")))
+    });
+    if let Err(refusal) = written {
+        return Err(match take_steps_back(ctx, &ran) {
+            Ok(()) => refusal,
+            Err(stuck) => Refusal::new(format!("{} Putting the steps back failed ({stuck}), so the map may differ from before.", refusal.0)),
+        });
+    }
+    announce_written(ctx, &path);
+    let mut inverse = json!({"id": p.id, "restore": before});
+    if let (Some(into), Some(extra)) = (inverse.as_object_mut(), back.as_object()) {
+        into.extend(extra.clone());
+    }
+    Ok(Some(Outcome {
+        summary: format!("{} a pick ({} operation(s))", if p.unpick.is_empty() { "put back" } else { "took back" }, picked.len()),
+        affected: picked.len().max(1),
+        saved: true,
+        inverse: Some(inverse),
+        after: after_of_pick(ctx, &picked),
+    }))
+}
+
+/// **Commit `wanted` in order, or none of it**: each step's own `commit`, and when one is refused the
+/// steps already made are taken back through their recorded inverses (UX-14, #745).
+///
+/// The answer is the steps as they ran, each with the inverse and `after` its operation gave, which is
+/// what makes the whole list one undo step.
+fn commit_steps(ctx: &mut Ctx, wanted: Vec<(String, serde_json::Value)>, what: &str) -> Result<Vec<Step>, Refusal> {
+    let mut done: Vec<Step> = Vec::with_capacity(wanted.len());
+    for (operation, parameters) in wanted {
+        let outcome = match crate::ops::find(&operation) {
+            Some(op) => op.commit(ctx, &parameters),
+            None => Err(Refusal::new(format!("`{operation}` is not an operation this editor knows"))),
+        };
+        let why = match outcome {
+            Ok(outcome) if outcome.inverse.is_some() => {
+                done.push(Step { operation, parameters, inverse: outcome.inverse, after: outcome.after });
+                continue;
+            }
+            Ok(_) => format!("`{operation}` records no inverse, so its change stays in place"),
+            Err(refusal) => format!("`{operation}` was refused: {}", refusal.0),
+        };
+        return Err(Refusal::new(match take_steps_back(ctx, &done) {
+            Ok(()) => format!("{what}: {why}. Nothing was changed."),
+            Err(stuck) => format!("{what}: {why}. Taking back the steps before it failed ({stuck}), so the map may differ from before."),
+        }));
+    }
+    Ok(done)
+}
+
+/// **Put back steps through their own recorded inverses, newest first.**
+fn take_steps_back(ctx: &mut Ctx, steps: &[Step]) -> Result<(), String> {
+    for step in steps.iter().rev() {
+        let (Some(op), Some(inverse)) = (crate::ops::find(&step.operation), step.inverse.as_ref()) else {
+            return Err(format!("`{}` has no inverse to run", step.operation));
+        };
+        op.commit(ctx, inverse).map_err(|why| format!("`{}`: {}", step.operation, why.0))?;
+    }
+    Ok(())
+}
+
+/// **The ground of a `note_answer` line**: the notes file it rewrote, and every step a pick committed
+/// (UX-14, #745), each read from its own operation's declaration over the recorded `params`, `inverse`
+/// and `after` — so the undo guard sees a pick as the union of what its operations touched, and one
+/// that touched the whole map as the whole map.
+fn talk_footprint(line: &crate::ops::Entry, map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+    use crate::ops::Footprint;
+    let notes_ground = crate::ops::kind_footprint(line, "notes");
+    let Some(picked) = line.after.as_ref().and_then(|a| a.get("picked")).and_then(|p| p.as_array()) else {
+        return notes_ground;
+    };
+    let (mut rows, mut cells, mut files) = match notes_ground {
+        Footprint::Named { rows, cells, files } => (rows, cells, files),
+        other => return other,
+    };
+    for step in picked {
+        let Ok(step) = serde_json::from_value::<Step>(step.clone()) else { return Footprint::Map };
+        // **A step this editor does not know is the whole map**: a line from a newer editor is never
+        // assumed to have touched nothing.
+        let Some(op) = crate::ops::find(&step.operation) else { return Footprint::Map };
+        let outcome = Outcome { summary: String::new(), affected: 0, saved: true, inverse: step.inverse.clone(), after: step.after.clone() };
+        let entry = crate::ops::line_for(&step.operation, &step.parameters, &outcome, None, line.source, &line.session);
+        match op.footprint(&entry, map) {
+            Footprint::Map => return Footprint::Map,
+            Footprint::Nothing => {}
+            Footprint::Named { rows: r, cells: c, files: f } => {
+                rows.extend(r);
+                cells.extend(c);
+                files.extend(f);
+            }
+        }
+    }
+    rows.sort();
+    rows.dedup();
+    cells.sort();
+    cells.dedup();
+    files.sort();
+    files.dedup();
+    Footprint::named(rows, cells, files)
 }
 
 /// **A file at `from` copied to `to`, whole.** A trial that reads the project's log must read the

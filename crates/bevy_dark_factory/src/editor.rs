@@ -1786,6 +1786,9 @@ pub struct NoteLeaseButton {
     pub op: &'static str,
     /// What `note_ask`, `note_answer` and `note_resolve` carry as their text.
     pub text: &'static str,
+    /// **The one of a question's candidates this button picks** (UX-14, #745), `0` being "Leave as is";
+    /// `None` for every other button.
+    pub pick: Option<usize>,
     /// **The pieces a `note_widen` press adds to the note** (#713): the ones a fence refusal named, in
     /// the order it named them. Empty for every other button.
     pub widen: Vec<String>,
@@ -1794,12 +1797,17 @@ pub struct NoteLeaseButton {
 impl NoteLeaseButton {
     /// Every button that names only its note: a lease, a Keep, an Undo, a Stop.
     pub fn of(id: &str, op: &'static str, text: &'static str) -> NoteLeaseButton {
-        NoteLeaseButton { id: id.to_owned(), op, text, widen: Vec::new() }
+        NoteLeaseButton { id: id.to_owned(), op, text, pick: None, widen: Vec::new() }
     }
 
     /// **The Widen button** (#713): the pieces the fence named become the note's Change anchors.
     pub fn widen(id: &str, pieces: Vec<String>) -> NoteLeaseButton {
-        NoteLeaseButton { id: id.to_owned(), op: "note_widen", text: "", widen: pieces }
+        NoteLeaseButton { id: id.to_owned(), op: "note_widen", text: "", pick: None, widen: pieces }
+    }
+
+    /// **A candidate's button** (UX-14, #745): `pick` is its number, `0` for "Leave as is".
+    pub fn pick(id: &str, pick: usize) -> NoteLeaseButton {
+        NoteLeaseButton { id: id.to_owned(), op: "note_answer", text: "", pick: Some(pick), widen: Vec::new() }
     }
 }
 
@@ -2973,6 +2981,13 @@ fn talk_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut Edit
         _ => serde_json::json!({"id": id, "agent": "person", "summary": text}),
     };
     dispatch_note(project, open, state, op, params, "talk on a note");
+}
+
+/// **The person picks one of the candidates a question offered, or leaves things as they are**
+/// (UX-14, #745): `note_answer` with `pick`, `0` being "Leave as is". One dispatch, so the whole list of
+/// operations a candidate holds is one log line and one Cmd+Z.
+fn pick_candidate(project: Option<&mut Project>, open: &mut OpenMap, state: &mut EditorState, id: &str, pick: usize) {
+    dispatch_note(project, open, state, "note_answer", serde_json::json!({"id": id, "pick": pick}), "pick a candidate");
 }
 
 /// **Undo a done note's work through the registry** (#93, #704).
@@ -7550,6 +7565,8 @@ fn on_notes_click(
         let mut project = project;
         if lease.op == "note_undo_work" {
             undo_note_work(project.as_deref_mut(), &mut open, &mut state, &lease.id);
+        } else if lease.op == "note_answer" && lease.pick.is_some() {
+            pick_candidate(project.as_deref_mut(), &mut open, &mut state, &lease.id, lease.pick.unwrap_or(0));
         } else if matches!(lease.op, "note_ask" | "note_answer" | "note_resolve" | "note_keep") {
             talk_note(project.as_deref_mut(), &mut open, &mut state, lease.op, &lease.id, lease.text);
         } else if lease.op == "note_widen" {

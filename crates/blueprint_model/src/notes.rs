@@ -326,8 +326,14 @@ pub enum What {
     Released,
     /// The lease ran out unrenewed, so the note went back to the queue.
     Expired,
-    /// The holder asked the person something before going on (#92).
-    Asked { question: String },
+    /// The holder asked the person something before going on (#92). `candidates` are the changes it
+    /// offers as answers, each already tried in a scratch copy of the project (UX-14, #745); empty
+    /// for a plain question, and for every question asked before candidates existed.
+    Asked {
+        question: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        candidates: Vec<Candidate>,
+    },
     /// The person answered the latest question.
     Answered { answer: String },
     /// The holder resolved the note.
@@ -358,6 +364,50 @@ pub enum What {
     /// `touched` and `undeclared` are the measurement; `writes` and `statements` are the claim's own,
     /// kept so the record says both halves in one event.
     Measured { declaration: Declaration },
+}
+
+/// **How many candidates one question may offer**, not counting candidate zero, "leave as is" (UX-14,
+/// #745). Three is the number the research measured: suggestion acceptance was 0.55 with one
+/// suggestion and 0.74 with three (Dang et al. 2023, 10.1145/3544548.3580969), and a card past three
+/// rows is a list to read rather than a choice to make.
+pub const CANDIDATES_MAX: usize = 3;
+
+/// **One operation of a candidate**, as `blueprint/operation_apply` names it (UX-14, #745).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CandidateOp {
+    /// The operation's registered name.
+    pub operation: String,
+    /// Its parameters, exactly as they would be applied.
+    #[serde(default)]
+    pub parameters: serde_json::Value,
+}
+
+/// **One change a question offers, and what trying it in a scratch copy showed** (UX-14, #745).
+///
+/// The operations are the whole candidate: picking it runs exactly this list, in this order, as one
+/// undo step. `pieces` and `placements` are the trial's measurement of the map rows the list would
+/// add, remove or move — the editor wrote them while it tried the list, and the card shows them so
+/// the person chooses between results, not between descriptions. Candidate zero, leaving the map as
+/// it is, is not stored: it is always there and is no list.
+///
+/// Choosing from alternatives is easier than instructing: BlenderAlchemy's loss of the ability to
+/// revert a hypothesis made the result diverge from the text description over several edits
+/// (Huang et al. 2024, 10.48550/arXiv.2404.17672), and showing design alternatives reduced the burden
+/// of prompting (Choi et al. 2025, 10.1145/3706598.3713502).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Candidate {
+    /// What the card calls it.
+    pub label: String,
+    /// The operations a pick commits, oldest first.
+    pub operations: Vec<CandidateOp>,
+    /// How many map rows the trial added, removed or moved.
+    #[serde(default)]
+    pub pieces: usize,
+    /// The placements the trial touched, by id.
+    #[serde(default)]
+    pub placements: Vec<String>,
 }
 
 /// **What a claim says the turn will touch, kept so it can be held against what it did** (#714, NS-19).
@@ -730,11 +780,25 @@ impl Note {
             .iter()
             .rev()
             .find_map(|e| match &e.what {
-                What::Asked { question } => Some(Some(question.as_str())),
+                What::Asked { question, .. } => Some(Some(question.as_str())),
                 What::Answered { .. } => Some(None),
                 _ => None,
             })
             .flatten()
+    }
+
+    /// **The changes the standing question offers** (UX-14, #745), empty when none stands or the
+    /// question offered none. Candidate zero, leaving things as they are, is not in the list.
+    pub fn pending_candidates(&self) -> &[Candidate] {
+        self.history
+            .iter()
+            .rev()
+            .find_map(|e| match &e.what {
+                What::Asked { candidates, .. } => Some(candidates.as_slice()),
+                What::Answered { .. } => Some(&[][..]),
+                _ => None,
+            })
+            .unwrap_or(&[])
     }
 
     /// Whether the person has answered a question since the agent last claimed the note.
@@ -1340,7 +1404,19 @@ impl Notes {
     /// The holder asks the person a question and waits. Only the holder may ask, and one question
     /// stands at a time: it must be answered first.
     pub fn ask(&mut self, id: &str, by: &str, question: &str, now: u64) -> Result<(), String> {
+        self.ask_with(id, by, question, Vec::new(), now)
+    }
+
+    /// **[`Notes::ask`] offering changes as the answers** (UX-14, #745): at most [`CANDIDATES_MAX`],
+    /// each with at least one operation.
+    pub fn ask_with(&mut self, id: &str, by: &str, question: &str, candidates: Vec<Candidate>, now: u64) -> Result<(), String> {
         self.expire(now);
+        if candidates.len() > CANDIDATES_MAX {
+            return Err(format!("notes: a question offers at most {CANDIDATES_MAX} candidates besides leaving things as they are, and this one offers {}", candidates.len()));
+        }
+        if let Some(at) = candidates.iter().position(|c| c.operations.is_empty()) {
+            return Err(format!("notes: candidate {} has no operations, so picking it would change nothing; leaving things as they are is already candidate 0", at + 1));
+        }
         if question.trim().is_empty() {
             return Err("notes: a question needs text".to_owned());
         }
@@ -1354,7 +1430,7 @@ impl Notes {
         if note.pending_question().is_some() {
             return Err(format!("notes: {id} already has a question waiting for the person's answer"));
         }
-        note.log_at(now, by, What::Asked { question: question.to_owned() });
+        note.log_at(now, by, What::Asked { question: question.to_owned(), candidates });
         Ok(())
     }
 

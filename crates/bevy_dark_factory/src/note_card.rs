@@ -348,7 +348,29 @@ type PillKey = (String, &'static str);
 /// The tuple's last item is **what the claim said it would touch, and what the resolve measured**
 /// (#714, NS-19): the declared write set, the statements, and — once the work is done — the pieces the
 /// turn touched that were not declared. Empty for a note nobody declared anything on.
-type CardKey = (&'static str, String, Option<String>, Vec<String>, Vec<String>, Vec<String>, DeclarationKey);
+type CardKey = (&'static str, String, Option<String>, Vec<String>, Vec<String>, Vec<String>, DeclarationKey, Vec<String>);
+
+/// **The words on a candidate's button** (UX-14, #745): its number, its label and what the trial found
+/// it changes, so the person chooses between results and not between descriptions.
+fn candidate_lines(note: &blueprint_model::notes::Note) -> Vec<String> {
+    note.pending_candidates()
+        .iter()
+        .enumerate()
+        .map(|(at, c)| {
+            let result = match c.pieces {
+                0 => c.operations.iter().map(|o| o.operation.as_str()).collect::<Vec<_>>().join(" + "),
+                1 => "1 piece".to_owned(),
+                n => format!("{n} pieces"),
+            };
+            format!("{}. {} ({result})", at + 1, c.label)
+        })
+        .collect()
+}
+
+/// **Candidate zero**: the map as it stands is always one of the answers (UX-14, #745). BlenderAlchemy
+/// found that removing the ability to revert a hypothesis made the result diverge from the text
+/// description over several edits (Huang et al. 2024, 10.48550/arXiv.2404.17672).
+const LEAVE_AS_IS_LABEL: &str = "Leave as is";
 
 /// A note's declaration as the card draws it: the claim's own line, the measurement's line, and each
 /// statement on a row of its own.
@@ -465,7 +487,7 @@ fn sync_note_cards(
                 _ => (Vec::new(), Vec::new()),
             };
             let outside = state.as_deref().map_or_else(Vec::new, |s| outside_pieces(n, &s.widening));
-            (n.id.clone(), (n.status(), n.text.clone(), n.pending_question().map(str::to_owned), assumptions, captures, outside, declaration_lines(n)))
+            (n.id.clone(), (n.status(), n.text.clone(), n.pending_question().map(str::to_owned), assumptions, captures, outside, declaration_lines(n), candidate_lines(n)))
         }),
         frame.viewport,
     );
@@ -536,7 +558,7 @@ fn sync_note_cards(
 
 /// **The card's body**, as a child of gooey's popover.
 fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, images: &mut Assets<Image>) {
-    let (status, text, question, assumptions, captures, outside, (declared, measured, statements)) = key;
+    let (status, text, question, assumptions, captures, outside, (declared, measured, statements), candidates) = key;
     // **`popover` brings its own `GlobalZIndex`** (#708): adding a second one is a duplicate
     // component and Bevy refuses the whole bundle, so the card's layer is gooey's.
     let mut card = commands.spawn((
@@ -594,9 +616,20 @@ fn spawn_card(commands: &mut Commands, pill: Entity, id: &str, key: &CardKey, im
                 TextColor(crate::chrome::ink().accent),
                 crate::chrome::typed(crate::chrome::text::BODY),
             ));
+            // **A question that offers changes answers with them** (UX-14, #745): one button per candidate,
+            // each tried before it was offered, and candidate zero, "Leave as is", always last. A plain
+            // question keeps its Yes and No. Choosing is easier than instructing: suggestion acceptance was
+            // 0.55 with one suggestion and 0.74 with three (Dang et al. 2023, 10.1145/3544548.3580969).
             crate::chrome::wrapping_row(p, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center).with_children(|row| {
-                row.spawn((bevy_gooey::button("Yes"), NoteLeaseButton::of(id, "note_answer", "yes")));
-                row.spawn((bevy_gooey::button("No"), NoteLeaseButton::of(id, "note_answer", "no")));
+                if candidates.is_empty() {
+                    row.spawn((bevy_gooey::button("Yes"), NoteLeaseButton::of(id, "note_answer", "yes")));
+                    row.spawn((bevy_gooey::button("No"), NoteLeaseButton::of(id, "note_answer", "no")));
+                } else {
+                    for (at, line) in candidates.iter().enumerate() {
+                        row.spawn((bevy_gooey::button(line.clone()), NoteLeaseButton::pick(id, at + 1)));
+                    }
+                    row.spawn((bevy_gooey::button(LEAVE_AS_IS_LABEL), NoteLeaseButton::pick(id, 0)));
+                }
             });
         }
         // **The before and after**, drawn as pictures when the files decode — the same files the
