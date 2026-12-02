@@ -170,13 +170,17 @@ fn spawn_the_line(
             TextColor(ink),
             chrome::typed(chrome::text::LABEL),
             TextLayout::no_wrap(),
-            Node {
-                flex_shrink: shrink,
-                min_width: Val::Px(0.0),
-                padding: UiRect::horizontal(Val::Px(LINE_WORD_PAD_PX)),
-                overflow: Overflow::clip_x(),
-                ..default()
+            bevy_gooey::Role::Sized,
+            bevy_gooey::Sizing { clip: Some(true), ..default() },
+            bevy_gooey::Spacing {
+                margin: default(),
+                padding: bevy_gooey::Sides {
+                    left: Some(bevy_gooey::Space::Px(LINE_WORD_PAD_PX)),
+                    right: Some(bevy_gooey::Space::Px(LINE_WORD_PAD_PX)),
+                    ..default()
+                },
             },
+            bevy_gooey::TextFlow { shrink: Some(shrink), min_width: Some(bevy_gooey::Extent::Px(0.0)), ..default() },
             bevy::picking::Pickable::IGNORE,
         )
     };

@@ -380,17 +380,10 @@ fn spawn_pie(commands: &mut Commands, gesture: &PieGesture, hot: Option<PieVerb>
     let holder = commands
         .spawn((
             Pie { target: gesture.target.clone(), centre: gesture.origin, hot },
-            Node {
-                // PLACES-ITSELF-OK: the pie is not a panel but a gesture's popup: a zero-size holder at the press, and `chrome::Frame` cannot know where the pointer was pressed.
-                position_type: PositionType::Absolute,
-                left: Val::Px(gesture.origin.x / surface_per_px),
-                top: Val::Px(gesture.origin.y / surface_per_px),
-                width: Val::Px(0.0),
-                height: Val::Px(0.0),
-                ..default()
-            },
+            // PLACES-ITSELF-OK: the pie is not a panel but a gesture's popup: a zero-size holder at the press, and `chrome::Frame` cannot know where the pointer was pressed.
+            bevy_gooey::placed_at(gesture.origin.x / surface_per_px, gesture.origin.y / surface_per_px),
+            bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(0.0)), height: Some(bevy_gooey::Extent::Px(0.0)), ..default() },
             GlobalZIndex(crate::style::metrics().z.menu_overlay),
-            Pickable::IGNORE,
             DespawnOnExit(Screen::Editor),
             Name::new("pie"),
         ))
