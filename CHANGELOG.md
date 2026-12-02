@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ux34-type-angle** `78d563e5a2` Settings states the smallest type's angle in arc minutes at a stated viewing distance, in amber while it is under 25 *No clip: visible, not yet recorded: fleet worker*
 - **ux33-skin-seeds** `b49c388b16` A person's style file can state a skin as three colours, and a seed that leaves text unreadable is refused by name while the last good skin stays *No clip: visible, not yet recorded: fleet worker*
 - **ux731-floor-rounding** `49a06c2b` Every control is at least the 24 px target floor tall, the rounding no longer carries it a third of a pixel under *No clip: visible, not yet recorded: fleet worker*
 - **ux01-watch-dead** The fleet watcher reports a worker whose herdr agent no longer exists, instead of never noticing it *No clip: a fix inside the fleet tooling; proved by tools/loop/fleet/test_watch.py*
