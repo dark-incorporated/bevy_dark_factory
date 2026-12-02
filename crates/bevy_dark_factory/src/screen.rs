@@ -986,11 +986,11 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // (`family_panel::read_the_files`, which reads again when the project's root moves).
     #[cfg(feature = "bevy_elements")]
     ("bevy_dark_factory::family_panel::FamilyPanel", Ownership::Project),
-    // **`Project`, with the panel it belongs to**: the entities `read_the_files` spawned for those crates. The reader keeps it
-    // true itself (a view that is gone, or another root, is read again); a door reset would empty it while the views stood,
-    // and the reader, seeing nothing gone, would never draw them again.
+    // **`Session`: the reflected resources the panel draws for each crate** (UX-18, #746), set up when the plugin is
+    // added and true for as long as the app runs. It names which settings types a crate is drawn from, never what an
+    // open project holds, so a door change has nothing of its own to reset in it.
     #[cfg(feature = "bevy_elements")]
-    ("bevy_dark_factory::family_panel::FamilyViews", Ownership::Project),
+    ("bevy_dark_factory::family_panel::FamilyRoots", Ownership::Session),
     // **`Project`: whether the Reload panel has news** (#662), the summary of the reload verdicts its walk reads off disk
     // every half second. Reset by a door, the bottom dock would fold for a walk on every switch and open again.
     ("bevy_dark_factory::editor::ReloadNews", Ownership::Project),
