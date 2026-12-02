@@ -68,6 +68,34 @@ fn define(app: &mut App, parameters: serde_json::Value) -> serde_json::Value {
     outcome
 }
 
+/// **The agent asks before it undoes a person's line, the person says yes, and the undo is taken** (#744): the line these tests
+/// take back is a person's, so the agent's undo is held until the person has answered. What each test is about is what the undo
+/// leaves behind, so the ask and the yes are only the way to it.
+fn agent_undo_after_the_person_says_yes(app: &mut App, operation_id: &str) -> serde_json::Value {
+    let asked = call(
+        app,
+        "blueprint/operation_apply",
+        serde_json::json!({"operation": "undo_ask", "parameters": {"operation_id": operation_id}, "dry_run": false}),
+    );
+    assert_eq!(asked["outcome"], "applied", "the agent's ask: {asked}");
+    let mut ctx = ops::Ctx {
+        project: Some(app.world().resource::<Project>().clone()),
+        open: Some(app.world().resource::<bevy_dark_factory::project::OpenMap>().clone()),
+        source: ops::Source::Human,
+        session: "person".to_owned(),
+        ..ops::Ctx::default()
+    };
+    match ops::dispatch(&mut ctx, "undo_answer", &serde_json::json!({"operation_id": operation_id, "answer": "yes"})) {
+        Ok(ops::Applied::Done { .. }) => {}
+        Ok(ops::Applied::Refused(e)) | Err(e) => panic!("the person's yes: {}", e.0),
+    }
+    call(
+        app,
+        "blueprint/operation_undo",
+        serde_json::json!({"operation_id": operation_id, "dry_run": false}),
+    )
+}
+
 fn comps(root: &std::path::Path) -> String {
     std::fs::read_to_string(root.join("assets/blueprint/compositions.yaml")).unwrap_or_default()
 }
@@ -238,7 +266,7 @@ fn a_persons_m_name_enter_keeps_the_set_through_the_operation() {
     assert!(app.world().resource::<EditorState>().grouping.is_none());
 
     let id = last.operation_id.clone();
-    let undone = call(&mut app, "blueprint/operation_undo", serde_json::json!({"operation_id": id, "dry_run": false}));
+    let undone = agent_undo_after_the_person_says_yes(&mut app, &id);
     assert_eq!(undone["outcome"], "applied", "{undone}");
     assert!(!comps(&root).contains("id: abc"), "one undo takes the group back: {}", comps(&root));
     assert!(app.world().resource::<Project>().compositions.compositions.is_empty(), "and out of the project");

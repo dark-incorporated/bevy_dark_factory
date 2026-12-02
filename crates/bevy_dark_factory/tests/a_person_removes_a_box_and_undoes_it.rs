@@ -375,8 +375,27 @@ fn call(app: &mut App, method: &str, params: serde_json::Value) -> serde_json::V
         .unwrap_or_else(|e| panic!("{method}: {e:?}"))
 }
 
-/// An agent takes back the change one log line made.
-fn agent_undo(app: &mut App, operation_id: &str) -> serde_json::Value {
+/// **The agent asks before it undoes a person's line, the person says yes, and the undo is taken** (#744): the line these tests
+/// take back is a person's, so the agent's undo is held until the person has answered. What each test is about is what the undo
+/// leaves behind, so the ask and the yes are only the way to it.
+fn agent_undo_after_the_person_says_yes(app: &mut App, operation_id: &str) -> serde_json::Value {
+    let asked = call(
+        app,
+        "blueprint/operation_apply",
+        serde_json::json!({"operation": "undo_ask", "parameters": {"operation_id": operation_id}, "dry_run": false}),
+    );
+    assert_eq!(asked["outcome"], "applied", "the agent's ask: {asked}");
+    let mut ctx = ops::Ctx {
+        project: Some(app.world().resource::<Project>().clone()),
+        open: Some(app.world().resource::<bevy_dark_factory::project::OpenMap>().clone()),
+        source: ops::Source::Human,
+        session: "person".to_owned(),
+        ..ops::Ctx::default()
+    };
+    match ops::dispatch(&mut ctx, "undo_answer", &serde_json::json!({"operation_id": operation_id, "answer": "yes"})) {
+        Ok(ops::Applied::Done { .. }) => {}
+        Ok(ops::Applied::Refused(e)) | Err(e) => panic!("the person's yes: {}", e.0),
+    }
     call(
         app,
         "blueprint/operation_undo",
@@ -402,7 +421,7 @@ fn an_agent_undo_inside_a_box_leaves_the_persons_undo_whole() {
     // raised for an undo the person never made, and the rest of the box left out.
     let mut app = box_takes_the_outer_pair("person_box_agent_undo");
     let line = removal_line(&app, "site/wall@0");
-    let answer = agent_undo(&mut app, &line);
+    let answer = agent_undo_after_the_person_says_yes(&mut app, &line);
     assert_eq!(answer["outcome"], "applied", "{answer}");
     assert_eq!(
         ids(&held(&app)),
@@ -438,7 +457,7 @@ fn an_agent_that_undoes_every_line_of_a_box_leaves_no_stale_group_for_cmd_z() {
     let mut app = box_takes_the_outer_pair("person_box_agent_undo_all");
     for id in ["site/wall@0", "site/wall@2"] {
         let line = removal_line(&app, id);
-        let answer = agent_undo(&mut app, &line);
+        let answer = agent_undo_after_the_person_says_yes(&mut app, &line);
         assert_eq!(answer["outcome"], "applied", "{answer}");
     }
     assert_eq!(
