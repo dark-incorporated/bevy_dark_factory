@@ -213,10 +213,11 @@ fn the_launchers_cards_and_grounds_keep_their_boxes() {
 ///
 /// - **The floor, on every box.** A chip, a row and the palette's row are all at least [`style::target_px`] tall; the
 ///   palette row is taller than that because its thumbnail slot is content, not because the floor moved.
-/// - **A chip's ceiling, one device pixel of layout rounding over the floor's ask.** The ask is
-///   `style::target_floor_px()` — the floor plus the lane's `ROUNDING_SLACK_PX` — and taffy's whole-pixel edge
-///   rounding can carry a laid edge up to one device pixel (`1 / s` logical px) over it. Anything more means the
-///   floor grew, which #731 forbids. Only chips are held to it: a `ListRow`'s height is its content's.
+/// - **A chip's ceiling, the floor's own ask plus one device pixel of layout rounding.** The ask is
+///   `style::target_floor_at(s)` — the floor as a whole number of device pixels at the layout scale `s` — and
+///   taffy's whole-pixel edge rounding cannot carry a laid edge past the pixel the ask names, so one device
+///   pixel (`1 / s` logical px) is the most float noise adds. Anything more means the floor grew, which #731
+///   forbids. Only chips are held to it: a `ListRow`'s height is its content's.
 /// - **`0.0`, counted and left out**: a control laid to nothing — the terminal's chips, in a pane collapsed by
 ///   default (#421) — is not a height the floor is about.
 /// - **The palette's group band, counted and left out** (`Role::Row` under `.editor-category-header`, a `UiButton`
@@ -260,7 +261,7 @@ fn the_chips_buttons_and_rows_keep_their_drawn_heights() {
     let scale = scales[0];
     assert!(scales.iter().all(|other| (*other - scale).abs() < 1e-4), "every box is laid at one layout scale: {scales:?}");
     let floor = bevy_dark_factory::style::target_px();
-    let ceiling = bevy_dark_factory::style::target_floor_px() + 1.0 / scale;
+    let ceiling = bevy_dark_factory::style::target_floor_at(scale) + 1.0 / scale;
     let controls: Vec<&Box> = measured.iter().filter(|b| b.height > 0.0 && !b.band).collect();
     assert_eq!(controls.len(), 3, "the Map door draws two chips and a row beside its group band: {drawn:?}");
     for box_ in &controls {

@@ -3221,11 +3221,14 @@ pub fn gap_cell(row: &mut ChildSpawnerCommands, width_px: f32) {
 ///
 /// # What stays the editor's
 ///
-/// - **Its height**: the sheet's target floor, `style::target_px()` (24 logical px, WCAG 2.2 SC 2.5.8, P11;
+/// - **Its height**: the sheet's target floor in logical px, `style::target_px()` (24, WCAG 2.2 SC 2.5.8, P11;
 ///   #731). It used to be `min_height: Auto`, which made a chip the height of the rows it stood in — 20 px in
 ///   the status band and 23 px everywhere else, both under the floor — so every band chip was allow-listed as a
 ///   first-audit finding. The owner ruled on 2026-12-01 that the floor is the skin's control height, and the
-///   chip now asks for it by name rather than restating 24 here.
+///   chip now asks for it by name rather than restating 24 here. **A 24 px ask is not yet the laid height** — a
+///   laid edge is rounded to a whole device pixel — so `style::floor_every_control` lifts this ask to the exact
+///   whole-device-pixel height once the chip is laid out and its own scale is known; the chip states the floor,
+///   and one system states the pixel, so the two cannot disagree.
 /// - **Its inset and corner**, the sheet's `.chrome-chip`, and its edge, `layout.edge_w`.
 /// - **Its paint**: `InkFollow`, so the skin writes neither fill nor edge and `style_list_rows` stays the
 ///   one painter of every row and chip (rest, hover, press, held) from `RowRest` and `Hovered`. Whether

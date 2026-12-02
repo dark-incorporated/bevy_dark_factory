@@ -15,6 +15,7 @@
 //! must be unique to its test (its name and `std::process::id()`), never a fixed name.
 
 mod a_chip_is_never_shorter_than_the_target_floor;
+mod a_chip_is_laid_at_the_floor_at_every_interface_size;
 mod a_click_that_never_moved_places_one_piece;
 mod a_chord_shows_the_problems_list;
 mod a_closed_comment_issues_grep_stays_clean;
@@ -904,3 +905,5 @@ mod the_art_share_control_gives_the_art_the_window;
 mod the_art_share_net_of_what_floats;
 mod the_empty_maps_prompt_belongs_to_the_map_viewport;
 mod one_night_shift_cue_in_look;
+mod the_sweep_of_layout_scales_keeps_the_floor;
+mod the_floor_is_on_a_control_before_its_first_layout;
