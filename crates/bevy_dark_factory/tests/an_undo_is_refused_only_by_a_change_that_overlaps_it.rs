@@ -305,7 +305,6 @@ fn a_line_declares_its_footprint_from_its_own_record() {
 fn an_edit_outside_the_log_blocks_the_row_it_changed_and_not_another_rows_undo() {
     let mut app = editor("overlap_outside");
     let (fence, ids) = a_fence(&mut app);
-    let one = ids.first().expect("the fence laid rows").clone();
     let far = {
         let map = &app.world().resource::<OpenMap>().map;
         let fence_cells: Vec<(i32, i32)> = ids

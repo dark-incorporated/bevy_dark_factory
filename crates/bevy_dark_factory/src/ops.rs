@@ -10407,7 +10407,7 @@ fn ground_changed_outside_the_log(
     if recorded.is_empty() {
         return None;
     }
-    let Some(now) = ground_of(footprint, ctx.open.as_ref(), ctx.project.as_ref()) else { return None };
+    let now = ground_of(footprint, ctx.open.as_ref(), ctx.project.as_ref())?;
     let now = now.as_object()?;
     let differs: Vec<String> = recorded
         .keys()
