@@ -18,7 +18,7 @@ use bevy::ui::{ComputedNode, UiGlobalTransform};
 use bevy::ui_widgets::{Activate, ValueChange};
 use bevy_dark_factory::harness;
 use bevy_dark_factory::semantic_panel::{
-    AssetId, AuditionSound, DescriptionField, EffectsList, Found, Library, LibraryRefused, Listing, MusicLibrary, MusicList,
+    AssetId, DescriptionField, EffectsList, Found, Library, LibraryRefused, Listing, MusicLibrary, MusicList,
     PaletteList, PickButton, Provenance, ResultsList, ScorePart, SearchButton, SemanticPanel, Track,
 };
 
@@ -120,8 +120,8 @@ impl MusicLibrary for Fake {
         self.answer(LIBRARY.into_iter().filter(|row| AssetId(row.0) != anchor), k)
     }
 
-    fn audition(&self, _asset: AssetId) -> Result<AuditionSound, LibraryRefused> {
-        Ok(AuditionSound { sound: "rain".to_owned(), bus: "Music".to_owned() })
+    fn audition(&self, _asset: AssetId) -> Result<String, LibraryRefused> {
+        Ok("rain".to_owned())
     }
 }
 

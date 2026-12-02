@@ -50,6 +50,12 @@ pub const COMPATIBLE_MUSIC_ROWS: usize = 3;
 /// How many compatible effects the anchor's view shows, the crate's own default for effects (`server::SFX_DEFAULT_K`).
 pub const COMPATIBLE_EFFECT_ROWS: usize = 6;
 
+/// The bus a music row auditions on: the crate's own `Music` bus (`SirenSettings::DEFAULT_BUSES`).
+pub const MUSIC_BUS: &str = "Music";
+
+/// The bus an effect row auditions on: the crate's own `Effects` bus.
+pub const EFFECTS_BUS: &str = "Effects";
+
 /// **The namespace an audition's cue is in**, so it cannot collide with a project's own cue names: the crate's
 /// `tools::audition_cue_name` spelled once more, because that function is behind the feature this module does not need.
 pub const AUDITION_CUE_PREFIX: &str = "audition.";
@@ -197,15 +203,6 @@ impl std::fmt::Display for LibraryRefused {
     }
 }
 
-/// **What an audition needs of an asset**: the sound's key under the project's `assets/audio/` and the bus it plays on.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AuditionSound {
-    /// The key the crate's `SirenSounds` maps to `assets/audio/<sound>`.
-    pub sound: String,
-    /// The bus the audition plays on; empty is the crate's `Effects`.
-    pub bus: String,
-}
-
 /// **The crate's tool surface, as the panel uses it** (bevy_siren's `search_music`, `compatible_music`, `compatible_sfx` and
 /// `audition`). Calls may take a model's time, so the panel makes them off the frame's thread; hence `Send + Sync`.
 pub trait MusicLibrary: Send + Sync + 'static {
@@ -215,8 +212,10 @@ pub trait MusicLibrary: Send + Sync + 'static {
     fn compatible_music(&self, anchor: AssetId, k: usize) -> Result<Found, LibraryRefused>;
     /// Effects that fit beside `anchor`.
     fn compatible_sfx(&self, anchor: AssetId, k: usize) -> Result<Found, LibraryRefused>;
-    /// The sound and the bus to audition `asset` with, or why it cannot be.
-    fn audition(&self, asset: AssetId) -> Result<AuditionSound, LibraryRefused>;
+    /// **The sound to audition `asset` with**: its key under the project's `assets/audio/` (the crate's `SirenSounds` maps it to
+    /// `assets/audio/<sound>`), or why it cannot be heard (not indexed, or no file on disk holds it). The bus is the panel's: a
+    /// music row plays on [`MUSIC_BUS`] and an effect row on [`EFFECTS_BUS`].
+    fn audition(&self, asset: AssetId) -> Result<String, LibraryRefused>;
 }
 
 /// **The panel's library**: opened, not opened yet, or unavailable with the reason.
@@ -490,6 +489,8 @@ impl SemanticPanel {
 #[derive(Clone, Debug, PartialEq)]
 struct RowView {
     asset: AssetId,
+    /// The bus this row's audition plays on.
+    bus: &'static str,
     headline: String,
     breakdown: String,
     provenance: String,
@@ -552,22 +553,23 @@ fn audition_lines(asked: &Asked, heard: &Heard) -> Vec<String> {
     }
 }
 
-fn list_view(panel: &SemanticPanel, listing: &Listing, empty: &str, can_pick: bool, heard: &Heard) -> ListView {
+fn list_view(panel: &SemanticPanel, listing: &Listing, empty: &str, can_pick: bool, bus: &'static str, heard: &Heard) -> ListView {
     match listing {
         Listing::Empty => ListView { notes: vec![empty.to_owned()], rows: Vec::new() },
         Listing::Loading => ListView { notes: vec![SEARCHING.to_owned()], rows: Vec::new() },
         Listing::Failed(why) => ListView { notes: vec![format!("failed: {why}")], rows: Vec::new() },
         Listing::Ready(found) => ListView {
             notes: if found.tracks.is_empty() { vec![format!("nothing fit: {}", found.summary)] } else { Vec::new() },
-            rows: found.tracks.iter().enumerate().map(|(n, track)| row_view(panel, n + 1, track, can_pick, heard)).collect(),
+            rows: found.tracks.iter().enumerate().map(|(n, track)| row_view(panel, n + 1, track, can_pick, bus, heard)).collect(),
         },
     }
 }
 
-fn row_view(panel: &SemanticPanel, number: usize, track: &Track, can_pick: bool, heard: &Heard) -> RowView {
+fn row_view(panel: &SemanticPanel, number: usize, track: &Track, can_pick: bool, bus: &'static str, heard: &Heard) -> RowView {
     let id = track.asset.to_string();
     RowView {
         asset: track.asset,
+        bus,
         headline: format!("{number}. {}  score {:.2}  {}", track.name, track.score, &id[..SHORT_ID_DIGITS]),
         breakdown: track.breakdown_line(),
         provenance: track.provenance.line(),
@@ -603,10 +605,10 @@ fn palette_view(panel: &SemanticPanel) -> ListView {
 
 fn view(panel: &SemanticPanel, heard: &Heard) -> View {
     let mut view = View {
-        results: list_view(panel, &panel.results, EMPTY_RESULTS, true, heard),
+        results: list_view(panel, &panel.results, EMPTY_RESULTS, true, MUSIC_BUS, heard),
         palette: palette_view(panel),
-        music: list_view(panel, &panel.music, EMPTY_COMPATIBLE, false, heard),
-        effects: list_view(panel, &panel.effects, EMPTY_COMPATIBLE, false, heard),
+        music: list_view(panel, &panel.music, EMPTY_COMPATIBLE, false, MUSIC_BUS, heard),
+        effects: list_view(panel, &panel.effects, EMPTY_COMPATIBLE, false, EFFECTS_BUS, heard),
     };
     if let Some(anchor) = panel.anchor {
         view.results.notes.push(format!("anchor {anchor}"));
@@ -632,9 +634,9 @@ pub struct PickButton(pub AssetId);
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct KeepButton(pub AssetId);
 
-/// **Audition** on a row: the row's track plays through the crate's buses.
+/// **Audition** on a row: the row's track plays through the crate's buses, on the bus the row's list names.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
-pub struct RowAuditionButton(pub AssetId);
+pub struct RowAuditionButton(pub AssetId, pub &'static str);
 
 /// The column the description's results are drawn into.
 #[derive(Component, Clone, Copy)]
@@ -715,15 +717,16 @@ fn on_row_audition(
     mut stores: Stores,
     mut state: ResMut<EditorState>,
 ) {
-    let Ok(RowAuditionButton(asset)) = buttons.get(activate.entity) else { return };
+    let Ok(RowAuditionButton(asset, bus)) = buttons.get(activate.entity) else { return };
     let asset = *asset;
-    let asked = audition(&panel, asset, &mut plays, &mut stores, &mut state);
+    let asked = audition(&panel, asset, bus, &mut plays, &mut stores, &mut state);
     panel.auditions.insert(asset, asked);
 }
 
 fn audition(
     panel: &SemanticPanel,
     asset: AssetId,
+    bus: &str,
     plays: &mut MessageWriter<bevy_siren::Play>,
     stores: &mut Stores,
     state: &mut EditorState,
@@ -735,14 +738,14 @@ fn audition(
         Ok(library) => library,
         Err(why) => return Asked::Refused(why),
     };
-    let AuditionSound { sound, bus } = match library.audition(asset) {
+    let sound = match library.audition(asset) {
         Ok(found) => found,
         Err(refused) => return Asked::Refused(refused.0),
     };
     let cue_name = format!("{AUDITION_CUE_PREFIX}{asset}");
     let mut cue = bevy_siren::Cue::new(cue_name.clone());
     cue.sounds = vec![bevy_siren::SoundSlot::new(sound)];
-    cue.bus = bus;
+    cue.bus = bus.to_owned();
     // One instance, and not spatial: an audition is one sound in the listener's ear (the crate's own `audition_cue`).
     cue.max_instances = 1;
     let bus = cue.bus_name().to_owned();
@@ -833,7 +836,7 @@ fn spawn_list(p: &mut ChildSpawnerCommands, list: &ListView) {
                     buttons.spawn((button(if picked { "Picked" } else { "Pick" }), PickButton(asset), observe(on_pick)));
                 }
                 buttons.spawn((button(if row_view.kept { "Kept" } else { "Keep" }), KeepButton(asset), observe(on_keep)));
-                buttons.spawn((button("Audition"), RowAuditionButton(asset), observe(on_row_audition)));
+                buttons.spawn((button("Audition"), RowAuditionButton(asset, row_view.bus), observe(on_row_audition)));
             });
             for line in &row_view.audition {
                 crate::chrome::body(r, line.clone(), ink.dim);
@@ -857,5 +860,8 @@ impl Plugin for SemanticPanelPlugin {
             )
                 .chain(),
         );
+        // With the crate's search built in, the project's library opens when the project does.
+        #[cfg(feature = "bevy_siren_semantic")]
+        app.init_resource::<crate::semantic_library::Opening>().add_systems(Update, crate::semantic_library::open_the_projects_library);
     }
 }
