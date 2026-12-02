@@ -361,6 +361,7 @@ mod the_history_scrolls_five_thousand_lines;
 mod a_batch_pose_is_one_undo;
 mod list_headings_take_the_skins_ink;
 mod the_selection_set_the_inspector_reads;
+mod the_semantic_panel_shows_three_results_and_a_pick;
 mod the_agent_blocks_lines_are_gooey_rows;
 mod the_gooey_swaps_keep_what_a_person_saw;
 mod the_spacing_is_gooeys;
