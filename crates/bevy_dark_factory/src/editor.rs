@@ -2405,7 +2405,12 @@ fn drive_note_gesture(
     keyboard: Res<ButtonInput<KeyCode>>,
     claim: PointerClaim,
     camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
-    open: Res<OpenMap>,
+    // **`Option`, because a door that draws no map has no `OpenMap`** (`args::Opened::insert_into`
+    // removes it for every workspace but Map, and `a_note_card_stands_only_where_it_can_be_seen`'s first
+    // test is that frame). A bare `Res` panics in Bevy 0.20 at parameter validation, which skips the
+    // system entirely — and this one now runs on the Kit door to answer an Option-click on a shelf row,
+    // so it must survive the frame. The panel half needs no map; the ground half returns without one.
+    open: Option<Res<OpenMap>>,
     project: Option<Res<Project>>,
     mut state: ResMut<EditorState>,
     mut note_box: ResMut<NoteBox>,
@@ -2501,8 +2506,9 @@ fn drive_note_gesture(
         }
     }
 
-    // **The ground half is the Map door's**, and asking it needs the camera the map is drawn through.
-    let Some(camera) = camera else {
+    // **The ground half is the Map door's**, and asking it needs the map and the camera the map is
+    // drawn through. A door with neither has answered its panel presses above and has nothing here.
+    let (Some(camera), Some(open)) = (camera, open) else {
         return;
     };
     let (cam, cam_tf) = *camera;
