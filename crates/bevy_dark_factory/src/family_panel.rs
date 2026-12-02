@@ -84,8 +84,8 @@
 //! # A resource is in the world before it is targeted
 //!
 //! gooey builds an inspector's rows in the frame it is added and finds nothing to draw for a resource that
-//! is not there yet. The crate inserts none of its setups, so [`read_the_files`] puts each into the world
-//! (from the file) and only then does [`mirror_the_blocks`] spawn the inspector over it — the two are
+//! is not there yet. The crate inserts none of its setups, so `read_the_files` puts each into the world
+//! (from the file) and only then does `mirror_the_blocks` spawn the inspector over it — the two are
 //! chained, with the deferred writes applied between them.
 
 use std::collections::BTreeMap;
