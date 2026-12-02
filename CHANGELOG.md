@@ -2,6 +2,10 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-12-02
+
+- **one-line-of-chrome** `818bcfae` The folded bands show one 24 px line: the editor's menu, the project, map, workspace, selection, the Art control, the problems and jobs counts and one overflow glyph (#768) *No clip: visible, not yet recorded: fleet worker*
+
 ## 2026-12-01
 
 - **ux-32-declared-hold** `04d430cd` A held note rings the pieces its claim declares it will write, with a chip naming the holder *No clip: visible, not yet recorded: fleet worker*
