@@ -193,6 +193,13 @@ struct DecisionNote;
 #[derive(Component)]
 struct InterfaceNote;
 
+/// **The line under the Interface size row that states the smallest type's angle** (UX-34, #755): *The smallest
+/// text is 20.0 arc minutes at 600 mm, under 25.* Drawn in the chrome's amber while it falls short, and in the quiet
+/// label ink once it clears; the number follows the window and the interface size, because the same window on a 2x
+/// display draws larger words and the row must say what is drawn.
+#[derive(Component)]
+struct TypeAngleNote;
+
 /// The text of the dialog's problem line, which is neither a row's default nor the Decision model's note.
 type ProblemText = (With<ProblemLine>, Without<LineDefault>, Without<DecisionNote>);
 /// The text of the Decision model row's note.
@@ -368,12 +375,73 @@ impl Plugin for SettingsScreenPlugin {
         crate::project_index::ensure_outside(app);
         app.add_message::<OpenSettings>()
             .add_systems(Update, (chord, open, refresh, land_the_focus, clamp_the_scroll).chain())
-            .add_systems(Update, (say_the_collection, say_the_interface_limit))
+            .add_systems(Update, (say_the_collection, say_the_interface_limit, say_the_smallest_types_angle))
             .add_systems(
                 Update,
                 // After gooey has written its own readout (the number), so the percentage is the last word.
                 say_the_percentage.after(bevy_gooey::GooeySystems::Style),
             );
+    }
+}
+
+/// **The least letter height that is legible, in arc minutes** (UX-34, #755): the display-specific target Ayama et
+/// al. 2007 (`10.1007/s10043-007-0048-7`) states for a character at a contrast of at least 3 and 35 cd/m², calling 23
+/// arc minutes slightly deficient. ISO 9241-303 states 16 to 22; the editor measures against the stricter one.
+pub const LEAST_TYPE_ARCMINUTES: f32 = 25.0;
+
+/// **A CSS pixel in millimetres**: the physical size a logical pixel is read at, 1/96 inch. `UiScale` is a
+/// multiple of it, so a role drawn at `px` logical pixels is `px * ui_scale` CSS pixels on the glass.
+const MM_PER_CSS_PX: f32 = 25.4 / 96.0;
+
+/// **The angle one role's letter height is seen at, in arc minutes**, from a distance in millimetres (UX-34, #755).
+///
+/// `size_px` is the role's logical size at 100% text (`metrics.type`), `ui_scale` the running `UiScale` (the design's
+/// density times the window's growth times the display's scale factor, so a 2x display draws larger words), and
+/// `distance_mm` how far the person sits. The subtended angle of a height `h` at a distance `d` is `2 atan(h / 2d)`,
+/// in radians, and 1 radian is `180/60π` arc minutes.
+pub fn smallest_type_arc_minutes(size_px: f32, ui_scale: f32, distance_mm: f32) -> f32 {
+    let height_mm = size_px * ui_scale * MM_PER_CSS_PX;
+    let radians = 2.0 * (height_mm / (2.0 * distance_mm.max(1.0))).atan();
+    radians.to_degrees() * 60.0
+}
+
+/// **The sentence the smallest type's angle is stated in** (UX-34, #755): the angle to a tenth of a minute and the
+/// distance it was measured from, and, when it is short of [`LEAST_TYPE_ARCMINUTES`], how far short.
+pub fn type_angle_sentence(arc_minutes: f32, distance_mm: f32) -> String {
+    let short = LEAST_TYPE_ARCMINUTES - arc_minutes;
+    if short > 0.0 {
+        format!(
+            "The smallest text is {arc_minutes:.1} arc minutes at {} mm, under {}: {short:.1} short.",
+            distance_mm.round(),
+            LEAST_TYPE_ARCMINUTES as u32
+        )
+    } else {
+        format!("The smallest text is {arc_minutes:.1} arc minutes at {} mm.", distance_mm.round())
+    }
+}
+
+/// **Keep the line under the Interface size row true** (UX-34, #755): the smallest role's angle, from the window as it
+/// is laid out now and the sheet's stated viewing distance, in the chrome's amber while it falls short of
+/// [`LEAST_TYPE_ARCMINUTES`] and the quiet ink once it clears. Nothing is written when neither the words nor the ink
+/// moved.
+fn say_the_smallest_types_angle(
+    ui_scale: Option<Res<UiScale>>,
+    mut notes: Query<(&mut Text, &mut TextColor), With<TypeAngleNote>>,
+) {
+    let Some(ui_scale) = ui_scale else { return };
+    let metrics = crate::style::metrics();
+    let said = type_angle_sentence(smallest_type_arc_minutes(metrics.r#type.hint, ui_scale.0, metrics.r#type.viewing_distance_mm), metrics.r#type.viewing_distance_mm);
+    let short = smallest_type_arc_minutes(metrics.r#type.hint, ui_scale.0, metrics.r#type.viewing_distance_mm) < LEAST_TYPE_ARCMINUTES;
+    // **Amber means a value you are changing right now, and a value under the bar is that** (#755): the row is not
+    // an alarm (a file that does not read) and not the quiet label ink (a readout at rest).
+    let ink = if short { crate::chrome::ink().accent } else { crate::chrome::ink().text };
+    for (mut text, mut colour) in &mut notes {
+        if text.0 != said {
+            text.0.clone_from(&said);
+        }
+        if colour.0 != ink {
+            colour.0 = ink;
+        }
     }
 }
 
@@ -1122,6 +1190,9 @@ fn setting_row(
             }
             if key == "interface_scale" {
                 row.spawn((label(String::new()), InterfaceNote));
+                // **The smallest type, stated in arc minutes** (UX-34, #755), under the row that moves it: the angle
+                // follows the interface size, and amber says it is under the 25' target.
+                row.spawn((label(String::new()), TextColor(crate::chrome::ink().accent), TypeAngleNote));
             }
             row.spawn((
                 (bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Center), wrap: Some(FlexWrap::Wrap), ..default() }), crate::chrome::Gap::Group.class()),

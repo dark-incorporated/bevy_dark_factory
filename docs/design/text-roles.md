@@ -86,6 +86,28 @@ inconsistent at `b64c689f`. §5 moved every list row and hint this crate draws o
 *editor* draws is one number; a `bevy_gooey::label` in a surface this crate does not draw (a Design tab's own chrome)
 still snaps to gooey's size.
 
+### The smallest type's angle, so its legibility can be read off the screen
+
+**The 24 px floor audits pointer targets, not words.** The one display-specific target in the sources is at least **25
+arc minutes** of character height, at a contrast of at least 3 and 35 cd/m², calling 23 arc minutes slightly deficient
+(Ayama et al. 2007, [10.1007/s10043-007-0048-7](https://doi.org/10.1007/s10043-007-0048-7); four observers, a CRT of at
+most 82 cd/m²). ISO 9241-303 states 16 to 22 arc minutes. **The evidence is thin and it is the only checkable one**, so
+the editor states the measure and does not enforce it: the smallest role (`HINT`, 9 px) is read from a stated viewing
+distance (`metrics.type.viewing_distance_mm`, 600 mm, an arm's length at a desk) at the running `UiScale`, and the
+Settings screen prints it under Interface size — `The smallest text is 20.0 arc minutes at 600 mm, under 25: 5.0 short.`
+in the chrome's amber while it falls short, and the quiet ink once it clears. The figure follows the window: the same
+window on a 2x display draws larger words, because [`surface.rs`](../../crates/bevy_dark_factory/src/surface.rs)
+multiplies `ui_scale` by `scale_factor`.
+
+The angle is computed by `settings_screen::smallest_type_arc_minutes` as `2 atan(h / 2d)`, where `h` is the role's
+logical size times `UiScale` read as a CSS pixel (1/96 inch), and `d` is `viewing_distance_mm`. **A role's pixel size is
+not its perceived size** — a face's x-height decides what a reader sees (Beier 2022,
+[10.1561/1100000089](https://doi.org/10.1561/1100000089)), and the face here is monospace, so this is the letter height
+of the box the glyph sits in, the one number a skin can state for every face.
+
+Raising the smallest role is not this series' work: a `body` of 13 rather than 11 grows every panel, the fixed chrome and
+the map's share at every window in the sweep, and that is a design decision, not a measurement.
+
 ### The metrics, so a layout can be measured without a round trip
 
 - **`BODY_CHAR_W = 6.6`** — one glyph's advance at `text::BODY`, logical px. Exact, because the shipped face is

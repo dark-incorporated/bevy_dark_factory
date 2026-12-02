@@ -119,6 +119,11 @@ pub struct TypeMetrics {
     /// One glyph's advance at `body`, logical px: the shipped face is monospace, so `chars * body_char_w` is
     /// exact.
     pub body_char_w: f32,
+    /// **How far the person is taken to sit from the screen, millimetres** (#755): the distance the smallest
+    /// role's angle is measured from. Nobody had stated one, so stating it is the first act: 600 mm is an
+    /// arm's length at a desk, the viewing distance ISO 9241-303 measures a display at. A person at a wall
+    /// display or a couch changes this one key.
+    pub viewing_distance_mm: f32,
 }
 
 impl Default for TypeMetrics {
@@ -133,6 +138,7 @@ impl Default for TypeMetrics {
             hint: 9.0,
             line_height_factor: 1.2,
             body_char_w: 6.6,
+            viewing_distance_mm: 600.0,
         }
     }
 }
