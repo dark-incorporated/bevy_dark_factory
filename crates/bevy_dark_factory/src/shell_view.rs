@@ -35,7 +35,7 @@
 //! (G-77, #88), triggered on the split: the one path the divider's own Enter, South button and double press take, so
 //! `collapse_the_left_pane` synthesises no key and reaches into nothing of gooey's.
 //!
-//! **Except on a committed press on the shell's scope** (UX-27, #748): [`land_the_committed_press`] takes that glide
+//! **Except on a committed press on the shell's scope** (UX-27, #748): `land_the_committed_press` takes that glide
 //! off in the frame it was made, so Look and the way back are one frame like reduced motion. Only `zen` counts — a
 //! `Cmd+B` press, a drag, the peek and the divider's own Enter keep their slide.
 //!
@@ -1037,6 +1037,149 @@ fn fill_the_mark(row: &mut ChildSpawnerCommands, said: &WorkspaceMark, atlas: Op
     ));
     if !said.chord.is_empty() {
         row.spawn((Text::new(said.chord.clone()), TextColor(ink.text), crate::chrome::typed(crate::chrome::text::HINT), bevy::picking::Pickable::IGNORE));
+    }
+}
+
+// ── what the shell says of itself to an agent (UX-29, #750) ─────────────────────────────────────
+
+/// **Everything `blueprint/state.shell` reads**, as one bundle: `editor_state` already takes the sixteen parameters a
+/// Bevy system admits, so this rides inside its `Loaded` bundle.
+///
+/// **A picture cannot say which shell it is of** (UX-29, #750). `ShellView` is session state, so a Look can outlive a
+/// workspace switch, and an agent could not read that the chrome was gone. The answer is the shell's own card, as an
+/// agent card travels with an agent (Chan et al. 2024, 10.1145/3630106.3658948): the scope, what the scope folded and
+/// what is drawn over the art — built from the [`Folded`] nodes and the [`crate::chrome::Floats`] chips that
+/// `rects.art_share_net` already enumerates, so the card and the number cannot disagree. It is read in one glance
+/// (Molina et al. 2024, 10.1016/j.jss.2024.112276), which is why it is a handful of words and not a dump.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct ShellRead<'w, 's> {
+    view: Option<Res<'w, ShellView>>,
+    frame: Option<Res<'w, Frame>>,
+    folded: Query<'w, 's, FoldedPart, With<Folded>>,
+    floats: Query<'w, 's, (Entity, &'static ComputedNode, &'static Node, Option<&'static InheritedVisibility>), With<crate::chrome::Floats>>,
+    shell_kinds: Query<'w, 's, ShellOverlayKinds>,
+    window_kinds: Query<'w, 's, WindowOverlayKinds>,
+}
+
+/// What names a folded part: which of the shell's own parts it is, and its gooey role for a split's pane and divider.
+type FoldedPart = (Entity, Has<EditorMenuBar>, Has<Toolbar>, Has<TerminalPaneRoot>, Has<EmptyMapPrompt>, Option<&'static Role>);
+
+/// **The overlays the shell and the notes own**, each a marker: compass, workspace mark, art share, night shift cue, note pill, note card, dwell anchor and card.
+type ShellOverlayKinds = (
+    Has<crate::compass::Compass>,
+    Has<WorkspaceMark>,
+    Has<ArtShare>,
+    Has<crate::follow::LookChipNode>,
+    Has<crate::note_card::NotePill>,
+    Has<crate::note_card::NoteCard>,
+    Has<crate::note_card::DwellAnchor>,
+    Has<crate::note_card::DwellCard>,
+);
+
+/// **The overlays that stand over the window**: toast layer, journal, console, profile, snip and balloon.
+type WindowOverlayKinds = (
+    Has<crate::chrome::ToastLayer>,
+    Has<crate::chrome::NotificationsOverlay>,
+    Has<crate::console::ConsoleOverlay>,
+    Has<crate::profile::ProfileOverlay>,
+    Has<crate::snip::SnipOverlay>,
+    Has<crate::balloon::Balloon>,
+);
+
+impl ShellRead<'_, '_> {
+    /// **`blueprint/state.shell`**: `{scope, left_hidden, folded, drawn, fixed_chrome_px}`, or `null` without a shell.
+    ///
+    /// - `scope` is `work`, `bands` (#747) or `look`; `left_hidden` is whether the left panel is out of the layout, which
+    ///   Look does with everything else.
+    /// - `folded` names every part the shell has folded now, sorted, once each.
+    /// - `drawn` names every overlay a person can see over the art — a [`crate::chrome::Floats`] node that is laid
+    ///   out to some area, shown and not `Display::None`: the toast layer and the journal carry the marker while closed
+    ///   and are not listed then. Sorted, once each.
+    /// - `fixed_chrome_px` is the window's height less the viewport's, logical px and whole: what the bands take that
+    ///   the art never gets. `null` before the first layout; `0` in Look.
+    pub fn json(&self, viewport: Option<crate::ops_brp::NodeRect>, window: Option<crate::ops_brp::NodeRect>) -> serde_json::Value {
+        let Some(view) = self.view.as_deref() else { return serde_json::Value::Null };
+        let mut folded: Vec<&'static str> = self
+            .folded
+            .iter()
+            .map(|(entity, menu, toolbar, terminal, prompt, role)| {
+                let frame = self.frame.as_deref();
+                if menu {
+                    "menu bar"
+                } else if toolbar {
+                    "toolbar"
+                } else if terminal {
+                    "terminal"
+                } else if prompt {
+                    "empty-map prompt"
+                } else if frame.is_some_and(|f| f.chrome_bar == entity) {
+                    "chrome bar"
+                } else if frame.is_some_and(|f| f.door_strip == entity) {
+                    "workspace strip"
+                } else if frame.is_some_and(|f| f.status == entity) {
+                    "status band"
+                } else if frame.is_some_and(|f| f.left == entity) {
+                    "left dock"
+                } else if frame.is_some_and(|f| f.right == entity) {
+                    "right dock"
+                } else if matches!(role, Some(Role::SplitPane)) {
+                    "split pane"
+                } else if matches!(role, Some(Role::SplitDivider)) {
+                    "split divider"
+                } else {
+                    "shell part"
+                }
+            })
+            .collect();
+        folded.sort_unstable();
+        folded.dedup();
+        let mut drawn: Vec<&'static str> = self
+            .floats
+            .iter()
+            .filter(|(_, laid, node, shown)| {
+                node.display != Display::None && laid.size().x > 0.0 && laid.size().y > 0.0 && shown.is_none_or(|shown| shown.get())
+            })
+            .map(|(entity, ..)| self.overlay_name(entity))
+            .collect();
+        drawn.sort_unstable();
+        drawn.dedup();
+        let fixed = viewport.zip(window).map(|(viewport, window)| (window.h - viewport.h).max(0.0).round());
+        serde_json::json!({
+            "scope": view.scope(),
+            "left_hidden": view.left_is_hidden(),
+            "folded": folded,
+            "drawn": drawn,
+            "fixed_chrome_px": fixed,
+        })
+    }
+
+    /// **What a person calls an overlay**, by what it is. A node nobody named is `overlay`, so a new one is listed
+    /// before it is named rather than missing.
+    fn overlay_name(&self, entity: Entity) -> &'static str {
+        if let Ok((compass, mark, art, cue, pill, card, anchor, dwell)) = self.shell_kinds.get(entity) {
+            for (is, name) in [
+                (compass, "compass"),
+                (mark, "workspace mark"),
+                (art, "art share"),
+                (cue, "night shift cue"),
+                (pill, "note pill"),
+                (card, "note card"),
+                (anchor, "dwell anchor"),
+                (dwell, "dwell card"),
+            ] {
+                if is {
+                    return name;
+                }
+            }
+        }
+        if let Ok((toast, journal, console, profile, snip, balloon)) = self.window_kinds.get(entity) {
+            for (is, name) in [(toast, "toast layer"), (journal, "journal"), (console, "console"), (profile, "profile"), (snip, "snip"), (balloon, "balloon")] {
+                if is {
+                    return name;
+                }
+            }
+        }
+        "overlay"
     }
 }
 

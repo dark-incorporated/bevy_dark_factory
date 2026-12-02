@@ -58,7 +58,7 @@ const AXES: [(Vec3, Color, &str); 3] = [
 
 /// The gizmo's root, so the whole thing shows and hides as one.
 #[derive(Component)]
-struct Compass;
+pub struct Compass;
 
 /// One axis's arm — the line from the centre outward. Carries its index into `AXES`.
 #[derive(Component)]

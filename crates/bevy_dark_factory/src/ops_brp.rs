@@ -1410,7 +1410,7 @@ impl Gates<'_, '_> {
 
 /// The project and the open map, both optional: `editor_state` answers for an editor with neither.
 #[derive(bevy::ecs::system::SystemParam)]
-struct Loaded<'w> {
+struct Loaded<'w, 's> {
     project: Option<Res<'w, crate::project::Project>>,
     open: Option<Res<'w, crate::project::OpenMap>>,
     game: Option<Res<'w, crate::live::LiveGame>>,
@@ -1437,6 +1437,8 @@ struct Loaded<'w> {
     /// **Which seed the running skin derives from, and the last one's failing pairs** (UX-33, #754): a read, so
     /// it belongs here beside the reloads it is decided with, not in a parameter of its own.
     seed: Option<Res<'w, crate::style::SeedState>>,
+    /// **Which shell the editor is in** (UX-29, #750): the scope, what it folded and what is drawn over the art.
+    shell: crate::shell_view::ShellRead<'w, 's>,
 }
 
 /// **The parameters of `blueprint/state`.** Only the pin page is a parameter; the rest of the summary is
@@ -1516,7 +1518,7 @@ fn editor_state(
     #[cfg(feature = "bevy_elements")] clock: Option<Res<bevy_elements::WorldClock>>,
     #[cfg(feature = "bevy_elements")] scrub: Option<Res<crate::environment::ClockScrub>>,
 ) -> Result<Value, String> {
-    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns, seed } = loaded;
+    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns, seed, shell } = loaded;
     // **Is the workbench the screen?** Read once, because two fields ask it: `screen` names the screen and
     // `mode` only means anything while this holds (#601).
     // **The viewport is the marked node; the window is the widest unmarked one** ([`measure_rects`], the
@@ -1879,6 +1881,9 @@ fn editor_state(
         // to find out, which is the gap this closes. Logical px, from the laid-out nodes; `None`
         // before the first layout, so a caller can tell "not laid out yet" from "zero".
         "rects": the_rects_floating(viewport_rect, window_rect, &floating),
+        // **Which shell the editor is in, and what is drawn over the art** (UX-29, #750): `{scope, left_hidden, folded, drawn,
+        // fixed_chrome_px}`, the card a still's caption is read from.
+        "shell": shell.json(viewport_rect, window_rect),
         // **The game's verdict on the last reload** (S3.5): null, "pending", or {ok, message, at_unix_ms}.
         "game": game.as_deref().map_or(Value::Null, |g| g.state_json(open.as_ref().map(|o| o.map_path.as_path()))),
         // **The editor's own verdicts** on the files it watches and draws (#200, H3): `{ok, seq, kinds}`,
@@ -4339,7 +4344,9 @@ impl Plugin for OpsBridgePlugin {
                  what the editor last said, and which placements are pinned and why. rects holds the \
                  viewport and the window in logical px, art_share (the viewport's area over the \
                  window's, what the status band's Art control shows) and art_share_net (that area less \
-                 the union of every chip drawn out of the flow over the viewport, clipped to it). A read. \
+                 the union of every chip drawn out of the flow over the viewport, clipped to it). shell says which shell the editor is in: scope (work, bands or look), \
+                 left_hidden, folded (what the scope folded), drawn (the overlays a person can see over the art) \
+                 and fixed_chrome_px (the window's height less the viewport's). A read. \
                  The screen, the workspace and the panel are three different answers and each is said \
                  once: screen is what is on screen (launcher, loading, project or editor); ui.workspace \
                  is which workspace is open, or null before one is; ui.panels are the panels that \
