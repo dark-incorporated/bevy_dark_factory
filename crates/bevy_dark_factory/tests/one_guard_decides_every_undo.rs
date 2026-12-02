@@ -27,7 +27,7 @@
 
 use bevy::prelude::*;
 use bevy_dark_factory::ops::{self, Applied, Ctx, Source, undo_under_its_own_guard};
-use bevy_dark_factory::oplog_index::{FootprintIndex, Object};
+use bevy_dark_factory::oplog_index::FootprintIndex;
 use bevy_dark_factory::project::{OpenMap, Project};
 use serde_json::json;
 
@@ -153,35 +153,68 @@ fn a_later_same_note_terrain_stroke_blocks_the_older_rows_undo() {
     assert_eq!(app.world().resource::<OpenMap>().map, before, "the guard changed nothing by being asked");
 }
 
-/// **A later line the index cannot place blocks too**, which is what the first relaxation got wrong.
+/// **A later line that declares nothing blocks nothing, and one that declares the map blocks**
+/// (UX-06, #737).
+///
+/// **What this replaces** was the rule that a later line the index could not place blocked the undo,
+/// on the principle that not knowing meant blocking. #737 deleted that answer rather than migrate it:
+/// every operation now declares what it touches — `Footprint::Nothing` for one that changes no map
+/// data (`plan_set`), `Footprint::Named { rows, cells, files }` for one that lands on named things,
+/// and `Footprint::Map` for the few that rewrite the map itself (`map_set_settings`, `map_save`,
+/// `map_rename`) — and an operation without a footprint does not compile. So there is no "no recorded
+/// ground" case left to guess at, and the guard is the overlap of two declarations: a declaration of
+/// nothing stands in no one's way, and a declaration of the map stands in every undo's.
 #[test]
-fn a_later_line_with_no_recorded_ground_blocks() {
-    let mut app = editor("guard_unknown_blocks");
+fn a_later_line_that_declares_nothing_blocks_nothing_and_one_that_declares_the_map_blocks() {
+    // **An older line, then a `plan_set` after it.** The plan is a file beside the map, so the later
+    // line declares `Footprint::Nothing` and stands on none of the older line's ground.
+    let mut app = editor("guard_nothing_blocks_nothing");
     a_note(&mut app);
     let a = id_at(&app, (2.5, 2.5));
-    agent(&mut app, "placement_move", json!({"id": a, "by": [0.5, 0.0]}));
-    let first = {
+    let moved = agent(&mut app, "placement_move", json!({"id": a, "by": [0.5, 0.0]}));
+    assert_eq!(moved.get("outcome"), Some(&json!("applied")), "{moved}");
+    let a_line = moved["operation_id"].as_str().unwrap_or_default().to_owned();
+    let planned = agent(&mut app, "plan_set", json!({"items": [{"text": "raise the gallery", "status": "pending"}]}));
+    assert_eq!(planned.get("outcome"), Some(&json!("applied")), "{planned}");
+
+    // **The guard the strip uses says nothing stands in the way**, and the undo lands.
+    let guard = {
         let project = app.world().resource::<Project>().clone();
-        let index = FootprintIndex::default();
-        let mut index = index;
-        index.history_of(&project, &Object::Placement(a)).unwrap_or_default().first().map(|e| e.operation_id.clone())
+        FootprintIndex::default().blocking_later(&project, &a_line).unwrap_or_else(|e| panic!("{}", e.0))
     };
-    let Some(first) = first else { panic!("A has a history") };
+    assert!(guard.is_none(), "a plan entry declares nothing, so it blocks nothing: {guard:?}");
+    let mut ctx = person(&app);
+    let undone = undo_under_its_own_guard(&mut ctx, &a_line);
+    assert!(matches!(undone, Ok((_, Applied::Done { .. }))), "a `plan_set` refused the older line's undo: {undone:?}");
+    let map = ctx.open.expect("the map").map;
+    assert_eq!(map.placements.iter().find(|p| p.id == a).map(|p| p.at), Some((2.5, 2.5)), "the row's piece is back where the move took it from");
 
-    // **A line whose record names no ground**: appended by hand, as a fill or a style edit would be if
-    // its footprint were unknown — which is exactly the case the guard must not wave through.
-    let project = app.world().resource::<Project>().clone();
-    let path = ops::oplog_path(&project);
-    let mut text = std::fs::read_to_string(&path).unwrap_or_default();
-    text.push_str(
-        &json!({"version": 1, "seq": 999, "operation_id": "9999-unkn", "at": "2026-01-01T00:00:00Z", "source": "agent", "session": "s", "op": "fill", "params": {}, "outcome": "applied"})
-            .to_string(),
-    );
-    text.push('\n');
-    std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+    // **And the other declaration: a later line that says `Map`** — a settings change rewrites the
+    // map file itself, so its undo may put back any part of it — **blocks the older line's undo, and
+    // the refusal names it.**
+    let mut app = editor("guard_map_blocks");
+    a_note(&mut app);
+    let a = id_at(&app, (2.5, 2.5));
+    let moved = agent(&mut app, "placement_move", json!({"id": a, "by": [0.5, 0.0]}));
+    assert_eq!(moved.get("outcome"), Some(&json!("applied")), "{moved}");
+    let a_line = moved["operation_id"].as_str().unwrap_or_default().to_owned();
+    let settings = agent(&mut app, "map_set_settings", json!({"note": "the gallery's map"}));
+    assert_eq!(settings.get("outcome"), Some(&json!("applied")), "{settings}");
+    let settings_line = settings["operation_id"].as_str().unwrap_or_default().to_owned();
 
-    let guard = FootprintIndex::default().blocking_later(&project, &first).unwrap_or_else(|e| panic!("{}", e.0));
-    let (blocker, why) = guard.unwrap_or_else(|| panic!("a later line with no recorded ground must block"));
-    assert_eq!(blocker, "9999-unkn");
-    assert!(why.contains("no ground"), "and says why: {why}");
+    let guard = {
+        let project = app.world().resource::<Project>().clone();
+        FootprintIndex::default().blocking_later(&project, &a_line).unwrap_or_else(|e| panic!("{}", e.0))
+    };
+    let (blocker, why) = guard.unwrap_or_else(|| panic!("a later line that declares the map must block"));
+    assert_eq!(blocker, settings_line, "the guard names the map's settings change");
+    assert!(why.contains("the map"), "and the sentence says what the two share: {why}");
+
+    // **And the strip's Undo refuses with that line named**, changing nothing.
+    let before = app.world().resource::<OpenMap>().map.clone();
+    let mut ctx = person(&app);
+    let refused = undo_under_its_own_guard(&mut ctx, &a_line);
+    let Err(refusal) = refused else { panic!("a change that declares the map let the undo through: {refused:?}") };
+    assert!(refusal.0.contains(&settings_line), "the refusal does not name the map-wide change: {}", refusal.0);
+    assert_eq!(app.world().resource::<OpenMap>().map, before, "a refused undo changed the map");
 }
