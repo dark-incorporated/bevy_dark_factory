@@ -127,6 +127,8 @@ pub(crate) fn read_audio(
     server: Option<Res<AssetServer>>,
     mut state: ResMut<EditorState>,
     mut sound_file: SoundFile,
+    // **The anchor and the palette ride in the same file** (bevy_siren#34): a read of it restores them.
+    mut semantic: ResMut<crate::semantic_panel::SemanticPanel>,
 ) {
     let Some(project) = project else {
         return;
@@ -162,6 +164,8 @@ pub(crate) fn read_audio(
                 .collect();
             panel.cues = table.names().map(str::to_owned).collect();
             panel.text.clear();
+            // A project with no sound file has chosen nothing: an older project loads with an empty palette.
+            semantic.restore(None);
         }
         return;
     };
@@ -169,8 +173,10 @@ pub(crate) fn read_audio(
         return;
     }
     panel.text.clone_from(&text);
-    match read_file(&text) {
-        Ok((read, table_read)) => {
+    match read_sections(&text) {
+        Ok(SirenFile { settings: read, cues: table_read, music: _, semantic: chosen }) => {
+            let (read, table_read) = (read.unwrap_or_default(), table_read.unwrap_or_default());
+            semantic.restore(chosen);
             // **The cues are judged against this file's own mix table** (#554), not against the crate's
             // four `DEFAULT_BUSES`. `CueTable::problems` answers that second question, and a project that
             // declares `SFX` was told every cue on it named an unknown bus while the crate would play them;
@@ -212,38 +218,103 @@ pub(crate) fn read_audio(
     }
 }
 
-/// One file's worth of the crate's own types: the mix table and the cue table, which is what an audio panel edits.
+/// **The whole of `family/bevy_siren.yaml`, every section the editor knows** (bevy_siren#34).
 ///
-/// The file is one YAML mapping holding the two (`settings:`, `cues:`), so a project ships one sound file and the editor has one file to write. A
-/// score is a third section and is optional: a project with no adaptive music leaves it out.
-pub fn read_file(text: &str) -> Result<(bevy_siren::SirenSettings, bevy_siren::CueTable), String> {
-    #[derive(serde::Deserialize)]
-    struct File {
-        #[serde(default)]
-        settings: bevy_siren::SirenSettings,
-        #[serde(default)]
-        cues: bevy_siren::CueTable,
-    }
-    let file: File = blueprint_model::yaml::from_str(text, &format!("family/{FILE}"))
-        .map_err(|p| format!("family/{FILE} did not read: {}", p.line()))?;
-    Ok((file.settings, file.cues))
+/// The file is one YAML mapping: the crate's own `settings` (the mix table), `cues` (the cue table) and `music` (the
+/// adaptive score), then this editor's `semantic` section (the person's chosen anchor and palette). Every section is
+/// optional, because a project ships the ones it uses and an older file has no `semantic`; a section the file does not
+/// have is [`None`] here and **stays absent when the file is written back**, so reading and writing a file never adds a
+/// section a person did not ask for.
+///
+/// **An unknown key is refused, never dropped.** RON and YAML both ignore a key the reader's type does not name unless the
+/// type says otherwise, so a reader with fewer fields than the writer deleted the data it did not know about: the
+/// `music` section was exactly that, silently lost on every save until it had a field here (bevy_siren#34's own
+/// measurement). `deny_unknown_fields` makes the same file a refusal that names the key, which the panel shows and which
+/// leaves the file on disk untouched ([`save_choice`] reads before it writes).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SirenFile {
+    /// The mix table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<bevy_siren::SirenSettings>,
+    /// The cue table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cues: Option<bevy_siren::CueTable>,
+    /// The adaptive music score.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music: Option<bevy_siren::MusicScore>,
+    /// What the person chose in the semantic panel: the anchor and the palette.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic: Option<SemanticChoice>,
 }
 
-/// Writes the mix table and the cue table back as the same file, so an edit here is an edit a game ships.
+/// **What a person chose in the semantic panel**, the file's `semantic` section (bevy_siren#34).
+///
+/// An explicit default for every field, so a file written before this section existed loads with no anchor and an empty
+/// palette rather than as an error.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SemanticChoice {
+    /// The track the compatibility view is anchored on, as its 16-character content hash.
+    pub anchor: Option<crate::semantic_panel::AssetId>,
+    /// The tracks the person kept, in the order they were kept.
+    pub palette: Vec<crate::semantic_panel::AssetId>,
+}
+
+impl SemanticChoice {
+    /// Whether nothing is chosen: no anchor and an empty palette.
+    pub fn is_empty(&self) -> bool {
+        self.anchor.is_none() && self.palette.is_empty()
+    }
+}
+
+/// **Read every section of the file**, or say what is wrong with it and where.
+pub fn read_sections(text: &str) -> Result<SirenFile, String> {
+    blueprint_model::yaml::from_str(text, &format!("family/{FILE}"))
+        .map_err(|p| format!("family/{FILE} did not read: {}", p.line()))
+}
+
+/// **Write every section back**, so an edit of one is not a deletion of the others.
+pub fn write_sections(file: &SirenFile) -> Result<String, String> {
+    blueprint_model::yaml::to_string(file).map_err(|p| format!("family/{FILE} does not write: {}", p.line()))
+}
+
+/// **Save the person's choice into the project's file**, leaving every other section as it was read.
+///
+/// The file is read first and refused if it does not read: a file with a key this editor does not know is not overwritten
+/// by a version of itself without that key. A project with no file gets one holding only the `semantic` section.
+pub fn save_choice(root: &std::path::Path, choice: &SemanticChoice) -> Result<(), String> {
+    let dir = settings_dir(root);
+    let path = dir.join(FILE);
+    let mut file = match std::fs::read_to_string(&path) {
+        Ok(text) => read_sections(&text).map_err(|why| format!("the choice was not saved: {why}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SirenFile::default(),
+        Err(e) => return Err(format!("the choice was not saved: {}: {e}", path.display())),
+    };
+    file.semantic = (!choice.is_empty()).then(|| choice.clone());
+    let text = write_sections(&file)?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("the choice was not saved: {}: {e}", dir.display()))?;
+    blueprint_model::yaml::save(&path, &text).map_err(|why| format!("the choice was not saved: {why}"))
+}
+
+/// One file's worth of the crate's own types: the mix table and the cue table, which is what an audio panel edits.
+///
+/// A section the file leaves out is the crate's default. The other sections are [`read_sections`]'s: this is its two-section
+/// view, kept for a caller that edits only these.
+pub fn read_file(text: &str) -> Result<(bevy_siren::SirenSettings, bevy_siren::CueTable), String> {
+    let file = read_sections(text)?;
+    Ok((file.settings.unwrap_or_default(), file.cues.unwrap_or_default()))
+}
+
+/// Writes the mix table and the cue table as a file of those two sections **only**.
+///
+/// **This is lossy for a file with more sections**, which is why the panel never saves through it: it would drop `music`
+/// and `semantic`. A caller holding a file it read writes [`write_sections`] of that file, with the section it changed.
 pub fn write_file(
     settings: &bevy_siren::SirenSettings,
     table: &bevy_siren::CueTable,
 ) -> Result<String, String> {
-    #[derive(serde::Serialize)]
-    struct File<'a> {
-        settings: &'a bevy_siren::SirenSettings,
-        cues: &'a bevy_siren::CueTable,
-    }
-    blueprint_model::yaml::to_string(&File {
-        settings,
-        cues: table,
-    })
-    .map_err(|p| format!("family/{FILE} does not write: {}", p.line()))
+    write_sections(&SirenFile { settings: Some(settings.clone()), cues: Some(table.clone()), ..SirenFile::default() })
 }
 
 /// **The crate's answers an audition asks for**, grouped so [`on_audition`] stays inside clippy's
@@ -285,6 +356,19 @@ pub fn on_audition(
             .problem("no cue is selected to audition".to_owned());
         return;
     };
+    start_audition(&cue, sounds, table, server, &mut plays, &mut state);
+}
+
+/// **Ask the crate to play `cue`, and say what it cannot sound** — the one audition path, shared by the panel's Audition
+/// button and by a semantic result row's (bevy_siren#33), so a row is not a second way to start a voice.
+pub(crate) fn start_audition(
+    cue: &str,
+    sounds: &bevy_siren::SirenSounds,
+    table: &bevy_siren::CueTable,
+    server: &AssetServer,
+    plays: &mut MessageWriter<bevy_siren::Play>,
+    state: &mut EditorState,
+) {
     // **What the cue cannot sound, said before it is asked to** (#555): `Play::cue` answers
     // `Refused { MissingSound }` and the log explains it a frame later, but the button's own answer
     // should be the file a person has to deliver. A project with no `audio/` folder is the ordinary
@@ -298,7 +382,7 @@ pub fn on_audition(
     // and both mean the same next step, so they are one list in the cue's own order and both name
     // the file.
     let wanted: Vec<String> = table
-        .get(&cue)
+        .get(cue)
         .map(|cue| cue.sounds.iter().map(|slot| slot.sound.clone()).collect())
         .unwrap_or_default();
     let missing = sounds.missing(table);
@@ -307,7 +391,7 @@ pub fn on_audition(
         .into_iter()
         .filter(|key| missing.contains(key) || failed.contains(key))
         .collect();
-    plays.write(bevy_siren::Play::cue(cue.clone()));
+    plays.write(bevy_siren::Play::cue(cue.to_owned()));
     if unloaded.is_empty() {
         state.status.note(format!("auditioning `{cue}`"));
     } else {

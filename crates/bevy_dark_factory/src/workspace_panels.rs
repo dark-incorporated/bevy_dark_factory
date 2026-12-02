@@ -43,6 +43,10 @@ pub struct WorldPane;
 #[derive(Component)]
 pub struct SoundRoot;
 
+/// The Sound panel's scrolling body: the pane its sections are children of.
+#[derive(Component)]
+pub struct SoundPane;
+
 /// The sentence the Sound workspace shows in a build without `bevy_siren`: what is missing, and what to do about it.
 pub const NO_AUDIO: &str = "This build has no audio panel. Build the editor with the bevy_siren feature to edit cues and buses";
 
@@ -139,22 +143,30 @@ fn spawn_sound_panel(mut commands: Commands, frame: Res<Frame>) {
     .id();
     commands.entity(root).with_children(|p| {
         chrome::title(p, "INSPECTOR");
-        // **The cues (NV-11, #392):** listed in every build, from the project's `family/bevy_siren.yaml`. Auditioning one needs the
-        // crate, so a build without it says so beside the list.
-        block(p).with_children(|s| {
-            #[cfg(feature = "bevy_siren")]
-            crate::audio_panel::spawn_section(s);
-            #[cfg(not(feature = "bevy_siren"))]
-            {
-                chrome::section(s, "AUDIO");
-                s.spawn(bevy_gooey::label(NO_AUDIO));
-            }
-            // **One cue list, not two.** With `bevy_siren`, `audio_panel::spawn_section` draws the cues and marks the
-            // one Audition plays; a second list here would be the same names with a second selection, so following a
-            // cue marked one list while Audition played the other's choice (2026-11-23 review, finding 2). Without
-            // the crate there is no audition, and this list is the only place the project's cues are named.
-            #[cfg(not(feature = "bevy_siren"))]
-            crate::world_lists::spawn_cue_list(s);
+        // FOLLOW-OK: a stack of sections, not a list the arrows walk; the scroll exists for HEIGHT, as the World panel's does. The
+        // semantic panel's three lists (bevy_siren#32) are taller than the window at 1280x720, so without it their last rows
+        // would be unreachable.
+        chrome::scroll_list(p, SoundPane).with_children(|p| {
+            // **The cues (NV-11, #392):** listed in every build, from the project's `family/bevy_siren.yaml`. Auditioning one needs the
+            // crate, so a build without it says so beside the list.
+            block(p).with_children(|s| {
+                #[cfg(feature = "bevy_siren")]
+                {
+                    crate::audio_panel::spawn_section(s);
+                    crate::semantic_panel::spawn_section(s);
+                }
+                #[cfg(not(feature = "bevy_siren"))]
+                {
+                    chrome::section(s, "AUDIO");
+                    s.spawn(bevy_gooey::label(NO_AUDIO));
+                }
+                // **One cue list, not two.** With `bevy_siren`, `audio_panel::spawn_section` draws the cues and marks the
+                // one Audition plays; a second list here would be the same names with a second selection, so following a
+                // cue marked one list while Audition played the other's choice (2026-11-23 review, finding 2). Without
+                // the crate there is no audition, and this list is the only place the project's cues are named.
+                #[cfg(not(feature = "bevy_siren"))]
+                crate::world_lists::spawn_cue_list(s);
+            });
         });
     });
 }

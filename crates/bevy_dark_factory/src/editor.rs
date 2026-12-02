@@ -3140,6 +3140,7 @@ impl Plugin for EditorPlugin {
         #[cfg(feature = "bevy_siren")]
         app.add_plugins(bevy_siren::SirenPlugins)
             .init_resource::<crate::audio_panel::AudioPanel>()
+            .init_resource::<crate::semantic_panel::SemanticPanel>()
             .add_observer(crate::audio_panel::on_audition)
             .add_systems(Update, crate::audio_panel::read_audio);
         #[cfg(feature = "bevy_elements")]
@@ -3259,7 +3260,7 @@ impl Plugin for EditorPlugin {
         app.add_observer(drop_a_piece_on_the_map);
         app.add_plugins(crate::selection::SelectionPlugin);
         #[cfg(feature = "bevy_siren")]
-        app.add_plugins(crate::audio_panel::AudioPanelPlugin);
+        app.add_plugins((crate::audio_panel::AudioPanelPlugin, crate::semantic_panel::SemanticPanelPlugin));
         app.add_observer(on_play_click);
         app.register_type::<PaletteRow>()
             .register_type::<crate::chrome::ViewportSlot>();

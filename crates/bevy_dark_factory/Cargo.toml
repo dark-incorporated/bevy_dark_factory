@@ -72,6 +72,11 @@ bevy_stigmergy = ["dep:bevy_stigmergy"]
 # **The audio mix table and cue audition (S-01).** `bevy_siren`'s own types, written by the audio panel:
 # the editor never keeps a second schema of a project's sound. Pinned by git rev like every family crate.
 bevy_siren = ["dep:bevy_siren"]
+# **Describe a sound, get three tracks (bevy_siren#32).** The crate's own `semantic` feature, which brings the ONNX Runtime
+# (`ort`, `download-binaries`) and so a network fetch at build time: it is NOT in `family_all`, and the semantic panel's
+# rows, states and pick are built without it behind `semantic_panel::MusicSearch`. Only the adapter over the crate's
+# `search_music` needs this feature.
+bevy_siren_semantic = ["bevy_siren", "bevy_siren/semantic"]
 # **A spike, not a migration (#204, hot-reload H7)**: `standards.yaml` through Bevy's `AssetLoader` and its
 # file watcher, beside the editor's own `FileWatch`. Off by default and in no build the gate makes; it turns
 # on Bevy's `file_watcher` (the `notify` crates) and nothing else. `src/asset_spike.rs` says what it is for.
