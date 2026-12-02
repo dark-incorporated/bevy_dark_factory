@@ -22,7 +22,7 @@ fn done() -> (Notes, String) {
 }
 
 fn fp(op: &str, p: &str, cell: (i32, i32)) -> Footprint {
-    Footprint { op: op.into(), placements: vec![p.into()], cells: vec![cell] }
+    Footprint { op: op.into(), placements: vec![p.into()], cells: vec![cell], ..Default::default() }
 }
 
 fn note_work() -> Vec<Footprint> {
@@ -44,7 +44,7 @@ fn an_unrelated_later_change_does_not_block_the_undo_and_the_note_reopens_with_i
 #[test]
 fn a_piece_moved_by_hand_after_the_note_refuses_and_names_the_move() {
     let (mut n, id) = done();
-    let later = vec![Footprint { op: "op-7".into(), placements: vec!["p2".into()], cells: vec![] }];
+    let later = vec![Footprint { op: "op-7".into(), placements: vec!["p2".into()], cells: vec![], ..Default::default() }];
     let e = n.undo_work(&id, &note_work(), &later, 2000).unwrap_err();
     assert!(e.contains("op-7") && e.contains("placement p2"), "{e}");
     assert!(matches!(n.get(&id).unwrap().state, State::Resolved { .. }), "a refusal changes nothing");
@@ -53,7 +53,7 @@ fn a_piece_moved_by_hand_after_the_note_refuses_and_names_the_move() {
 #[test]
 fn a_later_change_on_the_same_cell_blocks_too() {
     let (mut n, id) = done();
-    let later = vec![Footprint { op: "op-8".into(), placements: vec![], cells: vec![(5, 5)] }];
+    let later = vec![Footprint { op: "op-8".into(), placements: vec![], cells: vec![(5, 5)], ..Default::default() }];
     assert!(n.undo_work(&id, &note_work(), &later, 2000).unwrap_err().contains("cell (5,5)"));
 }
 
