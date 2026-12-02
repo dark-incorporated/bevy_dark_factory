@@ -99,7 +99,8 @@ fn the_map_and_the_log_are_byte_identical_until_a_pick() {
     held(&mut ctx);
     let (map_before, log_before, standing_before) = (map_bytes(&ctx), oplog_bytes(&ctx), standing(&ctx));
 
-    ask(&mut ctx, three(&wall(&ctx))).unwrap();
+    let the_wall = wall(&ctx);
+    ask(&mut ctx, three(&the_wall)).unwrap();
 
     assert_eq!(map_bytes(&ctx), map_before, "the map file is byte-identical after the ask");
     assert_eq!(standing(&ctx), standing_before, "the open map is as it was");
@@ -140,7 +141,7 @@ fn picking_the_second_leaves_exactly_its_operations() {
     assert_eq!(at, vec![(29.5, 30.5, 0.0), (31.5, 30.5, 0.0)], "the original wall is gone and exactly the two it asked for stand: {:?}", standing(&ctx));
     assert!(standing(&ctx).iter().all(|p| p.0 != first_wall));
 
-    let map_on_disk: Value = serde_yaml::from_slice(&map_bytes(&ctx)).unwrap();
+    let map_on_disk: Value = blueprint_model::yaml::to_json(&String::from_utf8(map_bytes(&ctx)).unwrap(), "the map file").unwrap();
     assert_eq!(map_on_disk["placements"].as_array().map(Vec::len), Some(2), "the pick is written to the map file");
 
     let log_after = oplog_bytes(&ctx);
@@ -163,7 +164,8 @@ fn one_undo_restores_the_wall_and_a_redo_puts_the_pick_back() {
     let mut ctx = ctx("undo");
     held(&mut ctx);
     let (map_before, standing_before) = (map_bytes(&ctx), standing(&ctx));
-    ask(&mut ctx, three(&wall(&ctx))).unwrap();
+    let the_wall = wall(&ctx);
+    ask(&mut ctx, three(&the_wall)).unwrap();
     ctx.source = Source::Human;
     let (_, pick) = run(&mut ctx, "note_answer", json!({"id": "n1", "pick": 2, "at": 1020})).unwrap();
     assert_ne!(standing(&ctx), standing_before);
@@ -191,7 +193,8 @@ fn one_undo_restores_the_wall_and_a_redo_puts_the_pick_back() {
 fn leave_as_is_changes_nothing_and_answers() {
     let mut ctx = ctx("zero");
     held(&mut ctx);
-    ask(&mut ctx, three(&wall(&ctx))).unwrap();
+    let the_wall = wall(&ctx);
+    ask(&mut ctx, three(&the_wall)).unwrap();
     let map_before = map_bytes(&ctx);
     ctx.source = Source::Human;
     run(&mut ctx, "note_answer", json!({"id": "n1", "pick": 0, "at": 1020})).unwrap();
@@ -239,7 +242,8 @@ fn a_candidate_with_an_operation_that_declares_no_footprint_is_refused_naming_it
 fn an_agent_cannot_pick_its_own_candidate() {
     let mut ctx = ctx("agent");
     held(&mut ctx);
-    ask(&mut ctx, three(&wall(&ctx))).unwrap();
+    let the_wall = wall(&ctx);
+    ask(&mut ctx, three(&the_wall)).unwrap();
     let map_before = map_bytes(&ctx);
     let why = run(&mut ctx, "note_answer", json!({"id": "n1", "pick": 1})).unwrap_err();
     assert!(why.contains("person"), "{why}");
