@@ -785,6 +785,9 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::style_inspect::StyleInspector", Ownership::Session),
     // **`Session`**: which view the compact default opens on (UX-42) is decided once per process, true for as long as the app runs.
     ("bevy_dark_factory::shell_view::OpeningView", Ownership::Session),
+    // **`Session`**: the art-under-the-words reading in flight (`crate::art_under`) is a tool's, over the whole window: it hides one
+    // chip for a few frames and puts it back, whichever door is open, and a door change must not strand the hidden chip.
+    ("bevy_dark_factory::art_under::ArtUnder", Ownership::Session),
     // **`Session`**: whether this run opens no addresses (it records them instead) is the run's own fact, true for as long as the app runs.
     // **`Session`**: whether this run opens a browser is the run's own fact, true for as long as the
     // app runs. The harness inserts it so a stepped editor records an address instead of launching

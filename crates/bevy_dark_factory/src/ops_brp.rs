@@ -548,7 +548,7 @@ fn pointer(
 }
 
 /// **The parameters of `blueprint/ui_style_inspect`**: a point in surface pixels, or neither coordinate for the
-/// pointer's own.
+/// pointer's own; or the `job` of a reading of the art under the words that an earlier call started.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiStyleInspectParams {
@@ -558,22 +558,54 @@ pub struct UiStyleInspectParams {
     /// Surface pixels from the window's top edge.
     #[serde(default)]
     pub y: Option<f32>,
+    /// Read the art under the node's words: `false` answers the style alone. Absent is `true`.
+    #[serde(default)]
+    pub art: Option<bool>,
+    /// The `art.job` an earlier call answered `reading` with: ask again for that reading. Not with a point.
+    #[serde(default)]
+    pub job: Option<u64>,
 }
 
 /// **`blueprint/ui_style_inspect` — why the editor's chrome looks the way it does at a point** (the style
 /// inspector's answer, `crate::style_inspect`): the topmost classed node there, its classes, each style sheet
-/// rule that matches it with the layer and line that wrote it, and what they add up to. A read.
-fn ui_style_inspect(In(p): In<UiStyleInspectParams>, world: &mut World) -> Result<Value, String> {
-    let at = match (p.x, p.y) {
-        (Some(x), Some(y)) => Vec2::new(x, y),
-        (None, None) => world
-            .get_resource::<crate::view::Pointer>()
-            .and_then(|pointer| pointer.0)
-            .ok_or("the pointer is not over the window: pass x and y in surface pixels")?,
-        _ => return Err("pass both x and y in surface pixels, or neither for the pointer's own point".to_owned()),
+/// rule that matches it with the layer and line that wrote it, and what they add up to; and **the art under its
+/// words** (`crate::art_under`): the picture behind the text block with the node hidden for a few frames, its
+/// luminance percentiles, a texture figure and a verdict. The picture is late, so the first call answers
+/// `art.state: reading` and a `job`; the same call with that `job` answers it once it is `done`.
+pub fn ui_style_inspect(In(p): In<UiStyleInspectParams>, world: &mut World) -> Result<Value, String> {
+    let (entity, art) = match p.job {
+        Some(job) => {
+            if p.x.is_some() || p.y.is_some() || p.art.is_some() {
+                return Err("pass a job, or a point: a reading is asked for by its job alone".to_owned());
+            }
+            let (entity, state) = crate::art_under::state_of(world, job)
+                .ok_or_else(|| format!("no reading {job}: it is not the one in flight or the last to finish; ask again at the point"))?;
+            (entity, Some(state))
+        }
+        None => {
+            let at = match (p.x, p.y) {
+                (Some(x), Some(y)) => Vec2::new(x, y),
+                (None, None) => world
+                    .get_resource::<crate::view::Pointer>()
+                    .and_then(|pointer| pointer.0)
+                    .ok_or("the pointer is not over the window: pass x and y in surface pixels")?,
+                _ => return Err("pass both x and y in surface pixels, or neither for the pointer's own point".to_owned()),
+            };
+            (crate::style_inspect::node_at(world, at)?, None)
+        }
     };
-    let inspection = crate::style_inspect::inspect_at(world, at)?;
-    serde_json::to_value(&inspection).map_err(|e| format!("the answer did not serialise: {e}"))
+    // **The style is read before the node is hidden**, and a refusal to inspect never blinks it.
+    let inspection = crate::style_inspect::inspect(world, entity)?;
+    let art = match art {
+        Some(state) => Some(state),
+        None if p.art.unwrap_or(true) => Some(crate::art_under::begin(world, entity)),
+        None => None,
+    };
+    let mut answer = serde_json::to_value(&inspection).map_err(|e| format!("the answer did not serialise: {e}"))?;
+    if let (Some(state), Some(fields)) = (art, answer.as_object_mut()) {
+        fields.insert("art".to_owned(), serde_json::to_value(&state).map_err(|e| format!("the art did not serialise: {e}"))?);
+    }
+    Ok(answer)
 }
 
 /// **The parameters of `blueprint/relaunch_editor`**: the asking agent's tab token (`DARK_FACTORY_AGENT_TOKEN`).
@@ -4356,9 +4388,15 @@ impl Plugin for OpsBridgePlugin {
                 "Why the editor's own chrome looks the way it does at a point: the topmost node with a style \
                  class there, its classes and laid-out size, each style sheet rule that matches it in cascade \
                  order (selector, layer, file, line, specificity, what it sets) and what they add up to. The \
-                 style inspector's answer (Cmd+Alt+I). Refused, saying why, where no classed node is. A read.",
+                 style inspector's answer (Cmd+Alt+I). Refused, saying why, where no classed node is. And the \
+                 art under the node's words (`art`): the picture behind the text block, read with the node \
+                 hidden for a few frames, as luminance at the 1st and 99th percentile, the mean, a texture \
+                 figure and a verdict (legible, strained or lost) for the chip's plate and ink over the worse of \
+                 the two. The picture is late: the first call answers `art.state: reading` with a `job`, and \
+                 the same call with that `job` answers it once `art.state` is `done`. A read, apart from the \
+                 node's few hidden frames.",
             )
-            .params("x, y: surface pixels; omit both for the pointer's own point.")
+            .params("x, y: surface pixels; omit both for the pointer's own point. art: false for the style alone. job: the art.job of an earlier call, alone.")
             .example(json!({"x": 40.0, "y": 120.0})),
             ui_style_inspect,
         );

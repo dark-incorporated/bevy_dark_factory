@@ -530,7 +530,17 @@ pub struct UiStyleInspectParams {
     /// **Surface pixels from the window's top edge.**
     #[serde(default)]
     pub y: Option<f32>,
+    /// **Read the art under the node's words** (default true): `false` answers the style alone and hides nothing.
+    #[serde(default)]
+    pub art: Option<bool>,
 }
+
+/// **How long the server waits between asking the editor whether the art reading has landed**, milliseconds.
+const ART_POLL_MS: u64 = 50;
+
+/// **How long the server waits for the art reading before it answers with the state it has**, seconds. The editor gives up
+/// a reading after 60 frames; at 60 Hz that is one second, and a loaded editor is slower.
+const ART_POLL_TIMEOUT_S: u64 = 5;
 
 /// **The parameters of `blueprint_state`.**
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -2550,7 +2560,14 @@ impl Blueprint {
                        sets a property wins it) and what they add up to. x and y are surface pixels, the \
                        coordinates of blueprint_capture_still's picture; omit both for the editor's pointer. Edit \
                        the named file at the named line to change the look: the editor applies the edit about a \
-                       second after the save. Refused, saying why, where no classed node is.",
+                       second after the save. Refused, saying why, where no classed node is. The answer also \
+                       carries `art`, the art under the node's words: the picture behind the text block (grown by \
+                       one character height), read with the node hidden for a few frames, as relative luminance at \
+                       the 1st and 99th percentile (p1, p99), the mean and a texture figure, and a verdict \
+                       (legible at 4.5:1, strained at 3:1, otherwise lost) for the node's plate and ink laid over \
+                       the worse of p1 and p99. The node blinks while it is read and is not a press target then; \
+                       art: false answers the style alone and hides nothing. `art.state` is unavailable when the \
+                       editor draws no frames or the node draws no words.",
         annotations(
             title = "Inspect the editor's style at a point",
             read_only_hint = true,
@@ -2563,10 +2580,22 @@ impl Blueprint {
         &self,
         Parameters(p): Parameters<UiStyleInspectParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        match self.editor.call("blueprint/ui_style_inspect", json!({"x": p.x, "y": p.y})).await {
-            Ok(v) => Ok(CallToolResult::structured(v)),
-            Err(e) => Ok(refusal(&e)),
+        let mut answer = match self.editor.call("blueprint/ui_style_inspect", json!({"x": p.x, "y": p.y, "art": p.art})).await {
+            Ok(v) => v,
+            Err(e) => return Ok(refusal(&e)),
+        };
+        // **The picture under the words is late**: the editor answers `reading` with a job, and the same call with
+        // the job answers it once it has landed. The wait is here, so one tool call is one answer.
+        let started = std::time::Instant::now();
+        while answer["art"]["state"] == "reading" && started.elapsed() < std::time::Duration::from_secs(ART_POLL_TIMEOUT_S) {
+            let Some(job) = answer["art"]["job"].as_u64() else { break };
+            tokio::time::sleep(std::time::Duration::from_millis(ART_POLL_MS)).await;
+            answer = match self.editor.call("blueprint/ui_style_inspect", json!({"job": job})).await {
+                Ok(v) => v,
+                Err(e) => return Ok(refusal(&e)),
+            };
         }
+        Ok(CallToolResult::structured(answer))
     }
 
     /// **`blueprint_relaunch_editor` — the editor development agent's relaunch** (the editor's `blueprint/relaunch_editor`).
