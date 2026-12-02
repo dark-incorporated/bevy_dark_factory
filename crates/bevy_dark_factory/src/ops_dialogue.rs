@@ -94,6 +94,11 @@ impl DialoguePreview {
 }
 
 impl Operation for DialoguePreview {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::nothing()
+        }
+
     fn name(&self) -> &'static str {
         "dialogue_preview"
     }

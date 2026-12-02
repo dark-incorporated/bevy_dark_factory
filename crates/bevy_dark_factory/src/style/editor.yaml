@@ -93,7 +93,10 @@ skin:
 # The editor's own measures. Every field is here so a person sees every knob; a layer may set any one alone.
 metrics:
   # Each role's size at 100% text (`chrome::text`). A heading outranks the label it heads (#518).
-  type: {title: 15.0, tab: 13.0, body: 11.0, heading: 11.0, label: 10.0, control: 10.0, hint: 9.0, line_height_factor: 1.2, body_char_w: 6.6}
+  # `viewing_distance_mm` is how far the person sits from the screen: the Settings screen reads the smallest
+  # role's angle in arc minutes from it, and says when that is under 25 (#755). 600 mm is an arm's length at
+  # a desk (ISO 9241-303's viewing distance); change it for a wall display or a couch.
+  type: {title: 15.0, tab: 13.0, body: 11.0, heading: 11.0, label: 10.0, control: 10.0, hint: 9.0, line_height_factor: 1.2, body_char_w: 6.6, viewing_distance_mm: 600.0}
   layout:
     ui_scale: 1.2              # the density the design is drawn at; a bigger window grows from it
     tab_strip_bottom: 46.0

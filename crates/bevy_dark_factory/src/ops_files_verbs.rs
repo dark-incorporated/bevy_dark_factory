@@ -215,6 +215,11 @@ impl FileCreate {
 }
 
 impl Operation for FileCreate {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "file_create"
     }
@@ -273,12 +278,6 @@ impl Operation for FileCreate {
             inverse: Some(json!({"remove": rel})),
             after: Some(json!({"path": rel, "text": text})),
         })
-    }
-
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let root = ctx.root_or_project()?;
-        let path = after.get("path")?.as_str()?;
-        Some(json!({"path": path, "text": current(&root, path)}))
     }
 
     fn only_as_undo(&self, params: &serde_json::Value) -> bool {
@@ -378,6 +377,11 @@ impl FileRename {
 }
 
 impl Operation for FileRename {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "file_rename"
     }
@@ -419,12 +423,6 @@ impl Operation for FileRename {
             inverse: Some(json!({"path": now, "to": was, "back": true})),
             after: Some(json!({"path": now, "text": text})),
         })
-    }
-
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let root = ctx.root_or_project()?;
-        let path = after.get("path")?.as_str()?;
-        Some(json!({"path": path, "text": current(&root, path)}))
     }
 
     fn only_as_undo(&self, params: &serde_json::Value) -> bool {
@@ -514,6 +512,11 @@ impl FileDelete {
 }
 
 impl Operation for FileDelete {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "file_delete"
     }
@@ -559,12 +562,6 @@ impl Operation for FileDelete {
             inverse: Some(json!({"path": p.path, "restore": old})),
             after: Some(json!({"path": p.path, "text": null})),
         })
-    }
-
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let root = ctx.root_or_project()?;
-        let path = after.get("path")?.as_str()?;
-        Some(json!({"path": path, "text": current(&root, path)}))
     }
 
     fn only_as_undo(&self, params: &serde_json::Value) -> bool {

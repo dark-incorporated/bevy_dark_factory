@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Place every fleet worker, code task and heavy job on a host that has a free slot, and show each in Herdr (#735, UX-01).
 
-    python3 tools/loop/fleet/deploy.py hosts
+    python3 tools/loop/fleet/deploy.py hosts [<lanes.json>]
     python3 tools/loop/fleet/deploy.py up <lanes.json> [--dry-run]
     python3 tools/loop/fleet/deploy.py mark <lanes.json> <name> finished|merged|stopped
     python3 tools/loop/fleet/deploy.py reap <lanes.json>
@@ -27,6 +27,10 @@ from pathlib import Path
 # director, integration, the gate and the release runner, and its `hc` core cannot register terminals, so a worker there
 # would never show in the Herdr app (`cannot save terminals: registry writer stopped`).
 HOSTS = {"big": 3, "bmb": 2, "big_mac": 2}
+# A lanes file's `slots` key replaces a host's cap for that run (owner, 2026-12-01). The bound is what a host can hold
+# without swapping out: 8 lanes is 8 target dirs of WORKER_DISK_GB, past any fleet host's disk.
+SLOTS_MIN = 1
+SLOTS_MAX = 8
 HOMES = {"big": "/home/ladvien", "bmb": "/Users/rebekahbrittain", "big_mac": "/Users/ladvien"}
 # A Night Shift lane's target dir measured 15 to 49 GB, and predone.sh refuses to start under PREDONE_MIN_FREE_GB.
 WORKER_DISK_GB = 50
@@ -95,12 +99,13 @@ class Runner:
         return subprocess.run(list(argv), input=stdin, capture_output=True, text=True, env=env, cwd=cwd)
 
 
-def launch_env(entry: dict, host: str) -> dict:
+def launch_env(entry: dict, host: str, caps: dict | None = None) -> dict:
+    caps = HOSTS if caps is None else caps
     env = dict(os.environ)
     env["FLEET_DEPLOY"] = "1"
     env["FLEET_MODEL"] = MODEL
     env["FLEET_REPO"] = entry["repo"]
-    env["FLEET_HOST_SLOTS"] = str(HOSTS[host])
+    env["FLEET_HOST_SLOTS"] = str(caps[host])
     env["FLEET_LIGHT"] = "1" if entry["light"] else "0"
     return env
 
@@ -145,15 +150,16 @@ def free_slots(row: dict) -> int:
     return max(0, min(by_max, by_disk))
 
 
-def probe_host(host: str, runner: Runner) -> dict:
+def probe_host(host: str, runner: Runner, caps: dict | None = None) -> dict:
     """Read one host, then ask its own core whether it registers terminals: the Herdr probe, exit 0 or no slots."""
+    caps = HOSTS if caps is None else caps
     proc = runner.run(["ssh", host, "bash -s"], stdin=PROBE_SCRIPT)
     if proc.returncode != 0:
         return {"host": host, "cores": 0, "ram_total_gb": 0, "ram_avail_gb": 0, "free_gb": 0, "busy": 0,
-                "names": "", "max": HOSTS[host], "herdr_ok": False, "free_slots": 0,
+                "names": "", "max": caps[host], "herdr_ok": False, "free_slots": 0,
                 "error": (proc.stderr or proc.stdout).strip() or f"ssh {host} exited {proc.returncode}"}
     row = parse_probe(proc.stdout)
-    row.update(host=host, max=HOSTS[host])
+    row.update(host=host, max=caps[host])
     probe = runner.run(["hc", "run", "--on", host, "--bg", "--rm", "--no-parent", "--no-notify",
                         "--name", f"probe-{host}", "--", "true"])
     row["herdr_ok"] = probe.returncode == 0
@@ -163,12 +169,18 @@ def probe_host(host: str, runner: Runner) -> dict:
     return row
 
 
-def probe_all(runner: Runner) -> dict:
-    return {host: probe_host(host, runner) for host in HOSTS}
+def probe_all(runner: Runner, caps: dict | None = None) -> dict:
+    return {host: probe_host(host, runner, caps) for host in HOSTS}
 
 
-def pick_worker_host(probes: dict) -> str | None:
-    """The host with the most free slots, ties broken in HOSTS order; None when no host has one."""
+def pick_worker_host(probes: dict, pin: str | None = None) -> str | None:
+    """The host with the most free slots, ties broken in HOSTS order; None when no host has one.
+
+    `pin` is the entry's `where`: that host and no other, and None when it has no free slot. A pin is not a preference,
+    so another host's spare slots do not take the entry (seven-stills needs big's Xvfb, 2026-12-01).
+    """
+    if pin is not None:
+        return pin if probes[pin]["free_slots"] > 0 else None
     best, best_slots = None, 0
     for host in HOSTS:
         slots = probes[host]["free_slots"]
@@ -188,8 +200,10 @@ def pick_light_host(probes: dict) -> str | None:
     return min(reachable, key=lambda host: (probes[host]["busy"], list(HOSTS).index(host)))
 
 
-def cmd_hosts(runner: Runner) -> int:
-    probes = probe_all(runner)
+def cmd_hosts(runner: Runner, lanes_path: str | None = None) -> int:
+    """Every host's load and free slots; a lanes file changes each cap it names, and the table prints the effective one."""
+    doc = load_lanes(Path(lanes_path)) if lanes_path else None
+    probes = probe_all(runner, host_caps(doc))
     header = f"{'host':<8}{'cores':>6}{'ram_avail_gb':>14}{'free_gb':>9}{'busy':>6}{'max':>5}{'free_slots':>12}{'herdr':>7}"
     print(header)
     errors = []
@@ -205,7 +219,13 @@ def cmd_hosts(runner: Runner) -> int:
 
 
 def load_lanes(path: Path) -> dict:
-    """Read and validate the lanes file; a duplicate name, an unknown state, kind or need exits 2 naming the entry."""
+    """Read and validate the lanes file; a duplicate name, an unknown state, kind or need exits 2 naming the entry.
+
+    A top-level `slots` map replaces the module default cap of each host it names, and an entry's `where` pins it to one
+    host; either one naming a host that is not in HOSTS, or a cap outside SLOTS_MIN..SLOTS_MAX, exits 2 here, before any
+    host is probed or anything is launched. Nothing is clamped: a typo stops the command instead of quietly placing a
+    worker somewhere else (owner, 2026-12-01).
+    """
     try:
         doc = json.loads(path.read_text())
     except FileNotFoundError:
@@ -215,6 +235,16 @@ def load_lanes(path: Path) -> dict:
     entries = doc.get("entries")
     if not isinstance(entries, list):
         refuse(f"{path} has no entries list")
+    slots = doc.get("slots")
+    if slots is not None:
+        if not isinstance(slots, dict):
+            refuse(f"{path}: 'slots' is {slots!r}, not a map of host to slot count")
+        for host, cap in slots.items():
+            if host not in HOSTS:
+                refuse(f"{path}: 'slots' names {host!r}, which is not a fleet host ({', '.join(HOSTS)})")
+            if isinstance(cap, bool) or not isinstance(cap, int) or not SLOTS_MIN <= cap <= SLOTS_MAX:
+                refuse(f"{path}: 'slots' gives {host!r} {cap!r}, not a whole number of slots from "
+                       f"{SLOTS_MIN} to {SLOTS_MAX}")
     names = set()
     for record in entries:
         name = record.get("name")
@@ -227,11 +257,21 @@ def load_lanes(path: Path) -> dict:
             refuse(f"{path}: entry '{name}' has unknown state {record.get('state')!r}")
         if record.get("kind") not in KINDS:
             refuse(f"{path}: entry '{name}' has unknown kind {record.get('kind')!r}")
+        where = record.get("where")
+        if where is not None and where not in HOSTS:
+            refuse(f"{path}: entry '{name}' has where {where!r}, which is not a fleet host ({', '.join(HOSTS)})")
     for record in entries:
         for need in record.get("needs") or []:
             if need not in names:
                 refuse(f"{path}: entry '{record['name']}' needs '{need}', which is no entry of this file")
     return doc
+
+
+def host_caps(doc: dict | None) -> dict:
+    """Each host's cap: the module default, with every host the lanes file's `slots` map names replaced."""
+    caps = dict(HOSTS)
+    caps.update((doc or {}).get("slots") or {})
+    return caps
 
 
 def refuse(message: str) -> None:
@@ -302,8 +342,8 @@ def write_job_cmd(record: dict) -> Path:
     return path
 
 
-def launch(record: dict, host: str, base: str, brief: Path | None, runner: Runner) -> None:
-    env = launch_env(record, host)
+def launch(record: dict, host: str, base: str, brief: Path | None, runner: Runner, caps: dict | None = None) -> None:
+    env = launch_env(record, host, caps)
     if record["kind"] == "job":
         cmd = write_job_cmd(record)
         argv = [str(LAUNCH), "--job", host, record["name"], base, str(cmd)]
@@ -351,25 +391,43 @@ def claim_issues(record: dict, runner: Runner, labelled: set[str]) -> None:
             sys.exit(1)
 
 
+def pick_host(probes: dict, record: dict) -> str | None:
+    """Where one entry goes: its `where` host, or the placement rule for its kind; None when it has nowhere to go.
+
+    A pin holds: a pinned worker whose host is full waits for that host even when another has spare slots, because the
+    task needs something only that host has (seven-stills needs big's Xvfb). A light entry takes no slot, so a pin sends
+    it to its host whenever that host answers.
+    """
+    pin = record.get("where")
+    if record["light"]:
+        if pin is None:
+            return pick_light_host(probes)
+        return pin if not probes[pin].get("error") else None
+    return pick_worker_host(probes, pin)
+
+
 def cmd_up(lanes_path: str, runner: Runner, dry_run: bool = False) -> int:
     path = Path(lanes_path)
     doc = load_lanes(path)
+    caps = host_caps(doc)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    probes = probe_all(runner)
+    probes = probe_all(runner, caps)
     launched: list[str] = []
     queued: list[str] = []
+    # The pinned entries that are queued only because their own host is full, by host: the one thing the `queued:` line
+    # cannot say, so it is a line of its own rather than a name in a list with no host beside it.
+    waiting: dict[str, list[str]] = {}
     labelled: set[str] = set()
     for record in doc["entries"]:
         if record["state"] != "queued":
             continue
         if any(not has_landed(by_name(doc, need)) for need in record.get("needs") or []):
             continue
-        if record["light"]:
-            host = pick_light_host(probes)
-        else:
-            host = pick_worker_host(probes)
+        host = pick_host(probes, record)
         if host is None:
             queued.append(record["name"])
+            if record.get("where"):
+                waiting.setdefault(record["where"], []).append(record["name"])
             continue
         base = entry_base(record, doc)
         if dry_run:
@@ -381,7 +439,7 @@ def cmd_up(lanes_path: str, runner: Runner, dry_run: bool = False) -> int:
             continue
         extra = write_extra(record, host)
         brief = write_brief(record, host, base, extra, runner)
-        launch(record, host, base, brief, runner)
+        launch(record, host, base, brief, runner, caps)
         # A live worker is recorded before anything can fail: the launch succeeded, so the file must not still say
         # `queued` when a later step stops the run (round 3: a failed label step left a live lane saved as queued).
         record.update(state="launched", host=host, launched_at=utc_now())
@@ -396,6 +454,9 @@ def cmd_up(lanes_path: str, runner: Runner, dry_run: bool = False) -> int:
         launched.append(record["name"])
     if queued:
         print(f"queued: {', '.join(queued)}")
+    for host in HOSTS:
+        if waiting.get(host):
+            print(f"waiting for {host}: {', '.join(waiting[host])}")
     if launched:
         print(f"launched: {', '.join(launched)}")
     return 0
@@ -520,7 +581,7 @@ def main(argv=None, runner: Runner | None = None) -> int:
     runner = runner or Runner()
     ap = argparse.ArgumentParser(prog="deploy.py")
     sub = ap.add_subparsers(dest="verb", required=True)
-    sub.add_parser("hosts")
+    sub.add_parser("hosts").add_argument("lanes", nargs="?")
     up = sub.add_parser("up")
     up.add_argument("lanes")
     up.add_argument("--dry-run", action="store_true")
@@ -533,7 +594,7 @@ def main(argv=None, runner: Runner | None = None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.verb == "hosts":
-            return cmd_hosts(runner)
+            return cmd_hosts(runner, a.lanes)
         if a.verb == "up":
             return cmd_up(a.lanes, runner, a.dry_run)
         if a.verb == "mark":

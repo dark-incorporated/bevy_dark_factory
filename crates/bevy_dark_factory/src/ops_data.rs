@@ -66,10 +66,6 @@ fn path_of(ctx: &Ctx, file: &str) -> Result<(std::path::PathBuf, data_files::Dat
     Ok((reg.resolve(&f), f))
 }
 
-fn read(ctx: &Ctx, file: &str) -> Option<String> {
-    std::fs::read_to_string(path_of(ctx, file).ok()?.0).ok()
-}
-
 /// **Set one leaf of a registered data file.**
 pub struct DataSet;
 
@@ -105,12 +101,20 @@ impl DataSet {
                 "value": data_files::leaf_json(&old).unwrap_or(serde_json::Value::Null),
                 "restore": old,
             })),
-            after: Some(json!({"file": p.file, "text": new})),
+            // **The file it wrote, by the path its footprint names**, so the ground an undo compares is
+            // the file on disk: a hand edit between the change and its undo is caught by the same
+            // generic check every other operation's ground gets (`ground_of`, #737's regressions).
+            after: Some(json!({"file": p.file, "path": shown, "text": new})),
         })
     }
 }
 
 impl Operation for DataSet {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "data_set"
     }
@@ -139,10 +143,6 @@ impl Operation for DataSet {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let file = after.get("file")?.as_str()?;
-        Some(json!({"file": file, "text": read(ctx, file)?}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let p = Params::parse(params)?;

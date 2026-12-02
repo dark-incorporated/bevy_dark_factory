@@ -166,6 +166,9 @@ impl Params {
     }
 }
 
+/// **Where a map's forest file is**, for the one operation that writes it: `ForestScatter` under
+/// `bevy_flora`. Absent from a default build, where nothing writes a forest.
+#[cfg(feature = "bevy_flora")]
 fn forest_path(ctx: &Ctx, map: &str) -> Result<std::path::PathBuf, Refusal> {
     let Some(project) = ctx.project.as_ref() else {
         return Err(Refusal::new("no project is open, so there is no forest to plant."));
@@ -335,6 +338,11 @@ impl ForestScatter {
 }
 
 impl Operation for ForestScatter {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "forest_scatter"
     }
@@ -367,10 +375,6 @@ impl Operation for ForestScatter {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let map = after.get("map")?.as_str()?;
-        Some(json!({"map": map, "text": std::fs::read_to_string(forest_path(ctx, map).ok()?).ok()}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let o = Self::apply(ctx, params, false)?;

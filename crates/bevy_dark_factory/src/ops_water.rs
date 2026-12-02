@@ -133,6 +133,11 @@ impl WaterPlace {
 }
 
 impl Operation for WaterPlace {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "water_place"
     }
@@ -166,10 +171,6 @@ impl Operation for WaterPlace {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let map = after.get("map")?.as_str()?;
-        Some(json!({"map": map, "text": read(ctx, map)}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let o = Self::apply(ctx, params, false)?;
@@ -278,6 +279,11 @@ impl WaterRun {
 }
 
 impl Operation for WaterRun {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "water_run"
     }
@@ -306,10 +312,6 @@ impl Operation for WaterRun {
                 "put_back": {"type": "object", "description": "An undo's put-back. Only an undo sends this."}
             }
         })
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let map = after.get("map")?.as_str()?;
-        Some(json!({"map": map, "text": std::fs::read_to_string(field_path(ctx, map).ok()?).ok()}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let o = Self::apply(ctx, params, false)?;

@@ -2299,7 +2299,7 @@ impl NoteBox {
     /// Shift-click adds rather than replacing what the person wrote; a box being edited or typed in
     /// holds its keys instead.
     pub fn collecting(&self) -> bool {
-        self.draft.as_ref().is_some_and(|d| d.editing.is_none() && !d.pieces().is_empty())
+        self.draft.as_ref().is_some_and(|d| d.editing.is_none() && !d.anchors.is_empty())
     }
 
     /// Adds an anchor to the open box, or opens one on it. The one door a pick and a drag share, so the
@@ -2334,7 +2334,21 @@ pub(crate) fn note_pick_piece(
     id: String,
     toggle: bool,
 ) {
-    if note_box.draft.as_ref().is_some_and(|d| d.editing.is_some() || d.pieces().is_empty()) {
+    note_pick_subject(state, note_box, blueprint_model::notes::Subject::Placement(id), toggle);
+}
+
+/// **A thing becomes (part of) a note's Change anchor** (#732), whichever kind of thing it is: the map
+/// pick and the Kit row's pick both come here, so the box cannot hold two rules about what a pick is.
+///
+/// The status line names the thing, never a count of placements: a note on a library piece has no
+/// placement in it and would have read "note on 0 piece(s)".
+pub(crate) fn note_pick_subject(
+    state: &mut EditorState,
+    note_box: &mut NoteBox,
+    subject: blueprint_model::notes::Subject,
+    toggle: bool,
+) {
+    if note_box.draft.as_ref().is_some_and(|d| d.editing.is_some() || d.anchors.is_empty()) {
         state.status.note("finish or cancel the open note first (Enter saves, Esc cancels)");
         return;
     }
@@ -2344,24 +2358,23 @@ pub(crate) fn note_pick_piece(
         text: String::new(),
         auto: false,
     });
-    // **A piece is a placement anchor**, and a Shift-click on one already in the box takes it out.
-    let at = draft.anchors.iter().position(|a| a.subject.placement() == Some(id.as_str()));
+    // **A Shift-click on a thing already in the box takes it out**, whichever kind it is: a subject is
+    // compared whole, so a placement and a library piece that share a spelling are still two anchors.
+    let at = draft.anchors.iter().position(|a| a.subject == subject);
     match (at, toggle) {
         (Some(k), true) => {
             draft.anchors.remove(k);
         }
         (Some(_), false) => {}
-        (None, _) => draft.anchors.push(blueprint_model::notes::Anchor::change(
-            blueprint_model::notes::Subject::Placement(id),
-        )),
+        (None, _) => draft.anchors.push(blueprint_model::notes::Anchor::change(subject)),
     }
     if draft.anchors.is_empty() {
-        state.status.note("note: no pieces picked");
+        state.status.note("note: nothing picked");
         return;
     }
+    let what = draft.anchors.last().map(blueprint_model::notes::Anchor::said).unwrap_or_default();
     state.status.note(format!(
-        "note on {} piece(s): Shift+{} another, a chip click flips Change/Like, type it, Enter saves, Esc cancels",
-        draft.anchors.len(),
+        "note on {what}: Shift+{} another, a chip click flips Change/Like, type it, Enter saves, Esc cancels",
         keys::ALT_NAME,
     ));
     note_box.draft = Some(draft);
@@ -2392,7 +2405,12 @@ fn drive_note_gesture(
     keyboard: Res<ButtonInput<KeyCode>>,
     claim: PointerClaim,
     camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
-    open: Res<OpenMap>,
+    // **`Option`, because a door that draws no map has no `OpenMap`** (`args::Opened::insert_into`
+    // removes it for every workspace but Map, and `a_note_card_stands_only_where_it_can_be_seen`'s first
+    // test is that frame). A bare `Res` panics in Bevy 0.20 at parameter validation, which skips the
+    // system entirely — and this one now runs on the Kit door to answer an Option-click on a shelf row,
+    // so it must survive the frame. The panel half needs no map; the ground half returns without one.
+    open: Option<Res<OpenMap>>,
     project: Option<Res<Project>>,
     mut state: ResMut<EditorState>,
     mut note_box: ResMut<NoteBox>,
@@ -2401,8 +2419,17 @@ fn drive_note_gesture(
     // Outliner's own rows carry the placement's id as their key, so a modifier-press on a row notes the
     // piece the row stands for, exactly as a modifier-click on the piece on the map does.
     outliners: Query<&crate::outliner::Outliner>,
-    rows: Query<(Entity, &bevy_gooey::TableRow)>,
-    hovered: Query<&bevy::picking::hover::Hovered>,
+    // **Each row's own rect, which is what the pick asks** (#732): gooey gives every row a `Hovered`, so
+    // the flag cannot say which row the pointer is on and `UiGlobalTransform` can.
+    rows: Query<(&bevy_gooey::TableRow, &ComputedNode, &UiGlobalTransform)>,
+    // **The Kit's own rows** (#732): the PLACE palette's row names a library piece by its index, and the
+    // Kit door's MESHES shelf names one by id. Both are a note's subject now.
+    palette: Query<(&PaletteRow, &ComputedNode, &UiGlobalTransform)>,
+    library_rows: Query<(&crate::tiles::LibraryRow, &ComputedNode, &UiGlobalTransform)>,
+    mode: Option<Res<crate::tiles::Mode>>,
+    // **The Inspector's rows** (#732): the panel shows the selected thing's properties, so a pick there
+    // is a pick of that thing — which is a placement, because that is what has a pose to inspect.
+    pose: Query<(&ComputedNode, &UiGlobalTransform), With<crate::inspector_view::PoseWidget>>,
 ) {
     // **The note box owns the pointer until it is shut**: while it is open the modifier does nothing,
     // so a mistimed press cannot throw away what the person has written.
@@ -2412,15 +2439,81 @@ fn drive_note_gesture(
         }
         return;
     }
-    let Some(camera) = camera else {
-        return;
-    };
     let PointerClaim { over_ui, pointer, snip, report } = claim;
     if snip.claims_pointer() || report.claims_pointer() {
         return;
     }
+    let held = keys::alt_held(&keyboard);
+    let on_the_map = in_map_mode(mode);
+
+    // **The gesture is "Nothing in hand"** — but only on the map. A press on the ground with a piece
+    // armed is the Place tool's (Option is free placement), so there the piece in hand says whose press
+    // it is. **The Kit's shelf is not the map**: a shelf row is a panel, nothing is placed by pressing
+    // it, and a Map that opens with its first palette row armed (#289, `arm_the_first_shown_piece`) is
+    // not "something in hand" for a list of library pieces. Scoping this to the map is what lets the
+    // shelf answer at all — before it, a brush of any kind made every Kit-door press fall through.
+    if on_the_map && state.brush.is_some() {
+        if note_box.from.is_some() {
+            note_box.from = None;
+        }
+        return;
+    }
+
+    // **A panel press is answered before the ground is asked for, and before a camera is required.**
+    // A row is a `ComputedNode` rect in the interface, so the Kit door — whose view stands behind its
+    // own panels and which draws no `MainCamera` — still has to answer an Option-click on its shelf.
+    // This half used to sit after `let Some(camera) = camera else { return }`, so every Kit press
+    // returned at that line and the shelf was unreachable.
+    if held && mouse.just_pressed(MouseButton::Left) {
+        // **A row under the pointer first.** A pick on a row that shows a project thing is a pick of that
+        // thing; only when the pointer is over no such row does the map answer.
+        //
+        // **The row's own rect is the whole test, and `OverUi` is not asked.** `sense_over_ui` is chained
+        // before `view::drive` and not before this system, so its answer may be the previous frame's:
+        // gating here read `false` on the one frame the pointer first moved onto a row, and the press fell
+        // through. `row_subject_under` already answers *is the pointer on a row*, which is strictly
+        // narrower than *is the pointer on any panel*, so asking it is one question rather than two that
+        // can disagree.
+        if let Some(subject) = row_subject_under(
+            &rows,
+            &palette,
+            &library_rows,
+            pointer.0,
+            outliners.iter().next(),
+            project.as_deref(),
+        ) {
+            note_pick_subject(&mut state, &mut note_box, subject, keys::shift_held(&keyboard));
+            return;
+        }
+        // **An Inspector row is the selected thing** (#732): its POSE fields are where a person reads
+        // what is in hand, and the thing in hand is the locked placement. Nothing selected means the
+        // block is not drawn at all, so there is no row to point at and the press falls through.
+        //
+        // The block's own rect is the whole test, the same rule [`row_subject_under`] applies. It is the
+        // Map's INSPECTOR, so it is the Map door's: in Kit that panel is `Display::None` and has a zero
+        // rect.
+        if on_the_map
+            && pointer.0.is_some_and(|at| pose.iter().any(|(node, tf)| row_at(node, tf, at)))
+            && let Some(id) = lock.as_deref().and_then(TargetLock::placement_id)
+        {
+            note_pick_subject(
+                &mut state,
+                &mut note_box,
+                blueprint_model::notes::Subject::Placement(id.to_owned()),
+                keys::shift_held(&keyboard),
+            );
+            return;
+        }
+    }
+
+    // **The ground half is the Map door's**, and asking it needs the map and the camera the map is
+    // drawn through. A door with neither has answered its panel presses above and has nothing here.
+    let (Some(camera), Some(open)) = (camera, open) else {
+        return;
+    };
     let (cam, cam_tf) = *camera;
-    let blocked = ui_blocks_gesture(over_ui.0, note_box.from.is_some());
+
+    let blocked = ui_blocks_gesture(over_ui.0, note_box.from.is_some()) || !on_the_map;
     let Some(hit) = cursor_ground(pointer.0, cam, cam_tf).filter(|_| !blocked) else {
         if mouse.just_released(MouseButton::Left) {
             note_box.from = None;
@@ -2428,29 +2521,9 @@ fn drive_note_gesture(
         return;
     };
     let at = open.map.to_map_space((hit.x, hit.z));
-    let held = keys::alt_held(&keyboard);
-
-    // **The gesture is "Nothing in hand"**, which is the row `docs/guide/keys.md` gives it: with a
-    // piece armed, Option is free placement (the Place tool's own, `keys::alt_held`), and a press there
-    // places rather than notes. The two meanings of one modifier meet here, and the piece in hand is
-    // what says whose press it is.
-    if state.brush.is_some() {
-        if note_box.from.is_some() {
-            note_box.from = None;
-        }
-        return;
-    }
 
     // **A Shift modifier-click adds a piece; a modifier-click starts the box on one.**
     if held && mouse.just_pressed(MouseButton::Left) {
-        // **A row under the pointer first.** A pick on a row that shows a project thing is a pick of that
-        // thing; only when the pointer is over no such row does the map answer.
-        if over_ui.0
-            && let Some(id) = row_piece_under(&rows, &hovered, outliners.iter().next())
-        {
-            note_pick_piece(&mut state, &mut note_box, id, keys::shift_held(&keyboard));
-            return;
-        }
         // **The locked target first**: `H` (`cycle_target`) steps the pieces covering the pointer and
         // locks the one it stepped to, and a note's pick must anchor what the person has already chosen
         // under the cursor — a second pick that disagreed with the lock would note a different piece
@@ -2616,24 +2689,56 @@ fn draw_anchor_chips(
     });
 }
 
-/// **The piece a row under the pointer stands for**, or `None` when the pointer is over no such row.
+/// **Whether a row's own rect holds the pointer**, in the physical pixels [`crate::view::Pointer`] carries.
 ///
-/// A gooey table row carries its `TableRow`, and the Outliner's rows name a placement by key
-/// ([`crate::outliner::Outliner::piece_of`]). A row for a composition, a person, a trigger or a note
-/// names no piece and answers `None`, so the map's own pick decides those presses.
-fn row_piece_under(
-    rows: &Query<(Entity, &bevy_gooey::TableRow)>,
-    hovered: &Query<&bevy::picking::hover::Hovered>,
+/// `UiGlobalTransform::translation` is the node's **centre** (bevy's layout adds the local centre), so the
+/// rect is `contains_point`'s own test and a row's centre is where a person's pointer lands. A panel a door
+/// has hidden is `Display::None` and has a zero rect, so the one door that shows a shelf is the one whose
+/// rows can answer — no `Mode` comparison is needed for that, and a second rule would be a second answer.
+fn row_at(node: &ComputedNode, tf: &UiGlobalTransform, at: Vec2) -> bool {
+    node.size() != Vec2::ZERO && node.contains_point(*tf, at)
+}
+
+/// **The subject a row under the pointer stands for** (#732), or `None` when the pointer is over no such
+/// row: a placement from the Outliner's table row, a **library piece** from the Kit shelf's row or from the
+/// PLACE palette's row.
+///
+/// **The rect is the whole test, and `Hovered` is not asked.** gooey's `quiet_list_row` puts `Hovered` on
+/// *every* row it builds (`bevy_gooey/src/widgets.rs`, `quiet_list_row`), so "the row carries `Hovered`" is
+/// true of the whole shelf — the first version of this pick took the first row in query order whatever the
+/// pointer stood on, and in the Kit test it answered `site/slab` for a press on `site/wall`. A headless app
+/// has no picker to set the flag either, so a rect is both the honest rule and the only one a test can
+/// state.
+///
+/// A shelf row carries the piece's id (`tiles::LibraryRow`) and needs no lookup; a palette row carries its
+/// index into `project.library.descriptors`, which is what `rebuild_palette` drew it from. A row that names
+/// neither — a category band, a note, a person — has no marker here and the map's own pick decides its
+/// press.
+#[allow(clippy::too_many_arguments)]
+fn row_subject_under(
+    rows: &Query<(&bevy_gooey::TableRow, &ComputedNode, &UiGlobalTransform)>,
+    palette: &Query<(&PaletteRow, &ComputedNode, &UiGlobalTransform)>,
+    library_rows: &Query<(&crate::tiles::LibraryRow, &ComputedNode, &UiGlobalTransform)>,
+    pointer: Option<Vec2>,
     outliner: Option<&crate::outliner::Outliner>,
-) -> Option<String> {
-    let outliner = outliner?;
-    // **The row itself carries `Hovered`**, not the table it belongs to: gooey's `table_bundle` puts it
-    // on every row entity and on the header cells and the edges, never on the table root
-    // (`bevy_gooey/src/table.rs`, the `Role::TableRow` spawn). Asking the root answered "no row" for
-    // every row a person pointed at.
-    rows.iter()
-        .filter(|(entity, _)| hovered.get(*entity).is_ok())
-        .find_map(|(_, row)| outliner.piece_of(row.key).map(str::to_owned))
+    project: Option<&Project>,
+) -> Option<blueprint_model::notes::Subject> {
+    let at = pointer?;
+    if let Some(outliner) = outliner
+        && let Some((row, _, _)) = rows.iter().find(|(_, node, tf)| row_at(node, tf, at))
+        && let Some(id) = outliner.piece_of(row.key)
+    {
+        return Some(blueprint_model::notes::Subject::Placement(id.to_owned()));
+    }
+    if let Some((row, _, _)) = library_rows.iter().find(|(_, node, tf)| row_at(node, tf, at)) {
+        return Some(blueprint_model::notes::Subject::LibraryPiece(row.0.clone()));
+    }
+    let project = project?;
+    palette.iter().find(|(_, node, tf)| row_at(node, tf, at)).and_then(|(row, _, _)| {
+        project.library.descriptors.get(row.0).map(|d| {
+            blueprint_model::notes::Subject::LibraryPiece(d.id.clone())
+        })
+    })
 }
 
 /// **An anchor's chip was pressed**: flip its role, and say so. A chip whose index no longer names an
@@ -3374,11 +3479,9 @@ impl Plugin for EditorPlugin {
                         // **The marquee is the Shift-drag in PLACE with nothing armed** (UI-52, #505),
                         // and it is its own system so the removal box's tool can never claim it.
                         drive_marquee.run_if(not_typing),
-                        // **Not behind `not_typing`** (#173): its own box would shut it off, and a box
-                        // of Shift-clicked pieces takes more Shift-clicks.
-                        drive_note_gesture.run_if(note_takes_clicks),
                     )
-                        .run_if(in_map_mode),
+                        // **The Map door's tools**: the ground half of a gesture is a map's.
+                        .run_if(note_pick_is_shown),
                     // **Not behind `not_typing`**: it is the system that types, so it reads the keys
                     // exactly while the note box holds them.
                     type_note.run_if(in_map_mode),
@@ -3558,6 +3661,20 @@ impl Plugin for EditorPlugin {
             .add_systems(
                 Update,
                 (fade_ghost, brighten_held).run_if(in_state(crate::screen::Screen::Editor)),
+            )
+            // **The note gesture is NOT map-door gated**, for the ghost pair's reason: the block above
+            // carries [`crate::workspace::Workspace::map_is_open`], which is `edits_the_map()` — true only
+            // on the Map workspace. A note may anchor a **library piece from the Kit's shelf** (#732), and
+            // the Kit door edits no map, so registering this inside that block left the whole Kit half
+            // dead: the system never ran there and an Option-click on a shelf row did nothing, however
+            // correct the pick. The system says its own door (`note_pick_is_shown`) and gates its ground
+            // half on `in_map_mode` inside itself, so the map's behaviour is unchanged.
+            .add_systems(
+                Update,
+                drive_note_gesture
+                    .run_if(note_takes_clicks)
+                    .run_if(note_pick_is_shown)
+                    .run_if(in_state(crate::screen::Screen::Editor)),
             )
             .add_observer(on_row_click)
             .add_observer(on_category_click)
@@ -9160,8 +9277,10 @@ fn refresh_history(
 ///
 /// gooey scrolls to its cursor only for a key or a click (`table::pick` arms the cache flag `update_tables`
 /// reads), so a cursor written from code names a row the list never brings into view. The scroll is computed here
-/// from the viewport's own numbers: a tree's content is exactly its rows, so the pitch is `content / nodes` — no
-/// measured row, no layout from the frame before.
+/// from the list's own numbers: `update_tables` sizes the view at `rows * pitch` and scrolls to
+/// `len * pitch - view`, with `pitch` its skin's **`table_pitch()`** and nothing else — so the same pitch here
+/// lands the pool exactly on the line, and any other drifts by one pitch's fraction per row (`a row's box may
+/// be a hair taller than the pitch`, and over 5,000 rows that hair is the whole session).
 ///
 /// **It scrolls once per new position, and then leaves the list alone.** The layout needs a frame or two to report
 /// the rebuilt list's content, so the scroll is attempted until it lands; after that the list is the person's, and
@@ -9170,6 +9289,7 @@ fn refresh_history(
 #[allow(clippy::too_many_arguments)]
 fn keep_now_in_view(
     state: Res<EditorState>,
+    skin: Option<Res<bevy_gooey::GooeySkin>>,
     trees: Query<Entity, With<HistoryTree>>,
     rows: Query<(Entity, &bevy_gooey::TableRow)>,
     row_node: Query<&ComputedNode>,
@@ -9194,20 +9314,29 @@ fn keep_now_in_view(
     if view.rows <= 0.0 || height <= 0.0 || inv <= 0.0 {
         return;
     }
-    // **One row's pitch, measured off a drawn row.** The list's content includes the room it reserves for the rows
-    // it has not drawn, so `content / drawn` is not a pitch; a `TableRow`'s own node is exactly one, which is the
-    // number `update_tables` lays every row out at.
+    // **The pitch gooey's own window arithmetic uses**, which is the skin's `table_pitch()`: `update_tables`
+    // lays the view at `rows * pitch` and scrolls to `len * pitch - view`, so a scroll target computed from
+    // anything else lands the pool short of the line it names. It is **not** a drawn row's measured height:
+    // a row's box can be a fraction taller than the pitch (the control floor rounds a laid edge to a whole
+    // device pixel, and a table's own `min_height` is the pitch), and over 5,000 rows that fraction is the
+    // whole session's drift.
     //
-    // **Both in LOGICAL pixels**, which is what `ScrollPosition` holds: `ComputedNode` geometry is physical, and
-    // `inverse_scale_factor` is the conversion (the same one every follower in this crate makes, `chrome::scroll_bounds`
-    // included).
-    let Some(pitch) = rows
-        .iter()
-        .filter(|(_, row)| row.table == tree)
-        .filter_map(|(entity, _)| row_node.get(entity).ok().map(|node| node.size().y * inv))
-        .find(|pitch| *pitch > 0.0)
-    else {
-        return;
+    // **Logical pixels**, which is what `ScrollPosition` holds and what `table_pitch()` states.
+    //
+    // **A skin the harness has not installed falls back to a drawn row's own box**, which is the pitch when
+    // the floor and the pitch agree; only the `GooeySkin` resource is absent, and it is the number
+    // `update_tables` reads.
+    let pitch = match skin.as_deref() {
+        Some(skin) => skin.table_pitch(),
+        None => match rows
+            .iter()
+            .filter(|(_, row)| row.table == tree)
+            .filter_map(|(entity, _)| row_node.get(entity).ok().map(|node| node.size().y * inv))
+            .find(|pitch| *pitch > 0.0)
+        {
+            Some(pitch) => pitch,
+            None => return,
+        },
     };
     let height = height * inv;
     let (_, max) = crate::chrome::scroll_bounds(node);
@@ -9926,6 +10055,15 @@ pub fn not_typing(
 /// the box and the box then shut the gesture off, so every later pick was dropped.
 pub fn note_takes_clicks(fields: Fields, filters: Res<crate::filter::Filters>) -> bool {
     !fields.typing_beside_the_note_box() && !filters.typing()
+}
+
+/// **Where a note's pick can start** (#732): the Map door, which draws the map and the Inspector, and the
+/// Kit door, whose shelf lists the library pieces a note may now anchor. The other doors draw neither a
+/// row a note resolves to nor a thing a note anchors.
+pub fn note_pick_is_shown(mode: Option<Res<crate::tiles::Mode>>) -> bool {
+    mode.is_some_and(|m| {
+        matches!(*m, crate::tiles::Mode::Map | crate::tiles::Mode::Meshes | crate::tiles::Mode::Tiles | crate::tiles::Mode::Compose)
+    })
 }
 
 /// **Decide who owns the keyboard, once, before anything reads a key.**

@@ -1,6 +1,6 @@
 [package]
 name = "bevy_dark_factory"
-version = "0.9.0"
+version = "0.9.1"
 edition = "2024"
 description = "A standalone world-building editor: author maps from an asset library, save what a game can load."
 # Relicensed MIT OR Apache-2.0 on extraction from foundation_vs_slop (owner decision, Sanctuary decision 0087).
@@ -146,6 +146,9 @@ rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 # sim). The labeller's decision requests go through `bevy_oracle`, below.
 ureq = { version = "3", features = ["json"] }
 serde_json.workspace = true
+# **A style layer's refusal names the field it is wrong at**, over the type's own reader: the same crate
+# `blueprint_model::reload_check` uses, so a layer's refusal path and a project file's cannot drift (#754).
+serde_path_to_error.workspace = true
 # Base64 data-URI image parts for a decision request (`decide_labels`); `image` encodes the booth's
 # RGBA readback to PNG. Both already in the build graph (serde_json via blueprint_model,
 # base64/image via bevy).

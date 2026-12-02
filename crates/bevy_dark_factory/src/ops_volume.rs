@@ -115,10 +115,6 @@ fn path_of(ctx: &Ctx, map: &str) -> Result<std::path::PathBuf, Refusal> {
     Ok(project.blueprint_dir.join("volume").join(format!("{}.yaml", crate::ops::map_name(map)?)))
 }
 
-fn read(ctx: &Ctx, map: &str) -> Option<String> {
-    std::fs::read_to_string(path_of(ctx, map).ok()?).ok()
-}
-
 /// **The saved volume of the open map**, or `None` when it has none.
 pub fn volume_of(project: &crate::project::Project, open: &crate::project::OpenMap) -> Option<Volume> {
     let name = open.map_path.file_name()?.to_str()?.strip_suffix(".map.yaml")?;
@@ -270,6 +266,11 @@ impl VolumeEdit {
 }
 
 impl Operation for VolumeEdit {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "volume")
+        }
+
     fn name(&self) -> &'static str {
         "volume_edit"
     }
@@ -287,10 +288,6 @@ impl Operation for VolumeEdit {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let map = after.get("map")?.as_str()?;
-        Some(json!({"map": map, "text": read(ctx, map)}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let o = Self::apply(ctx, params, false)?;
@@ -435,6 +432,11 @@ impl VolumeSet {
 }
 
 impl Operation for VolumeSet {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::kind_footprint(line, "volume")
+        }
+
     fn name(&self) -> &'static str {
         "volume_set"
     }
@@ -452,10 +454,6 @@ impl Operation for VolumeSet {
     }
     fn schema(&self) -> serde_json::Value {
         SetParams::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let map = after.get("map")?.as_str()?;
-        Some(json!({"map": map, "text": read(ctx, map)}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let o = Self::apply(ctx, params, false)?;

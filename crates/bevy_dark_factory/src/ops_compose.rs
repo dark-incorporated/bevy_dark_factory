@@ -206,6 +206,11 @@ impl CompositionDefine {
 }
 
 impl Operation for CompositionDefine {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "composition_define"
     }
@@ -226,9 +231,6 @@ impl Operation for CompositionDefine {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        state_json(ctx, after.get("id")?.as_str()?)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { project: ctx.project.clone(), open: ctx.open.clone(), ..Ctx::default() };
@@ -315,6 +317,11 @@ impl CompositionSetEnvelope {
 }
 
 impl Operation for CompositionSetEnvelope {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "composition_set_envelope"
     }
@@ -342,9 +349,6 @@ impl Operation for CompositionSetEnvelope {
                 "size": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "Bounded only: [width, height, depth] in metres. Omitted, it is fitted to the members."}
             }
         })
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        state_json(ctx, after.get("id")?.as_str()?)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { project: ctx.project.clone(), open: ctx.open.clone(), ..Ctx::default() };
@@ -418,6 +422,11 @@ impl CompositionRename {
 }
 
 impl Operation for CompositionRename {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "composition_rename"
     }
@@ -444,9 +453,6 @@ impl Operation for CompositionRename {
                 "name": {"type": "string", "description": "Its new name, forced to snake_case per `/` segment (`Town/Big Hall` becomes `town/big_hall`). It must not be empty or another composition's. Every map that stamps the composition follows."}
             }
         })
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        state_json(ctx, after.get("id")?.as_str()?)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let (from, to) = Self::checked(ctx, params)?;
