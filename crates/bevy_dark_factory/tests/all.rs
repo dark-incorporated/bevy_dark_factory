@@ -928,3 +928,4 @@ mod the_sweep_of_layout_scales_keeps_the_floor;
 mod the_floor_is_on_a_control_before_its_first_layout;
 mod the_bars_are_one_line;
 mod the_right_dock_follows_the_selection;
+mod the_pie_dims_a_verb_that_does_not_apply;
