@@ -315,7 +315,7 @@ impl Workspace {
     /// Map and World are the two whose view of the map belongs to the person: they look through the
     /// same viewport at the same room, and where they had it is where they want it back. Kit and
     /// Animation own a stage camera that rewrites the rig on a tab change
-    /// ([`crate::tiles::stage_camera`]), so a camera kept for them would be a value their own system
+    /// (`tiles::stage_camera`), so a camera kept for them would be a value their own system
     /// overwrites on arrival — kept and put back, which is a stale view nobody asked for.
     ///
     /// A workspace that shows no map holds nothing, because `view::Rig` is not its view at all.

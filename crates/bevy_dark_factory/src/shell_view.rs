@@ -37,7 +37,7 @@
 //! (G-77, #88), triggered on the split: the one path the divider's own Enter, South button and double press take, so
 //! `collapse_the_left_pane` synthesises no key and reaches into nothing of gooey's.
 //!
-//! **Except on a committed press on the shell's scope** (UX-27, #748): [`land_the_committed_press`] takes that glide
+//! **Except on a committed press on the shell's scope** (UX-27, #748): `land_the_committed_press` takes that glide
 //! off in the frame it was made, so Look and the way back are one frame like reduced motion. Only `zen` counts — a
 //! `Cmd+B` press, a drag, the peek and the divider's own Enter keep their slide.
 //!
