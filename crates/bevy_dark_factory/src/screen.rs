@@ -531,6 +531,9 @@ door_state![
     // The audio panel's buses, cues and selection (S-01): a view of this door's project's sound.
     #[cfg(feature = "bevy_siren")]
     crate::audio_panel::AudioPanel,
+    // The semantic panel's description, lists, anchor and palette (bevy_siren#32): read back from this door's project file.
+    #[cfg(feature = "bevy_siren")]
+    crate::semantic_panel::SemanticPanel,
 ];
 
 /// **Despawn every root a screen could have spawned.** The one implementation, called by both
@@ -1124,6 +1127,10 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // this door's `family/bevy_siren.yaml`, and another project's sound is another file.
     #[cfg(feature = "bevy_siren")]
     ("bevy_dark_factory::audio_panel::AudioPanel", Ownership::Workspace),
+    // **`Workspace`, like the audio panel it sits beside**: the anchor and the palette are read from this door's
+    // `family/bevy_siren.yaml`, and the lists and the library are this project's.
+    #[cfg(feature = "bevy_siren")]
+    ("bevy_dark_factory::semantic_panel::SemanticPanel", Ownership::Workspace),
     // **`Session`, not `Door`**: the icon sheet is decoded from the binary (`icons::ATLAS_PNG`) once and
     // its handles live in `Assets`, which outlives a door switching. Decoding it again on every door
     // would leak one image per switching.
