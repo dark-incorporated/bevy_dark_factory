@@ -101,7 +101,10 @@ impl DataSet {
                 "value": data_files::leaf_json(&old).unwrap_or(serde_json::Value::Null),
                 "restore": old,
             })),
-            after: Some(json!({"file": p.file, "text": new})),
+            // **The file it wrote, by the path its footprint names**, so the ground an undo compares is
+            // the file on disk: a hand edit between the change and its undo is caught by the same
+            // generic check every other operation's ground gets (`ground_of`, #737's regressions).
+            after: Some(json!({"file": p.file, "path": shown, "text": new})),
         })
     }
 }

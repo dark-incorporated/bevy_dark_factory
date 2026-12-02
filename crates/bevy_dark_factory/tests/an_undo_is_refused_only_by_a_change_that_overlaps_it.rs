@@ -293,3 +293,58 @@ fn a_line_declares_its_footprint_from_its_own_record() {
     let empty = plan_set.footprint(&find(&op_id(&plan)), &map);
     assert!(empty.is_nothing(), "a plan entry declares an empty footprint, and declares {empty:?}");
 }
+
+/// **An edit the log does not hold blocks the undo of the row it changed, and an edit of another row
+/// does not** (#737's regressions: the second guard came back from the one declaration).
+///
+/// The overlap walk catches a newer *logged* change. It cannot catch the watcher adopting a map file
+/// edited in a text editor: that change is real ground and no line records it. So the ground the line
+/// recorded in `after` is compared with the ground as it stands, and only that ground — an edit 14 m
+/// away is another row and does not refuse this one.
+#[test]
+fn an_edit_outside_the_log_blocks_the_row_it_changed_and_not_another_rows_undo() {
+    let mut app = editor("overlap_outside");
+    let (fence, ids) = a_fence(&mut app);
+    let one = ids.first().expect("the fence laid rows").clone();
+    let far = {
+        let map = &app.world().resource::<OpenMap>().map;
+        let fence_cells: Vec<(i32, i32)> = ids
+            .iter()
+            .filter_map(|id| map.placements.iter().find(|p| &p.id == id))
+            .map(|p| ((p.at.0).floor() as i32, (p.at.1).floor() as i32))
+            .collect();
+        map.placements
+            .iter()
+            .find(|p| !fence_cells.contains(&((p.at.0).floor() as i32, (p.at.1).floor() as i32)))
+            .map(|p| p.id.clone())
+            .expect("the fixture places a lamp away from the fence")
+    };
+
+    // **A hand edit of a row the fence never touched**: the lamp, moved in memory as the watcher
+    // adopts it. The log has no line for it.
+    {
+        let map = &mut app.world_mut().resource_mut::<OpenMap>().map;
+        if let Some(p) = map.placements.iter_mut().find(|p| p.id == far) {
+            p.at = (p.at.0 + 0.5, p.at.1);
+        }
+    }
+    let landed = undo(&mut app, &fence);
+    assert_eq!(landed["outcome"], "applied", "an edit of another row refused the fence's undo: {landed}");
+    assert!(fence_ids(&app).is_empty(), "the fence's undo left pieces standing");
+
+    // **A hand edit of a row the fence did touch** refuses it, and the refusal says so.
+    let mut app = editor("overlap_outside_near");
+    let (fence, ids) = a_fence(&mut app);
+    let one = ids.first().expect("the fence laid rows").clone();
+    {
+        let map = &mut app.world_mut().resource_mut::<OpenMap>().map;
+        if let Some(p) = map.placements.iter_mut().find(|p| p.id == one) {
+            p.at = (p.at.0 + 0.5, p.at.1);
+        }
+    }
+    let back = undo(&mut app, &fence);
+    assert_eq!(back["outcome"], "refused", "the undo overwrote an edit it did not know about: {back}");
+    let why = back["refusal"].as_str().unwrap_or_default();
+    assert!(why.contains("outside"), "the refusal does not say the ground changed outside the log: {why}");
+    assert_eq!(fence_ids(&app).len(), ids.len(), "a refused undo changed the map");
+}
