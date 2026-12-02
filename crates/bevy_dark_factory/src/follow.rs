@@ -1398,7 +1398,7 @@ fn take_the_follow_request(
     // **The map's own open-frame must not fight this one.** `frame_map_on_open` frames the whole map
     // once per door entry; a change that arrives just after a switching would be framed by the follow
     // and then overwritten by the whole map.
-    framing.settle();
+    framing.settle_for(&open.map_path);
     if lands {
         // `apply_frame` wrote the destination, and reduced motion means it is already there.
     } else {

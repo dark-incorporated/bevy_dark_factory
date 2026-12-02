@@ -10,6 +10,8 @@ The editor has ten **workspaces**, one job each: **Project** (the project's maps
 
 Some tables below say a panel of a workspace: the Meshes, Tiles and Compose panels are the Kit workspace's, and the Anim panel is the Animation workspace's rig bench.
 
+**Map and World each remember the camera you left them at.** Zoom into a room on Map, press `Cmd+4` for Kit and `Cmd+2` back, and the room is where you left it. The two workspaces are kept apart, so panning on World does not move the Map's view either, and each map has its own: switch maps, or open one from its tab, and you start where you were last on that map. Kit and Animation set the camera themselves (a mesh stage, the rig bench), so they start at their own place every time. `Cmd+[` still walks back through views if you want an earlier one.
+
 A piece is one placed item on a map. A composition is a named group of pieces that you place as one. A kit is the set of meshes, tiles, and compositions you make once and reuse.
 
 The "Works when" column names the state the editor must be in:
@@ -74,7 +76,7 @@ These keys work in every workspace.
 | `Shift+Cmd+K` | Any time | Clear the terminal (`Shift+Ctrl+K` elsewhere). Not plain `Cmd+K`, which is the command palette on both platforms: `Modifiers::PRIMARY` is `Cmd` on a Mac and `Ctrl` elsewhere, so a clear on plain `Ctrl+K` would run the palette as well. |
 | `Shift+Cmd+Backquote` | Any time | Close the terminal's active tab, keeping the shell alive in the list. |
 | `Cmd+P` | Any time | Go to anything: one finder over everything the project names. `>` first searches commands. |
-| `Cmd+[` / `Cmd+]` | Any time | Back and forward across workspaces and camera positions, up to 100 places (the mouse's back and forward buttons do the same). |
+| `Cmd+[` / `Cmd+]` | Any time | Back and forward across workspaces and camera positions, up to 100 places (the mouse's back and forward buttons do the same). A switch between workspaces is a place, so Back also walks the windows you came through. |
 | `Cmd+W` | Any time | Close the active document tab (`Ctrl+W` elsewhere). `Shift+Cmd+T` opens the one you closed last. |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Any time, with more than one tab | Cycle to the next tab, or with Shift to the previous one. The chord is Ctrl on every platform, because `Cmd+Tab` belongs to the operating system's own window switcher. |
 | `Cmd+C` | Any time | Copy this tab's text. |
