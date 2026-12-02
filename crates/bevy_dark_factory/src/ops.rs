@@ -677,8 +677,9 @@ impl Footprint {
     ///
     /// **The words a refusal reads**: a library piece is named as a piece (`site/wall`), a pack as a
     /// pack, a map row as a placement, a grid cell as a cell and a project file as a file. The
-    /// prefixes that keep the three row namespaces apart ([`LIBRARY_ROW_PREFIX`],
-    /// [`PACK_ROW_PREFIX`]) are not shown: they are how a footprint stays unambiguous, not what a
+    /// prefixes that keep the three row namespaces apart (`library:` before a piece's id, `pack:`
+    /// before a pack's, nothing before a map row's; the crate-private constants `LIBRARY_ROW_PREFIX`
+    /// and `PACK_ROW_PREFIX`) are not shown: they are how a footprint stays unambiguous, not what a
     /// person is told.
     pub fn shares_with(&self, other: &Footprint) -> Option<String> {
         match (self, other) {
