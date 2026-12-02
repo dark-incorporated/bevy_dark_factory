@@ -380,6 +380,8 @@ fn layout(category: &str, registry: &[Command], recent: Vec<PathBuf>, arrangemen
         slots.push(Slot::ActivityBar);
         slots.push(Slot::LeftPanel);
         slots.push(Slot::Zen);
+        slots.push(Slot::Verb(AppVerb::ClassicLayout));
+        slots.push(Slot::Verb(AppVerb::FoldRightPanel));
         slots.push(Slot::Verb(AppVerb::ShowProblems));
         slots.push(Slot::Verb(AppVerb::MaximiseTerminal));
         slots.push(Slot::ReloadPanel);
