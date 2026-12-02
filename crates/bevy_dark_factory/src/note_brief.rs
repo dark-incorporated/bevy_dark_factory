@@ -161,6 +161,10 @@ fn focused(anchor: &Anchor, map: &Map, library: Option<&blueprint_model::library
         Subject::Cell(x, z) => json!({"cell": [x, z]}),
         Subject::Region { rect } => json!({"region": {"rect": rect}}),
         Subject::StyleArea(path) => json!({"style_area": path}),
+        // **A Kit row's anchor** (#732): the piece the note names, which no placement on the map need
+        // stand for. The brief says so in the subject's own key; an agent reads the id and works the
+        // library, which is what the note gave it.
+        Subject::LibraryPiece(id) => json!({"library_piece": id}),
     };
     let role = match anchor.role {
         Role::Change => "change",

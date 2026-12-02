@@ -1,12 +1,40 @@
 #!/bin/bash
 # launch.sh <host> <cluster> <base-ref> <brief-file>
 # launch.sh --job <host> <name> <base-ref> <cmd-file>
+# launch.sh --print-job-command <host> <cluster>
 # Opens one omp worker on DeepSeek in herdr, in its own worktree and branch fleet/<cluster>; --job runs a shell command
 # instead. <host> is a fleet host (big, bmb, big_mac) that is also an ssh alias; deploy.py places the worker. A host
 # carries several workers (owner, 2026-12-01): FLEET_HOST_SLOTS says how many, default 1, and a host at its slots
-# exits 1 before creating anything.
+# exits 1 before creating anything. --print-job-command prints the line a job runs on a host and stops, so the test can
+# pin it without a host.
 set -euo pipefail
 DEPLOY_TOOL=tools/loop/fleet/deploy.py
+
+# **The line a job runs on <host> for <cluster>, as that host's bash receives it: exactly one `bash` in front of the
+# script path** (#735). On big that `bash` sits inside `gpu-tenant capped`, which is swap-bound: a heavy command takes
+# the shared lock and a RAM cap. A second `bash` outside it made big's line `bash flock -s /tmp/fleet/big-heavy.lock
+# gpu-tenant capped ...`, and bash answered 126 by trying to run the flock binary as a script, so no job had ever run on
+# big through this path.
+job_command() {
+  case "$1" in
+  big)
+    # $VAR, never ${VAR}, in a capped command: systemd-run expands ${...} itself (brief rule 2, which deploy.py writes
+    # into every big worker's EXTRA section), so the line is printed with no `${` in it at all.
+    printf 'flock -s /tmp/fleet/big-heavy.lock gpu-tenant capped --who ux-%s@big --mem 12G -- bash /tmp/fleet/job-%s.sh\n' "$2" "$2"
+    ;;
+  *)
+    printf 'bash /tmp/fleet/job-%s.sh\n' "$2"
+    ;;
+  esac
+}
+
+# A test's door to the line above: it prints and stops, before the FLEET_DEPLOY guard can refuse and before anything
+# touches ssh, scp or hc.
+if [ "${1:-}" = --print-job-command ]; then
+  [ $# -eq 3 ] || { echo "usage: launch.sh --print-job-command <host> <cluster>" >&2; exit 2; }
+  job_command "$2" "$3"
+  exit 0
+fi
 # One path: a worker is launched through /fleet-deploy, which places it on a host with a free slot and records it.
 [ "${FLEET_DEPLOY:-}" = 1 ] || {
   echo "launch.sh runs through /fleet-deploy ($DEPLOY_TOOL up); FLEET_DEPLOY is unset" >&2
@@ -85,16 +113,12 @@ if [ "$job" = 1 ]; then
   ssh "$host" "printf '%s\n' $cluster > /tmp/fleet/brief-$cluster.md"
   # The command travels as a file, not as a quoted string: a command holding a single quote cannot survive `bash -c`.
   scp -q "$cmdfile" "$host:/tmp/fleet/job-$cluster.sh"
-  cmd="/tmp/fleet/job-$cluster.sh"
-  if [ "$host" = big ]; then
-    # big is swap-bound: a heavy command takes the shared lock and a RAM cap. $VAR, never ${VAR}: systemd-run expands
-    # ${...} itself (brief rule 2, which deploy.py writes into every big worker's EXTRA section).
-    cmd="flock -s /tmp/fleet/big-heavy.lock gpu-tenant capped --who ux-$cluster@big --mem 12G -- bash $cmd"
-  fi
+  # The host's bash runs the line job_command built, and no `bash` is put in front of it a second time (#735).
+  cmd=$(job_command "$host" "$cluster")
   # shellcheck disable=SC2016  # $HOME is expanded by the host's bash, not here
   env='export CARGO_TARGET_DIR=$HOME/.cargo-target-fleet/'"$cluster"' CARGO_INCREMENTAL=1 RUSTC_WRAPPER= CARGO_BUILD_JOBS=8 PATH=/opt/homebrew/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH'
   hc run --on "$host" --bg --no-parent --no-notify --outlive-parent --name "j$cluster" --cwd "$worktree" -- \
-    bash -lc "$env; bash $cmd; rc=\$?; echo \"FLEET-RESULT $cluster FINISHED rc=\$rc\" >> /tmp/fleet/result-$cluster.md" || {
+    bash -lc "$env; $cmd; rc=\$?; echo \"FLEET-RESULT $cluster FINISHED rc=\$rc\" >> /tmp/fleet/result-$cluster.md" || {
     echo "job $cluster started on $host but is not shown in Herdr: hc run failed" >&2; exit 1
   }
   echo "launched job $cluster on $host worktree $worktree"

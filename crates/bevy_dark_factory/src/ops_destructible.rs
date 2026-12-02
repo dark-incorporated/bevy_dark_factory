@@ -149,6 +149,11 @@ impl DestructibleSet {
 }
 
 impl Operation for DestructibleSet {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "destructible_set"
     }
@@ -254,6 +259,11 @@ impl DestructibleHit {
 }
 
 impl Operation for DestructibleHit {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "destructible_hit"
     }

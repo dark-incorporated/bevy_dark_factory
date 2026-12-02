@@ -7,7 +7,7 @@ One manager and several workers work a cluster of related issues at once. The ma
 ## Commands
 
 ```sh
-python3 tools/loop/fleet/deploy.py hosts                              # cores, RAM, free disk, busy workers, free slots, Herdr probe
+python3 tools/loop/fleet/deploy.py hosts [<lanes.json>]              # cores, RAM, free disk, busy workers, free slots, Herdr probe
 python3 tools/loop/fleet/deploy.py up <lanes.json> [--dry-run]        # place and launch every ready entry
 python3 tools/loop/fleet/deploy.py mark <lanes.json> <name> finished|merged|stopped
 python3 tools/loop/fleet/deploy.py reap <lanes.json>                  # remove finished entries' worktrees, branches, target dirs, files and Herdr presence
@@ -17,7 +17,9 @@ tools/loop/fleet/watch.sh             # blocks for the next FLEET-ISSUE / FLEET-
 
 `watch.sh` prints `DEAD <host> <cluster>` and exits 0 when a worker with no `FLEET-RESULT` has had `agent_not_found` from `herdr agent get` for three polls: the herdr session restarted, the agent is gone, and whatever it never committed is still in its worktree. An answer that is not JSON at all (ssh or herdr unreachable, a timeout) says nothing about the agent, moves no counter and prints nothing, so a network outage never marks a lane dead. `STALL`, for a live agent whose revision has not moved for six polls, is unchanged.
 
-**The lanes file** is JSON: `{"integ": {"<owner/repo>": "<ref>"}, "entries": [...]}`. An entry has a `name` (lower-case letters only; the herdr agent is `w<name>`), a `kind`, the `repo` it works in, its `issues`, the entries it `needs` (it waits until each is `merged` or `reaped`; a task or a job it needs is `finished`), a `base` ref (`integ[repo]`, else `origin/main`), an `extra` file appended to its brief, a `light` flag, and its `state` (`queued`, `launched`, `finished`, `merged`, `stopped`, `reaped`) with the `host` and time it was launched. `deploy.py` refuses a file with a duplicate name, a `needs` naming no entry, or an unknown state, naming the entry (exit 2).
+**The lanes file** is JSON: `{"integ": {"<owner/repo>": "<ref>"}, "slots": {"<host>": <count>}, "entries": [...]}`. An entry has a `name` (lower-case letters only; the herdr agent is `w<name>`), a `kind`, the `repo` it works in, its `issues`, the entries it `needs` (it waits until each is `merged` or `reaped`; a task or a job it needs is `finished`), a `base` ref (`integ[repo]`, else `origin/main`), an `extra` file appended to its brief, a `light` flag, an optional `where` host it must run on, and its `state` (`queued`, `launched`, `finished`, `merged`, `stopped`, `reaped`) with the `host` and time it was launched. `deploy.py` refuses a file with a duplicate name, a `needs` naming no entry, an unknown state, a `slots` or `where` naming no fleet host, or a slot count that is not a whole number from 1 to 8, naming the entry or the key (exit 2, before a host is probed or anything is launched).
+
+`slots` and `where` are the director's two levers over placement (owner, 2026-12-01). `slots` replaces the cap of each host it names, for that run, in every verb that reads the file (`up`, `mark`, `reap`) and in `hosts <lanes.json>`, whose table prints the effective `max`; a host it does not name keeps its cap from `HOSTS`, and the disk rule still caps it. `where` pins one entry — a `job` as much as a lane or a task — to one host: it waits there while that host is full even when another host is empty, `up` prints `waiting for <host>: <names>` beside its `queued:` line, and `up --dry-run` shows the pinned host in its plan. An entry with no `where` is placed as before, and a `needs` list gates a pinned entry exactly as it gates any other. Both are optional: a file with neither places exactly as before.
 
 **Three kinds of entry.**
 
@@ -31,7 +33,7 @@ tools/loop/fleet/watch.sh             # blocks for the next FLEET-ISSUE / FLEET-
 
 Slots per host, from `HOSTS` in `deploy.py` (owner, 2026-12-01: maximize parallelism, compute must not be the constraint; this replaces the one-worker-per-machine rule of 2026-11-09): big 3, bmb 2, big_mac 2. mac_air carries none: it runs the director, the integration worktree, the gate and the release runner, and its `hc` core cannot register terminals.
 
-A host's free slots are `min(max - busy, (free disk GB - 30) // 50)`. A worker is busy while its brief has no `FLEET-RESULT` line, a Night Shift lane's target dir measured 15 to 49 GB (hence 50), and 30 GB stays free for the host. A host whose Herdr probe fails has no slots. `launch.sh` re-counts on the host and exits 1 with `host full: <n> of <slots> slots (<names>)` when the host is at its slots. A worker stopped by hand gets `FLEET-RESULT <name> STOPPED <head sha>` appended by the manager, then `deploy.py mark <name> stopped`.
+A host's free slots are `min(max - busy, (free disk GB - 30) // 50)`. A lanes file's `slots` map replaces `max` for the hosts it names (a whole number from 1 to 8; anything else stops the verb, exit 2), so a host with room can be given a lane without editing `deploy.py`. A worker is busy while its brief has no `FLEET-RESULT` line, a Night Shift lane's target dir measured 15 to 49 GB (hence 50), and 30 GB stays free for the host. A host whose Herdr probe fails has no slots. `launch.sh` re-counts on the host and exits 1 with `host full: <n> of <slots> slots (<names>)` when the host is at its slots. A worker stopped by hand gets `FLEET-RESULT <name> STOPPED <head sha>` appended by the manager, then `deploy.py mark <name> stopped`.
 
 ## Watching
 

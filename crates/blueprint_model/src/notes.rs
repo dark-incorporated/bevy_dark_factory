@@ -58,6 +58,11 @@ pub enum AnchorKind {
     Region,
     /// A style area of the design tree ([`Subject::StyleArea`]).
     StyleArea,
+    /// A library piece, which is what a Kit row shows ([`Subject::LibraryPiece`]).
+    ///
+    /// **Spelled `library_piece` in the file**, the same reason `style_area` is: `rename_all` lowercases a
+    /// variant's whole name, and a snake_case key is what the tool schema and the docs say.
+    LibraryPiece,
 }
 
 impl AnchorKind {
@@ -68,6 +73,7 @@ impl AnchorKind {
             Subject::Cell(..) => AnchorKind::Cell,
             Subject::Region { .. } => AnchorKind::Region,
             Subject::StyleArea(_) => AnchorKind::StyleArea,
+            Subject::LibraryPiece(_) => AnchorKind::LibraryPiece,
         }
     }
 
@@ -79,13 +85,13 @@ impl AnchorKind {
             AnchorKind::Cell => "cell",
             AnchorKind::Region => "region",
             AnchorKind::StyleArea => "style_area",
+            AnchorKind::LibraryPiece => "library_piece",
         }
     }
 
     /// The kind a caller's word names, or `None` for a word that is not one of the four.
     pub fn named(word: &str) -> Option<AnchorKind> {
-        [AnchorKind::Placement, AnchorKind::Cell, AnchorKind::Region, AnchorKind::StyleArea]
-            .into_iter()
+        AnchorKind::ALL.into_iter()
             .find(|k| k.id() == word)
     }
 
@@ -96,7 +102,13 @@ impl AnchorKind {
     /// a test walks, and `every_kind_is_in_all_and_round_trips_through_its_word` in
     /// `operations_fit_what_was_pointed_at` holds it to `of`: every variant's `of` is a member of `ALL`, and every
     /// member's `id` names it back (#725 review, item 4).
-    pub const ALL: [AnchorKind; 4] = [AnchorKind::Placement, AnchorKind::Cell, AnchorKind::Region, AnchorKind::StyleArea];
+    pub const ALL: [AnchorKind; 5] = [
+        AnchorKind::Placement,
+        AnchorKind::Cell,
+        AnchorKind::Region,
+        AnchorKind::StyleArea,
+        AnchorKind::LibraryPiece,
+    ];
 }
 
 /// **What an anchor points at.**
@@ -128,6 +140,15 @@ pub enum Subject {
     /// variant's whole name, and a snake_case key is what the tool schema, the bundle and the docs say.
     #[serde(rename = "style_area")]
     StyleArea(String),
+    /// **A library piece, by the id the library names it by**, as [`crate::library::Library::get`] does.
+    ///
+    /// This is what a **Kit row shows** (#732): the shelf lists the pieces a kit can place, and a person
+    /// pointing at one is pointing at the piece's own definition — its mesh, its width, its description —
+    /// and not at any one placement of it. Adding `LibraryPiece` left every other variant untouched, so the
+    /// notes file's `version` stays 2; an older build meets the key and refuses the file by name rather
+    /// than guessing, which `docs/guide/data-files.md` records.
+    #[serde(rename = "library_piece")]
+    LibraryPiece(String),
 }
 
 /// **What the person wants done with an anchor.**
@@ -172,6 +193,7 @@ impl Anchor {
             Subject::Cell(x, z) => format!("cell ({x},{z})"),
             Subject::Region { rect } => format!("region [{}, {}, {}, {}]", rect[0], rect[1], rect[2], rect[3]),
             Subject::StyleArea(a) => format!("style area {a}"),
+            Subject::LibraryPiece(p) => format!("library piece {p}"),
         };
         match self.role {
             Role::Change => format!("change {what}"),
@@ -193,7 +215,8 @@ impl Subject {
                 Some([x0, z0, x0 + t, z0 + t])
             }
             Subject::Region { rect } => Some(*rect),
-            Subject::StyleArea(_) | Subject::Placement(_) => None,
+            // A library piece is a definition in the kit, not ground: it stands nowhere until it is placed.
+            Subject::StyleArea(_) | Subject::Placement(_) | Subject::LibraryPiece(_) => None,
         }
     }
 
@@ -201,6 +224,15 @@ impl Subject {
     pub fn placement(&self) -> Option<&str> {
         match self {
             Subject::Placement(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// **The library piece id this subject names**, when it names one (#732), which is what the fence holds
+    /// an agent's library write against.
+    pub fn library_piece(&self) -> Option<&str> {
+        match self {
+            Subject::LibraryPiece(p) => Some(p),
             _ => None,
         }
     }
@@ -530,8 +562,13 @@ pub struct Change {
     /// these is the model the person is matching, so the change is refused: moving the model breaks the
     /// thing it was going to be matched against.
     pub placements: Vec<String>,
-    /// Pieces it adds, removes or moves.
+    /// How many pieces it adds, removes or moves.
     pub pieces: usize,
+    /// **The library pieces it writes**, by id (#732): the `id` a `piece_*` or `label_*` change records
+    /// its state with — the operations `ops::families` names for `library_piece`, which is the same list
+    /// the fence asks. A note that points at a library piece admits a write to it and refuses a write to
+    /// any other, so this is the library half of the same account `cells` and `placements` keep for the map.
+    pub library_pieces: Vec<String>,
     /// Ids of pieces it removes that a person placed (the operation log's author says so).
     pub person_placed: Vec<String>,
     /// What the note asks for that the kit cannot supply, when the agent found something.
@@ -594,12 +631,23 @@ pub struct Footprint {
     pub op: String,
     pub placements: Vec<String>,
     pub cells: Vec<(i32, i32)>,
+    /// **The library pieces the operation wrote**, by id (#732), read from the `library:<id>` rows of
+    /// the line's own declared footprint (#737) — the same declaration the undo guard reads. A note's
+    /// work on a piece blocks a later change to the same piece, which the placement and cell lists
+    /// cannot see: a `piece_set_width` names no placement at all.
+    pub library_pieces: Vec<String>,
 }
 
 impl Footprint {
     fn shares_with(&self, other: &Footprint) -> Option<String> {
         if let Some(p) = self.placements.iter().find(|p| other.placements.contains(p)) {
             return Some(format!("placement {p}"));
+        }
+        // **A library piece shares with a library change and nothing else** (#732): a placement's own
+        // `after["id"]` is a placement id, so its `pieces` is empty by construction (the footprint asks
+        // the registry), and the two lists are never mistaken for each other.
+        if let Some(p) = self.library_pieces.iter().find(|p| other.library_pieces.contains(p)) {
+            return Some(format!("library piece {p}"));
         }
         self.cells.iter().find(|c| other.cells.contains(c)).map(|(x, z)| format!("cell ({x},{z})"))
     }
@@ -1411,6 +1459,14 @@ impl Notes {
                 "notes: {id}: {anchor} is a Like anchor, the model the person is matching, so it is read and not written; nothing was changed"
             ));
         }
+        // **A library write's ground is the piece it names** (#732), and it has none of the map's: a
+        // `piece_set_note` changes no row, no cell and no carve, so without this the fence would read an
+        // empty `Change` and wave the write through while the note names some other piece. Every piece
+        // the change writes must be a `Change` anchor on this note; one the note does not name is outside
+        // it, the same way a placement standing past the margin is.
+        if let Some(why) = library_outside(id, note, &change.library_pieces) {
+            return Err(why);
+        }
         let reach = note.reach_cells();
         if let (Some((x0, z0, x1, z1)), Some((rx0, rz0, rx1, rz1))) = (change.cells, reach)
             && (x0 < rx0 || z0 < rz0 || x1 > rx1 || z1 > rz1)
@@ -1632,6 +1688,31 @@ fn carves_outside(id: &str, note: &Note, carves: &[[f32; 6]]) -> Option<String> 
     None
 }
 
+/// **The refusal when a library write names a piece the note does not give it** (#732), or `None` when
+/// every piece the change writes is a [`Role::Change`] anchor of the note.
+///
+/// A note that names no library piece refuses every library write, because the note gave the agent
+/// something else: a person who marked a wall on the map did not hand over the kit. A note that names one
+/// admits writes to that one and no other — the kit is bigger than the thing the person pointed at.
+fn library_outside(id: &str, note: &Note, written: &[String]) -> Option<String> {
+    let given: Vec<&str> = note.change_anchors().filter_map(|a| a.subject.library_piece()).collect();
+    let outside: Vec<&str> =
+        written.iter().map(String::as_str).filter(|p| !given.iter().any(|g| g == p)).collect();
+    if outside.is_empty() {
+        return None;
+    }
+    let named = if given.is_empty() {
+        "the note names no library piece".to_owned()
+    } else {
+        format!("the note names {}", given.join(", "))
+    };
+    Some(format!(
+        "notes: {id} does not give this write {}: {named}, so it is outside the note; nothing was changed. \
+         A person points a note at a library piece from a Kit row, or widens it to one.",
+        outside.join(", ")
+    ))
+}
+
 /// **The [`Role::Like`] anchor a change would write, in words** (#705), or `None` when it touches none.
 ///
 /// A Like anchor is touched three ways, and the first that matches is named:
@@ -1657,6 +1738,11 @@ fn touched_like(note: &Note, change: &Change) -> Option<String> {
                         return Some(anchor.said());
                     }
                 }
+            }
+            // **A library piece is a Like when a library write names it** (#732): the model is the piece
+            // the person is matching, and changing its mesh or its width changes the thing to be matched.
+            Subject::LibraryPiece(p) if change.library_pieces.iter().any(|q| q == p) => {
+                return Some(anchor.said());
             }
             // **A style area is named but not yet measured**: its rectangle is its `area.yaml` in the
             // design tree, and no operation that writes one is fenced here (the fence covers the map's

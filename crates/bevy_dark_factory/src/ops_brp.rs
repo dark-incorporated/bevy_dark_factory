@@ -1434,9 +1434,12 @@ struct Loaded<'w> {
     /// and the ledger asks for that picture then, so the note reads it here rather than asking for a second
     /// readback of the same frame. A read, so it belongs in this bundle and not in the seventeenth parameter.
     turns: Option<Res<'w, crate::turn_ledger::TurnLedger>>,
+    /// **Which seed the running skin derives from, and the last one's failing pairs** (UX-33, #754): a read, so
+    /// it belongs here beside the reloads it is decided with, not in a parameter of its own.
+    seed: Option<Res<'w, crate::style::SeedState>>,
     /// **The person's attention** (UX-30, #751): the follow's one answer to *"is the person using the
     /// view"*, what is locked and selected, and whether the chrome has receded. A bundle of its own
-    /// because Bevy admits sixteen parameters to a `SystemParam` and this is already at thirteen.
+    /// because Bevy admits sixteen parameters to a `SystemParam` and this is already at fifteen.
     attention: Attention<'w>,
 }
 
@@ -1533,7 +1536,7 @@ fn editor_state(
     #[cfg(feature = "bevy_elements")] clock: Option<Res<bevy_elements::WorldClock>>,
     #[cfg(feature = "bevy_elements")] scrub: Option<Res<crate::environment::ClockScrub>>,
 ) -> Result<Value, String> {
-    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns, attention } = loaded;
+    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns, attention, seed } = loaded;
     // **Is the workbench the screen?** Read once, because two fields ask it: `screen` names the screen and
     // `mode` only means anything while this holds (#601).
     // **The viewport is the marked node; the window is the widest unmarked one** ([`measure_rects`], the
@@ -1901,6 +1904,11 @@ fn editor_state(
         // **The editor's own verdicts** on the files it watches and draws (#200, H3): `{ok, seq, kinds}`,
         // one entry per file with its kind, path, `applied` or `refused`, and the field and reason.
         "reloads": reloads.as_deref().map_or(Value::Null, |r| r.state_json()),
+        // **The skin a seed derives, and the pairs a refused one named** (UX-33, #754): `{seed, refused}`. `seed`
+        // is the three colours the running skin was derived from, or null while the sheet's literal colours are
+        // drawn; `refused` lists every failing pair (`text on surface 3.9:1`) the last seed named. Null with no
+        // style plugin, the same answer every resource here gives a harness without one.
+        "skin": seed.as_deref().map_or(Value::Null, crate::style::SeedState::json),
         // **What became of each file's latest edit, as a running game says it** (#203, H6): `{now_unix_ms,
         // game: {connected, watching, at_unix_ms, seq}, files}`, one entry per file of the open project with its
         // kind, path, `state` (`no_game_connected`, `pending`, `game_applied`, `game_refused`,
@@ -3529,13 +3537,31 @@ fn undo_by_id(p: UndoParams, person: bool, world: UndoWorld) -> Result<Value, St
     }
     // An undo of a `style_edit` writes the person's store for the text it puts back, so it is told where the store is.
     ctx.trust_file = gates.trust_file(state.as_deref().and_then(|s| s.trust.file.as_deref()));
-    let undone = match rows_refusal(state.as_deref(), &ctx, p.operation_id.as_deref()) {
-        Some(refusal) => Err(refusal),
-        None => ops::undo_by(
-            &mut ctx,
-            p.operation_id.as_deref(),
-            if person { ops::route::JOURNAL_ROW } else { ops::route::AGENT_BY_ID },
-        ),
+    // **A journal row's Undo is drawn on the one step that can be taken back** (`journal.undoable`,
+    // `undo_target(ctx, None)`). A press naming any other step is a press on a drawing the log has moved
+    // past — a change landed after the row was drawn — so it is refused rather than taking back a step
+    // the person did not point at. This is a rule of *the control*, not a second declaration of ground:
+    // Cmd+Z asks for the newest and a named undo by id is the agent's, and neither takes this path.
+    let undone = if person {
+        match ops::undo_target(&ctx, None) {
+            Ok(plan) if p.operation_id.as_deref() == Some(plan.line.operation_id.as_str()) => ops::undo_by(
+                &mut ctx,
+                p.operation_id.as_deref(),
+                ops::route::JOURNAL_ROW,
+            ),
+            Ok(plan) => Err(ops::Refusal::new(format!(
+                "`{}` is not the step the list offers to take back any more: `{}` landed after the \
+                 row was drawn. Press Undo on the newest step, or leave this one as it is.",
+                p.operation_id.as_deref().unwrap_or("that step"),
+                plan.line.operation_id
+            ))),
+            Err(e) => Err(e),
+        }
+    } else {
+        match rows_refusal(state.as_deref(), &ctx, p.operation_id.as_deref()) {
+            Some(refusal) => Err(refusal),
+            None => ops::undo_by(&mut ctx, p.operation_id.as_deref(), ops::route::AGENT_BY_ID),
+        }
     };
     // **The map goes back either way**, so a refused undo leaves the editor holding what it held.
     put_back(&mut project, &mut open, ctx);
@@ -4559,7 +4585,8 @@ impl Plugin for OpsBridgePlugin {
                 "blueprint/operation_undo",
                 "Take one change back by its operation id: the editor dispatches the inverse the \
                  change recorded and appends a new log line naming the line it undoes. Refuses \
-                 when a newer change exists, naming it. Previews unless dry_run is false.",
+                 when a newer change to the same ground exists, naming every one. Previews unless \
+                 dry_run is false.",
             )
             .params(
                 "operation_id: the id to take back; omitted means the newest change not yet \

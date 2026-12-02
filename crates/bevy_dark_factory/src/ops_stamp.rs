@@ -184,6 +184,11 @@ impl StampAdd {
 }
 
 impl Operation for StampAdd {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::row_footprint(line, map)
+        }
+
     fn name(&self) -> &'static str {
         "stamp_add"
     }
@@ -220,11 +225,6 @@ impl Operation for StampAdd {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let ids: Vec<String> =
-            after.get("ids")?.as_array()?.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
-        state_json(ctx, &ids)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { project: ctx.project.clone(), open: ctx.open.clone(), ..Ctx::default() };

@@ -151,6 +151,11 @@ fn note_edit(project: &Project, source: Source, req: &NoteRequest) -> Result<Not
 pub struct PieceSetNote;
 
 impl Operation for PieceSetNote {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::library_piece_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "piece_set_note"
     }
@@ -184,11 +189,6 @@ impl Operation for PieceSetNote {
     /// **An undo's put-back is never a request an agent may send.**
     fn only_as_undo(&self, params: &serde_json::Value) -> bool {
         matches!(note_request(params), Ok(NoteRequest::Restore { .. }))
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let id = after.get("id")?.as_str()?;
-        let d = ctx.project.as_ref()?.measured.descriptors.iter().find(|d| d.id == id)?;
-        Some(json!({"id": d.id, "note": d.note}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let req = note_request(params)?;
@@ -302,6 +302,11 @@ fn width_edit(project: &Project, req: &WidthRequest) -> Result<WidthEdit, Refusa
 pub struct PieceSetWidth;
 
 impl Operation for PieceSetWidth {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::library_piece_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "piece_set_width"
     }
@@ -334,11 +339,6 @@ impl Operation for PieceSetWidth {
     }
     fn only_as_undo(&self, params: &serde_json::Value) -> bool {
         matches!(width_request(params), Ok(WidthRequest::Restore { .. }))
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let id = after.get("id")?.as_str()?;
-        let d = ctx.project.as_ref()?.measured.descriptors.iter().find(|d| d.id == id)?;
-        Some(width_state(d))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let req = width_request(params)?;
@@ -401,6 +401,11 @@ impl PieceEdit {
 }
 
 impl Operation for PieceEdit {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::nothing()
+        }
+
     fn name(&self) -> &'static str {
         "piece_edit"
     }

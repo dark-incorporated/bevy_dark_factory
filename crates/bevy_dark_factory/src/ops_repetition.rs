@@ -108,6 +108,11 @@ fn summary(p: &Plan) -> String {
 pub struct RepetitionVary;
 
 impl Operation for RepetitionVary {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::row_footprint(line, map)
+        }
+
     fn name(&self) -> &'static str {
         "repetition_vary"
     }
@@ -146,19 +151,6 @@ impl Operation for RepetitionVary {
 
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        let open = ctx.open.as_ref()?;
-        Some(json!({"map": open.map.name, "rows": open.map.placements}))
-    }
-
-    /// **Only the rows the change touched**, so an unrelated edit made by hand cannot block the undo.
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let Some(ids) = after.get("ids").and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok()) else {
-            return self.state(ctx);
-        };
-        Some(rows_of(ctx.open.as_ref()?, &ids))
     }
 
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
