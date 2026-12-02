@@ -29,6 +29,8 @@ use crate::chrome::{STEP_PAD, space};
 use crate::view::Rig;
 
 /// How wide the gizmo's box is, and therefore how long an arm can be.
+/// **The compass's square**, px: its own box, and the rect a chip may stand inside without costing
+/// the art a second subtraction (UX-32, #753 counts the holder's chip as a union with this).
 pub const SIZE: f32 = 84.0;
 
 /// How far an unforeshortened arm reaches from the centre. Short of `SIZE / 2` so a label at the

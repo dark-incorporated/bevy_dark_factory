@@ -9,6 +9,10 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ux-32-declared-hold** `04d430cd` A held note rings the pieces its claim declares it will write, with a chip naming the holder *No clip: visible, not yet recorded: fleet worker*
+- **ux-31-look-clears-the-mark** `7bfead95` A Look that lands on a marked piece takes its mark down, as the issue's per-piece seen rule asks *No clip: visible, not yet recorded: fleet worker*
+- **ux-30-framing-waits** `6bd2edf0` An agent's frame waits while the person is using the view, and blueprint_state says what their hands are doing *No clip: visible, not yet recorded: fleet worker*
+- **ux36-places-held** `1fb1b706` A workspace switch keeps the camera you left on Map and World, per map *For you: Zoom into a room, look at another workspace, come back — and the room is still where you left it. Each map remembers its own view.* *No clip: visible, not yet recorded: fleet worker*
 - **ux27-committed-press** `b9d5cf6478` A committed press brings the shell back from Look in the frame it is made, so the map never animates in after a stroke you have already committed *For you: Pressing Look or the Art chip now snaps the editor straight back to its normal layout, with no sliding animation; dragging the divider and Cmd+B still slide.* *No clip: motion only; no visible still to record ahead of the director's capture*
 - **ux26-bands-scope** `711207b994` One key folds the menu bar, the chrome bar, the toolbar and the status band and keeps both docks, so the map takes the bands' room without losing the work *For you: Press Option+Cmd+B (Alt+Ctrl+B on Windows) and the four bars at the top and bottom fold away while your docks, the terminal and the workspace strip stay exactly where they are — so you get more map without losing your work. Press it again and they come back.* *No clip: visible, not yet recorded: fleet worker*
 - **ux732-note-on-a-kit-piece** `69c0a0ad` A note can point at a library piece, picked from a Kit row or the Inspector, and an agent's write to that piece is admitted under a Change anchor *No clip: visible, not yet recorded: fleet worker*

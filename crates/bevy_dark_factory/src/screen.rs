@@ -205,6 +205,31 @@ pub fn close_the_door(world: &mut World) {
         {
             state.on_disk = on_disk;
         }
+        // **The camera the person left in this workspace, back over the reset** (UX-36, #757): `Rig` is
+        // a door resource, so the reset above put it at its opening value and the reset's own framing
+        // flag (`MapFraming`) would then frame the whole map over the person's view. A first arrival at
+        // a workspace — or at a map — has no camera held, so nothing is written and the Map is framed
+        // once, exactly as it was.
+        let landed = world.get_resource_mut::<crate::nav::PlacesHeld>().and_then(|mut held| held.landed());
+        if let Some(workspace) = landed {
+            let map = world.get_resource::<crate::project::OpenMap>().map(|open| open.map_path.clone());
+            let held_camera =
+                world.get_resource::<crate::nav::PlacesHeld>().and_then(|held| held.camera(workspace, map.as_deref()));
+            if let Some(camera) = held_camera {
+                if let Some(mut rig) = world.get_resource_mut::<crate::view::Rig>() {
+                    camera.restore(&mut rig);
+                }
+                // **The one-shot entry frame must not take the camera back**: it runs a frame or two
+                // after the door lands, once the viewport has stopped changing size, and would put the
+                // whole map over the view just restored — the same `MapFraming::settle` the follow and
+                // a walk make.
+                if let (Some(mut framing), Some(map)) =
+                    (world.get_resource_mut::<crate::editor::MapFraming>(), map.as_deref())
+                {
+                    framing.settle_for(map);
+                }
+            }
+        }
         if let Some(receipt) = receipt.filter(|r| !r.is_empty())
             && let Some(mut state) = world.get_resource_mut::<crate::editor::EditorState>()
         {
@@ -298,6 +323,17 @@ pub fn cross(world: &mut World, to: crate::workspace::Workspace) -> Result<(), S
     let mode = world.get_resource::<crate::tiles::Mode>().copied().unwrap_or_default();
     if !to.shows(mode) {
         world.insert_resource(to.opens_on());
+    }
+    // **The camera the person is leaving** (UX-36, #757): recorded here, before the door rebuilds and
+    // resets `Rig`, and put back by `close_the_door` once the door has landed. `PlacesHeld` is a
+    // `Session` resource, so it survives the reset the switch runs.
+    let leaving_rig = world.get_resource::<crate::view::Rig>().map(crate::nav::Camera::of);
+    let leaving_map = world.get_resource::<crate::project::OpenMap>().map(|open| open.map_path.clone());
+    if let Some(mut held) = world.get_resource_mut::<crate::nav::PlacesHeld>() {
+        if let Some(camera) = leaving_rig {
+            held.keep(workspace, leaving_map.as_deref(), camera);
+        }
+        held.arriving(to);
     }
     world.insert_resource(to);
     rebuild_the_door(world);
@@ -418,6 +454,10 @@ door_state![
     // **The outliner's eye** (UI-51, #237): it holds ids of *this map's* placements, so another map's rows
     // must not inherit them.
     crate::outliner::Eyes,
+    // **The marks on the pieces the Night Shift changed** (UX-31, #752): they are *this map's* ids, read
+    // from *this map's* log, so the next workspace fills them from its own log rather than inheriting
+    // underlines for pieces it does not have.
+    crate::marked::Marked,
     crate::outliner::Locks,
     crate::editor::RunDrag,
     crate::editor::RunGhostDrag,
@@ -1004,6 +1044,10 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // bounded at `nav::NAV_HISTORY_MAX` and deliberately not saved. A door change is one of the moves a
     // person wants back, so carrying it across is the whole point.
     ("bevy_dark_factory::nav::History", Ownership::Session),
+    // **`Session`: the camera each workspace was left at** (UX-36, #757). A door change is exactly the
+    // move that reads this value, so a `Door` classification would clear the very thing it exists to
+    // carry — and a workspace's view is where this sitting was looking, not one door's documents.
+    ("bevy_dark_factory::nav::PlacesHeld", Ownership::Session),
     // **`Session`**: which inspector heading was last brought into view is where the person's eye
     // was sent, not a fact about this door's documents.
     ("bevy_dark_factory::reveal::InspectorReveal", Ownership::Session),
@@ -1033,6 +1077,17 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // draws. It is keyed by the log's own file, so a project change re-reads rather than reports the old
     // one's changes.
     ("bevy_dark_factory::agent_view::UnseenCache", Ownership::Session),
+    // **`Workspace`, and it has to be**: the marked ids are *this map's* placements, read from this
+    // map's log against this map's rows (UX-31, #752). Carried across a door they would underline
+    // pieces the next map does not have, and the next map's own pass fills them from its own log on
+    // the first frame.
+    ("bevy_dark_factory::marked::Marked", Ownership::Workspace),
+    // **`Session`**: a note's lease is a conversation's, not a door's — the agent holding it goes on
+    // holding it while the person works on another workspace, so the ring must be there when they come
+    // back to the Map (UX-32, #753). Its ids are re-checked against whichever map is open on the first
+    // frame, so carrying them costs nothing and a door change does not blink the ring out.
+    ("bevy_dark_factory::declared_hold::DeclaredHold", Ownership::Session),
+    ("bevy_dark_factory::declared_hold::HolderChip", Ownership::Session),
     // **`Session`**: a change with nothing on the map to frame is named in the cue for one step when the
     // person's Look passes it, which is about this sitting's reading, not this door's documents.
     ("bevy_dark_factory::follow::ShownChange", Ownership::Session),

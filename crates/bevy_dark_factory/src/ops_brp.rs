@@ -1439,6 +1439,26 @@ struct Loaded<'w, 's> {
     seed: Option<Res<'w, crate::style::SeedState>>,
     /// **Which shell the editor is in** (UX-29, #750): the scope, what it folded and what is drawn over the art.
     shell: crate::shell_view::ShellRead<'w, 's>,
+    /// **The person's attention** (UX-30, #751): the follow's one answer to *"is the person using the
+    /// view"*, what is locked and selected, and whether the chrome has receded. A bundle of its own
+    /// because Bevy admits sixteen parameters to a `SystemParam` and this is already at fifteen.
+    attention: Attention<'w>,
+}
+
+/// **What `blueprint/state.attention` is built from** (UX-30, #751), as one bundle: the follow's idle
+/// clock and the frame it is holding, the lock and the selection (which the `"selection"` frame target
+/// reads too, so a reader cannot be told two different pairs), and the shell's Zen state.
+#[derive(bevy::ecs::system::SystemParam, Default)]
+struct Attention<'w> {
+    following: Option<Res<'w, crate::follow::Following>>,
+    lock: Option<Res<'w, crate::editor::TargetLock>>,
+    selection: Option<Res<'w, crate::selection::Selection>>,
+    shell: Option<Res<'w, crate::shell_view::ShellView>>,
+    /// The Map's camera, which `frame_view` writes: the `camera` field's one source.
+    rig: Option<Res<'w, crate::view::Rig>>,
+    /// **The pieces the Night Shift changed and nobody has looked at** (UX-31, #752), so an agent reads
+    /// what the person has not seen rather than the count in the corner.
+    marked: Option<Res<'w, crate::marked::Marked>>,
 }
 
 /// **The parameters of `blueprint/state`.** Only the pin page is a parameter; the rest of the summary is
@@ -1518,7 +1538,7 @@ fn editor_state(
     #[cfg(feature = "bevy_elements")] clock: Option<Res<bevy_elements::WorldClock>>,
     #[cfg(feature = "bevy_elements")] scrub: Option<Res<crate::environment::ClockScrub>>,
 ) -> Result<Value, String> {
-    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns, seed, shell } = loaded;
+    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns, attention, seed, shell } = loaded;
     // **Is the workbench the screen?** Read once, because two fields ask it: `screen` names the screen and
     // `mode` only means anything while this holds (#601).
     // **The viewport is the marked node; the window is the widest unmarked one** ([`measure_rects`], the
@@ -1935,7 +1955,51 @@ fn editor_state(
             "paused": pause.as_deref().is_some_and(|p| p.0),
             "refused": pause_refusals.as_deref().map_or(0, crate::night_shift::PauseRefusals::count),
         }),
+        // **Where the person's attention is** (UX-30, #751): the camera, the lock, the selection, what
+        // their hands are doing and whether the chrome has receded.
+        //
+        // **A read, and the one an agent needs before it moves the view.** `blueprint_frame_view` defers
+        // while `hands` is `on_the_view`, and this is how an agent decides for itself whether to ask now
+        // or wait: there is no chip and no "now" button, because the read alone is enough to choose with.
+        // Lehmann et al. 2026 (10.1145/3772318.3790648) measured agent-started work as accepted far less
+        // often and reported as overwhelming; Fairy Cursor's participants asked for an agent that *"only
+        // follow[s] when the primary cursor pauses"*, and a published hands value is what lets an agent
+        // honour that without a rule of its own.
+        "attention": attention_json(attention, keys_live.as_deref()),
     }))
+}
+
+/// **`blueprint/state.attention`** (UX-30, #751): the camera, the lock, the selection, the person's hands
+/// and whether the chrome has receded.
+///
+/// **Every field is a read of state the editor already holds**, so the answer costs nothing and cannot
+/// disagree with the verb it describes: `hands` is [`crate::follow::Following::hands`], the one function
+/// `blueprint/frame_view` asks, and `lock`/`selection` are the pair the `"selection"` frame target reads.
+fn attention_json(attention: Attention, live: Option<&crate::keys::Live>) -> Value {
+    let hands = attention.following.as_deref().map_or(crate::follow::Hands::Still, |f| f.hands(live));
+    json!({
+        "camera": attention.rig.as_deref().map(|rig| json!({
+            "focus": [rig.focus.x, rig.focus.y, rig.focus.z],
+            "height_m": rig.height,
+            "yaw_deg": rig.yaw.to_degrees(),
+        })),
+        "lock": attention.lock.as_deref().and_then(|l| l.placement_id()),
+        "selection": attention.selection.as_deref().map(|s| s.ids().to_vec()).unwrap_or_default(),
+        "hands": hands.as_str(),
+        "receded": attention.shell.is_some_and(|shell| shell.the_rest_is_hidden()),
+        // **What an agent's own frame is waiting on**, so a deferred call is not a fact only its answer
+        // held: `null` when nothing of an agent's is held.
+        "frame_waiting": attention.following.as_deref().and_then(|f| f.pending_frame()).map(|held| json!({
+            "what": held.framing.what,
+            "asked_at_s": held.asked_at,
+        })),
+        // **The pieces the Night Shift changed that the person has not looked at** (UX-31, #752): the
+        // ids the gizmo underlines, in the map's own row order. **Read from the log, not from the
+        // count `unseen_agent_changes` keeps**: that count holds no placement ids, and it reads only
+        // the log's last 64 KiB. `marked::Marked` compares, per piece, the newest agent line against
+        // the person's own, so a person's later edit of the piece clears it.
+        "marked": attention.marked.as_deref().map(|m| m.ids().to_vec()).unwrap_or_default(),
+    })
 }
 
 /// **`blueprint/state.ui` — where the person is looking** (UI-90, #256; `docs/ui/vision.md` §4).
@@ -4114,6 +4178,15 @@ fn run_command(
 /// that an agent asked, so a camera that jumps under the author's eyes is never unexplained.
 ///
 /// **A refusal moves nothing.** Every name is resolved before the camera is touched.
+///
+/// **And while the person's hands are on the view, the frame is held rather than moved** (UX-30, #751).
+/// Lehmann et al. 2026 (10.1145/3772318.3790648) measured agent-initiated work as accepted far less often
+/// than the person's own and reported as overwhelming; Fairy Cursor's participants asked for the closest
+/// published form of the wait — an agent that *"only follows when the primary cursor pauses"*. The wait
+/// is [`crate::follow::FOLLOW_IDLE_S`], the editor's own one answer to *"is the person using the view"*, so
+/// an agent's frame and a follow cannot disagree about it. **This verb alone waits**: `camera_pan` and
+/// `camera_turn` are not gated, because gating a shared verb changes its meaning for its owner.
+#[allow(clippy::too_many_arguments)]
 fn frame_view(
     In(p): In<FrameParams>,
     project: Option<Res<crate::project::Project>>,
@@ -4122,6 +4195,9 @@ fn frame_view(
     rig: Option<ResMut<crate::view::Rig>>,
     cameras: Query<&Camera, With<crate::view::MainCamera>>,
     state: Option<ResMut<crate::editor::EditorState>>,
+    mut following: Option<ResMut<crate::follow::Following>>,
+    keys_live: Option<Res<crate::keys::Live>>,
+    time: Res<bevy::time::Time<bevy::time::Real>>,
 ) -> Result<Value, String> {
     fn refused(why: impl Into<String>) -> Value {
         json!({"outcome": "refused", "why": why.into()})
@@ -4156,6 +4232,35 @@ fn frame_view(
             "the Map camera has no viewport yet, so there is nothing to frame against",
         ));
     };
+    // **The person's hands decide whether the camera may move now** (UX-30, #751).
+    //
+    // **`in_a_field` does not wait**: a text field, a filter, the journal or a terminal has the keys, so
+    // no gesture is on the art and there is nothing to yank the view out from under. Only a hand on the
+    // view itself holds a frame, which is what keeps the wait narrow rather than a general caution.
+    if let Some(following) = following.as_deref_mut()
+        && matches!(following.hands(keys_live.as_deref()), crate::follow::Hands::OnTheView)
+    {
+        let now = time.elapsed_secs_f64();
+        let what = framing.what.clone();
+        let size = (framing.size.x, framing.size.z);
+        following.hold_the_frame(framing, now);
+        if let Some(mut state) = state {
+            state.status.note(format!(
+                "an agent asked to frame {what}; the view waits for the person's hands",
+            ));
+        }
+        return Ok(json!({
+            "outcome": "deferred",
+            "what": what,
+            "attention": {"hands": crate::follow::Hands::OnTheView.as_str()},
+            "deferred": {
+                "what": what,
+                "wait_s": f64::from(crate::follow::FOLLOW_IDLE_S),
+                "because": "the person is using the view; the frame lands once their hands are still",
+                "size_m": [size.0, size.1],
+            },
+        }));
+    }
     let (focus, height) = crate::editor::apply_frame(&mut rig, &framing, aspect, &open, crate::view::FRAME_MARGIN);
     if let Some(mut state) = state {
         state.status.note(format!(
@@ -4168,6 +4273,7 @@ fn frame_view(
         "what": framing.what,
         "focus": [focus.x, focus.y, focus.z],
         "height_m": height,
+        "deferred": Value::Null,
     }))
 }
 

@@ -58,6 +58,85 @@ pub const NAV_HISTORY_MAX: usize = 100;
 /// is where it was, and `Camera::restore` writes nothing for it.
 const SAME_VIEW: f32 = 1e-4;
 
+/// **How many (map, workspace) cameras one session remembers.** A person has ten workspaces, two of
+/// which hold a camera, so this is five maps' worth: enough to move between the maps of a project and
+/// find each as it was left, and small enough that the list is a few hundred bytes.
+pub const PLACES_HELD_MAX: usize = 10;
+
+/// **Where each workspace's own camera was left** (UX-36, #757).
+///
+/// `view::Rig` is the door's own state (`screen::door_state!`), so a switch reset it and a person who
+/// zoomed into the bedroom, pressed `Cmd+4` and then `Cmd+2` came back to the whole-map frame.
+/// [`History`] can restore a camera, but only by walking `Cmd+[` backwards; a switch is not a walk.
+///
+/// **Map and World only.** Those are the two workspaces whose view of the map is the person's own. Kit
+/// and Animation each own a stage camera that rewrites the rig on a tab change
+/// ([`crate::tiles::stage_camera`]), so nothing is kept for them and nothing they frame is put back.
+///
+/// **Keyed to the open map**: a camera is a focus in map metres and a height measured against that
+/// map's bounds, so the same metres are another room in another map. A camera is recorded against the
+/// map it was taken on and read back only under that map, so `m`'s close-up is never put over `n` and a
+/// return to `m` finds `m`'s view again. A first arrival at a workspace, or at a map, has nothing to put
+/// back, so the Map is still framed once by `editor::frame_map_on_open`.
+///
+/// At most one entry per (map, workspace) pair and [`PLACES_HELD_MAX`] pairs in all, so the list is
+/// bounded rather than growing with a morning's wanderings. A `Session` resource
+/// (`screen::OWNERSHIP`): a workspace's view is where this sitting was looking, and it is deliberately
+/// not written to a file.
+#[derive(Resource, Default)]
+pub struct PlacesHeld {
+    /// One camera per (map, workspace), oldest first so the oldest falls off the front at the cap.
+    held: Vec<(std::path::PathBuf, Workspace, Camera)>,
+    /// **The workspace a switch is on its way to**, set by `screen::cross` and taken by
+    /// `screen::close_the_door` once the door has landed. A rebuild in place leaves it `None`, so a
+    /// style-sheet edit never puts a stale camera back over a view the person has since moved.
+    arriving: Option<Workspace>,
+}
+
+impl PlacesHeld {
+    /// **Record where the person's camera stands in `workspace`**, when that workspace holds one and a
+    /// map is open. A workspace whose view belongs to a stage camera keeps nothing, and neither does a
+    /// camera taken with no map to key it to.
+    pub fn keep(&mut self, workspace: Workspace, map: Option<&std::path::Path>, camera: Camera) {
+        let (true, Some(map)) = (workspace.holds_the_persons_camera(), map) else { return };
+        match self.held.iter_mut().find(|(m, w, _)| m == map && *w == workspace) {
+            Some(entry) => entry.2 = camera,
+            None => {
+                self.held.push((map.to_path_buf(), workspace, camera));
+                if self.held.len() > PLACES_HELD_MAX {
+                    // Oldest first, so the front is what falls off.
+                    self.held.remove(0);
+                }
+            }
+        }
+    }
+
+    /// **The camera `workspace` was left at on `map`**, when that workspace holds one and the map is the
+    /// one the camera was taken on.
+    pub fn camera(&self, workspace: Workspace, map: Option<&std::path::Path>) -> Option<Camera> {
+        let (true, Some(map)) = (workspace.holds_the_persons_camera(), map) else { return None };
+        self.held.iter().find(|(m, w, _)| m == map && *w == workspace).map(|(_, _, camera)| *camera)
+    }
+
+    /// **The workspace a switch is on its way to**, set once per switch.
+    pub fn arriving(&mut self, workspace: Workspace) {
+        self.arriving = Some(workspace);
+    }
+
+    /// **The workspace a switch has just landed in**, for `screen::close_the_door` to put its camera
+    /// back. Taken, so one switch restores once.
+    pub fn landed(&mut self) -> Option<Workspace> {
+        self.arriving.take()
+    }
+
+    /// **Another project ends every held camera**: a path under one project's tree names a different
+    /// map in another.
+    pub fn forget(&mut self) {
+        self.held.clear();
+        self.arriving = None;
+    }
+}
+
 /// **Where a person was looking**: the two axes of navigation, the selection, and the camera.
 ///
 /// `Debug` by hand rather than derived: `tiles::Mode` is a `keys::enumerated!` type that carries no
@@ -480,8 +559,8 @@ fn settle_the_place(
         // runs a frame or two after the door lands, once the viewport has stopped changing size — so
         // it would put the whole map over the camera just restored. The follow settles it for the
         // same reason (`MapFraming::settle`).
-        if let Some(framing) = framing.as_mut() {
-            framing.settle();
+        if let (Some(framing), Some(open)) = (framing.as_mut(), open.as_deref()) {
+            framing.settle_for(&open.map_path);
         }
     }
     // **The selection is the Map's** (a placement id), so it is restored where the Map is edited, and
@@ -548,12 +627,15 @@ pub struct NavPlugin;
 impl Plugin for NavPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<History>()
+            .init_resource::<PlacesHeld>()
             .add_systems(
                 Update,
                 (
                     push_the_places_being_left,
                     walk_on_the_chords,
                     clear_the_history_when_the_project_changes,
+                    forget_held_cameras_when_the_project_changes,
+                    put_the_held_camera_back_when_the_map_changes,
                     note_when_the_workspace_moves,
                     settle_the_place,
                 )
@@ -639,6 +721,54 @@ fn walk_on_the_chords(
     }
     if let Some(place) = walked.to {
         history.walk_to(place);
+    }
+}
+
+/// **Another project ends every held camera** (UX-36, #757).
+///
+/// A camera is recorded against its map's path, and a path is only meaningful inside the project it is
+/// under: another project's `assets/blueprint/maps/bedroom.map.yaml` is another room. So a project
+/// change drops the list, and the door reset that comes with it drops `Rig` too.
+fn forget_held_cameras_when_the_project_changes(
+    project: Option<Res<crate::project::Project>>,
+    mut held: ResMut<PlacesHeld>,
+    mut seen: Local<Option<std::path::PathBuf>>,
+) {
+    let root = project.as_deref().map(|p| p.root.clone());
+    if *seen == root {
+        return;
+    }
+    *seen = root;
+    held.forget();
+}
+
+/// **Opening a map the person has looked at before puts their camera back** (UX-36, #757).
+///
+/// A held camera is keyed to its map, so a map opened by a tab or by an agent is a different key: the
+/// view left on `m` is put back when `m` is opened again, and a map nobody has looked at has nothing
+/// held and is framed whole by `editor::frame_map_on_open`. Settling the framing is the same rule a
+/// switch makes — the whole map must not be framed over the camera just put back.
+fn put_the_held_camera_back_when_the_map_changes(
+    open: Option<Res<crate::project::OpenMap>>,
+    workspace: Option<Res<Workspace>>,
+    held: Option<Res<PlacesHeld>>,
+    mut rig: Option<ResMut<crate::view::Rig>>,
+    mut framing: Option<ResMut<crate::editor::MapFraming>>,
+    mut seen: Local<Option<std::path::PathBuf>>,
+) {
+    let (Some(open), Some(workspace)) = (open.as_deref(), workspace.as_deref().copied()) else { return };
+    if *seen == Some(open.map_path.clone()) {
+        return;
+    }
+    *seen = Some(open.map_path.clone());
+    let Some(camera) = held.as_deref().and_then(|held| held.camera(workspace, Some(&open.map_path))) else {
+        return;
+    };
+    if let Some(rig) = rig.as_mut() {
+        camera.restore(rig);
+    }
+    if let Some(framing) = framing.as_mut() {
+        framing.settle_for(&open.map_path);
     }
 }
 

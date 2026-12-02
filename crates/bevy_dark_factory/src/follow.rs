@@ -60,6 +60,10 @@ pub const FOLLOW_MARGIN_FRAC: f32 = 1.25;
 /// moving the camera under them is the yank the whole series exists to prevent. Two seconds is long
 /// enough to cover a gesture and the look that follows it, and short enough that a person who stopped
 /// is not left wondering why nothing happened.
+///
+/// **And it is the wait an agent's own frame keeps** (UX-30, #751): the same two seconds, because it is
+/// the same fact — the editor already has one answer to *"is the person using the view"*, and a second
+/// clock for the camera verb would let the two disagree about it.
 pub const FOLLOW_IDLE_S: f32 = 2.0;
 
 /// **How long one change is shown before the next**, seconds (AF-04, #360).
@@ -244,6 +248,56 @@ pub struct Following {
     /// #383). Recorded here because this is the system that writes the camera; drained by `nav`
     /// because this system is at Bevy's parameter cap.
     leaving: Vec<crate::nav::Place>,
+    /// **A frame an agent asked for while the person was working the view** (UX-30, #751).
+    ///
+    /// Held here rather than applied on the answering call, and carried by the same system that
+    /// carries a follow, because it is the same question: *may the camera move for an agent now?* One
+    /// clock answers both, so an agent's frame and a follow cannot disagree about whether the person
+    /// is still working. Cleared with the ease and the ring when the map or the project changes — a
+    /// box in map metres means nothing on the next map.
+    pending_frame: Option<PendingFrame>,
+}
+
+/// **A frame an agent asked for, waiting for the person's hands to leave the view** (UX-30, #751).
+///
+/// Lehmann et al. 2026 (10.1145/3772318.3790648) measured agent-initiated work as accepted far less
+/// often than the person's own and reported as overwhelming, and name a presence indicator as their
+/// next step; Fairy Cursor's participants asked for the closest published form of the wait — an agent
+/// that *"only follows when the primary cursor pauses"*.
+pub struct PendingFrame {
+    /// The box, resolved and validated by the answering call, so a name is judged once and the box
+    /// cannot drift between the answer and the frame.
+    pub framing: crate::editor::Framing,
+    /// The `Time<Real>` second the call asked, for the wait the answer reports.
+    pub asked_at: f64,
+}
+
+/// **What the person's hands are doing**, as `blueprint_state.attention.hands` publishes it (UX-30,
+/// #751).
+///
+/// **The one answer an agent needs to decide whether to move the camera.** Read from the same clock
+/// the follow waits on (`Following::hands`), so the published value and the wait cannot disagree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hands {
+    /// Nothing is on the view: a frame asked for now lands in the answering call.
+    Still,
+    /// The person is using the view — a key, a button, the wheel — and a frame waits
+    /// [`FOLLOW_IDLE_S`] after they stop.
+    OnTheView,
+    /// A text field, a filter, the journal or a terminal holds the keyboard, so no gesture is on the
+    /// art and the wait's question does not arise.
+    InAField,
+}
+
+impl Hands {
+    /// **The word the state publishes**, so one spelling reaches every agent.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Hands::Still => "still",
+            Hands::OnTheView => "on_the_view",
+            Hands::InAField => "in_a_field",
+        }
+    }
 }
 
 impl Following {
@@ -357,6 +411,45 @@ impl Following {
     /// the two disagree about whether the person is working.
     pub fn busy(&self) -> bool {
         self.busy
+    }
+
+    /// **What the person's hands are doing**, as `blueprint_state.attention.hands` publishes it
+    /// (UX-30, #751).
+    ///
+    /// **Three answers, and the clock is the same one the follow waits on.** `on_the_view` is input
+    /// the follow holds for — a key, a mouse button, a wheel or a trackpad turn — within
+    /// [`FOLLOW_IDLE_S`]; `in_a_field` is a text field or a terminal holding the keyboard, where a
+    /// gesture is not on the art at all; and `still` is neither. An agent reading `on_the_view` knows
+    /// a frame it asks for now will wait, without a second call or a rule of its own.
+    pub fn hands(&self, live: Option<&crate::keys::Live>) -> Hands {
+        use crate::keys::{Context, Holder};
+        match (self.busy, live.map(|l| (l.0, l.2))) {
+            // **A field has the keys, so nothing the person presses is on the art.** The field's
+            // keys are only ever the field's (`keys::Holder`'s own rule), so a drag cannot be
+            // reaching the view from there.
+            (_, Some((Context::Typing, _))) | (_, Some((_, Holder::Filter))) | (_, Some((_, Holder::Journal))) | (_, Some((_, Holder::Terminal))) => {
+                Hands::InAField
+            }
+            (true, _) => Hands::OnTheView,
+            (false, _) => Hands::Still,
+        }
+    }
+
+    /// **A frame an agent asked for, held for the person's hands** (UX-30, #751), or `None` when the
+    /// camera has nothing of an agent's waiting.
+    pub fn pending_frame(&self) -> Option<&PendingFrame> {
+        self.pending_frame.as_ref()
+    }
+
+    /// **Hold a frame until the person's hands leave the view.** The box is resolved and judged by the
+    /// caller, so the answering call can refuse a bad name before anything is held.
+    pub fn hold_the_frame(&mut self, framing: crate::editor::Framing, now: f64) {
+        self.pending_frame = Some(PendingFrame { framing, asked_at: now });
+    }
+
+    /// **Take the held frame**, for the frame that lands it.
+    fn take_the_frame(&mut self) -> Option<PendingFrame> {
+        self.pending_frame.take()
     }
 
     /// **Take the places a follow is leaving**, so `nav` can push them. Empties the list.
@@ -537,6 +630,10 @@ fn clear_the_follow_when_the_project_changes(
 
     following.ease = None;
     following.outline.clear();
+    // **A frame an agent held for the person's hands is about this project's map** (UX-30, #751): a box
+    // in map metres means nothing in the next project, and a held frame carried across would land on a
+    // place the agent never named.
+    following.pending_frame = None;
     following.look_now = false;
 }
 
@@ -560,6 +657,9 @@ fn clear_the_follow_when_the_map_changes(
     *seen = path;
     following.ease = None;
     following.outline.clear();
+    // **And a held frame is that map's** (UX-30, #751), for the ring's reason: its box is map metres,
+    // and the next map's origin and bounds are not the ones it was resolved against.
+    following.pending_frame = None;
 }
 
 /// **The look chip's words** (AF-04, #360): what the Night Shift changed and has not shown yet.
@@ -1147,6 +1247,10 @@ fn take_the_follow_request(
     // **The watermark a landing moves** (NS-16, #724): the camera arriving on a change is the person
     // seeing it, so the count the cue shows is read from here rather than from the volatile queue.
     mut looked: Option<ResMut<crate::looked::Looked>>,
+    // **The mark a Look takes down** (UX-31, #752): the person pressed Look, so the pieces it framed
+    // are ones they asked to be shown. **Only a Look clears a mark** — a follow the editor raises on its
+    // own does not, because the person did not ask for it and may not have been watching.
+    mut marked: Option<ResMut<crate::marked::Marked>>,
 ) {
     let now = time.elapsed_secs_f64();
     // **The person's hands off the view for `FOLLOW_IDLE_S`**: the follow may move again. Cleared
@@ -1161,6 +1265,33 @@ fn take_the_follow_request(
     {
         following.outline.clear();
         following.outline_box = None;
+    }
+    // **An agent's own frame, held for the person's hands, lands the first frame they are still**
+    // (UX-30, #751). It is checked here, against the same [`Following::busy`] clock the follow waits
+    // on, because one answer to *"is the person using the view"* is what keeps an agent's frame and a
+    // follow from disagreeing about it. A follow's ease is dropped when this lands: the person asked
+    // for this box with a call, and two camera moves in one frame would be one landing nobody chose.
+    if !following.busy
+        && let Some(held) = following.take_the_frame()
+    {
+        if let Some(aspect) = cameras.single().ok().and_then(crate::editor::aspect_of) {
+            // **The person's place goes onto the Back history before the camera moves**, as a follow's
+            // does: one Back undoes one move, and an agent's frame is a move.
+            following.leaving.push(crate::nav::Place::of(door.as_deref(), None, Some(&rig), None));
+            following.ease = None;
+            if let Some(open) = open.as_deref() {
+                crate::editor::apply_frame(&mut rig, &held.framing, aspect, open, crate::view::FRAME_MARGIN);
+            }
+            // **The map's own open-frame must not fight this one**, for the follow's reason.
+            framing.settle();
+            if let Some(state) = state.as_mut() {
+                state.status.note(format!("an agent framed {} once the view was free", held.framing.what));
+            }
+            return;
+        }
+        // **No viewport yet**: held again rather than dropped, and the wait the answer named still stands.
+        following.pending_frame = Some(held);
+        return;
     }
     // **A person who asked for no travel gets none**: the camera lands in the frame it was asked,
     // so there is no ease to advance. One answer for the whole editor
@@ -1398,7 +1529,7 @@ fn take_the_follow_request(
     // **The map's own open-frame must not fight this one.** `frame_map_on_open` frames the whole map
     // once per door entry; a change that arrives just after a switching would be framed by the follow
     // and then overwritten by the whole map.
-    framing.settle();
+    framing.settle_for(&open.map_path);
     if lands {
         // `apply_frame` wrote the destination, and reduced motion means it is already there.
     } else {
@@ -1452,6 +1583,14 @@ fn take_the_follow_request(
     } else {
         following.outline = ids;
         following.outline_until = now + f64::from(FOLLOW_OUTLINE_S);
+    }
+    // **A Look that lands on a piece is the person having seen it** (UX-31, #752). The ring and the
+    // mark are read off the same set — the pieces this frame brings into view — so a Look clears exactly
+    // what it showed.
+    if looking
+        && let Some(marked) = marked.as_mut()
+    {
+        marked.saw(following.outlined());
     }
     // **The dwell starts now if a burst is waiting behind this one**, so the next change waits
     // [`FOLLOW_DWELL_S`] — and a lone change arms nothing.

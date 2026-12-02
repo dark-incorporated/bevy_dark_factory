@@ -3173,6 +3173,16 @@ impl Plugin for EditorPlugin {
         // registered here rather than inside `FollowPlugin` because the count outlives a camera: the cue
         // is drawn on every door, and the follow's own queue is cleared by a gesture.
         app.add_plugins((crate::follow::FollowPlugin, crate::reveal::RevealPlugin, crate::looked::LookedPlugin));
+        // **A mark on every piece the Night Shift changed that nobody has looked at** (UX-31, #752): one
+        // pass over the log and one line under each, so authorship survives Look, where the Inspector's
+        // strip is folded away. Registered here because it reads the log and the map, and both are the
+        // editor's, not a camera's.
+        app.add_plugins(crate::marked::MarkedPlugin);
+        // **A note in someone's hand rings what it declares it will write, and says who holds it**
+        // (UX-32, #753): the claim is the one moment an agent knows what it means to do, so the ring is
+        // drawn from it before the first write — the follow's ring and ink, borrowed rather than a
+        // second vocabulary about the same thing.
+        app.add_plugins(crate::declared_hold::DeclaredHoldPlugin);
         // **A view the Night Shift changed is a lease the person can end with one press** (UX-13, #742):
         // the store beside the view values it describes, its two controls, and the one system that ends a
         // lease whose value no longer stands.
@@ -8729,26 +8739,60 @@ pub fn apply_frame(
 /// or a leave resets it with the rest of the door's state (`screen::door_state!`) and the next Map
 /// opens framed. `done` makes the framing one-shot: after it, the person's own camera moves are never
 /// overwritten. `last_size` is the viewport size seen on the previous update.
+///
+/// **`map` is the other half of the one shot** (UX-36, #757): a door that has framed `m` and is then
+/// asked to show `n` — another map opened from a tab, or by an agent — owes `n` its own framing, because
+/// `m`'s frame is a box in `m`'s metres. It is also what `settle` records: a switch that puts the
+/// person's held camera back has spent this door's one shot on that map, so the whole map is not framed
+/// over it.
 #[derive(Resource, Default)]
 pub struct MapFraming {
     done: bool,
     last_size: Option<Vec2>,
+    /// The map the one shot was spent on.
+    map: Option<std::path::PathBuf>,
 }
 
 impl MapFraming {
-    /// **The map has already been framed for this door**, so the one-shot entry frame never runs.
+    /// **The map has already been framed for this door**, so the one-shot entry frame never runs — for
+    /// any map this door goes on to show.
     ///
-    /// **Called by the follow** (`crate::follow`): a change that arrives just after a switching is framed
+    /// **Called by the follow** (`crate::follow`), by a walk (`crate::nav`) and by a switch that puts a
+    /// held camera back (`screen::close_the_door`): a change that arrives just after a switching is framed
     /// by the follow, and the entry frame — which is one shot per door and runs on the same frames —
     /// would then put the camera back on the whole map and leave the person looking at a room instead of
     /// the piece the agent just placed.
     pub fn settle(&mut self) {
         self.done = true;
+        self.map = None;
+    }
+
+    /// **The same, for one map**: this door has spent its one shot on `map`, and another map it shows
+    /// later still owes its own frame — a box in other metres.
+    pub fn settle_for(&mut self, map: &std::path::Path) {
+        self.done = true;
+        self.map = Some(map.to_path_buf());
+    }
+
+    /// **Whether this door still owes `map` its one framing**: it has not framed this door, or the map
+    /// shown is not the one it framed, unless it settled for every map.
+    pub fn owes_the_frame(&self, map: &std::path::Path) -> bool {
+        !(self.done && (self.map.is_none() || self.map.as_deref() == Some(map)))
+    }
+
+    /// **This door has now framed `map` whole**, and will not frame it again.
+    pub fn note_framed(&mut self, map: &std::path::Path) {
+        self.done = true;
+        self.map = Some(map.to_path_buf());
     }
 }
 
 /// **Frame the whole map once, when the Map opens.** A map that cannot be framed is a refusal and goes
 /// in a problem, not a silent retry on every frame.
+///
+/// **Once per map this door shows** (UX-36, #757): opening another map is a box in other metres, so it
+/// owes its own frame, and a switch back to a map the person's camera is held on has that frame settled
+/// by `screen::close_the_door` rather than drawn again.
 pub(crate) fn frame_map_on_open(
     mut framing: ResMut<MapFraming>,
     mut state: ResMut<EditorState>,
@@ -8757,12 +8801,12 @@ pub(crate) fn frame_map_on_open(
     open: Option<Res<OpenMap>>,
     cameras: Query<&Camera, With<MainCamera>>,
 ) {
-    if framing.done {
-        return;
-    }
     let (Some(project), Some(open)) = (project, open) else {
         return;
     };
+    if !framing.owes_the_frame(&open.map_path) {
+        return;
+    }
     let Ok(camera) = cameras.single() else {
         return;
     };
@@ -8777,7 +8821,7 @@ pub(crate) fn frame_map_on_open(
     let Some(aspect) = aspect_of(camera) else {
         return;
     };
-    framing.done = true;
+    framing.note_framed(&open.map_path);
     match resolve_frame(&FrameTarget::Map, &project, &open, None) {
         Ok(frame) => {
             apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN);
