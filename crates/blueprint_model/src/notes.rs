@@ -402,7 +402,8 @@ pub struct Candidate {
     pub label: String,
     /// The operations a pick commits, oldest first.
     pub operations: Vec<CandidateOp>,
-    /// How many map rows the trial added, removed or moved.
+    /// How many map rows the trial changed: the larger of the rows it removed or moved and the rows it
+    /// added, which is the count the fence keeps for a write (a replacement of one by two is two).
     #[serde(default)]
     pub pieces: usize,
     /// The placements the trial touched, by id.

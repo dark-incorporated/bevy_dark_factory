@@ -116,7 +116,7 @@ fn the_map_and_the_log_are_byte_identical_until_a_pick() {
     let offered = notes_of(&ctx).get("n1").unwrap().pending_candidates().to_vec();
     assert_eq!(offered.len(), 3);
     assert_eq!(offered[0].label, "turn it");
-    assert_eq!((offered[0].pieces, offered[1].pieces, offered[2].pieces), (1, 3, 1), "the trial counted the rows each would change: {offered:?}");
+    assert_eq!((offered[0].pieces, offered[1].pieces, offered[2].pieces), (1, 2, 1), "the trial counted the rows each would change: {offered:?}");
 
     // **Nothing moves between the ask and a pick**, however long the card stands.
     assert_eq!(map_bytes(&ctx), map_before);
