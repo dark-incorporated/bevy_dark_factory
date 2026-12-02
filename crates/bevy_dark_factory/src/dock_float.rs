@@ -180,18 +180,14 @@ pub fn keep_the_dock_pins(frame: Option<Res<Frame>>, pins: Query<&DockPinsOf>, m
                 DockPins(side),
                 DockPinsOf(frame.root),
                 // PLACES-ITSELF-OK: not a panel; a dock's two buttons stand at its corner over the panel's own margin, so they take no room from the dock and Classic's layout is the one it was.
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: Val::Px(PINS_INSET_PX),
-                    right: Val::Px(PINS_INSET_PX),
-                    flex_direction: FlexDirection::Row,
-                    column_gap: Val::Px(PINS_GAP_PX),
-                    display: Display::None,
-                    ..default()
-                },
+                // gooey's `placed` pins the pair PINS_INSET_PX in from the dock's top right corner (absolute, so it takes no room and the
+                // pointer goes through it to what is under it); `RowLayout` turns it into a line of buttons PINS_GAP_PX apart. The
+                // pair starts closed (`ShownFollow::closed`): `show_the_dock_pins` owns its `display` and opens it when the view asks.
+                bevy_gooey::placed(UiRect { top: Val::Px(PINS_INSET_PX), right: Val::Px(PINS_INSET_PX), ..UiRect::all(Val::Auto) }),
+                bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), ..default() },
+                bevy_gooey::GapPx(PINS_GAP_PX),
+                bevy_gooey::ShownFollow::closed(),
                 ZIndex(PINS_Z),
-                // The pair is the dock's, and what is pointable in it is its buttons.
-                bevy::picking::Pickable::IGNORE,
             ))
             .id();
         let (pin_label, pin_tip) = pin_words(DockState::Docked);
