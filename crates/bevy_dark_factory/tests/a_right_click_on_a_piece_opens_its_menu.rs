@@ -1,14 +1,18 @@
 //! **A right-click on a placed piece opens that piece's menu, and its Remove is the person's removal**
 //! (UI-36, #230).
 //!
-//! The menu is `bevy_gooey`'s own `context_menu`, spawned once and named on the pieces. The editor's
-//! pieces are scenes with no colliders, so the click is found the way the removal tool finds one
-//! (`pick_at` over the cursor's ground point) and handed to gooey as the secondary `PointerClick` its
-//! guide says a host sends. Choosing an item dispatches the registry operation the keys dispatch: a
-//! removal is one `placement_remove` line in the operation log and one Cmd+Z puts the piece back.
+//! The menu is `bevy_gooey`'s own `context_menu`, spawned once and named on the pieces. A right-press on a
+//! piece opens a pie of eight verbs after 250 ms (#767); the piece menu opens from the pie's **More**
+//! slice, so a piece is found the way the removal tool finds one (`pick_at` over the cursor's ground
+//! point) and the press is held past the delay and released over More. Choosing an item dispatches the
+//! registry operation the keys dispatch: a removal is one `placement_remove` line in the operation log and
+//! one Cmd+Z puts the piece back.
+
+use std::time::Duration;
 
 use bevy::input::{ButtonInput, InputSystems};
 use bevy::prelude::*;
+use bevy::time::TimeUpdateStrategy;
 use bevy::ui_widgets::Activate;
 use bevy::window::{PrimaryWindow, Window};
 use bevy_gooey::{ContextTarget, MenuItem, MenuPanel, Role};
@@ -109,6 +113,7 @@ fn editor(tag: &str) -> App {
         .build("m");
     let mut app = harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
     app.init_resource::<Script>();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(FRAME_MS)));
     app.world_mut().spawn((Window::default(), PrimaryWindow));
     app.add_systems(PreUpdate, drive.after(InputSystems));
     for _ in 0..8 {
@@ -129,6 +134,31 @@ fn right_click(app: &mut App, at: Vec2) {
             },
         );
     }
+    app.update();
+}
+
+/// **How long a held right button waits before the pie is drawn**, milliseconds (the issue's number).
+const PIE_DELAY_MS: u64 = 250;
+/// One frame of the editor's own clock, milliseconds: five of them are the delay.
+const FRAME_MS: u64 = 50;
+/// How many slices the pie has, clockwise from the top.
+const SLICE_COUNT: usize = 8;
+/// The place of the **More** slice on the ring: the last of the eight.
+const MORE_SLICE: usize = 7;
+/// How far from the press a release over a slice is, logical pixels: well outside the centre.
+const REACH_PX: f32 = 90.0;
+
+/// **Opens the piece menu the way a person does**: the right button goes down on the piece, is held past
+/// the pie's delay, and comes up over the pie's More slice.
+fn open_the_menu_from_the_pie(app: &mut App, at: Vec2) {
+    step(app, Frame { pointer: Some(at), mouse: Some((MouseButton::Right, true)), ..default() });
+    for _ in 0..PIE_DELAY_MS / FRAME_MS {
+        app.update();
+    }
+    let angle = MORE_SLICE as f32 * std::f32::consts::TAU / SLICE_COUNT as f32;
+    let more = at + Vec2::new(angle.sin(), -angle.cos()) * REACH_PX;
+    step(app, Frame { pointer: Some(more), ..default() });
+    step(app, Frame { pointer: Some(more), mouse: Some((MouseButton::Right, false)), ..default() });
     app.update();
 }
 
@@ -161,20 +191,22 @@ fn a_right_click_on_a_piece_opens_the_menu_of_that_piece_and_only_that_one() {
     let mut app = editor("piece_menu_opens");
     assert_eq!(menu_for(&mut app), None, "no click, no menu");
 
-    let over_second = pixel_over(&mut app, (3.0, 0.0));
-    right_click(&mut app, over_second);
-    assert_eq!(
-        menu_for(&mut app).as_deref(),
-        Some("site/wall@1"),
-        "the menu is for the piece under the pointer"
-    );
-
+    // The menu stands to the right of and below the pointer, so the piece pressed first is the one whose
+    // menu does not cover the next: a press on a menu is the menu's, not the map's.
     let over_first = pixel_over(&mut app, (0.0, 0.0));
-    right_click(&mut app, over_first);
+    open_the_menu_from_the_pie(&mut app, over_first);
     assert_eq!(
         menu_for(&mut app).as_deref(),
         Some("site/wall@0"),
-        "a second right-click moves the menu to the piece it was on"
+        "the menu is for the piece under the pointer"
+    );
+
+    let over_second = pixel_over(&mut app, (3.0, 0.0));
+    open_the_menu_from_the_pie(&mut app, over_second);
+    assert_eq!(
+        menu_for(&mut app).as_deref(),
+        Some("site/wall@1"),
+        "a second right-press moves the menu to the piece it was on"
     );
 }
 
@@ -193,7 +225,7 @@ fn a_right_click_where_nothing_stands_opens_no_menu() {
 fn removing_from_the_menu_is_one_logged_removal_and_cmd_z_puts_the_piece_back() {
     let mut app = editor("piece_menu_remove");
     let over_first = pixel_over(&mut app, (0.0, 0.0));
-    right_click(&mut app, over_first);
+    open_the_menu_from_the_pie(&mut app, over_first);
     assert_eq!(menu_for(&mut app).as_deref(), Some("site/wall@0"));
 
     let remove = item(&mut app, "Remove");
@@ -223,7 +255,7 @@ fn removing_from_the_menu_is_one_logged_removal_and_cmd_z_puts_the_piece_back() 
 fn turning_from_the_menu_is_the_registrys_turn_of_that_piece() {
     let mut app = editor("piece_menu_turn");
     let over_second = pixel_over(&mut app, (3.0, 0.0));
-    right_click(&mut app, over_second);
+    open_the_menu_from_the_pie(&mut app, over_second);
     let turn = item(&mut app, "Turn right");
     app.world_mut().commands().trigger(Activate { entity: turn });
     app.update();
@@ -248,7 +280,7 @@ fn turning_from_the_menu_is_the_registrys_turn_of_that_piece() {
 fn the_menus_items_are_the_pieces_verbs_in_the_editors_words() {
     let mut app = editor("piece_menu_words");
     let over_first = pixel_over(&mut app, (0.0, 0.0));
-    right_click(&mut app, over_first);
+    open_the_menu_from_the_pie(&mut app, over_first);
     let mut labels = app.world_mut().query::<(&Role, &Text)>();
     let words: Vec<String> = labels
         .iter(app.world())
