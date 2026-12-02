@@ -380,6 +380,18 @@ impl ExternalEdits {
     }
 }
 
+/// **Which docks a person unpinned in a workspace** (UX-43, #765): a dock that is unpinned is Floating over the room
+/// whenever it is shown, and a dock that is not is Docked. Written by the pin on the dock's title and read back on the
+/// next start; a workspace with no entry has both pinned, so a person who never unpinned anything has no key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DockFloats {
+    /// The left dock is unpinned.
+    pub left: bool,
+    /// The right dock is unpinned.
+    pub right: bool,
+}
+
 /// **What the running editor uses**: the defaults with the user's file and then the project's laid over
 /// them, key by key.
 #[derive(Resource, Clone, Debug, PartialEq)]
@@ -406,6 +418,20 @@ pub struct EditorSettings {
     /// AF-04's** (`tests/the_follow_waits_for_a_person_using_the_view.rs`, `af-04-pace`), which is
     /// where the behaviour it switches was built.
     pub follow_agent: bool,
+    /// **Whether a piece the Night Shift changed and nobody has looked at carries a mark** (UX-31, #752).
+    ///
+    /// On by default: with the chrome receded, a marked piece is the only standing statement of whose
+    /// hands made what is on screen, and Molina et al. 2024 (10.1016/j.jss.2024.112276) measured
+    /// authorship as the worst-rated awareness dimension (2.95 of 5). **Off drops the line and not the
+    /// fact**: `marked::Marked` keeps filling, so an agent's `blueprint_state.attention.marked` is the
+    /// same list either way — which is the switch Park et al. 2026 (10.1145/3772318.3790793) suggests
+    /// a person needs, since a cue at the object improves the shared model and adds clutter.
+    pub mark_agent_changes: bool,
+    /// **Whether the right dock follows the selection** (UX-44, #766): in Compact it floats open over the room when a piece,
+    /// a note or a library piece is selected by a person, and goes back to its rail when nothing is. On by default, since the
+    /// inspector is chrome that costs the room when there is nothing to inspect. **Off, nothing moves**: the dock keeps
+    /// whatever state the person left.
+    pub inspector_follows: bool,
     /// The map's grid is drawn in the viewport.
     pub show_grid: bool,
     /// How strongly the map's grid is drawn: 1.0 is the skin's grid colour, less is fainter.
@@ -488,6 +514,9 @@ pub struct EditorSettings {
     /// problem naming the field (`project_may_not_arrange`): a project cannot rearrange somebody's
     /// workspace behind their back — the same rule `decision_model` keeps.
     pub arrangements: BTreeMap<String, BTreeMap<String, bevy_gooey::DockLayout>>,
+    /// **Which docks a person unpinned, by workspace** (UX-43, #765): see [`DockFloats`]. Per dock and per workspace,
+    /// like the dock's width, and kept in the person's file.
+    pub dock_floats: BTreeMap<String, DockFloats>,
     /// **Which decision model is asked** (DM-03, #454): Local (d3-flash on the LAN) or Remote (Perplexity's, through
     /// OpenRouter, which sends pictures off the LAN). The one setting the editor, its labeller and checks, and the MCP server
     /// all read.
@@ -606,6 +635,8 @@ impl Default for EditorSettings {
             interface_scale: 1.0,
             reduced_motion: false,
             follow_agent: true,
+            mark_agent_changes: true,
+            inspector_follows: true,
             show_grid: true,
             grid_strength: 1.0,
             show_statistics: false,
@@ -624,6 +655,7 @@ impl Default for EditorSettings {
             terminal_shell_args: Vec::new(),
             workspace_layout: BTreeMap::new(),
             arrangements: BTreeMap::new(),
+            dock_floats: BTreeMap::new(),
             decision_model: DecisionModel::default(),
             capture_issue: false,
             capture_issue_repo: String::new(),
@@ -664,6 +696,14 @@ pub struct SettingsLayer {
     /// `editor.yaml` written before this key existed reads as on — the default, not a stored `false`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow_agent: Option<bool>,
+    /// **The mark on a piece the Night Shift changed** (UX-31, #752). `None` leaves the layer below to
+    /// decide, so an `editor.yaml` written before this key existed reads as on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark_agent_changes: Option<bool>,
+    /// **The right dock follows the selection** (UX-44, #766). `None` leaves the layer below to decide, so an `editor.yaml`
+    /// written before this key existed reads as on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inspector_follows: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_grid: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -718,6 +758,10 @@ pub struct SettingsLayer {
     /// person's file may state one: [`SettingsLayer::read`] refuses a project's, naming the field.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub arrangements: BTreeMap<String, BTreeMap<String, bevy_gooey::DockLayout>>,
+    /// **Which docks a person unpinned, by workspace** (UX-43, #765): see [`DockFloats`]. The person's entry wins over a
+    /// project's, as the arrangement does.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dock_floats: BTreeMap<String, DockFloats>,
     /// **The one arrangement files had before the workspaces** (UI-33, #227), read so no existing
     /// settings file is refused for it: [`SettingsLayer::read`] moves it into
     /// `workspace_layout["map"]` (the arrangement was the Map's) unless that entry exists. Never
@@ -755,6 +799,8 @@ impl Default for SettingsLayer {
             interface_scale: None,
             reduced_motion: None,
             follow_agent: None,
+            mark_agent_changes: None,
+            inspector_follows: None,
             show_grid: None,
             grid_strength: None,
             show_statistics: None,
@@ -773,6 +819,7 @@ impl Default for SettingsLayer {
             terminal_shell_args: None,
             workspace_layout: BTreeMap::new(),
             arrangements: BTreeMap::new(),
+            dock_floats: BTreeMap::new(),
             shell_layout: None,
             decision_model: None,
             capture_issue: None,
@@ -896,6 +943,8 @@ impl EditorSettings {
             out.interface_scale = layer.interface_scale.unwrap_or(out.interface_scale);
             out.reduced_motion = layer.reduced_motion.unwrap_or(out.reduced_motion);
             out.follow_agent = layer.follow_agent.unwrap_or(out.follow_agent);
+            out.mark_agent_changes = layer.mark_agent_changes.unwrap_or(out.mark_agent_changes);
+            out.inspector_follows = layer.inspector_follows.unwrap_or(out.inspector_follows);
             out.show_grid = layer.show_grid.unwrap_or(out.show_grid);
             out.grid_strength = layer.grid_strength.unwrap_or(out.grid_strength);
             out.show_statistics = layer.show_statistics.unwrap_or(out.show_statistics);
@@ -939,6 +988,11 @@ impl EditorSettings {
         for layer in [project, user].into_iter().flatten() {
             for (workspace, layout) in &layer.workspace_layout {
                 out.workspace_layout.insert(workspace.clone(), layout.clone());
+            }
+        }
+        for layer in [project, user].into_iter().flatten() {
+            for (workspace, floats) in &layer.dock_floats {
+                out.dock_floats.insert(workspace.clone(), *floats);
             }
         }
         // **And the arrangements are the person's alone** (NS-27, #729): a project's file may not state

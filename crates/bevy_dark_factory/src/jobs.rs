@@ -269,7 +269,7 @@ fn refresh_band(jobs: Option<Res<Jobs>>, mut items: Query<(&mut bevy_gooey::Show
 
 /// A click on the band's item opens the list of jobs — or closes it, because a press on the item that
 /// opened a popover is that popover's off switch everywhere else in this editor.
-fn open_on_click(
+pub(crate) fn open_on_click(
     click: On<PointerClick>,
     mut commands: Commands,
     jobs: Option<Res<Jobs>>,

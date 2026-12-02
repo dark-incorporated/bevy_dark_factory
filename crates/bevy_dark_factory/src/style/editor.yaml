@@ -118,6 +118,7 @@ metrics:
     snip_edge_w: 3.0
     edge_w: 1.0
     ground_held: 0.55          # a ground's alpha while the shortcut key is held
+    float_alpha: 0.88          # a floating dock's fill alpha; a file under 0.5 is refused by name (Harrison et al. 1995)
     world_held: 0.25           # the world's wireframe's alpha while it is held
     window_min_w: 1024.0
     window_min_h: 640.0
@@ -180,6 +181,9 @@ rules:
   ".chrome-field-number": {width: !Px 62}
   ".chrome-dialog-card": {gap: !Px 10, padding: !Px 18, min_width: !Px 360}
   ".chrome-back": {gap: !Step 1, padding: {x: !Px 6, y: !Step 0}}
+  # The one line's menu (UX-46, #768): a gooey menu bar with one title, drawn inside a line that is the target floor tall, so it adds no
+  # inset and no row gap of its own and no hairline under it (the line has its own).
+  ".line-menu": {gap: !Px 0, padding: !Px 0, border: {all: 0.0}}
   ".chrome-agent-band": {gap: !Step 0}
   ".chrome-agent-band-half": {gap: !Step 0}
   # A container's rhythm (`chrome::Gap`): tight between things that belong together, a row step between the

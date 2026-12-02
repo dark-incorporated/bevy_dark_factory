@@ -317,6 +317,17 @@ impl EditorState {
         self.undo.len()
     }
 
+    /// **The operation-log line the newest undo entry stands for**, when it has one (#744).
+    ///
+    /// A logged change, a pin and a settings change each name their line; a click's placement, a group and every
+    /// other entry record none, so there is nothing an agent could ask about and `None` is the answer.
+    pub fn newest_undo_line(&self) -> Option<&str> {
+        match self.undo.last()? {
+            Undo::Logged { line, .. } | Undo::Pin { line, .. } | Undo::Settings { line, .. } if !line.is_empty() => Some(line),
+            _ => None,
+        }
+    }
+
     /// **The newest undo, named**, for the INSPECTOR's UNDO row and `blueprint/state`.
     pub fn undo_next(&self, map: &blueprint_model::map::Map) -> Option<String> {
         self.undo.last().map(|op| op.describe(map, false))
@@ -3046,7 +3057,7 @@ fn undo_note_work(project: Option<&mut Project>, open: &mut OpenMap, state: &mut
 }
 
 /// **Take a note off the map through the registry.**
-fn remove_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut EditorState, id: &str) {
+pub(crate) fn remove_note(project: Option<&mut Project>, open: &mut OpenMap, state: &mut EditorState, id: &str) {
     dispatch_note(project, open, state, "note_remove", serde_json::json!({"id": id}), "remove a note");
 }
 
@@ -3226,11 +3237,22 @@ impl Plugin for EditorPlugin {
         // registered here rather than inside `FollowPlugin` because the count outlives a camera: the cue
         // is drawn on every door, and the follow's own queue is cleared by a gesture.
         app.add_plugins((crate::follow::FollowPlugin, crate::reveal::RevealPlugin, crate::looked::LookedPlugin));
+        // **A mark on every piece the Night Shift changed that nobody has looked at** (UX-31, #752): one
+        // pass over the log and one line under each, so authorship survives Look, where the Inspector's
+        // strip is folded away. Registered here because it reads the log and the map, and both are the
+        // editor's, not a camera's.
+        app.add_plugins(crate::marked::MarkedPlugin);
+        // **A note in someone's hand rings what it declares it will write, and says who holds it**
+        // (UX-32, #753): the claim is the one moment an agent knows what it means to do, so the ring is
+        // drawn from it before the first write — the follow's ring and ink, borrowed rather than a
+        // second vocabulary about the same thing.
+        app.add_plugins(crate::declared_hold::DeclaredHoldPlugin);
         // **A view the Night Shift changed is a lease the person can end with one press** (UX-13, #742):
         // the store beside the view values it describes, its two controls, and the one system that ends a
         // lease whose value no longer stands.
         app.add_plugins(crate::view_lease::ViewLeasePlugin);
         app.add_plugins(crate::piece_menu::PieceMenuPlugin);
+        app.add_plugins(crate::pie::PiePlugin);
         app.add_plugins(crate::palette_menu::PaletteMenuPlugin);
         app.add_plugins(crate::command_palette::CommandPalettePlugin);
         // **Go to anything** (NV-05, #382): the index the everything-finder searches, and the `>` that
@@ -3290,6 +3312,9 @@ impl Plugin for EditorPlugin {
         // **The AGENT block's rows** (#354): the list a wish is a row of, its answers, and the status
         // band's count of them while the block is hidden. Beside the block because it fills the block.
         app.add_plugins(crate::wish_view::WishViewPlugin);
+        // **The agent's question about an undo** (#744): a row in the block with the lines the undo would take and the
+        // person's yes or no.
+        app.add_plugins(crate::undo_ask_view::UndoAskViewPlugin);
         // **The person's audit** (DL-07, #466): a few questions a week, answered in one press, as the human holdout.
         app.add_plugins(crate::audit_view::AuditPlugin);
         // **The watched rebuild** (GD-09, #371): `game_build`, its background job, its problems and the
@@ -7534,8 +7559,11 @@ fn on_notes_click(
     cameras: Query<&Camera, With<MainCamera>>,
     // **The note's card, which a row's press opens at the anchor** (#708): the Inspector's list is the
     // index of the map's notes, so a press on a row goes where the note is and shows it there.
-    cards: Option<ResMut<crate::note_card::NoteCards>>,
+    // The cards, and the room the Floating docks leave (UX-43, #765): one parameter, because an observer holds sixteen.
+    cards_and_cover: (Option<ResMut<crate::note_card::NoteCards>>, Option<Res<crate::dock_float::RoomCover>>),
 ) {
+    let (cards, cover) = cards_and_cover;
+    let cover = cover.as_deref().copied().unwrap_or_default();
     let (Some(mut filter), Some(mut open), Some(mut state)) = (filter, open, state) else {
         return;
     };
@@ -7590,7 +7618,7 @@ fn on_notes_click(
         }
         match resolve_frame(&FrameTarget::Placements(ids.clone()), &project, &open, None) {
             Ok(frame) => {
-                apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN);
+                apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
                 state.status.note(format!("framed the {} piece(s) operation {} changed", ids.len(), button.op));
             }
             Err(why) => state.status.problem(why),
@@ -7625,7 +7653,7 @@ fn on_notes_click(
         };
         match resolve_frame(&target, &project, &open, None) {
             Ok(frame) => {
-                apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN);
+                apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
                 state.status.note(format!("framed note {} ({})", note.id, note.status()));
             }
             Err(why) => state.status.problem(why),
@@ -8765,21 +8793,30 @@ pub fn aspect_of(camera: &Camera) -> Option<f32> {
 ///
 /// `margin` is passed through to [`crate::view::frame_box_with_margin`]: [`crate::view::FRAME_MARGIN`] for a frame
 /// a person asked for, [`crate::follow::FOLLOW_MARGIN_FRAC`] for a change the editor is showing them.
+///
+/// **The box goes in the part of the room the Floating docks leave** (UX-43, #765): `cover` is
+/// [`crate::dock_float::RoomCover`], the share of the viewport's width each side's Floating dock covers. The box is fitted to the
+/// uncovered share of the width, and the focus is moved along the camera's right axis so the box's centre is the uncovered part's
+/// centre, which is where the person sees the room. No cover is the whole viewport, as it always was.
 pub fn apply_frame(
     rig: &mut crate::view::Rig,
     framing: &Framing,
     aspect: f32,
     open: &OpenMap,
     margin: f32,
+    cover: crate::dock_float::RoomCover,
 ) -> (Vec3, f32) {
-    let (focus, height) = crate::view::frame_box_with_margin(
+    let (centre, height) = crate::view::frame_box_with_margin(
         rig,
         framing.centre,
         framing.size,
-        aspect,
+        aspect * cover.uncovered(),
         crate::view::max_zoom(Some(open), aspect),
         margin,
     );
+    // The box's centre should stand `centre_offset` of the viewport's width right of the viewport's centre, so the camera looks
+    // that far left of the box: an orthographic view is `height * aspect` wide.
+    let focus = centre - crate::view::camera_right(rig) * (cover.centre_offset() * height * aspect);
     rig.focus = focus;
     rig.height = height;
     (focus, height)
@@ -8789,26 +8826,60 @@ pub fn apply_frame(
 /// or a leave resets it with the rest of the door's state (`screen::door_state!`) and the next Map
 /// opens framed. `done` makes the framing one-shot: after it, the person's own camera moves are never
 /// overwritten. `last_size` is the viewport size seen on the previous update.
+///
+/// **`map` is the other half of the one shot** (UX-36, #757): a door that has framed `m` and is then
+/// asked to show `n` — another map opened from a tab, or by an agent — owes `n` its own framing, because
+/// `m`'s frame is a box in `m`'s metres. It is also what `settle` records: a switch that puts the
+/// person's held camera back has spent this door's one shot on that map, so the whole map is not framed
+/// over it.
 #[derive(Resource, Default)]
 pub struct MapFraming {
     done: bool,
     last_size: Option<Vec2>,
+    /// The map the one shot was spent on.
+    map: Option<std::path::PathBuf>,
 }
 
 impl MapFraming {
-    /// **The map has already been framed for this door**, so the one-shot entry frame never runs.
+    /// **The map has already been framed for this door**, so the one-shot entry frame never runs — for
+    /// any map this door goes on to show.
     ///
-    /// **Called by the follow** (`crate::follow`): a change that arrives just after a switching is framed
+    /// **Called by the follow** (`crate::follow`), by a walk (`crate::nav`) and by a switch that puts a
+    /// held camera back (`screen::close_the_door`): a change that arrives just after a switching is framed
     /// by the follow, and the entry frame — which is one shot per door and runs on the same frames —
     /// would then put the camera back on the whole map and leave the person looking at a room instead of
     /// the piece the agent just placed.
     pub fn settle(&mut self) {
         self.done = true;
+        self.map = None;
+    }
+
+    /// **The same, for one map**: this door has spent its one shot on `map`, and another map it shows
+    /// later still owes its own frame — a box in other metres.
+    pub fn settle_for(&mut self, map: &std::path::Path) {
+        self.done = true;
+        self.map = Some(map.to_path_buf());
+    }
+
+    /// **Whether this door still owes `map` its one framing**: it has not framed this door, or the map
+    /// shown is not the one it framed, unless it settled for every map.
+    pub fn owes_the_frame(&self, map: &std::path::Path) -> bool {
+        !(self.done && (self.map.is_none() || self.map.as_deref() == Some(map)))
+    }
+
+    /// **This door has now framed `map` whole**, and will not frame it again.
+    pub fn note_framed(&mut self, map: &std::path::Path) {
+        self.done = true;
+        self.map = Some(map.to_path_buf());
     }
 }
 
 /// **Frame the whole map once, when the Map opens.** A map that cannot be framed is a refusal and goes
 /// in a problem, not a silent retry on every frame.
+///
+/// **Once per map this door shows** (UX-36, #757): opening another map is a box in other metres, so it
+/// owes its own frame, and a switch back to a map the person's camera is held on has that frame settled
+/// by `screen::close_the_door` rather than drawn again.
 pub(crate) fn frame_map_on_open(
     mut framing: ResMut<MapFraming>,
     mut state: ResMut<EditorState>,
@@ -8816,13 +8887,15 @@ pub(crate) fn frame_map_on_open(
     project: Option<Res<Project>>,
     open: Option<Res<OpenMap>>,
     cameras: Query<&Camera, With<MainCamera>>,
+    cover: Option<Res<crate::dock_float::RoomCover>>,
 ) {
-    if framing.done {
-        return;
-    }
+    let cover = cover.as_deref().copied().unwrap_or_default();
     let (Some(project), Some(open)) = (project, open) else {
         return;
     };
+    if !framing.owes_the_frame(&open.map_path) {
+        return;
+    }
     let Ok(camera) = cameras.single() else {
         return;
     };
@@ -8837,10 +8910,10 @@ pub(crate) fn frame_map_on_open(
     let Some(aspect) = aspect_of(camera) else {
         return;
     };
-    framing.done = true;
+    framing.note_framed(&open.map_path);
     match resolve_frame(&FrameTarget::Map, &project, &open, None) {
         Ok(frame) => {
-            apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN);
+            apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
             // **The frame does not need the stack, and the author still does.** A map's own box is
             // its floor plan and its height span, so a bad stack no longer refuses the frame (B-018)
             // — but the reason it is bad is the one thing the author has to be told, and it used to
@@ -8867,10 +8940,12 @@ fn frame_on_home(
     mut rig: ResMut<crate::view::Rig>,
     cameras: Query<&Camera, With<MainCamera>>,
     mut state: ResMut<EditorState>,
+    cover: Option<Res<crate::dock_float::RoomCover>>,
 ) {
     if !keys::just_pressed(&keyboard, *live, keys::Action::FrameView) {
         return;
     }
+    let cover = cover.as_deref().copied().unwrap_or_default();
     let (Some(project), Some(open)) = (project, open) else {
         return;
     };
@@ -8895,7 +8970,7 @@ fn frame_on_home(
         );
         return;
     };
-    apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN);
+    apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
     state.status.note(format!(
         "framed {} ({:.0} x {:.0} m)",
         frame.what, frame.size.x, frame.size.z,
@@ -17172,6 +17247,31 @@ pub(crate) fn carry_piece(
     clone_drag.held = None;
     move_drag.held = Some(Held::Piece(id.to_owned()));
     state.status.note(format!("{id} in hand — click to put it down, Esc to put it back"));
+}
+
+/// **Take a copy of the placement `id` into hand**, as the clone tool's box would have, for a pie that
+/// already knows which piece it means (UX-45, #767). The set is the one piece, anchored where the box
+/// capture anchors it (`set_of_placements`), and the clone tool is armed with it as the `Shift+B` key
+/// arms it: the brush is put down, a piece in hand on the move tool is dropped, and the next click stamps
+/// the copy (`placement_add`, one `Cmd+Z`).
+pub(crate) fn copy_piece(
+    project: &Project,
+    open: &OpenMap,
+    state: &mut EditorState,
+    move_drag: &mut MoveDrag,
+    clone_drag: &mut CloneDrag,
+    id: &str,
+) {
+    match set_of_placements(project, &open.map, &[id.to_owned()]) {
+        Ok(set) => {
+            state.tool = Tool::Clone;
+            state.brush = None;
+            move_drag.held = None;
+            clone_drag.held = Some(set);
+            state.status.note(format!("a copy of {id} in hand — click to stamp it, Esc to put it away"));
+        }
+        Err(why) => state.status.problem(why),
+    }
 }
 
 /// **A carried piece leaves its spot.**

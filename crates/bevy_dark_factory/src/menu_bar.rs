@@ -88,6 +88,21 @@ struct DrawnWith {
     arrangements: Vec<String>,
 }
 
+/// **The editor's name, which is the one line's first control** (UX-46, #768): the title that opens every menu of the full bar, one
+/// submenu each, while the bands are folded.
+pub const LINE_MENU_TITLE: &str = "Dark Factory";
+
+/// **The menu bar the one line carries** (UX-46, #768): a gooey bar with one title ([`LINE_MENU_TITLE`]) whose menu holds the full bar's
+/// menus as submenus. It is spawned with the line, so it exists only while the bands are folded and the full bar stands, hidden, under
+/// its own marker ([`EditorMenuBar`]). It is built by the same `layout` the full bar is, so a command is in the same menu in both.
+#[derive(Component)]
+pub struct LineMenu;
+
+/// **The line's first control**: the title the menus open from. A marker so the line's floor reaches it
+/// (`one_line::floor_the_line`) and a test finds it.
+#[derive(Component)]
+pub struct LineTitle;
+
 pub struct MenuBarPlugin;
 
 impl Plugin for MenuBarPlugin {
@@ -109,6 +124,7 @@ impl Plugin for MenuBarPlugin {
                 .before(crate::keys::Phase::Act)
                 .run_if(in_state(Screen::Editor)),
         )
+        .add_systems(Update, restock_the_line_menu.after(FrameSystems).run_if(in_state(Screen::Editor)))
         .add_observer(on_menu_item_activate);
     }
 }
@@ -380,6 +396,8 @@ fn layout(category: &str, registry: &[Command], recent: Vec<PathBuf>, arrangemen
         slots.push(Slot::ActivityBar);
         slots.push(Slot::LeftPanel);
         slots.push(Slot::Zen);
+        slots.push(Slot::Verb(AppVerb::ClassicLayout));
+        slots.push(Slot::Verb(AppVerb::FoldRightPanel));
         slots.push(Slot::Verb(AppVerb::ShowProblems));
         slots.push(Slot::Verb(AppVerb::MaximiseTerminal));
         slots.push(Slot::ReloadPanel);
@@ -420,12 +438,13 @@ fn spawn_menu_bar(
     // One `Vec` per menu, built here rather than inside the spawner: the spawners are closures the
     // relationship machinery calls later, and a registry read inside one would be the second place
     // that decides what a menu holds.
-    let registry = commands::all();
-    let menus: Vec<(&'static str, Vec<Slot>)> =
-        MENUS.iter().map(|(category, title)| (*title, layout(category, &registry, recent.clone(), arrangements.clone()))).collect();
+    let menus = menus_for(&recent, &arrangements);
     let bar = commands
         .spawn((
-            (EditorMenuBar, DrawnWith { rebound: live.3, arrangements: arrangements_drawn.clone() }),
+            // **`ShownFollow`: a bar folded to `Display::None` is hidden too** (`Visibility::Hidden`, so its `InheritedVisibility` is
+            // false). gooey's F10 and Alt take the keyboard to the first *visible* bar, and without this the folded full bar still
+            // counted as visible and won the pick over the line's menu whenever the query met it first.
+            (EditorMenuBar, DrawnWith { rebound: live.3, arrangements: arrangements_drawn.clone() }, bevy_gooey::ShownFollow),
             bevy_gooey::menu_bar(Children::spawn(SpawnWith(move |parent: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
                 for (title, slots) in menus {
                     parent.spawn(bevy_gooey::menu_title(
@@ -441,6 +460,91 @@ fn spawn_menu_bar(
         ))
         .id();
     commands.entity(frame.root).insert_children(0, &[bar]);
+}
+
+/// **Every menu of the bar, in order, with the rows it holds** — the one answer both the full bar and the one line's menu are drawn from
+/// (UX-46, #768), so a command cannot be in a menu of one and not of the other.
+fn menus_for(recent: &[PathBuf], arrangements: &[String]) -> Vec<(&'static str, Vec<Slot>)> {
+    let registry = commands::all();
+    MENUS.iter().map(|(category, title)| (*title, layout(category, &registry, recent.to_vec(), arrangements.to_vec()))).collect()
+}
+
+/// **The one line's menu: [`LINE_MENU_TITLE`], with every menu of the full bar as a submenu of it** (UX-46, #768).
+///
+/// A person who has folded the bands still has every command a path: the title opens the same menus the hidden bar holds, and the
+/// chords that open them (F10, Alt) take focus to the first bar that is drawn, which is this one while the full bar is folded. Spawned
+/// as the line's first child, so `line` is the node it hangs from.
+pub(crate) fn spawn_line_menu(
+    commands: &mut Commands,
+    line: Entity,
+    live: Option<Live>,
+    settings: Option<&crate::settings::EditorSettings>,
+    recents: Option<&crate::recent::RecentProjects>,
+    workspace: Option<&crate::workspace::Workspace>,
+) {
+    let live = live.unwrap_or_default();
+    let show_statistics = settings.is_some_and(|s| s.show_statistics);
+    let show_activity_bar = settings.is_none_or(|s| s.show_activity_bar);
+    let arrangements = arrangements_shown(settings, workspace);
+    let arrangements_drawn = arrangements.clone();
+    let menus = menus_for(&recent_projects(recents), &arrangements);
+    let bar = commands
+        .spawn((
+            (LineMenu, DrawnWith { rebound: live.3, arrangements: arrangements_drawn }, bevy_gooey::StyleClass::of("line-menu")),
+            bevy_gooey::menu_bar(Children::spawn(SpawnWith(move |parent: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
+                parent.spawn((
+                    LineTitle,
+                    bevy_gooey::Tooltip::new("Every menu: File, Edit, View, Map and the rest"),
+                    bevy_gooey::menu_title(
+                        LINE_MENU_TITLE,
+                        Children::spawn(SpawnWith(move |menu: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
+                            for (title, slots) in menus {
+                                menu.spawn(bevy_gooey::submenu(
+                                    title,
+                                    Children::spawn(SpawnWith(move |rows: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
+                                        for slot in slots {
+                                            spawn_slot(rows, slot, live, show_statistics, show_activity_bar);
+                                        }
+                                    })),
+                                ));
+                            }
+                        })),
+                    ),
+                ));
+            }))),
+        ))
+        .id();
+    // **The menu is as wide as its one title**, not the row: gooey's bar is the parent's width, which would push the project's words to
+    // the row's middle.
+    commands.entity(bar).insert(bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Auto), ..default() });
+    commands.entity(line).insert_children(0, &[bar]);
+}
+
+/// **The line's menu is drawn again when what its rows were drawn from moved**: a rebound key or a kept arrangement, as the full bar is
+/// ([`keep_the_menu_bar`]). Costs a comparison per frame while the line stands and nothing when it does not.
+fn restock_the_line_menu(
+    mut commands: Commands,
+    live: Option<Res<Live>>,
+    settings: Option<Res<crate::settings::EditorSettings>>,
+    recents: Option<Res<crate::recent::RecentProjects>>,
+    workspaces: Option<Res<crate::workspace::Workspace>>,
+    bars: Query<(Entity, &DrawnWith, Option<&ChildOf>), With<LineMenu>>,
+) {
+    if bars.is_empty() {
+        return;
+    }
+    let live = live.as_deref().copied();
+    let rebound = live.unwrap_or_default().3;
+    let arrangements = arrangements_shown(settings.as_deref(), workspaces.as_deref());
+    for (bar, drawn, parent) in &bars {
+        if drawn.rebound == rebound && drawn.arrangements == arrangements {
+            continue;
+        }
+        commands.entity(bar).despawn();
+        if let Some(parent) = parent {
+            spawn_line_menu(&mut commands, parent.parent(), live, settings.as_deref(), recents.as_deref(), workspaces.as_deref());
+        }
+    }
 }
 
 /// One row of a menu.

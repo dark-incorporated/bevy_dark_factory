@@ -29,7 +29,9 @@ use crate::chrome::{STEP_PAD, space};
 use crate::view::Rig;
 
 /// How wide the gizmo's box is, and therefore how long an arm can be.
-const SIZE: f32 = 84.0;
+/// **The compass's square**, px: its own box, and the rect a chip may stand inside without costing
+/// the art a second subtraction (UX-32, #753 counts the holder's chip as a union with this).
+pub const SIZE: f32 = 84.0;
 
 /// How far an unforeshortened arm reaches from the centre. Short of `SIZE / 2` so a label at the
 /// end of an arm still has room inside the box rather than clipping at its edge.
@@ -58,7 +60,7 @@ const AXES: [(Vec3, Color, &str); 3] = [
 
 /// The gizmo's root, so the whole thing shows and hides as one.
 #[derive(Component)]
-struct Compass;
+pub struct Compass;
 
 /// One axis's arm — the line from the centre outward. Carries its index into `AXES`.
 #[derive(Component)]
@@ -84,8 +86,28 @@ impl Plugin for CompassPlugin {
         // `Update`, not `FixedUpdate`: this is chrome, and it follows a camera that eases.
         .add_systems(
             Update,
-            (follow_the_camera, show_by_tab).run_if(in_state(crate::screen::Screen::Editor)),
+            (follow_the_camera, show_by_tab, keep_clear_of_floating_docks).run_if(in_state(crate::screen::Screen::Editor)),
         );
+    }
+}
+
+/// **The gizmo stands in the corner the Floating docks leave** (UX-43, #765): its inset from the viewport's left edge is the
+/// padding plus the share of the viewport's width a Floating left dock covers, so a dock drawn over the room does not sit on
+/// the gizmo. Written only when it differs.
+fn keep_clear_of_floating_docks(
+    cover: Option<Res<crate::dock_float::RoomCover>>,
+    frame: Option<Res<crate::chrome::Frame>>,
+    laid: Query<&bevy::ui::ComputedNode>,
+    mut gizmos: Query<&mut bevy_gooey::PlacedAt, With<Compass>>,
+) {
+    let (Some(cover), Some(frame)) = (cover, frame) else { return };
+    let Ok(viewport) = laid.get(frame.viewport) else { return };
+    let wide = viewport.size().x * viewport.inverse_scale_factor();
+    let left = Val::Px(space(STEP_PAD) + cover.left * wide);
+    for mut at in &mut gizmos {
+        if at.0.left != left {
+            at.0.left = left;
+        }
     }
 }
 

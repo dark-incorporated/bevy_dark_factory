@@ -310,6 +310,19 @@ impl Workspace {
         matches!(self, Workspace::Map | Workspace::World | Workspace::Kit | Workspace::Animation)
     }
 
+    /// **Whether this workspace keeps the camera the person left** (UX-36, #757).
+    ///
+    /// Map and World are the two whose view of the map belongs to the person: they look through the
+    /// same viewport at the same room, and where they had it is where they want it back. Kit and
+    /// Animation own a stage camera that rewrites the rig on a tab change
+    /// (`tiles::stage_camera`), so a camera kept for them would be a value their own system
+    /// overwrites on arrival — kept and put back, which is a stale view nobody asked for.
+    ///
+    /// A workspace that shows no map holds nothing, because `view::Rig` is not its view at all.
+    pub const fn holds_the_persons_camera(self) -> bool {
+        matches!(self, Workspace::Map | Workspace::World)
+    }
+
     /// **Does this workspace draw the toolbar?** (#690, the owner's "per workspace", 2026-11-27.) Map, World and
     /// Kit: the three where a person works over the map's view with its tools to hand. Every other workspace
     /// draws no bar, so its panels have the room the bar took, and nothing there claims a tool is armed where

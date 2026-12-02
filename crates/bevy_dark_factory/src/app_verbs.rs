@@ -82,6 +82,11 @@ pub enum AppVerb {
     /// **Trade the layout on screen with the swap-back slot** (NS-27, #729): Window ▸ Swap back, the row
     /// of the `layout.swap_back` chord.
     SwapBackArrangement,
+    /// **Classic, or back to Compact** (UX-42, #764): View ▸ Classic layout, the row of the `shell.classic` chord.
+    ClassicLayout,
+    /// **Fold the right dock to its rail, or dock it** (UX-42, #764): View ▸ Fold the right panel. The left dock has
+    /// its `Cmd+B`; the right one is folded by this row, and docked by a click on its rail.
+    FoldRightPanel,
 }
 
 impl AppVerb {
@@ -107,6 +112,8 @@ impl AppVerb {
             AppVerb::SaveArrangement => "Save arrangement…".to_owned(),
             AppVerb::ChooseArrangement(name) => name.clone(),
             AppVerb::SwapBackArrangement => "Swap back".to_owned(),
+            AppVerb::ClassicLayout => "Classic layout".to_owned(),
+            AppVerb::FoldRightPanel => "Fold or dock the right panel".to_owned(),
         }
     }
 
@@ -116,6 +123,7 @@ impl AppVerb {
             AppVerb::Quit => Some(crate::chords::chord(crate::chords::Fixed::Quit)),
             AppVerb::ShowProblems => Some(crate::chords::chord(crate::chords::Fixed::ProblemsShow)),
             AppVerb::MaximiseTerminal => Some(crate::chords::chord(crate::chords::Fixed::TerminalMaximise)),
+            AppVerb::ClassicLayout => Some(crate::chords::chord(crate::chords::Fixed::ShellClassic)),
             _ => None,
         }
     }
@@ -202,6 +210,11 @@ pub fn run(world: &mut World, verb: AppVerb) {
         AppVerb::SaveArrangement => crate::layout_arrangements::open_the_name_box(world),
         AppVerb::ChooseArrangement(name) => crate::layout_arrangements::choose(world, &name),
         AppVerb::SwapBackArrangement => crate::layout_arrangements::swap_back(world),
+        AppVerb::ClassicLayout => crate::shell_view::classic_or_compact(&mut world.resource_mut::<crate::shell_view::ShellView>()),
+        AppVerb::FoldRightPanel => {
+            let mut view = world.resource_mut::<crate::shell_view::ShellView>();
+            view.right_hidden = !view.right_hidden;
+        }
     }
 }
 
@@ -218,6 +231,12 @@ fn reset_the_layout(world: &mut World) {
         .copied()
         .unwrap_or_default();
     let default = crate::ui::shell_layout(workspace);
+    // **The folds go back to the layout the editor opens in** (UX-42, #764), the bottom dock's own ask left as it was:
+    // Compact in the binary, so the same row that undoes a drag undoes a Classic the person asked for.
+    let opening = world.get_resource::<crate::shell_view::OpeningView>().copied().unwrap_or_default();
+    if let Some(mut view) = world.get_resource_mut::<crate::shell_view::ShellView>() {
+        *view = crate::shell_view::ShellView { reload_shown: view.reload_shown, ..opening.0 };
+    }
     // **The arrangement's dock, and only it** (review of #247). The frame holds a second gooey `Dock`
     // at the foot of the workbench (UI-61), and an unfiltered loop wrote the workspace's *split* into
     // it: Window ▸ Reset layout then deleted the reload panel and built three placeholder pages in a
@@ -229,11 +248,15 @@ fn reset_the_layout(world: &mut World) {
         }
     }
     if let Some(settings) = world.get_resource_mut::<crate::settings::EditorSettings>() {
-        settings.into_inner().workspace_layout.remove(workspace.id());
+        let settings = settings.into_inner();
+        settings.workspace_layout.remove(workspace.id());
+        // **The pins go with the arrangement** (UX-43, #765): a reset is the workspace as it opens.
+        settings.dock_floats.remove(workspace.id());
     }
     let Some(file) = world.get_resource::<crate::settings::UserSettingsFile>().map(|f| f.0.clone()) else { return };
     if let Err(why) = crate::setting_catalogue::edit_layer(&file, |layer| {
         layer.workspace_layout.remove(workspace.id());
+        layer.dock_floats.remove(workspace.id());
         Ok(())
     }) {
         world.resource_mut::<EditorState>().status.problem(format!("cannot reset the layout: {why}"));

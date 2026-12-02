@@ -5,6 +5,9 @@
 //! the picture is refused**, not clamped: a clamped crop is a picture of a different place than the
 //! agent asked for, and nothing in the answer would say so.
 
+mod stamp;
+pub use stamp::{CAPTION_STRIP_PX, caption_of, picture_size, stamp_png};
+
 use image::{ImageFormat, ImageReader, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;

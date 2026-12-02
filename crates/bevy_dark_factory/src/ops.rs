@@ -8892,6 +8892,8 @@ pub fn registry() -> Vec<Box<dyn Operation>> {
         Box::new(crate::ops_notes::NoteUndoWork),
         Box::new(crate::ops_notes::NoteStop),
         Box::new(crate::ops_notes::NoteWiden),
+        Box::new(crate::undo_ask::UndoAsk),
+        Box::new(crate::undo_ask::UndoAnswer),
     ]
 }
 
@@ -9042,6 +9044,10 @@ pub const NO_KIND: &[&str] = &[
     // anchors, so what it acts on is the note, not the thing a pointer is on.
     "note_widen",
     "plan_set",
+    // **The agent's question before it takes back a person's change, and the person's answer** (#744): about a line in the
+    // log, not about a thing a pointer is on.
+    "undo_answer",
+    "undo_ask",
     // A whole map, a region's population, or a process: not the thing pointed at. `light_map`, `light_pool`,
     // `crowd_preview` and the two `destructible_*` are in the same class: they lay a field over the map, or a
     // family crate's settings over it, rather than act on one thing.
@@ -9614,6 +9620,11 @@ pub const UI_ENTRY_POINTS: &[(&str, &str)] = &[
     // **The Terrain field's `repeats vary` line (#143)** dispatches `repetition_vary` through
     // `vary_repeats`, the same turns an agent's `apply` makes, with one undo.
     ("repetition_vary", "vary_repeats("),
+    // **The agent's question about an undo, and the person's answer (#744)**: the AGENT block's row reads each question off the
+    // log (`undo_ask::pending`, so the question is drawn where the person is) and its Yes and No dispatch `undo_answer`. A
+    // person has no `undo_ask` of their own — Cmd+Z is their undo — so the question's entry point is the row that shows it.
+    ("undo_ask", "undo_ask::pending("),
+    ("undo_answer", "undo_ask::ANSWER"),
 ];
 
 /// **Apply an operation, and record what happened.**
@@ -10071,9 +10082,14 @@ fn undo_target_under(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusa
     let mut silent: HashMap<String, String> = HashMap::new();
     let mut lines = Vec::new();
     let entries = read_entries_strict(project, "what the newest change is")?;
+    let mut asks: Vec<Entry> = Vec::new();
     for entry in entries {
         let records_no_undo = find(&entry.op).is_some_and(|op| op.undo() == Undo::None);
         if entry.outcome == "applied" {
+            // **A person's answer to an agent's question about an undo** is read from the log (#744).
+            if entry.op == crate::undo_ask::ASK || entry.op == crate::undo_ask::ANSWER {
+                asks.push(entry.clone());
+            }
             if records_no_undo {
                 silent.insert(entry.operation_id.clone(), entry.op.clone());
             } else {
@@ -10233,6 +10249,16 @@ fn undo_target_under(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusa
             if blockers.len() == 1 { format!("`{}` first", blockers[0].operation_id) } else { "those first, one at a time".to_owned() },
             line.operation_id
         )));
+    }
+    // **An agent does not take a person's change back unasked** (#744, UX-10). The untargeted undo already
+    // leaves a person's line alone (#530); naming the line by id was the door left open, and this is the
+    // other half of the same fence: the person's line goes only when the person has said yes to an
+    // `undo_ask` written after it. The same answer is read for `edit.undo` at `blueprint/run_command`.
+    if ctx.source == Source::Agent && line.source == Source::Human {
+        let standing = crate::undo_ask::standing(&asks, &chain_of, chain, line.seq);
+        if standing != crate::undo_ask::Standing::Yes {
+            return Err(crate::undo_ask::refusal(line, standing));
+        }
     }
     let Some(inverse) = line.inverse.clone() else {
         return Err(Refusal::new(format!(

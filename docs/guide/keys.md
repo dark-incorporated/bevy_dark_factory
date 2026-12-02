@@ -10,6 +10,8 @@ The editor has ten **workspaces**, one job each: **Project** (the project's maps
 
 Some tables below say a panel of a workspace: the Meshes, Tiles and Compose panels are the Kit workspace's, and the Anim panel is the Animation workspace's rig bench.
 
+**Map and World each remember the camera you left them at.** Zoom into a room on Map, press `Cmd+4` for Kit and `Cmd+2` back, and the room is where you left it. The two workspaces are kept apart, so panning on World does not move the Map's view either, and each map has its own: switch maps, or open one from its tab, and you start where you were last on that map. Kit and Animation set the camera themselves (a mesh stage, the rig bench), so they start at their own place every time. `Cmd+[` still walks back through views if you want an earlier one.
+
 A piece is one placed item on a map. A composition is a named group of pieces that you place as one. A kit is the set of meshes, tiles, and compositions you make once and reuse.
 
 The "Works when" column names the state the editor must be in:
@@ -62,7 +64,7 @@ These keys work in every workspace.
 | `Cmd+,` | Any time | Open the settings screen, or close it: every setting with its default, a search, and Reset. It is also the launcher's Settings button; its Project configuration button lists the family crates the project uses and the packs the kit leaves out (a switch each), and its Keymap button rebinds a command (a chord another command has is refused). A rebound command answers to its new chord at once; this page lists the chords it ships with. |
 | `Cmd+E` | Any time | Show the **Notifications** panel: every step and refusal of this session, newest first, each with the time it happened. The newest step that can be taken back has an **Undo** button, which works while the agent's writes are paused. `Esc` closes it and `Cmd+C` copies the list. |
 | `Shift+Cmd+E` | Any time | Show or hide the **Console**: every `info`, `warn` and `error` this process has said, newest first, with a pill per level carrying its line count (press one to hide that level), and a line's whole text and frame number one click away in the details pane. A line that names a piece (`warn!(piece = "wall@0", …)`) offers a chip that selects that piece. It is the log file's second window, not the Notifications panel's: `Cmd+E` is what went wrong and what an agent did, this is what the process said. The ring holds 400 lines and says how many fell off. `Shift+Ctrl+E` elsewhere. |
-| `Option+Cmd+I` | Any time | Show or hide the **style inspector**: for the node under the pointer, its style classes, each style sheet rule that styles it (selector, file and line, specificity, what it sets) and what they add up to. Click a rule in the project's `editor_style.yaml` to open it at that line; a rule in another layer copies its `file:line`. Edit the file and the editor redraws at once ([data files](data-files.md#the-editors-style-sheet)). `Alt+Ctrl+I` elsewhere. |
+| `Option+Cmd+I` | Any time | Show or hide the **style inspector**: for the node under the pointer, its style classes, each style sheet rule that styles it (selector, file and line, specificity, what it sets) and what they add up to. Click a rule in the project's `editor_style.yaml` to open it at that line; a rule in another layer copies its `file:line`. Edit the file and the editor redraws at once ([data files](data-files.md#the-editors-style-sheet)). Rest the pointer on a node for half a second and an **UNDER THE WORDS** block follows: the art behind its text (luminance at the 1st and 99th percentile, the mean, a texture figure) and whether the words read over it, measured from one picture of the frame taken with the node hidden for a few frames, during which it is not a press target. `Alt+Ctrl+I` elsewhere. |
 | `Option+Cmd+D` | Any time, when the editor runs from its source checkout | Open the **editor development agent**: an omp tab in the checkout that changes the editor itself, live through its style sheet or by building and relaunching it (`.omp/commands/editor-dev.md`). `Alt+Ctrl+D` elsewhere. |
 | `Cmd+D` | Any time | Report a defect to the people who make Dark Factory. It works on every screen, with no project open. |
 | `Shift+Cmd+I` | Any time | Write an issue about this project (the same composer, filled from the open map). |
@@ -74,7 +76,7 @@ These keys work in every workspace.
 | `Shift+Cmd+K` | Any time | Clear the terminal (`Shift+Ctrl+K` elsewhere). Not plain `Cmd+K`, which is the command palette on both platforms: `Modifiers::PRIMARY` is `Cmd` on a Mac and `Ctrl` elsewhere, so a clear on plain `Ctrl+K` would run the palette as well. |
 | `Shift+Cmd+Backquote` | Any time | Close the terminal's active tab, keeping the shell alive in the list. |
 | `Cmd+P` | Any time | Go to anything: one finder over everything the project names. `>` first searches commands. |
-| `Cmd+[` / `Cmd+]` | Any time | Back and forward across workspaces and camera positions, up to 100 places (the mouse's back and forward buttons do the same). |
+| `Cmd+[` / `Cmd+]` | Any time | Back and forward across workspaces and camera positions, up to 100 places (the mouse's back and forward buttons do the same). A switch between workspaces is a place, so Back also walks the windows you came through. |
 | `Cmd+W` | Any time | Close the active document tab (`Ctrl+W` elsewhere). `Shift+Cmd+T` opens the one you closed last. |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Any time, with more than one tab | Cycle to the next tab, or with Shift to the previous one. The chord is Ctrl on every platform, because `Cmd+Tab` belongs to the operating system's own window switcher. |
 | `Cmd+C` | Any time | Copy this tab's text. |
@@ -111,6 +113,8 @@ These keys work in the Map workspace.
 | `Shift+B` | Any time | Clone. |
 | `Shift+Cmd+B` | Any time | Run. |
 | `Cmd+B` | Any time | Show or hide the left panel (`Ctrl+B` elsewhere; View, Show left panel). |
+| `Option+Cmd+B` | Any time | **Fold the bands, or bring them back** (`Alt+Ctrl+B` elsewhere; the keymap screen's `shell.bands`). The menu bar, the chrome bar, the toolbar and the status band go; both docks, the terminal, the workspace strip and the viewport stay exactly where they were. A toast names the chord that brings them back, since the status band that would say so is folded. |
+| `Option+Cmd+L` | Any time | **Classic layout, or back to Compact** (`Alt+Ctrl+L` elsewhere; the keymap screen's `shell.classic`; View, Classic layout). The editor opens **Compact**: the menu bar, the chrome bar, the toolbar and the status band folded, and both docks on a narrow rail at the window's edge, so the art has most of the window. This key gives back today's full layout, and the same key returns to Compact. A toast says so the first time the editor opens Compact, and never again. A layout you saved is the one the editor opens in, and Window, Reset layout returns Compact. Rest the pointer on a rail to float its dock over the art, or click the rail's icon to dock it. |
 | `Shift+Cmd+M` | Any time | Zen mode: hide everything but the viewport, and bring it back (`Shift+Ctrl+M` elsewhere; View, Zen mode). **Note pills and an open note card stay**, because they are drawn on the viewport and not in a dock: a Night Shift waiting on a question is seen in the state a person went to for the picture. `F6` reaches the pills; `Tab` walks into the card's buttons (`Esc` closes it). |
 | `Shift+Cmd+X` | Any time | Show the problems list: the Map inspector's PROBLEMS, scrolled on screen from any workspace (`Shift+Ctrl+X` elsewhere; View, Show problems). |
 | `Shift+Cmd+L` | Any time | Look at the agent's last change: frame what the Night Shift touched (`Shift+Ctrl+L` elsewhere). Rebind it in the keymap screen if you want it elsewhere. |
@@ -123,6 +127,25 @@ These keys work in the Map workspace.
 | `Cmd+G` | Nothing in hand | Fill with the composed source. |
 | `Enter` | While a derivation waits | Keep this layout. |
 | `Esc` | While a derivation waits | Throw the layout away. |
+
+### The pie at the pointer
+
+The right mouse button is not a key, so it has no row above: it opens a **pie** at the pointer. Right-press on a placed piece, on a note's pill, or on a palette row (a library piece), and hold. A pie of eight verbs is drawn round the pointer after a quarter of a second; **release over a slice** to do it, or **flick toward a slice and release before the pie is drawn**, which an expert's hand does without ever seeing the pie. `Esc`, or a release in the middle, closes the pie and changes nothing. A right-press on empty ground opens nothing.
+
+The eight places never move, whatever you point at, whatever is selected and however often you use a verb. Clockwise from the top:
+
+| Place | Verb | Does | Same as |
+| --- | --- | --- | --- |
+| 1 (top) | Move | Picks the piece up with the move tool; the next click puts it down. | `B` |
+| 2 | Turn | Turns the piece right, 15°. | `T` |
+| 3 | Scale | Has its place and no verb yet: a placed piece has no scale. Always shown dimmed. | |
+| 4 | Note | Opens the note box on the piece, or the note's card, or notes the library piece. | `Option`-click |
+| 5 | Copy | Takes a copy of the piece into hand with the clone tool; the next click stamps it. | `Shift+B` |
+| 6 | Delete | Removes the piece, takes the note off the map, or sends the library piece back out of the kit. | `X`, then a click |
+| 7 | Frame | Frames the camera on the piece, or on the ground a note stands on. | `Home` |
+| 8 | More | Opens the piece's (or the palette row's) context menu. | `Shift+F10` |
+
+A verb that does not apply to what you pointed at is shown dimmed in its place and does nothing: a note has no piece to turn, a library piece has nowhere on the map to frame. Every verb is the operation its key already runs, so each is one line in the operation log and one `Cmd+Z`; the pie adds none. The toolbar and the menu bar keep every button and entry they have.
 
 ## Meshes
 

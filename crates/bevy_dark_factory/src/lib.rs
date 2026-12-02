@@ -101,9 +101,13 @@ pub mod agent_view;
 pub mod audit_view;
 // **A hand-back the person kept becomes a benchmark task draft** (BM-07, #417).
 pub mod bench_draft;
+pub mod dock_float;
+pub mod inspector_follow;
+pub mod shell_rails;
 pub mod shell_view;
 pub mod app_verbs;
 pub mod menu_bar;
+pub mod one_line;
 pub mod empty_state;
 pub mod family_host;
 #[cfg(feature = "bevy_elements")]
@@ -115,6 +119,8 @@ pub mod startup_probe;
 pub mod environment;
 pub mod fill;
 pub mod follow;
+pub mod marked;
+pub mod declared_hold;
 pub mod reveal;
 pub mod filter;
 pub mod exit_watchdog;
@@ -144,6 +150,7 @@ pub mod loading;
 pub mod looked;
 pub mod present;
 pub mod style;
+pub mod art_under;
 pub mod style_inspect;
 pub mod style_proposals;
 pub mod style_followed;
@@ -185,6 +192,7 @@ pub mod light_view;
 pub mod fixture;
 pub mod layout_arrangements;
 pub mod palette_menu;
+pub mod pie;
 pub mod piece_menu;
 pub mod theme_ink;
 pub mod ui;
@@ -272,6 +280,10 @@ pub mod turn_steps;
 // **The blocker table** (UX-09, #743): the changes an undo would take back or is refused by, one row each, with
 // who made it — drawn under the history by a jump's own question, and shared with the agent's ask (UX-10).
 pub mod history_blockers;
+// **An agent asks before it takes back a person's change** (#744): `undo_ask` and `undo_answer`, the rule the two
+// doors read, and the AGENT block's row that shows the question.
+pub mod undo_ask;
+pub mod undo_ask_view;
 pub mod stages;
 pub mod surface;
 // **A shell in the editor's own window** (`Ctrl+\``): a PTY, a VTE parser and a compact dock.

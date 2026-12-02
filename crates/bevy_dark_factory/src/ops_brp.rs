@@ -548,7 +548,7 @@ fn pointer(
 }
 
 /// **The parameters of `blueprint/ui_style_inspect`**: a point in surface pixels, or neither coordinate for the
-/// pointer's own.
+/// pointer's own; or the `job` of a reading of the art under the words that an earlier call started.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiStyleInspectParams {
@@ -558,22 +558,54 @@ pub struct UiStyleInspectParams {
     /// Surface pixels from the window's top edge.
     #[serde(default)]
     pub y: Option<f32>,
+    /// Read the art under the node's words: `false` answers the style alone. Absent is `true`.
+    #[serde(default)]
+    pub art: Option<bool>,
+    /// The `art.job` an earlier call answered `reading` with: ask again for that reading. Not with a point.
+    #[serde(default)]
+    pub job: Option<u64>,
 }
 
 /// **`blueprint/ui_style_inspect` — why the editor's chrome looks the way it does at a point** (the style
 /// inspector's answer, `crate::style_inspect`): the topmost classed node there, its classes, each style sheet
-/// rule that matches it with the layer and line that wrote it, and what they add up to. A read.
-fn ui_style_inspect(In(p): In<UiStyleInspectParams>, world: &mut World) -> Result<Value, String> {
-    let at = match (p.x, p.y) {
-        (Some(x), Some(y)) => Vec2::new(x, y),
-        (None, None) => world
-            .get_resource::<crate::view::Pointer>()
-            .and_then(|pointer| pointer.0)
-            .ok_or("the pointer is not over the window: pass x and y in surface pixels")?,
-        _ => return Err("pass both x and y in surface pixels, or neither for the pointer's own point".to_owned()),
+/// rule that matches it with the layer and line that wrote it, and what they add up to; and **the art under its
+/// words** (`crate::art_under`): the picture behind the text block with the node hidden for a few frames, its
+/// luminance percentiles, a texture figure and a verdict. The picture is late, so the first call answers
+/// `art.state: reading` and a `job`; the same call with that `job` answers it once it is `done`.
+pub fn ui_style_inspect(In(p): In<UiStyleInspectParams>, world: &mut World) -> Result<Value, String> {
+    let (entity, art) = match p.job {
+        Some(job) => {
+            if p.x.is_some() || p.y.is_some() || p.art.is_some() {
+                return Err("pass a job, or a point: a reading is asked for by its job alone".to_owned());
+            }
+            let (entity, state) = crate::art_under::state_of(world, job)
+                .ok_or_else(|| format!("no reading {job}: it is not the one in flight or the last to finish; ask again at the point"))?;
+            (entity, Some(state))
+        }
+        None => {
+            let at = match (p.x, p.y) {
+                (Some(x), Some(y)) => Vec2::new(x, y),
+                (None, None) => world
+                    .get_resource::<crate::view::Pointer>()
+                    .and_then(|pointer| pointer.0)
+                    .ok_or("the pointer is not over the window: pass x and y in surface pixels")?,
+                _ => return Err("pass both x and y in surface pixels, or neither for the pointer's own point".to_owned()),
+            };
+            (crate::style_inspect::node_at(world, at)?, None)
+        }
     };
-    let inspection = crate::style_inspect::inspect_at(world, at)?;
-    serde_json::to_value(&inspection).map_err(|e| format!("the answer did not serialise: {e}"))
+    // **The style is read before the node is hidden**, and a refusal to inspect never blinks it.
+    let inspection = crate::style_inspect::inspect(world, entity)?;
+    let art = match art {
+        Some(state) => Some(state),
+        None if p.art.unwrap_or(true) => Some(crate::art_under::begin(world, entity)),
+        None => None,
+    };
+    let mut answer = serde_json::to_value(&inspection).map_err(|e| format!("the answer did not serialise: {e}"))?;
+    if let (Some(state), Some(fields)) = (art, answer.as_object_mut()) {
+        fields.insert("art".to_owned(), serde_json::to_value(&state).map_err(|e| format!("the art did not serialise: {e}"))?);
+    }
+    Ok(answer)
 }
 
 /// **The parameters of `blueprint/relaunch_editor`**: the asking agent's tab token (`DARK_FACTORY_AGENT_TOKEN`).
@@ -1004,6 +1036,9 @@ struct Gates<'w, 's> {
     /// read and what carries their answers out, the same body a key's request uses. Its `confirm` is also what says a question is up.
     labeller: crate::labels::Labeller<'w>,
     pause: Option<Res<'w, crate::night_shift::AgentPause>>,
+    /// **Whose hands the frame had** (UX-44, #766): an agent's `piece_select` says so, so what follows the person's selection
+    /// (`inspector_follow`) does not move the shell for the Night Shift's.
+    hands: Option<ResMut<'w, crate::hands::Hands>>,
     /// **What this pause has refused** (NS-09, #721): the refusal below is the only writer, so the count
     /// `blueprint_state.agent_writes.refused` shows is exactly the number of writes turned away since a
     /// person last turned the switch on.
@@ -1410,7 +1445,7 @@ impl Gates<'_, '_> {
 
 /// The project and the open map, both optional: `editor_state` answers for an editor with neither.
 #[derive(bevy::ecs::system::SystemParam)]
-struct Loaded<'w> {
+struct Loaded<'w, 's> {
     project: Option<Res<'w, crate::project::Project>>,
     open: Option<Res<'w, crate::project::OpenMap>>,
     game: Option<Res<'w, crate::live::LiveGame>>,
@@ -1437,6 +1472,28 @@ struct Loaded<'w> {
     /// **Which seed the running skin derives from, and the last one's failing pairs** (UX-33, #754): a read, so
     /// it belongs here beside the reloads it is decided with, not in a parameter of its own.
     seed: Option<Res<'w, crate::style::SeedState>>,
+    /// **Which shell the editor is in** (UX-29, #750): the scope, what it folded and what is drawn over the art.
+    shell: crate::shell_view::ShellRead<'w, 's>,
+    /// **The person's attention** (UX-30, #751): the follow's one answer to *"is the person using the
+    /// view"*, what is locked and selected, and whether the chrome has receded. A bundle of its own
+    /// because Bevy admits sixteen parameters to a `SystemParam` and this is already at fifteen.
+    attention: Attention<'w>,
+}
+
+/// **What `blueprint/state.attention` is built from** (UX-30, #751), as one bundle: the follow's idle
+/// clock and the frame it is holding, the lock and the selection (which the `"selection"` frame target
+/// reads too, so a reader cannot be told two different pairs), and the shell's Zen state.
+#[derive(bevy::ecs::system::SystemParam, Default)]
+struct Attention<'w> {
+    following: Option<Res<'w, crate::follow::Following>>,
+    lock: Option<Res<'w, crate::editor::TargetLock>>,
+    selection: Option<Res<'w, crate::selection::Selection>>,
+    shell: Option<Res<'w, crate::shell_view::ShellView>>,
+    /// The Map's camera, which `frame_view` writes: the `camera` field's one source.
+    rig: Option<Res<'w, crate::view::Rig>>,
+    /// **The pieces the Night Shift changed and nobody has looked at** (UX-31, #752), so an agent reads
+    /// what the person has not seen rather than the count in the corner.
+    marked: Option<Res<'w, crate::marked::Marked>>,
 }
 
 /// **The parameters of `blueprint/state`.** Only the pin page is a parameter; the rest of the summary is
@@ -1516,7 +1573,7 @@ fn editor_state(
     #[cfg(feature = "bevy_elements")] clock: Option<Res<bevy_elements::WorldClock>>,
     #[cfg(feature = "bevy_elements")] scrub: Option<Res<crate::environment::ClockScrub>>,
 ) -> Result<Value, String> {
-    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns, seed } = loaded;
+    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns, attention, seed, shell } = loaded;
     // **Is the workbench the screen?** Read once, because two fields ask it: `screen` names the screen and
     // `mode` only means anything while this holds (#601).
     // **The viewport is the marked node; the window is the widest unmarked one** ([`measure_rects`], the
@@ -1879,6 +1936,9 @@ fn editor_state(
         // to find out, which is the gap this closes. Logical px, from the laid-out nodes; `None`
         // before the first layout, so a caller can tell "not laid out yet" from "zero".
         "rects": the_rects_floating(viewport_rect, window_rect, &floating),
+        // **Which shell the editor is in, and what is drawn over the art** (UX-29, #750): `{scope, left_hidden, folded, drawn,
+        // fixed_chrome_px}`, the card a still's caption is read from.
+        "shell": shell.json(viewport_rect, window_rect),
         // **The game's verdict on the last reload** (S3.5): null, "pending", or {ok, message, at_unix_ms}.
         "game": game.as_deref().map_or(Value::Null, |g| g.state_json(open.as_ref().map(|o| o.map_path.as_path()))),
         // **The editor's own verdicts** on the files it watches and draws (#200, H3): `{ok, seq, kinds}`,
@@ -1930,7 +1990,51 @@ fn editor_state(
             "paused": pause.as_deref().is_some_and(|p| p.0),
             "refused": pause_refusals.as_deref().map_or(0, crate::night_shift::PauseRefusals::count),
         }),
+        // **Where the person's attention is** (UX-30, #751): the camera, the lock, the selection, what
+        // their hands are doing and whether the chrome has receded.
+        //
+        // **A read, and the one an agent needs before it moves the view.** `blueprint_frame_view` defers
+        // while `hands` is `on_the_view`, and this is how an agent decides for itself whether to ask now
+        // or wait: there is no chip and no "now" button, because the read alone is enough to choose with.
+        // Lehmann et al. 2026 (10.1145/3772318.3790648) measured agent-started work as accepted far less
+        // often and reported as overwhelming; Fairy Cursor's participants asked for an agent that *"only
+        // follow[s] when the primary cursor pauses"*, and a published hands value is what lets an agent
+        // honour that without a rule of its own.
+        "attention": attention_json(attention, keys_live.as_deref()),
     }))
+}
+
+/// **`blueprint/state.attention`** (UX-30, #751): the camera, the lock, the selection, the person's hands
+/// and whether the chrome has receded.
+///
+/// **Every field is a read of state the editor already holds**, so the answer costs nothing and cannot
+/// disagree with the verb it describes: `hands` is [`crate::follow::Following::hands`], the one function
+/// `blueprint/frame_view` asks, and `lock`/`selection` are the pair the `"selection"` frame target reads.
+fn attention_json(attention: Attention, live: Option<&crate::keys::Live>) -> Value {
+    let hands = attention.following.as_deref().map_or(crate::follow::Hands::Still, |f| f.hands(live));
+    json!({
+        "camera": attention.rig.as_deref().map(|rig| json!({
+            "focus": [rig.focus.x, rig.focus.y, rig.focus.z],
+            "height_m": rig.height,
+            "yaw_deg": rig.yaw.to_degrees(),
+        })),
+        "lock": attention.lock.as_deref().and_then(|l| l.placement_id()),
+        "selection": attention.selection.as_deref().map(|s| s.ids().to_vec()).unwrap_or_default(),
+        "hands": hands.as_str(),
+        "receded": attention.shell.is_some_and(|shell| shell.the_rest_is_hidden()),
+        // **What an agent's own frame is waiting on**, so a deferred call is not a fact only its answer
+        // held: `null` when nothing of an agent's is held.
+        "frame_waiting": attention.following.as_deref().and_then(|f| f.pending_frame()).map(|held| json!({
+            "what": held.framing.what,
+            "asked_at_s": held.asked_at,
+        })),
+        // **The pieces the Night Shift changed that the person has not looked at** (UX-31, #752): the
+        // ids the gizmo underlines, in the map's own row order. **Read from the log, not from the
+        // count `unseen_agent_changes` keeps**: that count holds no placement ids, and it reads only
+        // the log's last 64 KiB. `marked::Marked` compares, per piece, the newest agent line against
+        // the person's own, so a person's later edit of the piece clears it.
+        "marked": attention.marked.as_deref().map(|m| m.ids().to_vec()).unwrap_or_default(),
+    })
 }
 
 /// **`blueprint/state.ui` — where the person is looking** (UI-90, #256; `docs/ui/vision.md` §4).
@@ -3125,6 +3229,11 @@ fn operation_apply(
         && p.operation == "piece_select"
     {
         crate::editor::apply_selected(import, outcome.after.as_ref());
+        // **A selection an agent made is its hands', as the pointer it forwards is** (UX-44, #766): the right dock follows a
+        // person's selection and never an agent's, so an agent cannot rearrange the shell.
+        if let Some(hands) = gates.hands.as_mut() {
+            hands.say_an_agent();
+        }
     }
     // **An agent's removal leaves the shelf where a key's does (#129 slice 8)**: its mesh is a candidate
     // again, with the cursor on it.
@@ -4036,6 +4145,7 @@ fn run_command(
     chords: Option<ResMut<crate::command_run::Chords>>,
     settings: Option<Res<bevy_gooey::BindingSettings>>,
     state: Option<ResMut<crate::editor::EditorState>>,
+    project: Option<Res<crate::project::Project>>,
 ) -> Result<Value, String> {
     fn refused(id: &str, why: impl Into<String>) -> Value {
         json!({"outcome": "refused", "id": id, "why": why.into()})
@@ -4081,6 +4191,15 @@ fn run_command(
             if let Err(why) = command.enabled(*live) {
                 return Ok(refused(command.id, why));
             }
+            // **`edit.undo` is the person's Cmd+Z, and an agent does not press a person's change back unasked** (#744, UX-10):
+            // when the newest entry on the person's stack is not the agent's, the press waits for a yes to an `undo_ask`, the
+            // same answer `blueprint_undo_operation` by id reads. Measured before the fence: the agent's `edit.undo` took the
+            // person's own move, exactly as the chord does.
+            if command.id == "edit.undo"
+                && let Some(why) = state.as_deref().and_then(|s| crate::undo_ask::edit_undo_hold(s, project.as_deref()))
+            {
+                return Ok(refused(command.id, why));
+            }
             // **An agent's chord is an agent's** (DL-02, #470): the frame it goes down in is labelled so,
             // and an answer it produces is no verdict of the person's.
             chords.queue_from(&command, *live, Source::Agent);
@@ -4109,6 +4228,15 @@ fn run_command(
 /// that an agent asked, so a camera that jumps under the author's eyes is never unexplained.
 ///
 /// **A refusal moves nothing.** Every name is resolved before the camera is touched.
+///
+/// **And while the person's hands are on the view, the frame is held rather than moved** (UX-30, #751).
+/// Lehmann et al. 2026 (10.1145/3772318.3790648) measured agent-initiated work as accepted far less often
+/// than the person's own and reported as overwhelming; Fairy Cursor's participants asked for the closest
+/// published form of the wait — an agent that *"only follows when the primary cursor pauses"*. The wait
+/// is [`crate::follow::FOLLOW_IDLE_S`], the editor's own one answer to *"is the person using the view"*, so
+/// an agent's frame and a follow cannot disagree about it. **This verb alone waits**: `camera_pan` and
+/// `camera_turn` are not gated, because gating a shared verb changes its meaning for its owner.
+#[allow(clippy::too_many_arguments)]
 fn frame_view(
     In(p): In<FrameParams>,
     project: Option<Res<crate::project::Project>>,
@@ -4117,10 +4245,15 @@ fn frame_view(
     rig: Option<ResMut<crate::view::Rig>>,
     cameras: Query<&Camera, With<crate::view::MainCamera>>,
     state: Option<ResMut<crate::editor::EditorState>>,
+    mut following: Option<ResMut<crate::follow::Following>>,
+    keys_live: Option<Res<crate::keys::Live>>,
+    time: Res<bevy::time::Time<bevy::time::Real>>,
+    cover: Option<Res<crate::dock_float::RoomCover>>,
 ) -> Result<Value, String> {
     fn refused(why: impl Into<String>) -> Value {
         json!({"outcome": "refused", "why": why.into()})
     }
+    let cover = cover.as_deref().copied().unwrap_or_default();
     let (Some(project), Some(open), Some(mut rig)) = (project, open, rig) else {
         return Ok(refused("no map is open, so there is nothing to frame"));
     };
@@ -4151,7 +4284,36 @@ fn frame_view(
             "the Map camera has no viewport yet, so there is nothing to frame against",
         ));
     };
-    let (focus, height) = crate::editor::apply_frame(&mut rig, &framing, aspect, &open, crate::view::FRAME_MARGIN);
+    // **The person's hands decide whether the camera may move now** (UX-30, #751).
+    //
+    // **`in_a_field` does not wait**: a text field, a filter, the journal or a terminal has the keys, so
+    // no gesture is on the art and there is nothing to yank the view out from under. Only a hand on the
+    // view itself holds a frame, which is what keeps the wait narrow rather than a general caution.
+    if let Some(following) = following.as_deref_mut()
+        && matches!(following.hands(keys_live.as_deref()), crate::follow::Hands::OnTheView)
+    {
+        let now = time.elapsed_secs_f64();
+        let what = framing.what.clone();
+        let size = (framing.size.x, framing.size.z);
+        following.hold_the_frame(framing, now);
+        if let Some(mut state) = state {
+            state.status.note(format!(
+                "an agent asked to frame {what}; the view waits for the person's hands",
+            ));
+        }
+        return Ok(json!({
+            "outcome": "deferred",
+            "what": what,
+            "attention": {"hands": crate::follow::Hands::OnTheView.as_str()},
+            "deferred": {
+                "what": what,
+                "wait_s": f64::from(crate::follow::FOLLOW_IDLE_S),
+                "because": "the person is using the view; the frame lands once their hands are still",
+                "size_m": [size.0, size.1],
+            },
+        }));
+    }
+    let (focus, height) = crate::editor::apply_frame(&mut rig, &framing, aspect, &open, crate::view::FRAME_MARGIN, cover);
     if let Some(mut state) = state {
         state.status.note(format!(
             "an agent framed {} ({:.0} x {:.0} m)",
@@ -4163,6 +4325,7 @@ fn frame_view(
         "what": framing.what,
         "focus": [focus.x, focus.y, focus.z],
         "height_m": height,
+        "deferred": Value::Null,
     }))
 }
 
@@ -4225,9 +4388,15 @@ impl Plugin for OpsBridgePlugin {
                 "Why the editor's own chrome looks the way it does at a point: the topmost node with a style \
                  class there, its classes and laid-out size, each style sheet rule that matches it in cascade \
                  order (selector, layer, file, line, specificity, what it sets) and what they add up to. The \
-                 style inspector's answer (Cmd+Alt+I). Refused, saying why, where no classed node is. A read.",
+                 style inspector's answer (Cmd+Alt+I). Refused, saying why, where no classed node is. And the \
+                 art under the node's words (`art`): the picture behind the text block, read with the node \
+                 hidden for a few frames, as luminance at the 1st and 99th percentile, the mean, a texture \
+                 figure and a verdict (legible, strained or lost) for the chip's plate and ink over the worse of \
+                 the two. The picture is late: the first call answers `art.state: reading` with a `job`, and \
+                 the same call with that `job` answers it once `art.state` is `done`. A read, apart from the \
+                 node's few hidden frames.",
             )
-            .params("x, y: surface pixels; omit both for the pointer's own point.")
+            .params("x, y: surface pixels; omit both for the pointer's own point. art: false for the style alone. job: the art.job of an earlier call, alone.")
             .example(json!({"x": 40.0, "y": 120.0})),
             ui_style_inspect,
         );
@@ -4339,7 +4508,9 @@ impl Plugin for OpsBridgePlugin {
                  what the editor last said, and which placements are pinned and why. rects holds the \
                  viewport and the window in logical px, art_share (the viewport's area over the \
                  window's, what the status band's Art control shows) and art_share_net (that area less \
-                 the union of every chip drawn out of the flow over the viewport, clipped to it). A read. \
+                 the union of every chip drawn out of the flow over the viewport, clipped to it). shell says which shell the editor is in: scope (work, bands or look), \
+                 left_hidden, folded (what the scope folded), drawn (the overlays a person can see over the art) \
+                 and fixed_chrome_px (the window's height less the viewport's). A read. \
                  The screen, the workspace and the panel are three different answers and each is said \
                  once: screen is what is on screen (launcher, loading, project or editor); ui.workspace \
                  is which workspace is open, or null before one is; ui.panels are the panels that \

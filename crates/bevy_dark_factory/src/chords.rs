@@ -41,6 +41,13 @@ pub enum Fixed {
     SessionPreviousTab,
     ShellLeftPanel,
     ShellZen,
+    /// **The bands scope** (UX-26, #747): the menu bar, the chrome bar, the status band and the toolbar fold, and both
+    /// docks, the workspace strip and the divider stay exactly where they were. A level between Work and Look, as
+    /// Blender's window-filling area keeps its menu bar and status bar while the deeper level keeps nothing.
+    ShellBands,
+    /// **Classic, or back to Compact** (UX-42, #764): the shipped default layout folds the bands and puts both docks on
+    /// their rails, and this chord is the way to today's full layout and the same way back.
+    ShellClassic,
     TerminalFind,
     TerminalClear,
     TerminalCloseTab,
@@ -78,6 +85,10 @@ fn primary(key: KeyCode) -> Shortcut {
 
 fn primary_shift(key: KeyCode) -> Shortcut {
     Shortcut::new(Modifiers::PRIMARY | Modifiers::SHIFT, key)
+}
+
+fn primary_alt(key: KeyCode) -> Shortcut {
+    Shortcut::new(Modifiers::PRIMARY | Modifiers::ALT, key)
 }
 
 /// **Every fixed chord**, in the order the keymap screen lists them.
@@ -162,6 +173,15 @@ pub const CHORDS: &[NamedChord] = &[
     // **VS Code's Toggle Primary Side Bar.** `Run` used to hold it (`keys.rs`); it is `Shift+Cmd+B` now.
     NamedChord { fixed: Fixed::ShellLeftPanel, id: "shell.left_panel", title: "Show or hide the left panel", default: || primary(KeyCode::KeyB) },
     NamedChord { fixed: Fixed::ShellZen, id: "shell.zen", title: "Begin or end Zen mode", default: || primary_shift(KeyCode::KeyM) },
+    // **The bands scope** (UX-26, #747): `Cmd`/`Ctrl`+`Option`+`B`. `B` because it is the side-bar chord's letter, a
+    // level of the same shell; `Alt` because `Cmd+B` is the left panel, `Shift+Cmd+B` is the Map's run tool and
+    // `Ctrl+B` must stay the terminal's byte. Alt is the third chord on the key by the rule `keys::Binding::needs_alt`
+    // states, and nothing else in the table or the census holds it.
+    NamedChord { fixed: Fixed::ShellBands, id: "shell.bands", title: "Fold the bands, or bring them back", default: || primary_alt(KeyCode::KeyB) },
+    // **The Classic layout** (UX-42, #764): `Cmd`/`Ctrl`+`Option`+`L`. `L` for layout, and `Alt` on the same rule the bands
+    // chord states: `Cmd+L` is the editors' go-to-line, `Ctrl+L` must stay the terminal's clear-screen byte, and nothing
+    // else in the table or the census holds `Alt+L`.
+    NamedChord { fixed: Fixed::ShellClassic, id: "shell.classic", title: "Open the Classic layout, or return to Compact", default: || primary_alt(KeyCode::KeyL) },
     // **The terminal's own, read before the shell hears anything** (#326, #426): a shell never sees them from this pane.
     NamedChord { fixed: Fixed::TerminalFind, id: "terminal.find", title: "Find in the terminal", default: || primary(KeyCode::KeyF) },
     // **`Shift`+`Ctrl`+`K`, because plain `Ctrl+K` is taken on one platform or the other** (#637, #680).
@@ -309,12 +329,16 @@ pub fn reaches_the_shell(fixed: Fixed) -> bool {
     ) && !SKIPPED_BY_THE_SHELL.contains(&fixed)
 }
 
-/// **The shell's own two chords, which a terminal hands back to the window** (#667).
+/// **The shell's own chords, which a terminal hands back to the window** (#667, #747).
 ///
 /// They are here rather than in `shell_view` because two systems need the same answer: the shell
 /// reads them, and `terminal_view` must not also send them to the child. A second copy is the
 /// failure this table exists to prevent.
-pub const SKIPPED_BY_THE_SHELL: [Fixed; 2] = [Fixed::ShellLeftPanel, Fixed::ShellZen];
+///
+/// **A slice, not an array**: a new shell chord is a new rung of the same shell, and the count is not a
+/// fact any caller reads. A `[Fixed; N]` made every addition a type change, so a test pinning the list
+/// failed to *compile* rather than failing on the chord it names (#747).
+pub const SKIPPED_BY_THE_SHELL: &[Fixed] = &[Fixed::ShellLeftPanel, Fixed::ShellZen, Fixed::ShellBands, Fixed::ShellClassic];
 
 static LIVE_CHORDS: LazyLock<RwLock<BTreeMap<String, Shortcut>>> = LazyLock::new(|| RwLock::new(BTreeMap::new()));
 

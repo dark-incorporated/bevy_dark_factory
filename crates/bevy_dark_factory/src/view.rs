@@ -560,6 +560,20 @@ pub fn frame_box_with_margin(
     (centre, needed.clamp(tunables().zoom_min_m, ceiling))
 }
 
+/// **The camera's right axis in the world**, from the rig's goal yaw and elevation: what a shift of the focus along the screen's
+/// horizontal moves along. The same view [`frame_box_with_margin`] reads its extents from, so a framing that shifts the focus by
+/// a share of the viewport's width (`editor::apply_frame`, UX-43) and one that fits the box agree about which way is right.
+pub fn camera_right(rig: &Rig) -> Vec3 {
+    let settled = Rig {
+        focus: Vec3::ZERO,
+        yaw: rig.goal_yaw,
+        goal_yaw: rig.goal_yaw,
+        height: rig.height,
+        elevation: rig.elevation,
+    };
+    *Transform::from_translation(settled.offset()).looking_at(Vec3::ZERO, Vec3::Y).right()
+}
+
 /// **The Map camera's projection**: the rig's zoom, and a depth range that holds the whole map.
 fn map_projection(
     height: f32,

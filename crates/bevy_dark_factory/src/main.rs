@@ -222,6 +222,10 @@ fn main() -> AppExit {
     // **And a second press of the quit key ends a quit that is stuck** (#427): read from the watchdog's own thread, because a quit
     // that is stuck is stuck on the main thread, where no key event arrives.
     app.insert_resource(bevy_dark_factory::exit_watchdog::SecondPress::this_machine());
+    // **The editor opens Compact** (UX-42, #764): the bands folded and both docks on their rails, with Classic one chord
+    // away. Only the binary says so, as with the settings file: a stepped editor opens Classic unless a test asks for the
+    // shipped layout, so the files that measure something other than the first screen go on measuring what they did.
+    app.insert_resource(bevy_dark_factory::shell_view::OpeningView::shipped());
 
     // **Both screens' plugins, always added.** Which one *runs* is the state's business, not the
     // plugin list's — a list that changed with the screen would be two plugin graphs, and only one

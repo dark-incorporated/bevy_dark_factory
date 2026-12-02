@@ -55,6 +55,10 @@ pub struct Recent {
     /// Help → Take the tour. A file written before this field has not offered it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tour_offered: bool,
+    /// The editor has said where the Classic layout is (UX-42, #764): once, on the first Compact it opened, as a toast.
+    /// A file written before this field has not said it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub classic_told: bool,
 }
 
 /// Where the editor's window was: its top-left corner in **physical** pixels, which is the unit
@@ -88,7 +92,7 @@ pub struct Listed {
 
 impl Default for Recent {
     fn default() -> Self {
-        Recent { version: RECENT_VERSION, projects: Vec::new(), changelog_seen: None, window: None, tour_offered: false }
+        Recent { version: RECENT_VERSION, projects: Vec::new(), changelog_seen: None, window: None, tour_offered: false, classic_told: false }
     }
 }
 
@@ -230,6 +234,17 @@ pub fn remember_window(file: &Path, frame: WindowFrame) -> Result<(), String> {
         return Ok(());
     }
     recent.window = Some(frame);
+    recent.save(file)
+}
+
+/// Remembers that the Classic chord has been said (UX-42, #764), in the list at `file`, reading and writing it. A list
+/// this build cannot read is left as it is, as [`record`] leaves it.
+pub fn mark_classic_told(file: &Path) -> Result<(), String> {
+    let mut recent = Recent::load(file)?;
+    if recent.classic_told {
+        return Ok(());
+    }
+    recent.classic_told = true;
     recent.save(file)
 }
 

@@ -11,6 +11,11 @@
 //! clipboard instead. `blueprint/ui_style_inspect` answers the same question for an agent, at a point it
 //! names.
 //!
+//! **Under the words** (UX-37): once the pointer has rested on a node with words for [`crate::art_under::DWELL_FRAMES`], the
+//! overlay adds the art behind the text block, read from one frame taken with the node hidden ([`crate::art_under`]):
+//! luminance at the 1st and 99th percentile, the mean, a texture figure and whether the words read over it. The overlay
+//! holds what it shows while that picture is in flight, and a node with no words, or an editor that draws no frames, says so.
+//!
 //! While the pointer is over the overlay itself, the overlay keeps showing what it showed, so a rule can be
 //! reached and clicked.
 
@@ -28,8 +33,61 @@ use crate::style::StyleLines;
 pub struct StyleInspector {
     /// Shown or not; the action flips it.
     pub on: bool,
-    /// What the overlay shows now, so it is rebuilt only when the answer changes.
-    shown: Option<Result<Inspection, String>>,
+    /// What the overlay shows now (the node's style and the art under its words), so it is rebuilt only when the answer changes.
+    shown: Option<(Result<Inspection, String>, Option<crate::art_under::ArtState>)>,
+    /// The art reading the overlay asks for, once the pointer has rested on a node.
+    watch: ArtWatch,
+}
+
+/// **The overlay's own bookkeeping of the art under the node it names**: which node, how long the pointer has rested on
+/// it, and the reading it started. It keeps its own copy of the answer, so another caller's reading cannot make it ask
+/// again (and blink the node) for ever.
+#[derive(Default)]
+struct ArtWatch {
+    entity: Option<Entity>,
+    frames: u32,
+    job: Option<u64>,
+    settled: Option<crate::art_under::ArtState>,
+}
+
+impl ArtWatch {
+    /// Move one frame on with the pointer on `entity` (or on nothing): the state the overlay shows for it.
+    fn step(&mut self, world: &mut World, entity: Option<Entity>) -> Option<crate::art_under::ArtState> {
+        use crate::art_under::{ArtState, DWELL_FRAMES, begin, state_of};
+        if self.entity != entity {
+            *self = ArtWatch { entity, ..ArtWatch::default() };
+        }
+        let entity = entity?;
+        self.frames += 1;
+        if let Some(state) = &self.settled {
+            return Some(state.clone());
+        }
+        if let Some(job) = self.job {
+            return match state_of(world, job) {
+                Some((_, reading @ ArtState::Reading { .. })) => Some(reading),
+                Some((_, done)) => {
+                    self.settled = Some(done.clone());
+                    Some(done)
+                }
+                // Another reading replaced ours before the overlay read it: ask again.
+                None => {
+                    self.job = None;
+                    None
+                }
+            };
+        }
+        if self.frames < DWELL_FRAMES {
+            return None;
+        }
+        let started = begin(world, entity);
+        match &started {
+            ArtState::Reading { job, .. } => self.job = Some(*job),
+            // Another reading holds the hidden node: ask again on the next frame.
+            ArtState::Busy { .. } => {}
+            settled => self.settled = Some(settled.clone()),
+        }
+        Some(started)
+    }
 }
 
 /// The overlay's root.
@@ -116,10 +174,9 @@ pub fn inspect(world: &World, entity: Entity) -> Result<Inspection, String> {
     })
 }
 
-/// **What a pointer at `point` inspects**: the topmost classed node there, or why there is nothing.
-pub fn inspect_at(world: &mut World, point: Vec2) -> Result<Inspection, String> {
-    let entity = classed_node_at(world, point).ok_or_else(|| format!("no node with a style class is under ({:.0}, {:.0})", point.x, point.y))?;
-    inspect(world, entity)
+/// **The topmost classed node at `point`**, or why there is none.
+pub fn node_at(world: &mut World, point: Vec2) -> Result<Entity, String> {
+    classed_node_at(world, point).ok_or_else(|| format!("no node with a style class is under ({:.0}, {:.0})", point.x, point.y))
 }
 
 /// A declaration as the sheet's own keys, the way a person would write it back.
@@ -149,7 +206,8 @@ pub fn toggle_the_inspector(keyboard: Res<ButtonInput<KeyCode>>, live: Res<crate
 }
 
 /// **Keep the overlay showing the node under the pointer**, rebuilt only when the answer changes. The pointer over
-/// the overlay keeps the last answer, so a rule row can be clicked.
+/// the overlay keeps the last answer, so a rule row can be clicked; **so does a reading of the art under the node**
+/// (`crate::art_under`), which hides the node for a few frames and would otherwise make the pointer name what is under it.
 pub fn draw_the_inspector(world: &mut World) {
     let on = world.get_resource::<StyleInspector>().is_some_and(|inspector| inspector.on);
     let root = world.query_filtered::<Entity, With<StyleInspectorRoot>>().iter(world).next();
@@ -159,7 +217,11 @@ pub fn draw_the_inspector(world: &mut World) {
         }
         if let Some(mut inspector) = world.get_resource_mut::<StyleInspector>() {
             inspector.shown = None;
+            inspector.watch = ArtWatch::default();
         }
+        return;
+    }
+    if world.get_resource::<crate::art_under::ArtUnder>().is_some_and(crate::art_under::ArtUnder::is_reading) {
         return;
     }
     let pointer = world.get_resource::<crate::view::Pointer>().and_then(|pointer| pointer.0);
@@ -173,25 +235,30 @@ pub fn draw_the_inspector(world: &mut World) {
     if over_overlay && root.is_some() {
         return;
     }
-    let answer = match pointer {
-        Some(at) => inspect_at(world, at),
+    let node = match pointer {
+        Some(at) => node_at(world, at),
         None => Err("the pointer is not over the window".to_owned()),
     };
-    let unchanged = world.get_resource::<StyleInspector>().is_some_and(|inspector| inspector.shown.as_ref() == Some(&answer));
+    let answer = node.clone().and_then(|entity| inspect(world, entity));
+    let art = world.resource_scope(|world, mut inspector: Mut<StyleInspector>| inspector.watch.step(world, node.ok()));
+    let unchanged = world.get_resource::<StyleInspector>().is_some_and(|inspector| {
+        inspector.shown.as_ref().is_some_and(|(shown, shown_art)| *shown == answer && *shown_art == art)
+    });
     if unchanged && root.is_some() {
         return;
     }
     if let Some(root) = root {
         world.entity_mut(root).despawn();
     }
-    spawn_the_overlay(world, &answer);
+    spawn_the_overlay(world, &answer, art.as_ref());
     if let Some(mut inspector) = world.get_resource_mut::<StyleInspector>() {
-        inspector.shown = Some(answer);
+        inspector.shown = Some((answer, art));
     }
 }
 
-/// The overlay for one answer: a heading, the node's classes and size, a row per rule, and what they add up to.
-fn spawn_the_overlay(world: &mut World, answer: &Result<Inspection, String>) {
+/// The overlay for one answer: a heading, the node's classes and size, a row per rule, what they add up to, and the art
+/// under the node's words once it has been read.
+fn spawn_the_overlay(world: &mut World, answer: &Result<Inspection, String>, art: Option<&crate::art_under::ArtState>) {
     let ink = chrome::ink();
     let inset = chrome::space(chrome::STEP_PAD);
     let line = |text: String, colour: Color| (Text::new(text), TextColor(colour), chrome::typed(chrome::text::HINT));
@@ -239,6 +306,19 @@ fn spawn_the_overlay(world: &mut World, answer: &Result<Inspection, String>) {
                 .observe(open_the_rule);
         }
         panel.spawn(line(format!("= {}", inspection.resolved), ink.text));
+        match art {
+            Some(state) => {
+                for text in crate::art_under::lines(state) {
+                    panel.spawn(line(text, ink.text));
+                }
+            }
+            None => {
+                panel.spawn(line(
+                    "UNDER THE WORDS  rest the pointer on a node to read the art under its words (the node is hidden for a few frames)".to_owned(),
+                    ink.dim,
+                ));
+            }
+        }
     });
 }
 
@@ -285,6 +365,8 @@ pub struct StyleInspectPlugin;
 
 impl Plugin for StyleInspectPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<StyleInspector>().add_systems(Update, (toggle_the_inspector, draw_the_inspector).chain());
+        app.init_resource::<StyleInspector>()
+            .init_resource::<crate::art_under::ArtUnder>()
+            .add_systems(Update, (toggle_the_inspector, crate::art_under::drive_the_art_reads, draw_the_inspector).chain());
     }
 }

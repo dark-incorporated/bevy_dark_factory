@@ -189,8 +189,9 @@ pub const TOOLS: &[ToolDoc] = &[
         description: "Take back one change made through blueprint_apply_operation. Pass operation_id, the id \
                       that call returned; omit it to take back the newest change the agent made that has not \
                       been taken back — never a person's, so an agent cannot revert the crate a person just \
-                      dragged; naming an id takes that change back, whoever made it. The editor applies \
-                      the inverse the change recorded, writes the data file, and \
+                      dragged; naming the id of a person's change takes it back only after the person has \
+                      answered yes to an undo_ask about it (the refusal says so); an agent's own change needs \
+                      no ask. The editor applies the inverse the change recorded, writes the data file, and \
                       appends a new log line naming the line it undoes; the log is never edited. Refuses, \
                       and changes nothing, when the change was already undone, when a newer change to the \
                       same ground exists — the same placements, cells or files this one touched (the \
@@ -229,7 +230,14 @@ pub const TOOLS: &[ToolDoc] = &[
                       sets a property wins it) and what they add up to. x and y are surface pixels, the \
                       coordinates of blueprint_capture_still's picture; omit both for the editor's pointer. Edit \
                       the named file at the named line to change the look: the editor applies the edit about a \
-                      second after the save. Refused, saying why, where no classed node is.",
+                      second after the save. Refused, saying why, where no classed node is. The answer also \
+                      carries `art`, the art under the node's words: the picture behind the text block (grown by \
+                      one character height), read with the node hidden for a few frames, as relative luminance at \
+                      the 1st and 99th percentile (p1, p99), the mean and a texture figure, and a verdict \
+                      (legible at 4.5:1, strained at 3:1, otherwise lost) for the node's plate and ink laid over \
+                      the worse of p1 and p99. The node blinks while it is read and is not a press target then; \
+                      art: false answers the style alone and hides nothing. `art.state` is unavailable when the \
+                      editor draws no frames or the node draws no words.",
         read_only: true,
         destructive: false,
         idempotent: true,
@@ -307,6 +315,14 @@ pub const TOOLS: &[ToolDoc] = &[
                        the compass, a balloon, the toast layer, the journal, the console, the profile and a \
                        snip), clipped to the viewport and over the window's area, from 0 to 1, null exactly \
                        when art_share is. \
+                       shell says which shell the editor is in: scope (work, bands or look), left_hidden \
+                       (the left panel is out of the layout, as Look leaves it), folded (the parts the \
+                       scope has folded, by name: menu bar, chrome bar, workspace strip, toolbar, status \
+                       band, left dock, right dock, terminal), drawn (the overlays a person can see over \
+                       the art, by name: compass, workspace mark, art share, night shift cue, note pill, \
+                       note card, toast layer, journal and the rest; one that is hidden is not listed) and \
+                       fixed_chrome_px (the window's height less the viewport's, 0 in Look, null before the \
+                       first layout). blueprint_capture_still captions its picture with the same words. \
                        skin says where the running skin comes from: seed is the three colours a person's \
                        style layer derived it from ({background, text, accent} in hex), or null while the \
                        editor's own sheet's literal colours are drawn; refused lists every pair a seed \
@@ -343,6 +359,14 @@ pub const TOOLS: &[ToolDoc] = &[
                        rather than learning by a refusal, and do not retry while paused is true; refused goes \
                        back to 0 when the person turns the switch on again, so a number that fell is a fresh \
                        request. Previews are not writes and still answer. \
+                       attention says where the person's attention is, so you can decide whether to move the \
+                       view now: camera (focus, height_m, yaw_deg), lock (the piece the target lock holds, or \
+                       null), selection (the ids the lock anchors), hands (still, on_the_view while a key, a \
+                       drag or the wheel is on the view, or in_a_field while a text field, filter, journal or \
+                       terminal holds the keys), receded (true in Look, where the shell is folded away), and \
+                       frame_waiting (what an agent's held frame will frame, and when it was asked, or null), \
+                       and marked, the ids of the pieces the Night Shift changed whose newest change is its own \
+                       and which the person has not edited since, in the map's row order. \
                        Returns that summary \
                        as JSON, and changes nothing. \
                        Call it before a change to know what you are changing, and after one to check \
@@ -407,7 +431,12 @@ pub const TOOLS: &[ToolDoc] = &[
                       size. The camera does not move, a view only: no file is written, the map is not \
                       marked dirty, no operation log line is made, and what was hidden and the near \
                       plane are both put back after the picture unless restore is false. The answer's \
-                      hid field says what the picture was taken with.",
+                      hid field says what the picture was taken with. The file is 22 px taller than the editor's \
+                      surface: a strip under the picture is captioned with the map, the workspace, the shell's \
+                      scope (work, bands or look, and whether the left panel is folded), the picture's size and \
+                      the overlays drawn over the art, read from blueprint_state.shell at the same moment; the \
+                      answer's caption is the same string. The strip is written with the file and is never part of \
+                      the surface, so blueprint_snip's rectangles are the window's own pixels.",
         read_only: false,
         destructive: false,
         idempotent: false,
@@ -616,6 +645,12 @@ pub const TOOLS: &[ToolDoc] = &[
                       or undoable, and is not an operation. Refuses, and moves nothing, on an \
                       unknown id, an empty selection or a flat rectangle. Returns what was framed, \
                       the focus and the view height in metres. \
+                      While the person's hands are on the view (a key held, a drag, the wheel) the \
+                      frame is deferred instead: the answer is \"deferred\", moves nothing, and says \
+                      what it will frame and how long it waits (2 s after their hands are still), \
+                      and the camera lands by itself. Read blueprint_state.attention.hands (still, \
+                      on_the_view, in_a_field) to decide whether to ask now. camera_pan and \
+                      camera_turn never wait. \
                       Call blueprint_capture_still afterwards to see the result.",
         read_only: false,
         destructive: false,
@@ -1112,7 +1147,8 @@ pub fn schemas() -> Value {
                 "additionalProperties": false,
                 "properties": {
                     "x": {"type": ["number", "null"], "description": "Surface pixels from the window's left edge. Omit both x and y for the editor's pointer."},
-                    "y": {"type": ["number", "null"], "description": "Surface pixels from the window's top edge."}
+                    "y": {"type": ["number", "null"], "description": "Surface pixels from the window's top edge."},
+                    "art": {"type": ["boolean", "null"], "default": true, "description": "Read the art under the node's words (the node is hidden for a few frames). false answers the style alone and hides nothing."}
                 }
             }),
         );
