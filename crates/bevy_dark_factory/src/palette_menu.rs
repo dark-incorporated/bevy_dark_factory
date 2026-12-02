@@ -168,20 +168,36 @@ fn on_item(
                 let (Some(mut suggestions), Some(mut generation)) = (suggestions, generation) else {
                     return;
                 };
-                crate::tiles::send_back_out_of_library(
-                    &mut project,
-                    &mut import,
-                    &mut suggestions,
-                    &mut generation,
-                    &id,
-                )
+                send_back_out_of_library(&mut project, &mut import, &mut state, &mut suggestions, &mut generation, &id);
+                return;
             }
         };
-        // The Map's status row is the editor's, not the Meshes shelf's: hand the answer across.
-        if import.status.raised() > raised {
-            state.status.problem(import.status.problem_text().to_owned());
-        } else if done {
-            state.status.note(import.status.note_text().to_owned());
-        }
+        hand_across(&import, &mut state, raised, done);
     }
+}
+
+/// **The Map's status row is the editor's, not the Meshes shelf's**: hand the answer across. `raised` is
+/// the refusal count before the verb ran, so only a refusal this verb raised is shown as a problem.
+fn hand_across(import: &ImportState, state: &mut EditorState, raised: u64, done: bool) {
+    if import.status.raised() > raised {
+        state.status.problem(import.status.problem_text().to_owned());
+    } else if done {
+        state.status.note(import.status.note_text().to_owned());
+    }
+}
+
+/// **Send the library piece `id` back out of the kit** (`Delete` on the Meshes shelf), and say what
+/// became of it on the Map's status row. The menu's *Remove from the kit* item and the pie's *Delete*
+/// slice (UX-45, #767) both come here, so the same refusal while a map places the piece reads the same.
+pub(crate) fn send_back_out_of_library(
+    project: &mut Project,
+    import: &mut ImportState,
+    state: &mut EditorState,
+    suggestions: &mut crate::labels::Suggestions,
+    generation: &mut crate::labels::LabelGeneration,
+    id: &str,
+) {
+    let raised = import.status.raised();
+    let done = crate::tiles::send_back_out_of_library(project, import, suggestions, generation, id);
+    hand_across(import, state, raised, done);
 }

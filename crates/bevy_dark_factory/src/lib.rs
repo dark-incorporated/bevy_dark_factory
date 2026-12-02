@@ -185,6 +185,7 @@ pub mod light_view;
 pub mod fixture;
 pub mod layout_arrangements;
 pub mod palette_menu;
+pub mod pie;
 pub mod piece_menu;
 pub mod theme_ink;
 pub mod ui;
