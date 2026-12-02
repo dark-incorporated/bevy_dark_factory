@@ -107,6 +107,11 @@ pub struct ShellView {
     pub left_floats: bool,
     /// **The right dock is unpinned** (UX-43, #765): see [`ShellView::left_floats`].
     pub right_floats: bool,
+    /// **The right dock is open because a person's selection opened it** (UX-44, #766): shown as a Floating dock without
+    /// touching [`ShellView::right_floats`], which is the person's saved pin. [`crate::inspector_follow`] is its one writer
+    /// besides the pin and fold buttons, which clear it: a dock the follower opened goes back to its rail when the selection
+    /// empties, and a dock the person took over (pinned, folded, opened from its rail) stays as they left it.
+    pub right_follows: bool,
 }
 
 impl ShellView {
@@ -121,6 +126,7 @@ impl ShellView {
         rails: false,
         left_floats: false,
         right_floats: false,
+        right_follows: false,
     };
 
     /// **Compact** (UX-42, #764): the menu bar, the chrome bar, the toolbar and the status band folded with the
@@ -134,6 +140,7 @@ impl ShellView {
         rails: true,
         left_floats: false,
         right_floats: false,
+        right_follows: false,
     };
 
     /// This view as Classic: every fold given back, and the bottom dock's own ask and the person's pins left as they
@@ -155,7 +162,7 @@ impl ShellView {
     pub fn dock_state(self, side: crate::chrome::Side) -> DockState {
         let (hidden, floats) = match side {
             crate::chrome::Side::Left => (self.left_is_hidden(), self.left_floats),
-            crate::chrome::Side::Right => (self.right_is_hidden(), self.right_floats),
+            crate::chrome::Side::Right => (self.right_is_hidden(), self.right_floats || self.right_follows),
         };
         if hidden {
             DockState::Folded
@@ -247,6 +254,7 @@ impl Plugin for ShellViewPlugin {
             .add_observer(crate::dock_float::press_a_dock_control)
             .init_resource::<crate::dock_float::FloatingDocks>()
             .init_resource::<crate::dock_float::RoomCover>()
+            .init_resource::<crate::inspector_follow::InspectorFollow>()
             .add_systems(
                 Update,
                 (
@@ -276,6 +284,17 @@ impl Plugin for ShellViewPlugin {
                     tick_the_menu_rows,
                 )
                     .chain()
+                    .run_if(in_state(Screen::Editor)),
+            )
+            // **The right dock follows a person's selection** (UX-44, #766): after the selection has followed the lock this frame and
+            // before the fold and the float are written from the view, so the dock is open in the frame after the click. Its own call
+            // because the chain above is at the tuple's limit.
+            .add_systems(
+                Update,
+                crate::inspector_follow::follow_the_selection
+                    .after(follow_the_saved_floats)
+                    .after(crate::selection::follow_the_lock)
+                    .before(toggle_on_the_chords)
                     .run_if(in_state(Screen::Editor)),
             )
             // **The line is the target floor tall at the scale it is laid at** (#731), as every control is.

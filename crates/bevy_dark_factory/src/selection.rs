@@ -204,7 +204,7 @@ impl Plugin for SelectionPlugin {
 
 /// **The selection never drifts from the lock.** One system, so "what is selected" has one answer even
 /// though two resources hold it: the lock is the anchor, the selection is the set around it.
-fn follow_the_lock(
+pub(crate) fn follow_the_lock(
     lock: Option<Res<TargetLock>>,
     open: Option<Res<OpenMap>>,
     mut selection: ResMut<Selection>,

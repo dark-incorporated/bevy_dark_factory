@@ -1004,6 +1004,9 @@ struct Gates<'w, 's> {
     /// read and what carries their answers out, the same body a key's request uses. Its `confirm` is also what says a question is up.
     labeller: crate::labels::Labeller<'w>,
     pause: Option<Res<'w, crate::night_shift::AgentPause>>,
+    /// **Whose hands the frame had** (UX-44, #766): an agent's `piece_select` says so, so what follows the person's selection
+    /// (`inspector_follow`) does not move the shell for the Night Shift's.
+    hands: Option<ResMut<'w, crate::hands::Hands>>,
     /// **What this pause has refused** (NS-09, #721): the refusal below is the only writer, so the count
     /// `blueprint_state.agent_writes.refused` shows is exactly the number of writes turned away since a
     /// person last turned the switch on.
@@ -3194,6 +3197,11 @@ fn operation_apply(
         && p.operation == "piece_select"
     {
         crate::editor::apply_selected(import, outcome.after.as_ref());
+        // **A selection an agent made is its hands', as the pointer it forwards is** (UX-44, #766): the right dock follows a
+        // person's selection and never an agent's, so an agent cannot rearrange the shell.
+        if let Some(hands) = gates.hands.as_mut() {
+            hands.say_an_agent();
+        }
     }
     // **An agent's removal leaves the shelf where a key's does (#129 slice 8)**: its mesh is a candidate
     // again, with the cursor on it.

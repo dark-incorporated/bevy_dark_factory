@@ -547,8 +547,8 @@ fn on_frame(
         state.status.problem("the Map camera has no viewport yet, so there is nothing to frame against".to_owned());
         return;
     };
-    let cover = cover.as_deref().copied().unwrap_or_default();
-    apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
+    // **The part of the room the Floating docks leave** (UX-43, #765), as every other framing request fits to it.
+    apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover.as_deref().copied().unwrap_or_default());
     state.status.note(format!("framed {} ({:.0} x {:.0} m)", frame.what, frame.size.x, frame.size.z));
 }
 

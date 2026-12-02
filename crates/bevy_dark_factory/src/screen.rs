@@ -1103,6 +1103,7 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::dock_float::FloatingDocks", Ownership::Session),
     ("bevy_dark_factory::dock_float::RoomCover", Ownership::Session),
     ("bevy_dark_factory::selection::Selection", Ownership::Session),
+    ("bevy_dark_factory::inspector_follow::InspectorFollow", Ownership::Session),
     // **The console's ring is the session's** (#509): the first lines of a run are written before `DefaultPlugins` and
     // before there is a project to be about (`log_file` opens at `main`'s first instruction), so a door change must not
     // empty the panel a person opened to read them. Its `hidden` filters and its open line are the same session's.

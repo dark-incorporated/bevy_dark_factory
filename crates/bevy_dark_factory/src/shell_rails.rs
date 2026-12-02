@@ -207,7 +207,9 @@ pub fn show_the_rails(
     }
     let on = view.rails && !view.zen && !centred;
     let want_left = on && view.left_hidden && left_shut && dock_has_panels(&panels, Side::Left);
-    let want_right = on && view.right_hidden && dock_has_panels(&panels, Side::Right);
+    // **The rail stays beside a dock the selection opened** (UX-44, #766): that dock floats at the rail's inner edge, as a peek does, so
+    // the room's rect does not move when a piece is selected; the rail is the sign of where it goes back to.
+    let want_right = on && (view.right_hidden || view.right_follows) && dock_has_panels(&panels, Side::Right);
     for (DockRail(side), mut node) in &mut rails {
         let want = match side {
             Side::Left => want_left,

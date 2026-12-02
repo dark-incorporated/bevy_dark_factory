@@ -266,7 +266,8 @@ pub fn float_the_docks(
         if !mine(frame.right) {
             commands.entity(frame.right).insert((FloatingDock { side: Side::Right, peek: false }, Floats));
         }
-        place(&mut nodes, frame.right, Side::Right, 0.0);
+        // **A dock the selection opened stands beside its rail** (UX-44, #766), so the room keeps its rect when a piece is selected.
+        place(&mut nodes, frame.right, Side::Right, if view.right_follows { crate::shell_rails::RAIL_W_PX } else { 0.0 });
     } else if mine(frame.right) {
         commands.entity(frame.right).remove::<(FloatingDock, Floats)>();
         unplace(&mut nodes, frame.right);
@@ -454,7 +455,10 @@ pub fn press_a_dock_control(
     if let Ok(FoldButton(side)) = folds.get(activate.entity) {
         match side {
             Side::Left => next.left_hidden = true,
-            Side::Right => next.right_hidden = true,
+            Side::Right => {
+                next.right_hidden = true;
+                next.right_follows = false;
+            }
         }
         if next != now {
             *view = next;
@@ -484,7 +488,11 @@ pub fn press_a_dock_control(
 fn set_floats(view: &mut ShellView, side: Side, floats: bool) {
     match side {
         Side::Left => view.left_floats = floats,
-        Side::Right => view.right_floats = floats,
+        // **A pin is the person's, and ends what the selection opened** (UX-44, #766): the dock is no longer one the follower may close.
+        Side::Right => {
+            view.right_floats = floats;
+            view.right_follows = false;
+        }
     }
 }
 
