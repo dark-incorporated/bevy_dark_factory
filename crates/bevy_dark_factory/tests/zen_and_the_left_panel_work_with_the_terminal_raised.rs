@@ -144,11 +144,13 @@ fn zen_gives_the_viewport_the_window_with_the_terminal_raised_and_holding_the_ke
 
 /// **The list is one list**: what the shell reads and what a terminal hands back cannot drift apart.
 ///
-/// The seven terminal chords are the pane's own and reach nobody else; the three shell chords are the
+/// The seven terminal chords are the pane's own and reach nobody else; the four shell chords are the
 /// window's; every other chord is the shell's to read as bytes. Asserted over the whole table rather
-/// than over the three names this test cares about, so a new chord has to be placed deliberately.
+/// than over the four names this test cares about, so a new chord has to be placed deliberately.
+/// The fourth, `shell.classic`, is the way back from Compact to Classic: a person presses it because
+/// the terminal is in the way of the layout they want, so the window keeps it as it keeps the other three.
 #[test]
-fn the_shell_keeps_its_three_chords_and_reads_everything_else() {
+fn the_shell_keeps_its_four_chords_and_reads_everything_else() {
     for named in chords::CHORDS {
         let the_window_keeps_it = !chords::reaches_the_shell(named.fixed);
         let shell_chord = chords::SKIPPED_BY_THE_SHELL.contains(&named.fixed);
@@ -164,8 +166,8 @@ fn the_shell_keeps_its_three_chords_and_reads_everything_else() {
     }
     assert_eq!(
         chords::SKIPPED_BY_THE_SHELL,
-        [Fixed::ShellLeftPanel, Fixed::ShellZen, Fixed::ShellBands],
-        "the window keeps the left panel's chord, Zen mode's and the bands scope's (UX-26, #747): the three a person presses because the terminal is in the way, the third being the lighter of the two scopes that fold the bands"
+        [Fixed::ShellLeftPanel, Fixed::ShellZen, Fixed::ShellBands, Fixed::ShellClassic],
+        "the window keeps the left panel's chord, Zen mode's, the bands scope's (UX-26, #747) and the way back from Compact to Classic: the four a person presses because the terminal is in the way, the third being the lighter of the two scopes that fold the bands"
     );
     assert!(chords::reaches_the_shell(Fixed::Quit), "Quit is still the shell's to read as a byte, as every terminal does");
     assert!(!chords::reaches_the_shell(Fixed::TerminalCollapse), "and the pane's own chord reaches nobody else");
