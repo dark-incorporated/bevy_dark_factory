@@ -2,6 +2,10 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-12-02
+
+- **ux-45-pie-at-the-cursor** `1927dc57` A right-press on a piece, a note or a library row opens a pie of eight verbs at the pointer, in fixed places (UX-45, #767) *No clip: visible, not yet recorded: fleet worker*
+
 ## 2026-12-01
 
 - **ux732-note-on-a-kit-piece** `69c0a0ad` A note can point at a library piece, picked from a Kit row or the Inspector, and an agent's write to that piece is admitted under a Change anchor *No clip: visible, not yet recorded: fleet worker*
