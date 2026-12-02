@@ -269,6 +269,9 @@ pub mod steps;
 // **A grouped agent turn, opened into its steps** (UX-08, #739): the three levels the history and the card draw,
 // read off the log once when the hand-back groups the turn.
 pub mod turn_steps;
+// **The blocker table** (UX-09, #743): the changes an undo would take back or is refused by, one row each, with
+// who made it — drawn under the history by a jump's own question, and shared with the agent's ask (UX-10).
+pub mod history_blockers;
 pub mod stages;
 pub mod surface;
 // **A shell in the editor's own window** (`Ctrl+\``): a PTY, a VTE parser and a compact dock.

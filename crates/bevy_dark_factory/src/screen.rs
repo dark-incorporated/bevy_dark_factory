@@ -454,6 +454,9 @@ door_state![
     // **A held hand-back is the door's too, and for `Presenting`'s exact reason** (NS-08, #720): its operations name the open map, so carried
     // across a door change the question would be asked about a map the person never saw.
     crate::present::HeldHandBack,
+    // **A blocker table is about this door's history** (UX-09, #743): its rows name the open map's changes and its
+    // question is a press the person made on that map, so a door change takes it down rather than answering it here.
+    crate::history_blockers::Asked,
     crate::tiles::MapView,
     crate::tiles::NoteEdit,
     crate::tiles::ScaleEdit,
@@ -1085,6 +1088,8 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // **A held hand-back is the door's, for `Presenting`'s reason** (NS-08, #720): the operations it names are the open map's.
     ("bevy_dark_factory::present::HeldHandBack", Ownership::Workspace),
     ("bevy_dark_factory::present::PresentationReply", Ownership::Workspace),
+    // **A blocker table is the door's, for `Presenting`'s reason** (UX-09, #743): every row it shows is a line of the open map's log.
+    ("bevy_dark_factory::history_blockers::Asked", Ownership::Workspace),
     ("bevy_dark_factory::tiles::MapView", Ownership::Workspace),
     ("bevy_dark_factory::tiles::NoteEdit", Ownership::Workspace),
     ("bevy_dark_factory::tiles::ScaleEdit", Ownership::Workspace),

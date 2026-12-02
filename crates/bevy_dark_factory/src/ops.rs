@@ -9738,6 +9738,8 @@ pub mod route {
     pub const CMD_SHIFT_Z: &str = "Cmd+Shift+Z";
     /// The History list's row click (`crate::editor::history_row_clicked` → `jump`).
     pub const HISTORY_STRIP: &str = "the History strip's Undo";
+    /// **One step of a turn taken back from its own row** (`crate::editor::undo_step`) (UX-09, #743).
+    pub const STEP_UNDO: &str = "the history's Undo step";
     /// The notice's Undo on a journal row (`crate::ops_brp::undo_logged_change`).
     pub const JOURNAL_ROW: &str = "a journal row's Undo";
     /// The hand-back's Undo all (`crate::present::answer_presentation`).
@@ -10475,14 +10477,51 @@ struct Overlap {
 /// **The strip's Undo and the log's own undo ask one question** — [`undo_target`] calls the same
 /// walk — so a row's Undo and Cmd+Z cannot disagree about what is in the way.
 pub(crate) fn blockers_after(lines: &[Entry], line_id: &str, map: &blueprint_model::map::Map) -> Vec<(String, String)> {
+    named_lines_after(lines, line_id, map).into_iter().map(|b| (b.operation_id, b.shares)).collect()
+}
+
+/// **What stands in the way of undoing one line, with who made it and what it did** (UX-09, #743).
+///
+/// **The same walk as [`blockers_after`]**, which is the point: a table a person reads before a jump, a
+/// step's refusal, and the sentence `undo_target` refuses with all read [`overlaps_after`], so the three can
+/// never name different sets. This form is what a surface needs, because a refusal's sentence names lines
+/// and a row has to say what the line *did* and **whose it was** — Seifried et al. 2012
+/// (10.1145/2207676.2208690) found regional undo right in 86% of cases and global undo in 22%, and the
+/// difference a person has to be told is whose work they are about to rewind.
+pub(crate) fn named_lines_after(lines: &[Entry], line_id: &str, map: &blueprint_model::map::Map) -> Vec<NamedBlocker> {
     let applied: Vec<Entry> = lines.iter().filter(|e| e.outcome == "applied").cloned().collect();
     let chains = chains_of(&applied);
     let Some(line) = applied.iter().find(|l| l.operation_id == line_id) else { return Vec::new() };
     let scope = map_of_line(line);
     overlaps_after(&applied, &chains, line, map, scope.as_deref(), false)
         .into_iter()
-        .map(|b| (b.operation_id, b.shares))
+        .map(|b| {
+            // **What the change did, in the log's own words**: `Entry::result` is the sentence the operation
+            // wrote, so a row of the table cannot claim more than the log does.
+            let says = applied
+                .iter()
+                .find(|l| l.operation_id == b.operation_id)
+                .and_then(|l| l.result.clone())
+                .unwrap_or_else(|| b.op.clone());
+            NamedBlocker { operation_id: b.operation_id, what: b.op, says, shares: b.shares, source: b.source }
+        })
         .collect()
+}
+
+/// **One later change in the way of an undo**, as a row of the blocker table needs it: which line, what it
+/// was, whose it was, and what the two changes share (UX-09, #743).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedBlocker {
+    /// The log line's id.
+    pub operation_id: String,
+    /// The operation's own name, `placement_move` and the like.
+    pub what: String,
+    /// **What the change did**, in the log's own words (`Entry::result`), which is what a table row reads.
+    pub says: String,
+    /// What the two footprints share, said the way a refusal names it.
+    pub shares: String,
+    /// Who made the change.
+    pub source: Source,
 }
 
 fn overlaps_after(
@@ -10696,6 +10735,69 @@ pub fn undo_under_its_own_guard(ctx: &mut Ctx, target: &str) -> Result<(UndoPlan
 pub fn undo_under_its_own_guard_by(ctx: &mut Ctx, target: &str, undo_route: &str) -> Result<(UndoPlan, Applied), Refusal> {
     let plan = undo_target_under(ctx, Some(target))?;
     take_back(ctx, plan, undo_route)
+}
+
+/// **One step of an agent's turn taken back on its own** (UX-09, #743).
+///
+/// **The whole of the plan, before anything is written.** [`plan_a_step`] says which lines the step would
+/// take back, every change standing in the way with **who made it**, and the inverse that would do it — and
+/// changes nothing, so the table a person reads before pressing and the refusal they meet after it answer
+/// from one computation.
+///
+/// **A step is undone in one act.** Each of its lines is taken back through [`undo_under_its_own_guard_by`],
+/// newest first, under the same footprint guard Cmd+Z and the strip's Undo use (UX-06, #737); a line a guard
+/// refuses puts back everything the walk already took, so a refused step changed nothing — the rule a note's
+/// walk follows (#704). What goes on the history is one `Undo::Group`, so one Cmd+Z puts the step back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepPlan {
+    /// The turn's log lines in the step, newest first: the order they are taken back in.
+    pub ids: Vec<String>,
+    /// **Everything standing in the way**, newest first, with who made each — the table's own rows, and the
+    /// reason a walk is refused. Empty when the step can be taken back.
+    pub blockers: Vec<NamedBlocker>,
+}
+
+impl StepPlan {
+    /// **Can the step be taken back?**
+    pub fn can_go(&self) -> bool {
+        self.blockers.is_empty() && !self.ids.is_empty()
+    }
+}
+
+/// **What one step of a turn would take back, and what stands in the way** (UX-09, #743).
+///
+/// **Pure: it reads the log and changes nothing.** The guard is [`named_lines_after`] asked of **every** line
+/// in the step, so a step is refused by anything in the way of any of its changes — the refuse policy Prakash
+/// & Knister 1992 state (10.1145/143457.143527): an operation cannot be undone if it conflicts with a later
+/// operation unless that one is undone first. Naming all of them once is the dialog that halved Azurite's
+/// backtracking (Yoon & Myers 2015, 10.1109/icse.2015.43).
+///
+/// A line the step's own act would take back is **not** in the way of the step: two operations of one step
+/// share ground by definition, and refusing one step because it overlaps its own sibling would make every
+/// step of more than one operation unundoable.
+pub fn plan_a_step(ctx: &Ctx, ids: &[String]) -> Result<StepPlan, Refusal> {
+    let Some(project) = ctx.project.as_ref() else {
+        return Err(Refusal::new("no project is open, so there is no operation log to undo from."));
+    };
+    let lines = read_entries_strict(project, "what stands in the way of the step")?;
+    let map = ctx.open.as_ref().map(|o| o.map.clone()).unwrap_or_default();
+    // **The step's own lines, newest first**, so a walk takes the latest change on shared ground first — the
+    // order a turn's own grouping reverses for exactly this reason.
+    let mine: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let mut blockers: Vec<NamedBlocker> = Vec::new();
+    for id in ids {
+        for blocker in named_lines_after(&lines, id, &map) {
+            if mine.contains(blocker.operation_id.as_str()) || blockers.iter().any(|b| b.operation_id == blocker.operation_id) {
+                continue;
+            }
+            blockers.push(blocker);
+        }
+    }
+    // **Newest first.** The log's order is the order it was written, so sorting by the line's own position puts
+    // the change a person should take back first at the top of the table.
+    let at_of = |id: &str| lines.iter().position(|l| l.operation_id == id).unwrap_or(0);
+    blockers.sort_by_key(|b| std::cmp::Reverse(at_of(&b.operation_id)));
+    Ok(StepPlan { ids: ids.to_vec(), blockers })
 }
 
 /// **Every line of the operation log, parsed** — or an empty list when there is no log yet.
