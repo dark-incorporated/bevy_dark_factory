@@ -158,6 +158,7 @@ mod the_shells_divider_moves_under_a_drag;
 mod a_broken_stack_still_opens_framed;
 mod a_build_is_watched_and_the_game_relaunches;
 mod a_build_is_watched_in_the_band_not_a_page;
+mod an_audition_from_a_result_row_goes_through_the_buses;
 mod audio_panel_reads_the_crates_file;
 mod the_document_tab_is_gooeys_edge_tab;
 mod a_capture_sequence_takes_one_frame_at_a_time;
