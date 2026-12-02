@@ -381,6 +381,7 @@ fn spawn_pie(commands: &mut Commands, gesture: &PieGesture, hot: Option<PieVerb>
         .spawn((
             Pie { target: gesture.target.clone(), centre: gesture.origin, hot },
             Node {
+                // PLACES-ITSELF-OK: the pie is not a panel but a gesture's popup: a zero-size holder at the press, and `chrome::Frame` cannot know where the pointer was pressed.
                 position_type: PositionType::Absolute,
                 left: Val::Px(gesture.origin.x / surface_per_px),
                 top: Val::Px(gesture.origin.y / surface_per_px),
