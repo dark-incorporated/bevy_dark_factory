@@ -1255,6 +1255,14 @@ impl Blueprint {
                        rather than learning by a refusal, and do not retry while paused is true; refused goes \
                        back to 0 when the person turns the switch on again, so a number that fell is a fresh \
                        request. Previews are not writes and still answer. \
+                       attention says where the person's attention is, so you can decide whether to move the \
+                       view now: camera (focus, height_m, yaw_deg), lock (the piece the target lock holds, or \
+                       null), selection (the ids the lock anchors), hands (still, on_the_view while a key, a \
+                       drag or the wheel is on the view, or in_a_field while a text field, filter, journal or \
+                       terminal holds the keys), receded (true in Look, where the shell is folded away), and \
+                       frame_waiting (what an agent's held frame will frame, and when it was asked, or null), \
+                       and marked, the ids of the pieces the Night Shift changed whose newest change is its own \
+                       and which the person has not edited since, in the map's row order. \
                        Returns that summary \
                        as JSON, and changes nothing. \
                        Call it before a change to know what you are changing, and after one to check \
@@ -2577,6 +2585,12 @@ impl Blueprint {
                        or undoable, and is not an operation. Refuses, and moves nothing, on an \
                        unknown id, an empty selection or a flat rectangle. Returns what was framed, \
                        the focus and the view height in metres. \
+                       While the person's hands are on the view (a key held, a drag, the wheel) the \
+                       frame is deferred instead: the answer is \"deferred\", moves nothing, and says \
+                       what it will frame and how long it waits (2 s after their hands are still), \
+                       and the camera lands by itself. Read blueprint_state.attention.hands (still, \
+                       on_the_view, in_a_field) to decide whether to ask now. camera_pan and \
+                       camera_turn never wait. \
                        Call blueprint_capture_still afterwards to see the result.",
         annotations(
             title = "Frame the editor's view",

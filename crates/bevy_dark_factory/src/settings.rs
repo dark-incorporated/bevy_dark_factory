@@ -406,6 +406,15 @@ pub struct EditorSettings {
     /// AF-04's** (`tests/the_follow_waits_for_a_person_using_the_view.rs`, `af-04-pace`), which is
     /// where the behaviour it switches was built.
     pub follow_agent: bool,
+    /// **Whether a piece the Night Shift changed and nobody has looked at carries a mark** (UX-31, #752).
+    ///
+    /// On by default: with the chrome receded, a marked piece is the only standing statement of whose
+    /// hands made what is on screen, and Molina et al. 2024 (10.1016/j.jss.2024.112276) measured
+    /// authorship as the worst-rated awareness dimension (2.95 of 5). **Off drops the line and not the
+    /// fact**: `marked::Marked` keeps filling, so an agent's `blueprint_state.attention.marked` is the
+    /// same list either way — which is the switch Park et al. 2026 (10.1145/3772318.3790793) suggests
+    /// a person needs, since a cue at the object improves the shared model and adds clutter.
+    pub mark_agent_changes: bool,
     /// The map's grid is drawn in the viewport.
     pub show_grid: bool,
     /// How strongly the map's grid is drawn: 1.0 is the skin's grid colour, less is fainter.
@@ -606,6 +615,7 @@ impl Default for EditorSettings {
             interface_scale: 1.0,
             reduced_motion: false,
             follow_agent: true,
+            mark_agent_changes: true,
             show_grid: true,
             grid_strength: 1.0,
             show_statistics: false,
@@ -664,6 +674,10 @@ pub struct SettingsLayer {
     /// `editor.yaml` written before this key existed reads as on — the default, not a stored `false`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow_agent: Option<bool>,
+    /// **The mark on a piece the Night Shift changed** (UX-31, #752). `None` leaves the layer below to
+    /// decide, so an `editor.yaml` written before this key existed reads as on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark_agent_changes: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_grid: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -755,6 +769,7 @@ impl Default for SettingsLayer {
             interface_scale: None,
             reduced_motion: None,
             follow_agent: None,
+            mark_agent_changes: None,
             show_grid: None,
             grid_strength: None,
             show_statistics: None,
@@ -896,6 +911,7 @@ impl EditorSettings {
             out.interface_scale = layer.interface_scale.unwrap_or(out.interface_scale);
             out.reduced_motion = layer.reduced_motion.unwrap_or(out.reduced_motion);
             out.follow_agent = layer.follow_agent.unwrap_or(out.follow_agent);
+            out.mark_agent_changes = layer.mark_agent_changes.unwrap_or(out.mark_agent_changes);
             out.show_grid = layer.show_grid.unwrap_or(out.show_grid);
             out.grid_strength = layer.grid_strength.unwrap_or(out.grid_strength);
             out.show_statistics = layer.show_statistics.unwrap_or(out.show_statistics);

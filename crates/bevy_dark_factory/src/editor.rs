@@ -3173,6 +3173,16 @@ impl Plugin for EditorPlugin {
         // registered here rather than inside `FollowPlugin` because the count outlives a camera: the cue
         // is drawn on every door, and the follow's own queue is cleared by a gesture.
         app.add_plugins((crate::follow::FollowPlugin, crate::reveal::RevealPlugin, crate::looked::LookedPlugin));
+        // **A mark on every piece the Night Shift changed that nobody has looked at** (UX-31, #752): one
+        // pass over the log and one line under each, so authorship survives Look, where the Inspector's
+        // strip is folded away. Registered here because it reads the log and the map, and both are the
+        // editor's, not a camera's.
+        app.add_plugins(crate::marked::MarkedPlugin);
+        // **A note in someone's hand rings what it declares it will write, and says who holds it**
+        // (UX-32, #753): the claim is the one moment an agent knows what it means to do, so the ring is
+        // drawn from it before the first write — the follow's ring and ink, borrowed rather than a
+        // second vocabulary about the same thing.
+        app.add_plugins(crate::declared_hold::DeclaredHoldPlugin);
         // **A view the Night Shift changed is a lease the person can end with one press** (UX-13, #742):
         // the store beside the view values it describes, its two controls, and the one system that ends a
         // lease whose value no longer stands.
