@@ -9277,8 +9277,10 @@ fn refresh_history(
 ///
 /// gooey scrolls to its cursor only for a key or a click (`table::pick` arms the cache flag `update_tables`
 /// reads), so a cursor written from code names a row the list never brings into view. The scroll is computed here
-/// from the viewport's own numbers: a tree's content is exactly its rows, so the pitch is `content / nodes` — no
-/// measured row, no layout from the frame before.
+/// from the list's own numbers: `update_tables` sizes the view at `rows * pitch` and scrolls to
+/// `len * pitch - view`, with `pitch` its skin's **`table_pitch()`** and nothing else — so the same pitch here
+/// lands the pool exactly on the line, and any other drifts by one pitch's fraction per row (`a row's box may
+/// be a hair taller than the pitch`, and over 5,000 rows that hair is the whole session).
 ///
 /// **It scrolls once per new position, and then leaves the list alone.** The layout needs a frame or two to report
 /// the rebuilt list's content, so the scroll is attempted until it lands; after that the list is the person's, and
@@ -9287,6 +9289,7 @@ fn refresh_history(
 #[allow(clippy::too_many_arguments)]
 fn keep_now_in_view(
     state: Res<EditorState>,
+    skin: Option<Res<bevy_gooey::GooeySkin>>,
     trees: Query<Entity, With<HistoryTree>>,
     rows: Query<(Entity, &bevy_gooey::TableRow)>,
     row_node: Query<&ComputedNode>,
@@ -9311,20 +9314,29 @@ fn keep_now_in_view(
     if view.rows <= 0.0 || height <= 0.0 || inv <= 0.0 {
         return;
     }
-    // **One row's pitch, measured off a drawn row.** The list's content includes the room it reserves for the rows
-    // it has not drawn, so `content / drawn` is not a pitch; a `TableRow`'s own node is exactly one, which is the
-    // number `update_tables` lays every row out at.
+    // **The pitch gooey's own window arithmetic uses**, which is the skin's `table_pitch()`: `update_tables`
+    // lays the view at `rows * pitch` and scrolls to `len * pitch - view`, so a scroll target computed from
+    // anything else lands the pool short of the line it names. It is **not** a drawn row's measured height:
+    // a row's box can be a fraction taller than the pitch (the control floor rounds a laid edge to a whole
+    // device pixel, and a table's own `min_height` is the pitch), and over 5,000 rows that fraction is the
+    // whole session's drift.
     //
-    // **Both in LOGICAL pixels**, which is what `ScrollPosition` holds: `ComputedNode` geometry is physical, and
-    // `inverse_scale_factor` is the conversion (the same one every follower in this crate makes, `chrome::scroll_bounds`
-    // included).
-    let Some(pitch) = rows
-        .iter()
-        .filter(|(_, row)| row.table == tree)
-        .filter_map(|(entity, _)| row_node.get(entity).ok().map(|node| node.size().y * inv))
-        .find(|pitch| *pitch > 0.0)
-    else {
-        return;
+    // **Logical pixels**, which is what `ScrollPosition` holds and what `table_pitch()` states.
+    //
+    // **A skin the harness has not installed falls back to a drawn row's own box**, which is the pitch when
+    // the floor and the pitch agree; only the `GooeySkin` resource is absent, and it is the number
+    // `update_tables` reads.
+    let pitch = match skin.as_deref() {
+        Some(skin) => skin.table_pitch(),
+        None => match rows
+            .iter()
+            .filter(|(_, row)| row.table == tree)
+            .filter_map(|(entity, _)| row_node.get(entity).ok().map(|node| node.size().y * inv))
+            .find(|pitch| *pitch > 0.0)
+        {
+            Some(pitch) => pitch,
+            None => return,
+        },
     };
     let height = height * inv;
     let (_, max) = crate::chrome::scroll_bounds(node);

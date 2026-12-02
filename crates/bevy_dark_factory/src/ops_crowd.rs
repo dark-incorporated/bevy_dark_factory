@@ -67,6 +67,11 @@ fn report_json(r: &crate::crowd_preview::Report) -> serde_json::Value {
 }
 
 impl Operation for CrowdPreview {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::nothing()
+        }
+
     fn name(&self) -> &'static str {
         "crowd_preview"
     }

@@ -143,64 +143,22 @@ impl FootprintIndex {
         })
     }
 
-    /// **What stands in the way of undoing one line**, under the caller's own footprint guard: the
-    /// first later change still in effect that touched the same ground, or whose ground the log does
-    /// not record at all.
+    /// **What stands in the way of undoing one line**: every later change still in effect whose
+    /// declared footprint overlaps it, by the same walk the log's own undo runs (UX-06, #737).
     ///
-    /// **An unknown footprint blocks.** The undo the strip asks for is
-    /// [`crate::ops::undo_under_its_own_guard`], which trusts this answer instead of the map-wide
-    /// "a newer change exists" check. A later line the index cannot place — a fill that names no row,
-    /// a style edit, a design area — might be on that ground, and an answer of "nothing there" would
-    /// let one person's undo overwrite it. So a later line with **no** placements, cells, carves or
-    /// files is refused as unknown, and only a later line that is *known* to stand elsewhere is let
-    /// past.
+    /// **The walk moved to [`crate::ops`]** when the two guards became one declaration: the strip's
+    /// Undo and Cmd+Z have to give the same answer, and the only way they cannot drift is to be the
+    /// same function. What is left here is the log read against the open map, which the answer needs.
     ///
-    /// **The same line is never its own blocker**, and a line already taken back is not either: only
-    /// lines newer than this one and still in effect can be overwritten.
+    /// **The first blocker comes back for the panel's sentence**, and the whole list for anything that
+    /// wants to name every one (the log's refusal does).
     pub fn blocking_later(&mut self, project: &crate::project::Project, line_id: &str) -> Result<Option<(String, String)>, crate::ops::Refusal> {
         // **The rebuild's refusal names the id asked about**, not an empty one: the object is what a
         // damaged log's sentence is about.
         self.rebuild_if_moved(project, &Object::Placement(line_id.to_owned()))?;
-        let Some(at) = self.lines.iter().position(|l| l.line.operation_id == line_id) else {
-            return Ok(None);
-        };
-        // **`get`, not an index**: the `position` above proves it, but library code has no panicking
-        // index even where it is proved.
-        let Some(mine) = self.lines.get(at) else { return Ok(None) };
-        // **This line's own ground**, as the map says it stands: a placement's cell is read from the map
-        // now, because the index holds ids and the map holds where they are.
-        let where_at = placement_cells(project);
-        let mine_cells: Vec<(i32, i32)> = mine
-            .cells
-            .iter()
-            .copied()
-            .chain(mine.placements.iter().filter_map(|p| where_at.get(p).copied()))
-            .collect();
-        // **Only a line still in effect can be overwritten**: one a later undo took back is not, and
-        // one that is itself an undo is not a change of its own ground — it is in the log so the person
-        // can read the pair.
-        for later in self.lines.iter().skip(at + 1) {
-            let undone = self.lines.iter().any(|u| u.line.undoes.as_deref() == Some(later.line.operation_id.as_str()));
-            if later.line.outcome != "applied" || later.line.undoes.is_some() || undone {
-                continue;
-            }
-            if later.placements.is_empty() && later.cells.is_empty() && later.carves.is_empty() && later.files.is_empty() {
-                return Ok(Some((
-                    later.line.operation_id.clone(),
-                    "the log records no ground for it, so this change cannot be told apart from one on the same ground".to_owned(),
-                )));
-            }
-            if let Some(p) = later.placements.iter().find(|p| mine.placements.contains(p)) {
-                return Ok(Some((later.line.operation_id.clone(), format!("placement {p}"))));
-            }
-            if let Some((x, z)) = later.cells.iter().find(|c| mine_cells.contains(c)) {
-                return Ok(Some((later.line.operation_id.clone(), format!("cell ({x},{z})"))));
-            }
-            if let Some(f) = later.files.iter().find(|f| mine.files.contains(f)) {
-                return Ok(Some((later.line.operation_id.clone(), format!("file {f}"))));
-            }
-        }
-        Ok(None)
+        let map = open_map(project);
+        let lines: Vec<crate::ops::Entry> = self.lines.iter().map(|l| l.line.clone()).collect();
+        Ok(crate::ops::blockers_after(&lines, line_id, &map).into_iter().next())
     }
 
     /// **Re-read the log when an input moved**, or when another project's log or map is asked for. A log
@@ -260,6 +218,13 @@ impl FootprintIndex {
 
 /// **Where every placement on the open map stands, in cells**, by id: the map's rows read once per
 /// query, which is what keeps a placement's cell a fact about the map and not a fact the log baked in.
+/// **The open map**, read from its file: what a footprint's cell and a row's standing need.
+fn open_map(project: &crate::project::Project) -> blueprint_model::map::Map {
+    let Some(name) = project.open_map_name.as_deref() else { return blueprint_model::map::Map::default() };
+    let path = project.maps_dir.join(blueprint_model::naming::map_file_name(name));
+    std::fs::read_to_string(path).ok().and_then(|text| blueprint_model::map::Map::parse(&text).ok()).unwrap_or_default()
+}
+
 fn placement_cells(project: &crate::project::Project) -> std::collections::HashMap<String, (i32, i32)> {
     let mut at = std::collections::HashMap::new();
     let Some(name) = project.open_map_name.as_deref() else { return at };

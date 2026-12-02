@@ -154,6 +154,11 @@ impl TreeEdit {
 }
 
 impl Operation for TreeEdit {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "tree_edit"
     }
@@ -176,10 +181,6 @@ impl Operation for TreeEdit {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let name = after.get("name")?.as_str()?;
-        Some(json!({"name": name, "text": std::fs::read_to_string(tree_path(ctx, name).ok()?.1).ok()}))
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let o = Self::apply(ctx, params, false)?;

@@ -35,76 +35,12 @@ allowed:
       hairline seam; it is a drag handle in a channel of its own, not a button, and the owner measured it so
     decided: owner 2026-11-27
 
-  # ── The first audit (2026-11-30): every row below is a target the editor draws 23 px tall ────────────────
-  #
-  # The skin's control height at interface size 1.0 is 23 px, one under WCAG's floor, through no decision of
-  # the owner's: it is what `bevy_gooey`'s `control_size` and the editor's own `layout` measures come to. Every
-  # row here is a first-audit finding — the one issue that names them is the `owner-decision` issue this test's
-  # closing note asks for. Making them 24 px is a sheet change (the controls' min height), and it is the
-  # owner's call because it moves every panel's rows by a pixel.
-  - name: Undo
-    reason: the status band's Undo chip, 31 x 23 px; the band's row height is the skin's control height
-    decided: first audit 2026-11-30
-  - name: Redo
-    reason: the status band's Redo chip, beside Undo, the same 23 px height
-    decided: first audit 2026-11-30
-  - name: Save
-    reason: the status band's Save chip, 31 x 23 px
-    decided: first audit 2026-11-30
-  - name: Snip an area of the editor
-    reason: the status band's Snip chip, 31 x 23 px
-    decided: first audit 2026-11-30
-  - name: Frame the view
-    reason: the Map's Frame chip, 31 x 23 px
-    decided: first audit 2026-11-30
-  - name: Fill with the learned grammar
-    reason: the Map's Fill chip, 31 x 23 px
-    decided: first audit 2026-11-30
-  - name: Leave a note for an agent
-    reason: the Map's note chip, 30 x 23 px
-    decided: first audit 2026-11-30
-  - name: Play
-    reason: the Game panel's Play chip, 48 x 23 px
-    decided: first audit 2026-11-30
-  - name: Stop
-    reason: the Game panel's Stop chip, 48 x 23 px
-    decided: first audit 2026-11-30
-  - name: Show window
-    reason: the Game panel's Show window chip, 97 x 23 px
-    decided: first audit 2026-11-30
-  - name: Look at the agent's change
-    reason: the look chip, 1253 x 23 px, the whole width of the band it stands in
-    decided: first audit 2026-11-30
-  - name: Animation
-    reason: the activity bar's workspace tab, 24 x 23 px; the strip's tabs are one pixel under the floor
-    decided: first audit 2026-11-30
-  - name: Design
-    reason: the activity bar's tenth workspace tab, 24 x 23 px
-    decided: first audit 2026-11-30
-  - name: furniture
-    reason: a `.chrome-chip` in the Project workspace's page, 1268 x 23 px, wide enough that its 24-px circle
-      reaches the chip under it; 23 px tall like every other chip
-    decided: first audit 2026-11-30
-  # **The World panel's climate presets and the Map's filter chip** are plain gooey buttons with no class, so
-  # each is named by the words it draws. They are drawn only once the project index has filled their rows, which
-  # is why a warm run missed them and the suite's loaded one found them: still 23 px, the same control height.
-  - name: Temperate
-    reason: the World panel's climate preset, 83 x 23 px
-    decided: first audit 2026-11-30
-  - name: Alpine
-    reason: the World panel's climate preset, 62 x 23 px
-    decided: first audit 2026-11-30
-  - name: Desert
-    reason: the World panel's climate preset, 63 x 23 px
-    decided: first audit 2026-11-30
-  - name: Tropical
-    reason: the World panel's climate preset, 77 x 23 px
-    decided: first audit 2026-11-30
-  - name: Show: all
-    reason: the Map's filter chip listing every category, 83 x 23 px
-    decided: first audit 2026-11-30
-# The rows decided `first audit 2026-11-30` are the ones the owner-decision issue names: the status band's
-# chips (Undo, Redo, Save, Snip, Frame, Fill, the note chip), the Game panel's Play/Stop/Show window, the look
-# chip, the activity bar's two 24 x 23 px tabs, `.chrome-chip` on the Project page, the World panel's four climate
-# presets and the Map's `Show: all` filter chip. All of them are the skin's 23-px control height; the divider above
-# is the one the owner ruled on.
+# ── The first audit's rows are gone (2026-12-01, #731) ────────────────────────────────────────────────────
+#
+# The 2026-11-30 audit found nineteen targets at 23 px — the skin's control height, one under the floor — and
+# allow-listed them as first-audit findings pending the owner's decision. **The owner ruled on 2026-12-01 that
+# the skin's control height becomes 24 px**, so the floor is not an exception: `style/editor.yaml`'s
+# `skin.min_target` is 24, `chrome::chip` asks for it as its least height (`style::target_px`), and every row
+# that stood here is a target the layout now draws at the floor. Nothing else was allow-listed.
+#
+# The split divider above is the one row the owner ruled on itself, and it stays.

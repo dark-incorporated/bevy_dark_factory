@@ -738,6 +738,9 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::style::StyleWatch", Ownership::Session),
     ("bevy_dark_factory::style::StyleRevision", Ownership::Session),
     ("bevy_dark_factory::style::StyleLines", Ownership::Session),
+    // **`Session`**: which seed the running skin derives from, and the pairs the last refused one named (#754). The
+    // sheet is the process's look, whichever door is open, and a door change rebuilds panels under the same skin.
+    ("bevy_dark_factory::style::SeedState", Ownership::Session),
     // **`Session`**: whether the style inspector is open is a person's tool over the whole window, kept across doors.
     ("bevy_dark_factory::style_inspect::StyleInspector", Ownership::Session),
     // **`Session`**: whether this run opens no addresses (it records them instead) is the run's own fact, true for as long as the app runs.

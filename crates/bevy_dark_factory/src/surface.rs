@@ -457,7 +457,9 @@ pub struct InterfaceFit {
 ///
 /// Measured by running the census's own floors on the capture's window height (802 logical) at each text size, and checked in
 /// `the_layout_table_behind_the_limit_is_what_the_layout_measures` (the census file), which re-measures both columns from the layout and fails when
-/// they drift. The text-size rows are a quarter step apart.
+/// they drift. **Both columns are rounded to the nearest layout unit**: the check allows a reading half a unit above or below its row, so a
+/// reading 1.26 units over its row's integer would fail, and the integer nearest the reading is what the check is about. The text-size rows are a
+/// quarter step apart.
 /// A row is not linear in the text size (wrapping and snapping to whole pixels: the last quarter step adds 145 units), so the table is not fitted:
 /// between two rows the need of the row above and the chrome of the row below are used, the safe side of each.
 ///

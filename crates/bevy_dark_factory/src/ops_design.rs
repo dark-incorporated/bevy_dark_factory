@@ -319,6 +319,11 @@ fn apply(ctx: &mut Ctx, params: &serde_json::Value, write: bool) -> Result<Optio
 pub struct DesignAreaSet;
 
 impl Operation for DesignAreaSet {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "design_area_set"
     }
@@ -348,9 +353,6 @@ impl Operation for DesignAreaSet {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_of_project(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let mut scratch = Ctx { open: ctx.open.clone(), project: ctx.project.clone(), root: ctx.root.clone(), ..Ctx::default() };
@@ -694,11 +696,6 @@ impl StyleEdit {
     }
 }
 
-/// **The text of a page as it is now**, for an undo's check.
-fn page_now(root: &Path, rel: &str) -> Option<String> {
-    std::fs::read_to_string(root.join(rel)).ok()
-}
-
 /// **A page's digest**, `null` when there is no page: what the log keeps of the text a change left, so an undo can tell the page is still that
 /// without the log holding every page twice.
 fn digest_of(text: Option<&str>) -> serde_json::Value {
@@ -713,6 +710,11 @@ fn digest_of(text: Option<&str>) -> serde_json::Value {
 pub struct StyleEdit;
 
 impl Operation for StyleEdit {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::file_footprint(line)
+        }
+
     fn name(&self) -> &'static str {
         "style_edit"
     }
@@ -786,10 +788,5 @@ impl Operation for StyleEdit {
             inverse: Some(json!({"path": p.path, "put_back": {"text": old}})),
             after: Some(json!({"path": p.path, "sha256": digest_of(new.as_deref())})),
         })
-    }
-    fn state_of(&self, ctx: &Ctx, after: &serde_json::Value) -> Option<serde_json::Value> {
-        let root = ctx.root_or_project()?;
-        let path = after.get("path")?.as_str()?;
-        Some(json!({"path": path, "sha256": digest_of(page_now(&root, path).as_deref())}))
     }
 }

@@ -239,6 +239,11 @@ pub fn untrusted_request(ctx: &Ctx, root: &std::path::Path) -> Result<Option<cra
 }
 
 impl Operation for Play {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::nothing()
+        }
+
     fn name(&self) -> &'static str {
         "play"
     }
@@ -316,6 +321,11 @@ impl Operation for Play {
 pub struct PlayStop;
 
 impl Operation for PlayStop {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::nothing()
+        }
+
     fn name(&self) -> &'static str {
         "play_stop"
     }

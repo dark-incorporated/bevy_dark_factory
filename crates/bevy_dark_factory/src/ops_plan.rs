@@ -146,6 +146,11 @@ impl PlanSet {
 }
 
 impl Operation for PlanSet {
+        /// **Where this change lands**, declared for the undo guard (UX-06, #737).
+        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::Footprint::nothing()
+        }
+
     fn name(&self) -> &'static str {
         "plan_set"
     }
@@ -164,9 +169,6 @@ impl Operation for PlanSet {
     }
     fn schema(&self) -> serde_json::Value {
         Params::schema()
-    }
-    fn state(&self, ctx: &Ctx) -> Option<serde_json::Value> {
-        state_of_open(ctx)
     }
     fn plan(&self, ctx: &Ctx, params: &serde_json::Value) -> Result<serde_json::Value, Refusal> {
         let out = Self::apply(ctx, params, false)?.expect("a plan returns its outcome");

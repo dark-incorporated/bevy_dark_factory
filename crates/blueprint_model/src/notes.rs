@@ -631,9 +631,10 @@ pub struct Footprint {
     pub op: String,
     pub placements: Vec<String>,
     pub cells: Vec<(i32, i32)>,
-    /// **The library pieces the operation wrote**, by id (#732), read from the same scope key the undo
-    /// uses. A note's work on a piece blocks a later change to the same piece, which the placement and
-    /// cell lists cannot see: a `piece_set_width` names no placement at all.
+    /// **The library pieces the operation wrote**, by id (#732), read from the `library:<id>` rows of
+    /// the line's own declared footprint (#737) — the same declaration the undo guard reads. A note's
+    /// work on a piece blocks a later change to the same piece, which the placement and cell lists
+    /// cannot see: a `piece_set_width` names no placement at all.
     pub library_pieces: Vec<String>,
 }
 

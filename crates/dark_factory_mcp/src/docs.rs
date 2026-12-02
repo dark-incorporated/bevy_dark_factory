@@ -192,10 +192,10 @@ pub const TOOLS: &[ToolDoc] = &[
                       dragged; naming an id takes that change back, whoever made it. The editor applies \
                       the inverse the change recorded, writes the data file, and \
                       appends a new log line naming the line it undoes; the log is never edited. Refuses, \
-                      and changes nothing, when the change was already undone, when a newer change exists \
-                      (the answer names it; undo that one first), when the map was changed outside the log \
-                      since (a hand-edited file, the menu, or another map open; the answer names what \
-                      differs), or when the change recorded no inverse. Undoing an undo puts the change \
+                      and changes nothing, when the change was already undone, when a newer change to the \
+                      same ground exists — the same placements, cells or files this one touched (the \
+                      answer names every one; take those back first), or when the change recorded no \
+                      inverse, or when a different map is open than the one it changed. Undoing an undo puts the change \
                       back, and the change's own id takes it back again. Set dry_run to true to see \
                       what the undo would set. Set turn to true to take back the whole result you \
                       last presented with blueprint_present, newest change first, in one call — the \
@@ -307,6 +307,11 @@ pub const TOOLS: &[ToolDoc] = &[
                        the compass, a balloon, the toast layer, the journal, the console, the profile and a \
                        snip), clipped to the viewport and over the window's area, from 0 to 1, null exactly \
                        when art_share is. \
+                       skin says where the running skin comes from: seed is the three colours a person's \
+                       style layer derived it from ({background, text, accent} in hex), or null while the \
+                       editor's own sheet's literal colours are drawn; refused lists every pair a seed \
+                       failed with (text on surface 3.9:1), which is why that seed was not drawn and the \
+                       last good skin stayed. \
                        standards checks the project's standards.yaml (beside kits.yaml), re-read on \
                        every call: breaches (piece, rule, dim, found metres, why below_min, above_max, \
                        not_multiple_of or unmeasured, bound), idle, the rules no piece is covered by, \

@@ -112,7 +112,7 @@ To edit the text later: open the Map workspace's INSPECTOR and find **NOTES**. E
 
 1. Select the piece — a click on it, or a Shift-click to add it to the selection.
 2. Under POSE, the INSPECTOR shows **HISTORY**: at most seven rows, newest first. Each says who made it — `human` for you, `agent` for a program — what the change did in the operation's own words, and the note it was written under when there was one.
-3. **Look** frames what that row touched, the same way the Agent workspace's Look does. **Undo** takes that one change back through the log; a newer change to the same thing refuses and says which change to take back first.
+3. **Look** frames what that row touched, the same way the Agent workspace's Look does. **Undo** takes that one change back through the log; a newer change that touched the same rows, cells or files refuses and says which changes to take back first.
 
 **What you see:** The piece's whole morning as a short strip — a note written about it, the agent's work under that note, and your own later drag — and Undo on one row puts that row back with the rest left standing.
 
