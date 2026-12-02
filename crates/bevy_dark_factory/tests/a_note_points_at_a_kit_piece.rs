@@ -21,7 +21,6 @@
 //! without it refuses the notes file rather than guessing, which `docs/guide/data-files.md` records.
 
 use bevy::input::{ButtonInput, InputSystems};
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, Window};
 use blueprint_model::notes::{self, Anchor, Notes, Role, Subject};
@@ -89,8 +88,11 @@ fn modifier() -> KeyCode {
 /// **The centre of the Kit row that shows `piece`**, in physical texels — the same spot a person's pointer
 /// would stand on.
 ///
-/// The row is found by the component the KIT shelf spawns (`tiles::LibraryRow`, which carries the piece's
-/// id), so this reads what the editor drew and cannot pass while the shelf draws no such row.
+/// `UiGlobalTransform::translation` **is** the node's centre: bevy's layout adds the node's local centre
+/// to the transform, so `translation + size * 0.5` lands on the row's bottom-right corner, which the row's
+/// own rect does not contain. The row is found by the component the KIT shelf spawns (`tiles::LibraryRow`,
+/// which carries the piece's id), so this reads what the editor drew and cannot pass while the shelf draws
+/// no such row.
 fn kit_row_of(app: &mut App, piece: &str) -> Vec2 {
     let world = app.world_mut();
     let mut rows =
@@ -98,7 +100,10 @@ fn kit_row_of(app: &mut App, piece: &str) -> Vec2 {
     let at = rows
         .iter(world)
         .find(|(_, row, _, _)| row.0 == piece)
-        .map(|(_, _, node, tf)| tf.translation + node.size() * 0.5)
+        .map(|(_, _, node, tf)| {
+            assert!(node.size() != Vec2::ZERO, "the shelf laid the row out: {:?}", node.size());
+            tf.translation
+        })
         .unwrap_or_else(|| {
             let drawn: Vec<&str> = rows.iter(world).map(|(_, row, _, _)| row.0.as_str()).collect();
             panic!("no Kit row for `{piece}`; the shelf drew {drawn:?}")
@@ -106,33 +111,23 @@ fn kit_row_of(app: &mut App, piece: &str) -> Vec2 {
     at
 }
 
-/// **Mark the node a press lands on as hovered**, which is what makes the row pick see it.
-///
-/// `Hovered` is bevy's `Immutable` picking component: only the picker may write it, and a headless app
-/// has no pointer to pick with. A test that moved a real pointer onto the row would need the whole
-/// layout to be rasterised; what this asks is the rule underneath — a pick on the row that is under the
-/// pointer resolves to the piece — so the row the test is about carries `Hovered` and the row beside it
-/// does not, which is the only difference from the map's own pick.
-fn kit_row_entity(app: &mut App, piece: &str) -> Entity {
-    let world = app.world_mut();
-    let mut rows = world.query::<(Entity, &LibraryRow)>();
-    rows.iter(world)
-        .find(|(_, row)| row.0 == piece)
-        .map(|(e, _)| e)
-        .unwrap_or_else(|| {
-            let drawn: Vec<&str> = rows.iter(world).map(|(_, row)| row.0.as_str()).collect();
-            panic!("no Kit row for `{piece}`; the shelf drew {drawn:?}")
-        })
-}
-
-fn hover(app: &mut App, piece: &str) {
-    let entity = kit_row_entity(app, piece);
-    app.world_mut().entity_mut(entity).insert(Hovered::default());
-}
-
 /// Two presses — down, then up — with the modifier held, over `at`.
 fn option_click(app: &mut App, at: Vec2) {
     for down in [true, false] {
+        step(app, Frame { keys: vec![modifier()], pointer: Some(at), mouse: Some(down) });
+    }
+}
+
+/// **An Option-click on the Kit row that shows `piece`**, read at the moment of each press.
+///
+/// **The rect is re-read on every press, not once at the start.** The shelf rebuilds its rows whenever
+/// what it would draw changes (`tiles::draw_ink` compares the ink and respawns), so a point read three
+/// frames early can be standing where the row no longer is — and a test that failed that way would be
+/// asserting a stale screen rather than the editor's rule. The gesture itself reads `ComputedNode` from
+/// the layout that has already run, which is precisely what this does.
+fn option_click_the_row(app: &mut App, piece: &str) {
+    for down in [true, false] {
+        let at = kit_row_of(app, piece);
         step(app, Frame { keys: vec![modifier()], pointer: Some(at), mouse: Some(down) });
     }
 }
@@ -174,8 +169,22 @@ fn editor_on(tag: &str, door: Mode) -> (App, std::path::PathBuf) {
 }
 
 /// **The KIT door's shelf**, where a library piece is a row.
+///
+/// **The MESHES shelf is up only while a library piece is selected** (`tiles`, "Which shelf the list is
+/// showing": `selected_library_id.is_some()` is what draws it, and nothing else on the Meshes tab does).
+/// A person gets there by clicking a row, and [`select_piece`] is the operation that click dispatches, so
+/// this opens the shelf the same way — through the operation, never by writing the state field.
 fn editor(tag: &str) -> (App, std::path::PathBuf) {
-    editor_on(tag, Mode::Meshes)
+    let (mut app, root) = editor_on(tag, Mode::Meshes);
+    {
+        let project = app.world().resource::<Project>().clone();
+        let mut state = app.world_mut().resource_mut::<bevy_dark_factory::tiles::ImportState>();
+        bevy_dark_factory::editor::select_piece(&mut state, &project, "site/wall");
+    }
+    for _ in 0..8 {
+        app.update();
+    }
+    (app, root)
 }
 
 /// **The editor the fence is asked of**: a project with one library piece to write to.
@@ -209,10 +218,13 @@ fn claimed_on(app: &mut App, subject: Value, role: &str) {
 #[test]
 fn a_kit_row_option_click_anchors_its_library_piece() {
     let (mut app, _root) = editor("note_kit_row");
-    let at = kit_row_of(&mut app, "site/wall");
-    hover(&mut app, "site/wall");
+    // **The shelf draws both pieces and the press lands on `site/wall`'s own row** — so a pick that
+    // answered "whatever row the shelf drew first" would answer the slab, which is the defect this states.
+    let wall = kit_row_of(&mut app, "site/wall");
+    let slab = kit_row_of(&mut app, "site/slab");
+    assert_ne!(wall, slab, "the two rows have their own places on screen");
 
-    option_click(&mut app, at);
+    option_click_the_row(&mut app, "site/wall");
 
     let draft = draft(&app).expect("an Option-click on a Kit row opens the note box");
     assert_eq!(
@@ -339,17 +351,49 @@ fn a_library_piece_anchor_is_written_as_library_piece_and_reads_back() {
 
 /// **8. `families(library_piece)` names the operations that write a library piece**, and every one of them is
 /// registered — the table the brief and `kind=` read, held to the registry.
+///
+/// **The family names whole names, never a bare `piece_`.** [`ops::fits`] is a prefix rule, so a `"piece_"`
+/// entry would also claim `piece_select` and `piece_edit`, which write nothing: one is a view change and the
+/// other opens a panel.
+///
+/// **Why this does not walk `writes_library()`.** That trait method answers a different question — "does
+/// this change join the Meshes tab's history" — and `rig_adopt_measured` answers yes while writing `rigs`,
+/// not a piece: its scope key is `rig:<name>`. Walking it would therefore demand that `library_piece` claim
+/// a rig operation, which is exactly the conflation that put `pack_set_excluded` in the family. So the
+/// library writers are named here, and each is checked twice: registered, and named whole by the family.
+/// That its write is really admitted under a Change anchor is tests 3, 4 and 5 above.
 #[test]
 fn the_library_piece_family_names_the_piece_operations() {
     use blueprint_model::notes::AnchorKind;
+    const WRITERS: &[&str] = &[
+        "label_apply",
+        "label_set",
+        "piece_import",
+        "piece_remove",
+        "piece_set_cells",
+        "piece_set_mount",
+        "piece_set_note",
+        "piece_set_width",
+        "piece_turn",
+    ];
     let family = ops::families(AnchorKind::LibraryPiece);
-    assert!(family.contains(&"piece_"), "the family is the piece-editing verbs: {family:?}");
     for prefix in family {
         let hits = ops::registry().iter().filter(|op| op.name().starts_with(prefix)).count();
         assert!(hits > 0, "`{prefix}` names no registered operation");
     }
-    for name in ["piece_set_note", "piece_set_width", "label_set", "piece_import"] {
+    for name in WRITERS {
+        assert!(ops::find(name).is_some(), "`{name}` is registered");
         assert!(ops::fits(name, AnchorKind::LibraryPiece), "`{name}` writes a library piece, so it fits the kind");
+        assert!(family.contains(name), "`{name}` writes a library piece, so `library_piece` must name it whole");
+    }
+    // **And nothing that writes no piece is claimed**: a view change, a panel switch, a pack's policy and a
+    // rig's measurements are each somebody else's subject.
+    for name in ["piece_select", "piece_edit", "label_suggest", "pack_set_excluded", "rig_adopt_measured"] {
+        assert!(ops::find(name).is_some(), "`{name}` is registered");
+        assert!(
+            !ops::fits(name, AnchorKind::LibraryPiece),
+            "`{name}` writes no library piece, so `library_piece` must not claim it"
+        );
     }
     // **And does not answer a placement's family**, which is the verbs that fit a thing on the map.
     assert!(!ops::fits("piece_set_note", AnchorKind::Placement), "a library piece is not a placement");

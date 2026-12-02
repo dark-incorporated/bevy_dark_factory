@@ -1123,7 +1123,7 @@ pub(crate) fn footprint(e: &crate::ops::Entry, map: &blueprint_model::map::Map) 
         .flatten()
         .into_iter()
         .collect();
-    notes::Footprint { op: e.operation_id.clone(), placements: ids, cells, pieces }
+    notes::Footprint { op: e.operation_id.clone(), placements: ids, cells, library_pieces: pieces }
 }
 
 fn state_with_rows(ctx: &Ctx) -> Option<serde_json::Value> {

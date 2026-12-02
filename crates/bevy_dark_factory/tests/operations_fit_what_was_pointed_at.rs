@@ -208,6 +208,7 @@ fn every_kind_is_in_all_and_round_trips_through_its_word() {
         blueprint_model::notes::Subject::Cell(0, 0),
         blueprint_model::notes::Subject::Region { rect: [0.0, 0.0, 1.0, 1.0] },
         blueprint_model::notes::Subject::StyleArea("design/x".to_owned()),
+        blueprint_model::notes::Subject::LibraryPiece("site/wall".to_owned()),
     ];
     for subject in &subjects {
         let kind = AnchorKind::of(subject);

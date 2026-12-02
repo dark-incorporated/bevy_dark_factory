@@ -564,10 +564,10 @@ pub struct Change {
     pub placements: Vec<String>,
     /// How many pieces it adds, removes or moves.
     pub pieces: usize,
-    /// **The library pieces it writes**, by id (#732): the `id` a `piece_*`, `label_*`, `pack_*` or
-    /// `rig_*` change records its state with. A note that points at a library piece admits a write to it
-    /// and refuses a write to any other, so this is the library half of the same account `cells` and
-    /// `placements` keep for the map.
+    /// **The library pieces it writes**, by id (#732): the `id` a `piece_*` or `label_*` change records
+    /// its state with — the operations `ops::families` names for `library_piece`, which is the same list
+    /// the fence asks. A note that points at a library piece admits a write to it and refuses a write to
+    /// any other, so this is the library half of the same account `cells` and `placements` keep for the map.
     pub library_pieces: Vec<String>,
     /// Ids of pieces it removes that a person placed (the operation log's author says so).
     pub person_placed: Vec<String>,
@@ -634,7 +634,7 @@ pub struct Footprint {
     /// **The library pieces the operation wrote**, by id (#732), read from the same scope key the undo
     /// uses. A note's work on a piece blocks a later change to the same piece, which the placement and
     /// cell lists cannot see: a `piece_set_width` names no placement at all.
-    pub pieces: Vec<String>,
+    pub library_pieces: Vec<String>,
 }
 
 impl Footprint {
@@ -645,7 +645,7 @@ impl Footprint {
         // **A library piece shares with a library change and nothing else** (#732): a placement's own
         // `after["id"]` is a placement id, so its `pieces` is empty by construction (the footprint asks
         // the registry), and the two lists are never mistaken for each other.
-        if let Some(p) = self.pieces.iter().find(|p| other.pieces.contains(p)) {
+        if let Some(p) = self.library_pieces.iter().find(|p| other.library_pieces.contains(p)) {
             return Some(format!("library piece {p}"));
         }
         self.cells.iter().find(|c| other.cells.contains(c)).map(|(x, z)| format!("cell ({x},{z})"))

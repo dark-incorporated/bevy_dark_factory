@@ -2414,16 +2414,17 @@ fn drive_note_gesture(
     // Outliner's own rows carry the placement's id as their key, so a modifier-press on a row notes the
     // piece the row stands for, exactly as a modifier-click on the piece on the map does.
     outliners: Query<&crate::outliner::Outliner>,
-    rows: Query<(Entity, &bevy_gooey::TableRow)>,
+    // **Each row's own rect, which is what the pick asks** (#732): gooey gives every row a `Hovered`, so
+    // the flag cannot say which row the pointer is on and `UiGlobalTransform` can.
+    rows: Query<(&bevy_gooey::TableRow, &ComputedNode, &UiGlobalTransform)>,
     // **The Kit's own rows** (#732): the PLACE palette's row names a library piece by its index, and the
     // Kit door's MESHES shelf names one by id. Both are a note's subject now.
-    palette: Query<(Entity, &PaletteRow)>,
-    library_rows: Query<(Entity, &crate::tiles::LibraryRow)>,
+    palette: Query<(&PaletteRow, &ComputedNode, &UiGlobalTransform)>,
+    library_rows: Query<(&crate::tiles::LibraryRow, &ComputedNode, &UiGlobalTransform)>,
     mode: Option<Res<crate::tiles::Mode>>,
     // **The Inspector's rows** (#732): the panel shows the selected thing's properties, so a pick there
     // is a pick of that thing — which is a placement, because that is what has a pose to inspect.
     pose: Query<(&ComputedNode, &UiGlobalTransform), With<crate::inspector_view::PoseWidget>>,
-    hovered: Query<&bevy::picking::hover::Hovered>,
 ) {
     // **The note box owns the pointer until it is shut**: while it is open the modifier does nothing,
     // so a mistimed press cannot throw away what the person has written.
@@ -2433,47 +2434,49 @@ fn drive_note_gesture(
         }
         return;
     }
-    let Some(camera) = camera else {
-        return;
-    };
     let PointerClaim { over_ui, pointer, snip, report } = claim;
     if snip.claims_pointer() || report.claims_pointer() {
         return;
     }
-    // **A row pick is a panel press; the ground is the Map door's** (#732). The Kit's shelf also draws
-    // rows a note may anchor, so this system runs there too, and only the row half of it does: in Kit the
-    // view stands behind a panel of its own and a modifier press on the ground is nobody's gesture.
-    let on_the_map = in_map_mode(mode);
-    let (cam, cam_tf) = *camera;
     let held = keys::alt_held(&keyboard);
+    let on_the_map = in_map_mode(mode);
 
-    // **The gesture is "Nothing in hand"**, which is the row `docs/guide/keys.md` gives it: with a
-    // piece armed, Option is free placement (the Place tool's own, `keys::alt_held`), and a press there
-    // places rather than notes. The two meanings of one modifier meet here, and the piece in hand is
-    // what says whose press it is.
-    if state.brush.is_some() {
+    // **The gesture is "Nothing in hand"** — but only on the map. A press on the ground with a piece
+    // armed is the Place tool's (Option is free placement), so there the piece in hand says whose press
+    // it is. **The Kit's shelf is not the map**: a shelf row is a panel, nothing is placed by pressing
+    // it, and a Map that opens with its first palette row armed (#289, `arm_the_first_shown_piece`) is
+    // not "something in hand" for a list of library pieces. Scoping this to the map is what lets the
+    // shelf answer at all — before it, a brush of any kind made every Kit-door press fall through.
+    if on_the_map && state.brush.is_some() {
         if note_box.from.is_some() {
             note_box.from = None;
         }
         return;
     }
 
-    // **A Shift modifier-click adds a piece; a modifier-click starts the box on one.** A row is a panel,
-    // so it is answered before the ground is asked for at all — the Kit door has no map under the pointer
-    // and a press on its shelf must still make the pick.
+    // **A panel press is answered before the ground is asked for, and before a camera is required.**
+    // A row is a `ComputedNode` rect in the interface, so the Kit door — whose view stands behind its
+    // own panels and which draws no `MainCamera` — still has to answer an Option-click on its shelf.
+    // This half used to sit after `let Some(camera) = camera else { return }`, so every Kit press
+    // returned at that line and the shelf was unreachable.
     if held && mouse.just_pressed(MouseButton::Left) {
         // **A row under the pointer first.** A pick on a row that shows a project thing is a pick of that
         // thing; only when the pointer is over no such row does the map answer.
-        if over_ui.0
-            && let Some(subject) = row_subject_under(
-                &rows,
-                &palette,
-                &library_rows,
-                &hovered,
-                outliners.iter().next(),
-                project.as_deref(),
-            )
-        {
+        //
+        // **The row's own rect is the whole test, and `OverUi` is not asked.** `sense_over_ui` is chained
+        // before `view::drive` and not before this system, so its answer may be the previous frame's:
+        // gating here read `false` on the one frame the pointer first moved onto a row, and the press fell
+        // through. `row_subject_under` already answers *is the pointer on a row*, which is strictly
+        // narrower than *is the pointer on any panel*, so asking it is one question rather than two that
+        // can disagree.
+        if let Some(subject) = row_subject_under(
+            &rows,
+            &palette,
+            &library_rows,
+            pointer.0,
+            outliners.iter().next(),
+            project.as_deref(),
+        ) {
             note_pick_subject(&mut state, &mut note_box, subject, keys::shift_held(&keyboard));
             return;
         }
@@ -2481,10 +2484,11 @@ fn drive_note_gesture(
         // what is in hand, and the thing in hand is the locked placement. Nothing selected means the
         // block is not drawn at all, so there is no row to point at and the press falls through.
         //
-        // The block's own rect is the whole test. It is the Map's INSPECTOR, so it is the Map door's: in
-        // Kit that panel is `Display::None` and keeps a rect, and the Kit's own presses are answered above.
+        // The block's own rect is the whole test, the same rule [`row_subject_under`] applies. It is the
+        // Map's INSPECTOR, so it is the Map door's: in Kit that panel is `Display::None` and has a zero
+        // rect.
         if on_the_map
-            && inspector_row_under(&pose, pointer.0)
+            && pointer.0.is_some_and(|at| pose.iter().any(|(node, tf)| row_at(node, tf, at)))
             && let Some(id) = lock.as_deref().and_then(TargetLock::placement_id)
         {
             note_pick_subject(
@@ -2496,6 +2500,12 @@ fn drive_note_gesture(
             return;
         }
     }
+
+    // **The ground half is the Map door's**, and asking it needs the camera the map is drawn through.
+    let Some(camera) = camera else {
+        return;
+    };
+    let (cam, cam_tf) = *camera;
 
     let blocked = ui_blocks_gesture(over_ui.0, note_box.from.is_some()) || !on_the_map;
     let Some(hit) = cursor_ground(pointer.0, cam, cam_tf).filter(|_| !blocked) else {
@@ -2673,71 +2683,56 @@ fn draw_anchor_chips(
     });
 }
 
-/// **The piece a row under the pointer stands for**, or `None` when the pointer is over no such row.
+/// **Whether a row's own rect holds the pointer**, in the physical pixels [`crate::view::Pointer`] carries.
 ///
-/// A gooey table row carries its `TableRow`, and the Outliner's rows name a placement by key
-/// ([`crate::outliner::Outliner::piece_of`]). A row for a composition, a person, a trigger or a note
-/// names no piece and answers `None`, so the map's own pick decides those presses.
-fn row_piece_under(
-    rows: &Query<(Entity, &bevy_gooey::TableRow)>,
-    hovered: &Query<&bevy::picking::hover::Hovered>,
-    outliner: Option<&crate::outliner::Outliner>,
-) -> Option<String> {
-    let outliner = outliner?;
-    // **The row itself carries `Hovered`**, not the table it belongs to: gooey's `table_bundle` puts it
-    // on every row entity and on the header cells and the edges, never on the table root
-    // (`bevy_gooey/src/table.rs`, the `Role::TableRow` spawn). Asking the root answered "no row" for
-    // every row a person pointed at.
-    rows.iter()
-        .filter(|(entity, _)| hovered.get(*entity).is_ok())
-        .find_map(|(_, row)| outliner.piece_of(row.key).map(str::to_owned))
-}
-
-/// **Whether the pointer stands on the Inspector's own fields** (#732): inside the pose widget, which is
-/// drawn only while something is selected. The rects are `ComputedNode`'s, in the same physical pixels as
-/// [`crate::view::Pointer`], which is what [`crate::view::over_ui`] compares with too.
-fn inspector_row_under(
-    pose: &Query<(&ComputedNode, &UiGlobalTransform), With<crate::inspector_view::PoseWidget>>,
-    pointer: Option<Vec2>,
-) -> bool {
-    let Some(at) = pointer else { return false };
-    pose.iter().any(|(node, tf)| node.size() != Vec2::ZERO && node.contains_point(*tf, at))
+/// `UiGlobalTransform::translation` is the node's **centre** (bevy's layout adds the local centre), so the
+/// rect is `contains_point`'s own test and a row's centre is where a person's pointer lands. A panel a door
+/// has hidden is `Display::None` and has a zero rect, so the one door that shows a shelf is the one whose
+/// rows can answer — no `Mode` comparison is needed for that, and a second rule would be a second answer.
+fn row_at(node: &ComputedNode, tf: &UiGlobalTransform, at: Vec2) -> bool {
+    node.size() != Vec2::ZERO && node.contains_point(*tf, at)
 }
 
 /// **The subject a row under the pointer stands for** (#732), or `None` when the pointer is over no such
-/// row: a placement from the Outliner's table row, a **library piece** from the PLACE palette's row,
-/// which is the Kit's own list of the pieces that may be placed.
+/// row: a placement from the Outliner's table row, a **library piece** from the Kit shelf's row or from the
+/// PLACE palette's row.
 ///
-/// A palette row carries its index into `project.library.descriptors` (`rebuild_palette` draws it from
-/// `palette_categories`'s members, which are those indices), so the pick is the piece's own id and not a
-/// row number. A row that names neither — a category band, a note, a person — has no marker here and the
-/// map's own pick decides its press.
+/// **The rect is the whole test, and `Hovered` is not asked.** gooey's `quiet_list_row` puts `Hovered` on
+/// *every* row it builds (`bevy_gooey/src/widgets.rs`, `quiet_list_row`), so "the row carries `Hovered`" is
+/// true of the whole shelf — the first version of this pick took the first row in query order whatever the
+/// pointer stood on, and in the Kit test it answered `site/slab` for a press on `site/wall`. A headless app
+/// has no picker to set the flag either, so a rect is both the honest rule and the only one a test can
+/// state.
+///
+/// A shelf row carries the piece's id (`tiles::LibraryRow`) and needs no lookup; a palette row carries its
+/// index into `project.library.descriptors`, which is what `rebuild_palette` drew it from. A row that names
+/// neither — a category band, a note, a person — has no marker here and the map's own pick decides its
+/// press.
 #[allow(clippy::too_many_arguments)]
 fn row_subject_under(
-    rows: &Query<(Entity, &bevy_gooey::TableRow)>,
-    palette: &Query<(Entity, &PaletteRow)>,
-    library_rows: &Query<(Entity, &crate::tiles::LibraryRow)>,
-    hovered: &Query<&bevy::picking::hover::Hovered>,
+    rows: &Query<(&bevy_gooey::TableRow, &ComputedNode, &UiGlobalTransform)>,
+    palette: &Query<(&PaletteRow, &ComputedNode, &UiGlobalTransform)>,
+    library_rows: &Query<(&crate::tiles::LibraryRow, &ComputedNode, &UiGlobalTransform)>,
+    pointer: Option<Vec2>,
     outliner: Option<&crate::outliner::Outliner>,
     project: Option<&Project>,
 ) -> Option<blueprint_model::notes::Subject> {
-    if let Some(id) = row_piece_under(rows, hovered, outliner) {
-        return Some(blueprint_model::notes::Subject::Placement(id));
+    let Some(at) = pointer else { return None };
+    if let Some(outliner) = outliner
+        && let Some((row, _, _)) = rows.iter().find(|(_, node, tf)| row_at(node, tf, at))
+        && let Some(id) = outliner.piece_of(row.key)
+    {
+        return Some(blueprint_model::notes::Subject::Placement(id.to_owned()));
     }
-    // **The Kit's shelf already carries the piece's id** (`LibraryRow(String)`), so it needs no library
-    // lookup; the PLACE palette carries its index and is resolved through the library it was drawn from.
-    if let Some((_, row)) = library_rows.iter().find(|(entity, _)| hovered.get(*entity).is_ok()) {
+    if let Some((row, _, _)) = library_rows.iter().find(|(_, node, tf)| row_at(node, tf, at)) {
         return Some(blueprint_model::notes::Subject::LibraryPiece(row.0.clone()));
     }
     let project = project?;
-    palette
-        .iter()
-        .filter(|(entity, _)| hovered.get(*entity).is_ok())
-        .find_map(|(_, row)| {
-            project.library.descriptors.get(row.0).map(|d| {
-                blueprint_model::notes::Subject::LibraryPiece(d.id.clone())
-            })
+    palette.iter().find(|(_, node, tf)| row_at(node, tf, at)).and_then(|(row, _, _)| {
+        project.library.descriptors.get(row.0).map(|d| {
+            blueprint_model::notes::Subject::LibraryPiece(d.id.clone())
         })
+    })
 }
 
 /// **An anchor's chip was pressed**: flip its role, and say so. A chip whose index no longer names an
@@ -3478,14 +3473,8 @@ impl Plugin for EditorPlugin {
                         // **The marquee is the Shift-drag in PLACE with nothing armed** (UI-52, #505),
                         // and it is its own system so the removal box's tool can never claim it.
                         drive_marquee.run_if(not_typing),
-                        // **Not behind `not_typing`** (#173): its own box would shut it off, and a box
-                        // of Shift-clicked pieces takes more Shift-clicks.
-                        drive_note_gesture.run_if(note_takes_clicks),
                     )
-                        // **The Map door and the Kit's** (#732): the map and the Inspector are the Map's, and
-                        // the shelf that lists the library pieces a note may now anchor is the Kit's. The
-                        // ground half of the gesture stays the Map's alone — `drive_note_gesture` says so
-                        // itself, so a press on the Kit's view behind its panels is nobody's gesture.
+                        // **The Map door's tools**: the ground half of a gesture is a map's.
                         .run_if(note_pick_is_shown),
                     // **Not behind `not_typing`**: it is the system that types, so it reads the keys
                     // exactly while the note box holds them.
@@ -3666,6 +3655,20 @@ impl Plugin for EditorPlugin {
             .add_systems(
                 Update,
                 (fade_ghost, brighten_held).run_if(in_state(crate::screen::Screen::Editor)),
+            )
+            // **The note gesture is NOT map-door gated**, for the ghost pair's reason: the block above
+            // carries [`crate::workspace::Workspace::map_is_open`], which is `edits_the_map()` — true only
+            // on the Map workspace. A note may anchor a **library piece from the Kit's shelf** (#732), and
+            // the Kit door edits no map, so registering this inside that block left the whole Kit half
+            // dead: the system never ran there and an Option-click on a shelf row did nothing, however
+            // correct the pick. The system says its own door (`note_pick_is_shown`) and gates its ground
+            // half on `in_map_mode` inside itself, so the map's behaviour is unchanged.
+            .add_systems(
+                Update,
+                drive_note_gesture
+                    .run_if(note_takes_clicks)
+                    .run_if(note_pick_is_shown)
+                    .run_if(in_state(crate::screen::Screen::Editor)),
             )
             .add_observer(on_row_click)
             .add_observer(on_category_click)

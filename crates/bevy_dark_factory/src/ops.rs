@@ -8360,13 +8360,14 @@ pub fn families(kind: blueprint_model::notes::AnchorKind) -> &'static [&'static 
     const STYLE: &[&str] = &["style_", "design_area_"];
     // **The operations whose scope key is a library piece's id** (#732): every one of them records a state
     // under `id`, which is what `ops_notes::footprint` reads and what the fence holds against the note.
-    // `pack_set_excluded` is here for the same reason: it rewrites a piece's exclusion in the kit's policy,
-    // and the piece it names is the id its own state carries. The rest of the library's verbs — `labels_*`,
-    // `rig_*`, `pack_fold`, `piece_select` — walk, propose or select and write no piece.
+    // The rest of the library's verbs — `labels_*`, `rig_*`, `pack_fold`, `piece_select`, `piece_edit` —
+    // walk, propose, select or open and write no piece. `pack_set_excluded` is **not** here: its scope key
+    // is a pack (`pack:<name>`), so a note on a piece could never fence it, and a family that named it
+    // would promise a coverage the fence does not have. `rig_adopt_measured` is not here either: it
+    // records `rig:<name>` and writes `rigs`, which is its own subject.
     const LIBRARY: &[&str] = &[
         "label_apply",
         "label_set",
-        "pack_set_excluded",
         "piece_import",
         "piece_remove",
         "piece_set_cells",
@@ -8423,6 +8424,10 @@ pub const NO_KIND: &[&str] = &[
     "labels_suggest",
     "labels_walk",
     "pack_fold",
+    // **A pack is a heading of the kit's policy, not a piece** (#732): `pack_set_excluded` records
+    // `pack:<name>` and writes `policy`, so no note on a library piece can fence it and `library_piece`
+    // must not claim it. A Kit row's pack heading has no subject of its own.
+    "pack_set_excluded",
     "piece_edit",
     "piece_select",
     "rig_adopt_measured",
