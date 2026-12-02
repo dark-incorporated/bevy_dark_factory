@@ -273,6 +273,15 @@ fn every_item_of_the_old_menu_bar_is_reachable_from_the_lines_first_control() {
     assert_eq!(kids(app.world(), line).first(), Some(&menu), "the menu is the line's first child");
     assert_eq!(kids(app.world(), menu).first(), Some(&first), "and its one title is the first control");
 
+    // **Wait for the state F10 reads**: the full bar's `Display::None` becomes `Visibility::Hidden` a frame later and its
+    // `InheritedVisibility` one after that, and gooey's pick is the first bar that is visible. A fixed count of frames is what a
+    // loaded host starves.
+    settle_support::until(&mut app, "the folded full bar is not visible", |app| {
+        let world = app.world_mut();
+        let mut bars = world.query_filtered::<&InheritedVisibility, With<EditorMenuBar>>();
+        bars.iter(world).all(|seen| !seen.get())
+    });
+
     // **From nowhere**: the keyboard is on nothing, as it is when a person has not touched a control yet.
     app.world_mut().resource_mut::<bevy::input_focus::InputFocus>().clear();
     bevy_gooey::testing::press(&mut app, KeyCode::F10);

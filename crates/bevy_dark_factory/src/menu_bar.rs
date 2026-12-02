@@ -441,7 +441,10 @@ fn spawn_menu_bar(
     let menus = menus_for(&recent, &arrangements);
     let bar = commands
         .spawn((
-            (EditorMenuBar, DrawnWith { rebound: live.3, arrangements: arrangements_drawn.clone() }),
+            // **`ShownFollow`: a bar folded to `Display::None` is hidden too** (`Visibility::Hidden`, so its `InheritedVisibility` is
+            // false). gooey's F10 and Alt take the keyboard to the first *visible* bar, and without this the folded full bar still
+            // counted as visible and won the pick over the line's menu whenever the query met it first.
+            (EditorMenuBar, DrawnWith { rebound: live.3, arrangements: arrangements_drawn.clone() }, bevy_gooey::ShownFollow),
             bevy_gooey::menu_bar(Children::spawn(SpawnWith(move |parent: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
                 for (title, slots) in menus {
                     parent.spawn(bevy_gooey::menu_title(
@@ -513,7 +516,7 @@ pub(crate) fn spawn_line_menu(
         .id();
     // **The menu is as wide as its one title**, not the row: gooey's bar is the parent's width, which would push the project's words to
     // the row's middle.
-    commands.entity(bar).insert(Node { flex_shrink: 0.0, ..default() });
+    commands.entity(bar).insert(bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Auto), ..default() });
     commands.entity(line).insert_children(0, &[bar]);
 }
 
