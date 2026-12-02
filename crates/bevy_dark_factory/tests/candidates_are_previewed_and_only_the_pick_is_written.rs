@@ -167,7 +167,7 @@ fn one_undo_restores_the_wall_and_a_redo_puts_the_pick_back() {
     let the_wall = wall(&ctx);
     ask(&mut ctx, three(&the_wall)).unwrap();
     ctx.source = Source::Human;
-    let (_, pick) = run(&mut ctx, "note_answer", json!({"id": "n1", "pick": 2, "at": 1020})).unwrap();
+    run(&mut ctx, "note_answer", json!({"id": "n1", "pick": 2, "at": 1020})).unwrap();
     assert_ne!(standing(&ctx), standing_before);
 
     let (_, undone) = ops::undo(&mut ctx, None).unwrap_or_else(|e| panic!("one Cmd+Z: {}", e.0));
@@ -177,7 +177,7 @@ fn one_undo_restores_the_wall_and_a_redo_puts_the_pick_back() {
     let again = notes_of(&ctx);
     assert_eq!(again.get("n1").unwrap().pending_candidates().len(), 3, "the question stands again, with its candidates");
 
-    ops::undo(&mut ctx, Some(&pick)).unwrap_or_else(|e| panic!("the redo: {}", e.0));
+    ops::undo(&mut ctx, Some(&undo_id)).unwrap_or_else(|e| panic!("the redo: {}", e.0));
     let mut at: Vec<(f32, f32)> = standing(&ctx).iter().map(|p| (p.1, p.2)).collect();
     at.sort_by(|a, b| a.partial_cmp(b).unwrap());
     assert_eq!(at, vec![(29.5, 30.5), (31.5, 30.5)], "the redo put the pick back ({undo_id} was the undo)");
