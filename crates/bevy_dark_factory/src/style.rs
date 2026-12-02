@@ -1174,7 +1174,16 @@ pub fn apply_style(
     if previous.metrics != style.metrics && metrics() != style.metrics {
         let was = swap_metrics(style.metrics);
         targets.revision.metrics_revision += 1;
-        if was.layout != style.metrics.layout || was.z != style.metrics.z {
+        // **The two measures a file edit shows in place are not a reason to rebuild** (UX-35, #756): the bands
+        // rewrite their own `Sizing.height` from `bar_h` and the shell split rewrites its `SplitThickness` from
+        // `divider_w` on the same revision (`chrome::a_band_takes_the_sheets_height`,
+        // `chrome::the_seam_takes_the_sheets_width`). Every other layout measure is still read where a panel is
+        // spawned, and that one asks for the door in place.
+        // Both sides take the new `bar_h` and `divider_w`, so only the other measures decide it.
+        let (new, old) = (style.metrics.layout, was.layout);
+        let moved_layout = LayoutMetrics { bar_h: new.bar_h, divider_w: new.divider_w, ..old }
+            != LayoutMetrics { bar_h: new.bar_h, divider_w: new.divider_w, ..new };
+        if moved_layout || was.z != style.metrics.z {
             targets.rebuild.write(RebuildPanels);
         }
     }
