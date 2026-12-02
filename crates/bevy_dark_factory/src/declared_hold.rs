@@ -63,8 +63,22 @@ pub struct DeclaredHold {
     ids: Vec<String>,
     /// Who holds the note, as the claim named itself.
     holder: Option<String>,
-    /// What the ring was filled from, so a frame that changes nothing costs one comparison.
-    key: Option<(String, String, Vec<String>)>,
+    /// **What the ring was filled from**, so a frame that changes nothing costs one comparison: the notes
+    /// file's own stamp, the map's path and the map's stamp. **The file is not read every frame** — a
+    /// `Notes::load` per frame is a filesystem read on the frame's own thread, which is what
+    /// `no_function_gates_filesystem_work_on_a_clock` and the one-watcher rule exist to stop.
+    key: Option<Key>,
+}
+
+/// **The inputs the ring was read from**: the notes file and the open map, both by path and stamp.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Key {
+    notes: (std::path::PathBuf, u64, Option<std::time::SystemTime>),
+    map: Option<(std::path::PathBuf, u64, Option<std::time::SystemTime>)>,
+}
+
+fn stamp_of(path: &std::path::Path) -> (u64, Option<std::time::SystemTime>) {
+    std::fs::metadata(path).map_or((0, None), |m| (m.len(), m.modified().ok()))
 }
 
 impl DeclaredHold {
@@ -86,13 +100,27 @@ impl DeclaredHold {
     ///
     /// **A declared id the map no longer has is not ringed**: the claim was written before the piece
     /// moved or went, and a ring at a place the map does not know is worse than no ring.
-    pub fn refresh(&mut self, notes: Option<&blueprint_model::notes::Notes>, open: Option<&OpenMap>) {
+    ///
+    /// **The file is read here, and only when it moved**: [`Self::refresh`] takes the open map and reads
+    /// `notes.yaml` through the same `Notes::load` `blueprint_state.notes` uses, keyed on the file's size
+    /// and modification time. A frame that changes nothing costs one `stat`.
+    pub fn refresh(&mut self, open: Option<&OpenMap>) {
         // **`holder()` reads the lease, not the history**: a released note has no holder, so the ring
         // comes down the frame the release lands, and a renewal leaves it exactly where it was.
-        let (Some(notes), Some(open)) = (notes, open) else {
+        let Some(open) = open else {
             self.clear();
             return;
         };
+        let notes_path = blueprint_model::notes::path_for_map(&open.map_path);
+        let (size, modified) = stamp_of(&notes_path);
+        let key = Key {
+            notes: (notes_path.clone(), size, modified),
+            map: Some((open.map_path.clone(), stamp_of(&open.map_path).0, stamp_of(&open.map_path).1)),
+        };
+        if self.key.as_ref() == Some(&key) {
+            return;
+        }
+        let notes = blueprint_model::notes::Notes::load(&notes_path).unwrap_or_default();
         let on_the_map: std::collections::BTreeSet<&str> = open.map.placements.iter().map(|p| p.id.as_str()).collect();
         for note in &notes.notes {
             let Some(holder) = note.holder() else { continue };
@@ -101,16 +129,12 @@ impl DeclaredHold {
             if ids.is_empty() {
                 continue;
             }
-            let key = (note.id.clone(), holder.to_owned(), ids.clone());
-            if self.key.as_ref() == Some(&key) {
-                return;
-            }
-            self.key = Some(key);
             self.ids = ids;
             self.holder = Some(holder.to_owned());
             return;
         }
-        self.clear();
+        self.ids.clear();
+        self.holder = None;
     }
 
     fn clear(&mut self) {
@@ -140,8 +164,7 @@ impl HolderChip {
 /// **Keep the ring and the chip equal to the held note**, compared before writing so a settled frame
 /// costs a comparison and dirties nothing.
 fn follow_the_held_note(mut held: ResMut<DeclaredHold>, mut chip: ResMut<HolderChip>, open: Option<Res<OpenMap>>) {
-    let notes = open.as_deref().map(|open| blueprint_model::notes::Notes::load(&blueprint_model::notes::path_for_map(&open.map_path)).unwrap_or_default());
-    held.refresh(notes.as_ref(), open.as_deref());
+    held.refresh(open.as_deref());
     let want = held.holder().map(HolderChip::for_holder);
     if chip.0 != want {
         chip.0 = want;
