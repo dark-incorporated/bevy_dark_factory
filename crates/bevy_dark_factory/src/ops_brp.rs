@@ -3465,13 +3465,31 @@ fn undo_by_id(p: UndoParams, person: bool, world: UndoWorld) -> Result<Value, St
     }
     // An undo of a `style_edit` writes the person's store for the text it puts back, so it is told where the store is.
     ctx.trust_file = gates.trust_file(state.as_deref().and_then(|s| s.trust.file.as_deref()));
-    let undone = match rows_refusal(state.as_deref(), &ctx, p.operation_id.as_deref()) {
-        Some(refusal) => Err(refusal),
-        None => ops::undo_by(
-            &mut ctx,
-            p.operation_id.as_deref(),
-            if person { ops::route::JOURNAL_ROW } else { ops::route::AGENT_BY_ID },
-        ),
+    // **A journal row's Undo is drawn on the one step that can be taken back** (`journal.undoable`,
+    // `undo_target(ctx, None)`). A press naming any other step is a press on a drawing the log has moved
+    // past — a change landed after the row was drawn — so it is refused rather than taking back a step
+    // the person did not point at. This is a rule of *the control*, not a second declaration of ground:
+    // Cmd+Z asks for the newest and a named undo by id is the agent's, and neither takes this path.
+    let undone = if person {
+        match ops::undo_target(&ctx, None) {
+            Ok(plan) if p.operation_id.as_deref() == Some(plan.line.operation_id.as_str()) => ops::undo_by(
+                &mut ctx,
+                p.operation_id.as_deref(),
+                ops::route::JOURNAL_ROW,
+            ),
+            Ok(plan) => Err(ops::Refusal::new(format!(
+                "`{}` is not the step the list offers to take back any more: `{}` landed after the \
+                 row was drawn. Press Undo on the newest step, or leave this one as it is.",
+                p.operation_id.as_deref().unwrap_or("that step"),
+                plan.line.operation_id
+            ))),
+            Err(e) => Err(e),
+        }
+    } else {
+        match rows_refusal(state.as_deref(), &ctx, p.operation_id.as_deref()) {
+            Some(refusal) => Err(refusal),
+            None => ops::undo_by(&mut ctx, p.operation_id.as_deref(), ops::route::AGENT_BY_ID),
+        }
     };
     // **The map goes back either way**, so a refused undo leaves the editor holding what it held.
     put_back(&mut project, &mut open, ctx);

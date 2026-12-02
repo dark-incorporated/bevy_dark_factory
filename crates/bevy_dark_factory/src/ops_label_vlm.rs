@@ -268,8 +268,8 @@ pub struct LabelApply;
 
 impl Operation for LabelApply {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, _line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
-            crate::ops::library_footprint("library.yaml")
+        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::library_piece_footprint(line)
         }
 
     fn name(&self) -> &'static str {

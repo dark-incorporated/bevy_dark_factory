@@ -221,8 +221,8 @@ impl RunAdd {
 
 impl Operation for RunAdd {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
-            crate::ops::row_footprint(line)
+        fn footprint(&self, line: &crate::ops::Entry, map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::row_footprint(line, map)
         }
 
     fn name(&self) -> &'static str {
@@ -369,8 +369,8 @@ impl RunSet {
 
 impl Operation for RunSet {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
-            crate::ops::row_footprint(line)
+        fn footprint(&self, line: &crate::ops::Entry, map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::row_footprint(line, map)
         }
 
     fn name(&self) -> &'static str {
@@ -450,8 +450,8 @@ impl RunRemove {
 
 impl Operation for RunRemove {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
-            crate::ops::row_footprint(line)
+        fn footprint(&self, line: &crate::ops::Entry, map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::row_footprint(line, map)
         }
 
     fn name(&self) -> &'static str {
@@ -603,8 +603,8 @@ impl PlacementsToRun {
 
 impl Operation for PlacementsToRun {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
-            crate::ops::row_footprint(line)
+        fn footprint(&self, line: &crate::ops::Entry, map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::row_footprint(line, map)
         }
 
     fn name(&self) -> &'static str {

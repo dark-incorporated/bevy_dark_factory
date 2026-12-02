@@ -119,3 +119,46 @@ fn an_older_label_on_a_piece_is_still_blocked_by_a_newer_label_on_that_same_piec
         "the refusal names the piece that the newer change touched: {refusal}"
     );
 }
+
+/// **Two library pieces changed by different agents, one undone, leaves the other's change byte for
+/// byte** (#737's regressions: a footprint names a piece, not the whole file).
+///
+/// The stronger form of the first test: it is not enough that the undo applied — the other piece's
+/// record in `library.yaml` must be the very text the other agent wrote. A whole-file footprint would
+/// have either refused the undo or, worse, written the file back from a stale snapshot and taken the
+/// other agent's work with it.
+#[test]
+fn one_pieces_undo_leaves_anothers_label_in_the_file_byte_for_byte() {
+    let mut app = editor_at("library-two-agents");
+    let wall_start = look_of(&app, "site/wall");
+    let wall = agent_labels(&mut app, "site/wall", &["worn"]);
+    assert_eq!(wall["outcome"], "applied", "{wall}");
+    let gate = agent_labels(&mut app, "site/gate", &["worn"]);
+    assert_eq!(gate["outcome"], "applied", "{gate}");
+    let gate_before = look_of(&app, "site/gate");
+    let file_of = |app: &App| {
+        std::fs::read_to_string(
+            app.world()
+                .resource::<Project>()
+                .blueprint_dir
+                .join(bevy_dark_factory::project::LIBRARY_FILE),
+        )
+        .expect("the library file")
+    };
+    let gate_text = {
+        let text = file_of(&app);
+        text.split("id: site/gate").nth(1).map(str::to_owned).expect("the gate's record is in the file")
+    };
+
+    let wall_op = wall["operation_id"].as_str().expect("the wall label has an id").to_owned();
+    let answer = undo(&mut app, &wall_op).unwrap_or_else(|e| panic!("undo: {e}"));
+    assert_eq!(answer["outcome"], "applied", "the wall's undo was refused by the gate's label: {answer}");
+    assert_eq!(look_of(&app, "site/gate"), gate_before, "the gate's label changed with the wall's undo");
+    let after_text = file_of(&app);
+    assert!(
+        after_text.contains(&gate_text),
+        "the gate's record in library.yaml is not what the other agent wrote: {after_text}"
+    );
+    assert_eq!(look_of(&app, "site/wall"), wall_start, "the wall's label went back to its start");
+    assert!(after_text.contains("id: site/wall"), "the wall's own record is still in the file: {after_text}");
+}

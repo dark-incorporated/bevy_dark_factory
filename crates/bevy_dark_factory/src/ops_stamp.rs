@@ -185,8 +185,8 @@ impl StampAdd {
 
 impl Operation for StampAdd {
         /// **Where this change lands**, declared for the undo guard (UX-06, #737).
-        fn footprint(&self, line: &crate::ops::Entry, _map: &blueprint_model::map::Map) -> crate::ops::Footprint {
-            crate::ops::row_footprint(line)
+        fn footprint(&self, line: &crate::ops::Entry, map: &blueprint_model::map::Map) -> crate::ops::Footprint {
+            crate::ops::row_footprint(line, map)
         }
 
     fn name(&self) -> &'static str {
