@@ -1113,7 +1113,7 @@ fn f64_json(f: f64) -> serde_json::Value {
     serde_json::Number::from_f64(f).map(serde_json::Value::Number).unwrap_or(serde_json::Value::Null)
 }
 
-/// **A rhai float as a `Duration`-friendly `f64`**, whatever width the build's `FLOAT` is.
+/// **A rhai float as seconds in an `f64`**, whatever width the build's `FLOAT` is.
 ///
 /// `rhai::FLOAT` is `f64` unless a crate in the same graph turns on rhai's `f32_float` (`bevy_society` does, and
 /// cargo unifies features), so the width is the build's to choose, not this crate's. A conversion written at the
