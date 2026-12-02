@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ux35-live-measures** `a1d1b4182a` The chrome bar's height and the shell's divider width follow the style file live, with no rebuild *No clip: visible, not yet recorded: fleet worker*
 - **ux34-type-angle** `78d563e5a2` Settings states the smallest type's angle in arc minutes at a stated viewing distance, in amber while it is under 25 *No clip: visible, not yet recorded: fleet worker*
 - **ux33-skin-seeds** `b49c388b16` A person's style file can state a skin as three colours, and a seed that leaves text unreadable is refused by name while the last good skin stays *No clip: visible, not yet recorded: fleet worker*
 - **ux731-floor-rounding** `49a06c2b` Every control is at least the 24 px target floor tall, the rounding no longer carries it a third of a pixel under *No clip: visible, not yet recorded: fleet worker*
