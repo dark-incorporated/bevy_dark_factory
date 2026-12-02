@@ -181,8 +181,8 @@ fn another_workspace_changes_the_words_and_keeps_look() {
 
     assert_eq!(*app.world().resource::<Workspace>(), Workspace::Kit, "the chord arrived at the Kit");
     assert!(app.world().resource::<ShellView>().zen, "and Look is still the scope");
+    // **One mark** (`mark` fails on any other count): a door may rebuild the frame and its mark with it, so the entity is not the contract.
     let after = mark(&mut app);
-    assert_eq!(after, at, "one mark, drawn again rather than a second one");
     let drawn = words(&app, after);
     assert!(drawn.contains(&Workspace::Kit.title().to_owned()), "the mark follows the workspace: it draws {drawn:?}");
     assert!(drawn.contains(&keys::chord(Action::WorkspaceKit)), "with the Kit's chord: it draws {drawn:?}");

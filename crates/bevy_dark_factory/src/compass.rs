@@ -29,7 +29,7 @@ use crate::chrome::{STEP_PAD, space};
 use crate::view::Rig;
 
 /// How wide the gizmo's box is, and therefore how long an arm can be.
-const SIZE: f32 = 84.0;
+pub const SIZE: f32 = 84.0;
 
 /// How far an unforeshortened arm reaches from the centre. Short of `SIZE / 2` so a label at the
 /// end of an arm still has room inside the box rather than clipping at its edge.

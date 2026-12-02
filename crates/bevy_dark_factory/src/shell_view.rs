@@ -12,7 +12,7 @@
 //! |---|---|---|---|
 //! | **Work** | the bands chord and the Look chord, from where they lead; any dock, tab, badge or panel control | nothing | everything: the menu bar, the chrome bar, the workspace strip, the toolbar, both docks with their terminals, the status band, the empty-map prompt and the art |
 //! | **Bands** | `Option+Cmd+B` (`Alt+Ctrl+B` elsewhere; `shell.bands`), a chord a keymap may move | the menu bar, the chrome bar, the toolbar and the status band | both docks with their terminals, the workspace strip, the divider, the viewport, the note pills and an open note card, the toast layer, the compass and the dwell card |
-//! | **Look** | `Shift+Cmd+M` (`shell.zen`) and the `Art NN%` chip, both through `look_or_work` | the menu bar, the chrome bar, the workspace strip, the toolbar, both docks (the terminal with them), the status band, the empty-map prompt, and the split's first pane and its divider | the viewport, drawn through the window's whole body; the `Art NN%` chip floats on the root so the way back is on screen; the note pills and an open note card, the toast layer, the compass and the dwell card, which are drawn over the viewport and not in a dock |
+//! | **Look** | `Shift+Cmd+M` (`shell.zen`) and the `Art NN%` chip, both through `look_or_work` | the menu bar, the chrome bar, the workspace strip, the toolbar, both docks (the terminal with them), the status band, the empty-map prompt, and the split's first pane and its divider | the viewport, drawn through the window's whole body; the `Art NN%` chip floats on the root so the way back is on screen; the note pills and an open note card, the toast layer, the compass, the dwell card and **the workspace mark** (UX-28, #749: the workspace's icon, title and chord, a 24 px `Floats` mark above the compass), which are drawn over the viewport and not in a dock |
 //! | **The left panel shut** | `Cmd+B` (`shell.left_panel`), Enter on the divider, the divider's South button, a double press | the shell split's first pane and, once the collapse has landed with nothing peeking, the left dock | everything else, unchanged: the chrome bar, the toolbar, the status band, the right dock and the bottom dock |
 //! | **The terminal's level** | `Cmd+J` (`terminal.collapse`), the status band's `Terminal` control, a click in the pane | the terminal's own body when collapsed | the bands, both docks and the art: the terminal is a dock's page, so its four levels change only how much of the body it holds |
 //!
@@ -71,6 +71,7 @@ use crate::menu_bar::EditorMenuBar;
 use crate::screen::Screen;
 use crate::terminal_pane::TerminalPaneRoot;
 use crate::toolbar::Toolbar;
+use crate::workspace::Workspace;
 
 /// What the person has hidden of the shell this session.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +155,7 @@ impl Plugin for ShellViewPlugin {
                     give_the_bottom_dock_its_room.after(FrameSystems),
                     fold_the_shell.after(FrameSystems),
                     float_the_art_share,
+                    name_the_workspace_in_look,
                     paint_the_art_share,
                     tick_the_menu_rows,
                 )
@@ -912,6 +914,129 @@ fn float_the_art_share(
                 commands.entity(control).remove::<crate::chrome::Floats>();
             }
         }
+    }
+}
+
+// ── the workspace mark (UX-28, #749) ───────────────────────────────────────────────────────────
+
+/// **The workspace's own name, drawn in Look and nowhere else** (UX-28, #749): a `Floats` mark at the viewport's
+/// bottom-left carrying the workspace's icon, its title and its chord, as the keymap spells it.
+///
+/// Look folds the chrome bar and the workspace strip and despawns the activity bar, while `Cmd`/`Ctrl`+`1`…`0` still
+/// switch the workspace: four of the ten change the centre with no word on screen about where the person arrived.
+/// Every vendor that documents a chrome-free mode keeps the mode legible — Godot's workspace buttons stay while the
+/// docks fold, Unreal draws the active tool in the viewport's corner (Unreal manual, Viewport controls), Houdini marks
+/// every mode — and Figma dropped a shell that only revealed itself on hover as unstable (Figma, UI3), so **the mark
+/// is a press's consequence, never a hover's, and it is not a control**: no tab stop, no pointer.
+///
+/// **It carries what it says**, so the next frame compares one value: the workspace and the chord's spelling. A
+/// different workspace (or a rebound chord) redraws its words under the same node rather than spawning a second.
+#[derive(Component, Debug, PartialEq, Eq)]
+pub struct WorkspaceMark {
+    /// The workspace the mark names.
+    pub workspace: Workspace,
+    /// The chord as spelled (`Cmd+2`), or empty when the workspace has none.
+    pub chord: String,
+}
+
+/// **Draw, redraw or remove the workspace mark** with the scope: one in Look, none in Work and in the bands scope
+/// (which keeps the workspace strip, so the name is already on screen).
+///
+/// **It stands above the compass's square**, whose corner it shares (`compass::SIZE` px from the viewport's bottom
+/// edge, a pad in): the mark keeps one place across the ten workspaces, where the compass is shown on four of them
+/// (`compass::show_by_tab`), instead of jumping into the compass's room when it leaves and out of it when it returns.
+/// `rects.art_share_net` subtracts the union of every `Floats` rect, so the mark that stands clear of the compass is
+/// counted beside it and never over it.
+#[allow(clippy::too_many_arguments)]
+fn name_the_workspace_in_look(
+    view: Res<ShellView>,
+    frame: Option<Res<Frame>>,
+    workspace: Option<Res<Workspace>>,
+    atlas: Option<Res<crate::toolbar::ToolbarAtlas>>,
+    live: Option<Res<crate::keys::Live>>,
+    bindings: Option<Res<bevy_gooey::BindingSettings>>,
+    marks: Query<(Entity, &WorkspaceMark)>,
+    mut floors: Query<(&ComputedNode, &mut Node), With<WorkspaceMark>>,
+    mut commands: Commands,
+) {
+    // **Its height is the 24 px floor as whole device pixels** (#731): `placed` is no control role, so `style::floor_every_control`
+    // does not reach it, and a bare 24 px ask lays out 23.33 px at the editor's 1.2 density. Written only when it differs.
+    for (laid, mut node) in &mut floors {
+        let scale = laid.inverse_scale_factor().recip();
+        let floor = Val::Px(crate::style::target_floor_at(if scale.is_finite() && scale > 0.0 { scale } else { 1.0 }));
+        if node.min_height != floor {
+            node.min_height = floor;
+        }
+    }
+    let want = match (view.zen, frame.as_deref(), workspace.as_deref()) {
+        (true, Some(frame), Some(workspace)) => Some((frame.viewport, *workspace)),
+        _ => None,
+    };
+    let Some((viewport, workspace)) = want else {
+        for (mark, _) in &marks {
+            commands.entity(mark).despawn();
+        }
+        return;
+    };
+    let spelling = bindings.as_deref().map_or_else(crate::ui::editor_binding_settings, Clone::clone);
+    let rebound = live.as_deref().map_or(crate::keys::Rebound::NONE, |live| live.3);
+    let chord = crate::keys::Action::ALL
+        .into_iter()
+        .find(|action| action.workspace() == Some(workspace))
+        .map(|action| crate::keys::chord_in(action, &rebound, &spelling))
+        .unwrap_or_default();
+    let said = WorkspaceMark { workspace, chord };
+
+    let mut kept = false;
+    for (mark, now) in &marks {
+        if kept {
+            commands.entity(mark).despawn();
+            continue;
+        }
+        kept = true;
+        if *now != said {
+            commands.entity(mark).despawn_children().insert(WorkspaceMark { workspace, chord: said.chord.clone() });
+            commands.entity(mark).with_children(|row| fill_the_mark(row, &said, atlas.as_deref()));
+        }
+    }
+    if kept {
+        return;
+    }
+    let inset = crate::chrome::space(crate::chrome::STEP_PAD);
+    commands
+        .spawn((
+            // Placed in the viewport's bottom-left corner, a pad in and one pad above the compass's square, drawn over the art and counted against it.
+            bevy_gooey::placed(UiRect { left: Val::Px(inset), bottom: Val::Px(inset + crate::compass::SIZE + inset), ..UiRect::all(Val::Auto) }),
+            bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), align: Some(AlignItems::Center), ..default() },
+            // The cue's own backing: the sheet's opaque float surface, with the chip's inset and corner, and the tight gap between the icon and the words.
+            bevy_gooey::StyleClass::of("chrome-chip chrome-float chrome-gap-tight"),
+            GlobalZIndex(crate::style::metrics().z.compass),
+            // **Over the art, and counted against it** (NS-25, #727).
+            crate::chrome::Floats,
+            Name::new("workspace mark"),
+            AccessibleLabel::new(format!("{}, {}", workspace.title(), said.chord)),
+        ))
+        .insert(WorkspaceMark { workspace, chord: said.chord.clone() })
+        .with_children(|row| fill_the_mark(row, &said, atlas.as_deref()))
+        .insert(ChildOf(viewport));
+}
+
+/// **The mark's three words**: the workspace's icon (when the atlas is loaded), its title and its chord.
+fn fill_the_mark(row: &mut ChildSpawnerCommands, said: &WorkspaceMark, atlas: Option<&crate::toolbar::ToolbarAtlas>) {
+    let ink = crate::chrome::ink();
+    if let Some(atlas) = atlas
+        && let Some(index) = crate::icons::index(said.workspace.icon())
+    {
+        row.spawn(bevy_gooey::icon(bevy_gooey::IconSource::Atlas { image: atlas.image.clone(), layout: atlas.layout.clone(), index }));
+    }
+    row.spawn((
+        Text::new(said.workspace.title()),
+        TextColor(ink.text),
+        crate::chrome::typed(crate::chrome::text::CONTROL),
+        bevy::picking::Pickable::IGNORE,
+    ));
+    if !said.chord.is_empty() {
+        row.spawn((Text::new(said.chord.clone()), TextColor(ink.text), crate::chrome::typed(crate::chrome::text::HINT), bevy::picking::Pickable::IGNORE));
     }
 }
 

@@ -492,6 +492,7 @@ mod light_overlay;
 mod light_pool;
 mod light_view;
 mod live_writes_each_change_through;
+mod look_says_which_workspace_you_are_in;
 mod markdown_in_the_file_editor;
 mod navigation;
 mod no_colour_lives_in_chrome;
