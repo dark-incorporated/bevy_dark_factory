@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-02
 
+- **ux29-shell-card-caption** `40b30ad1cc` The editor's state names its shell scope and what is drawn over the art, and every still carries a caption saying the same *For you: A screenshot an agent takes now says under the picture which workspace, which view mode and which overlays it was taken with* *No clip: visible, not yet recorded: fleet worker*
 - **ux28-workspace-mark** `74b8b32fdb` In Look, a 24 px mark in the viewport's corner names the workspace with its icon, its title and its chord *For you: When the editor's chrome is out of the way, a small mark in the corner of the map still says which workspace you are in and which keys switch to it* *No clip: visible, not yet recorded: fleet worker*
 
 ## 2026-12-01
