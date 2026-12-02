@@ -2,6 +2,10 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-12-02
+
+- **ux42-compact-opens** `87deb2a492` The editor opens Compact: the four bands folded and both docks on rails, so the art has 0.90 of the window on Map, and Option+Cmd+L brings the Classic layout back *For you: The editor now opens with just the art and a thin rail at each edge. Rest the pointer on a rail to peek at its panel, click its icon to dock it, and press Option+Cmd+L (Alt+Ctrl+L on Windows) for the full layout; press it again to return.* *No clip: visible, not yet recorded: fleet worker*
+
 ## 2026-12-01
 
 - **ux36-places-held** `1fb1b706` A workspace switch keeps the camera you left on Map and World, per map *For you: Zoom into a room, look at another workspace, come back — and the room is still where you left it. Each map remembers its own view.* *No clip: visible, not yet recorded: fleet worker*
