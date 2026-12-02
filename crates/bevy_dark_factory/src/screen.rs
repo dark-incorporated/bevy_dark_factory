@@ -457,6 +457,8 @@ door_state![
     // **A blocker table is about this door's history** (UX-09, #743): its rows name the open map's changes and its
     // question is a press the person made on that map, so a door change takes it down rather than answering it here.
     crate::history_blockers::Asked,
+    // **The picked step is the question's twin** (UX-09, #743): it names a position of this door's history.
+    crate::history_blockers::Picked,
     crate::tiles::MapView,
     crate::tiles::NoteEdit,
     crate::tiles::ScaleEdit,
@@ -1090,6 +1092,7 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::present::PresentationReply", Ownership::Workspace),
     // **A blocker table is the door's, for `Presenting`'s reason** (UX-09, #743): every row it shows is a line of the open map's log.
     ("bevy_dark_factory::history_blockers::Asked", Ownership::Workspace),
+    ("bevy_dark_factory::history_blockers::Picked", Ownership::Workspace),
     ("bevy_dark_factory::tiles::MapView", Ownership::Workspace),
     ("bevy_dark_factory::tiles::NoteEdit", Ownership::Workspace),
     ("bevy_dark_factory::tiles::ScaleEdit", Ownership::Workspace),

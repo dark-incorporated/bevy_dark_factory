@@ -142,8 +142,8 @@ pub enum About {
     RefusedStep {
         /// The history position of the turn.
         position: usize,
-        /// Which of its steps.
-        step: usize,
+        /// Which of its steps, or `None` for the row of operations the log named no step for.
+        step: Option<usize>,
     },
 }
 
@@ -171,13 +171,13 @@ impl Question {
             title: format!("the jump would take back {}", crate::editor::changes_word(rows.len())),
             about: About::Jump { target },
             rows: shown,
-            left_out: left_out,
+            left_out,
             asked_at,
         }
     }
 
     /// **A table of the changes standing in the way of a step's undo**, newest first.
-    pub fn for_a_refused_step(position: usize, step: usize, rows: Vec<Blocker>, asked_at: (usize, usize)) -> Question {
+    pub fn for_a_refused_step(position: usize, step: Option<usize>, rows: Vec<Blocker>, asked_at: (usize, usize)) -> Question {
         let Drawn { shown, left_out } = draw(rows.clone());
         Question {
             title: match rows.len() {
@@ -186,11 +186,45 @@ impl Question {
             },
             about: About::RefusedStep { position, step },
             rows: shown,
-            left_out: left_out,
+            left_out,
             asked_at,
         }
     }
 }
+
+/// **The step the person pressed, waiting for "Undo step"** (UX-09, #743).
+///
+/// A step's row is a **pick**, not an act: an undo is the one press whose price a person has not read, and a
+/// row they clicked to read is not a decision to undo it. The bar under the history says which step is picked
+/// and draws the button that does it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickedStep {
+    /// The history position holding the turn.
+    pub position: usize,
+    /// Which of the turn's steps, or `None` for the row of operations the log named no step for.
+    pub step: Option<usize>,
+    /// The step's own row, as the list draws it.
+    pub label: String,
+    /// **The stacks' depths when it was picked**: a step of a history that has since moved is not the step
+    /// the person pressed, so the pick is dropped rather than answered.
+    pub asked_at: (usize, usize),
+}
+
+/// **The picked step, if there is one.** One at a time, like [`Asked`].
+#[derive(Resource, Default)]
+pub struct Picked(pub Option<PickedStep>);
+
+/// **The block under the history list** that says what is picked and what a press would cost.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct StepBar;
+
+/// **The "Undo step" button** of the bar, so the press that answers a pick can be told from every other
+/// button.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct UndoStepButton;
+
+/// **The words on the button.**
+pub const UNDO_STEP: &str = "Undo step";
 
 /// **The question on screen, if one is up.** A resource rather than a panel's local state, because the
 /// answer is taken by a click observer that lives in another system and the table is drawn by a third.
@@ -243,3 +277,58 @@ pub fn table(parent: &mut ChildSpawnerCommands, question: &Question) {
             }
         });
 }
+
+/// **The bar's bundle**, spawned under the history list: empty until a step is picked or a question is asked.
+pub fn step_bar() -> impl Bundle {
+    (StepBar, Name::new("step bar"), (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
+}
+
+/// **Draw what the bar holds**: the picked step and its button, and the table of the question on screen.
+///
+/// Rebuilt when the pick or the question moved, or the bar was just spawned — never on a settled frame. **A
+/// pick or a question about a history that has moved since is dropped here**, because both name positions of
+/// the stacks as they stood.
+pub fn draw_the_step_bar(
+    mut commands: Commands,
+    bars: Query<(Entity, Option<&Children>), With<StepBar>>,
+    fresh: Query<(), Added<StepBar>>,
+    state: Res<crate::editor::EditorState>,
+    mut asked: ResMut<Asked>,
+    mut picked: ResMut<Picked>,
+) {
+    let depth = (state.undo_depth(), state.redo_depth());
+    if picked.0.as_ref().is_some_and(|p| p.asked_at != depth) {
+        picked.0 = None;
+    }
+    if asked.0.as_ref().is_some_and(|q| q.asked_at != depth) {
+        asked.0 = None;
+    }
+    let moved = asked.is_changed() || picked.is_changed() || !fresh.is_empty();
+    if !moved {
+        return;
+    }
+    for (bar, kids) in &bars {
+        for kid in kids.into_iter().flatten() {
+            commands.entity(*kid).despawn();
+        }
+        let (pick, question) = (picked.0.clone(), asked.0.clone());
+        commands.entity(bar).with_children(|bar| {
+            if let Some(pick) = &pick {
+                crate::chrome::gapped_row(bar, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center)
+                    .with_children(|row| {
+                        row.spawn(bevy_gooey::fill_column(0.0)).with_children(|col| {
+                            crate::chrome::row_value(col, pick.label.clone(), crate::chrome::ink().text, StepPickedLabel);
+                        });
+                        row.spawn((bevy_gooey::button(UNDO_STEP), UndoStepButton));
+                    });
+            }
+            if let Some(question) = &question {
+                table(bar, question);
+            }
+        });
+    }
+}
+
+/// **The picked step's words in the bar**, so a test finds what the bar says is picked.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct StepPickedLabel;

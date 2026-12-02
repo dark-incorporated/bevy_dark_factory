@@ -31,6 +31,7 @@
 
 use bevy::prelude::*;
 use bevy_dark_factory::editor::{self, EditorState, HistoryTree};
+use bevy_dark_factory::history_blockers::{Asked, Picked, Who};
 use bevy_dark_factory::ops::{self, Entry, oplog_path, Source};
 use bevy_dark_factory::project::{OpenMap, Project};
 use bevy_gooey::{SectionOpen, TableRow};
@@ -185,57 +186,74 @@ fn placements(app: &App) -> usize {
     app.world().resource::<OpenMap>().map.placements.len()
 }
 
+/// **Pick a step's row in the history and press the bar's "Undo step"**, the way a person does.
+fn undo_the_step(app: &mut App, step: usize) {
+    let key = editor::step_row_key_for_test(app.world(), Some(step)).unwrap_or_else(|| panic!("the history draws no row for step {step}"));
+    editor::click_history_key_for_test(app.world_mut(), key);
+    updates(app, 3);
+    let picked = app.world().resource::<Picked>().0.clone().unwrap_or_else(|| panic!("a click on a step's row picked nothing"));
+    assert_eq!(picked.step, Some(step), "the pick names the step that was pressed: {picked:?}");
+    editor::press_undo_step_for_test(app.world_mut());
+    updates(app, 3);
+}
+
 /// **Undoing step 1 takes exactly step 1's ids, and the person's edit on step 2's ground stands.**
 #[test]
 fn undoing_a_step_takes_exactly_its_changes() {
     let (mut app, ids) = a_two_step_turn_with_a_persons_edit("step_one");
     let before = app.world().resource::<OpenMap>().map.clone();
     assert_eq!(placements(&app), 3, "the fixture's crate and the turn's two");
+    let log_before = the_log(&app).len();
 
-    // **The step's own row is the one the person presses**, found the way the list draws it.
-    let refused = editor::undo_step_for_test(app.world_mut(), 0);
-    assert!(refused.is_none(), "step 1 has nothing above it, so its undo lands: {refused:?}");
+    undo_the_step(&mut app, 0);
 
     let after = app.world().resource::<OpenMap>().map.clone();
     let gone: Vec<&str> = before.placements.iter().map(|p| p.id.as_str()).filter(|id| !after.placements.iter().any(|p| p.id == *id)).collect();
     assert_eq!(gone.len(), 1, "exactly one change was taken back, step 1's: {gone:?}");
-    // **Step 1's own line no longer stands, and step 2's does.**
+    // **The log took back step 1's line and nothing else.**
     let log = the_log(&app);
-    let standing: Vec<String> = [&ids.first, &ids.second].iter().map(|id| id.to_string()).collect();
-    let asked: Vec<&str> = standing.iter().map(String::as_str).collect();
+    let undo_lines: Vec<&Entry> = log[log_before..].iter().filter(|l| l.undoes.is_some()).collect();
+    assert_eq!(undo_lines.len(), 1, "one undo line was written, for step 1's one change: {undo_lines:?}");
+    assert_eq!(undo_lines[0].undoes.as_deref(), Some(ids.first.as_str()), "and it took back step 1's change");
+    let asked: Vec<&str> = vec![ids.first.as_str(), ids.second.as_str()];
     let stand = ops::standing(&log, &asked);
     assert!(!stand[0].stands, "step 1's crate is taken back");
     assert!(stand[1].stands, "step 2's crate stands");
     // **And the person's edit is untouched.**
     let moved = after.placements.iter().find(|p| p.at == (10.0, 2.0));
     assert!(moved.is_some(), "the person's own edit stands where they put it: {:?}", after.placements.iter().map(|p| (p.id.clone(), p.at)).collect::<Vec<_>>());
+    // **One redo puts the step back**, and the pick is spent.
+    assert_eq!(app.world().resource::<EditorState>().redo_depth(), 1, "the step is one redo");
+    assert!(app.world().resource::<Picked>().0.is_none(), "an undone step is no longer picked");
 }
 
 /// **Undoing step 2 is refused, and the refusal names the person's edit.**
 #[test]
 fn undoing_a_step_the_persons_edit_overlaps_is_refused_and_names_it() {
-    let (mut app, ids) = a_two_step_turn_with_a_persons_edit("step_two_refused");
+    let (mut app, _ids) = a_two_step_turn_with_a_persons_edit("step_two_refused");
     let before = app.world().resource::<OpenMap>().map.clone();
-    let crate_two = before
-        .placements
-        .iter()
-        .find(|p| p.at == (10.0, 2.0))
-        .map(|p| p.id.clone())
-        .expect("the person's edit is on the map");
     let mine = the_log(&app)
         .iter()
         .rev()
         .find(|line| line.op == "placement_move" && line.source == Source::Human)
         .map(|line| line.operation_id.clone())
         .expect("the person's move is in the log");
+    let log_before = the_log(&app).len();
 
-    let refused = editor::undo_step_for_test(app.world_mut(), 1);
-    let why = refused.unwrap_or_else(|| panic!("step 2's ground is the person's, so the undo is refused"));
-    assert!(why.contains(&mine), "the refusal names the person's line `{mine}`: {why}");
-    assert_eq!(placements(&app), 3, "a refused step changed nothing");
-    assert!(app.world().resource::<OpenMap>().map.placements.iter().any(|p| p.id == crate_two), "the person's piece still stands");
-    assert_eq!(the_log(&app).iter().filter(|l| l.op == "placement_move" && l.undoes.is_some()).count(), 0, "and nothing was written: no undo line exists");
-    let _ = ids;
+    undo_the_step(&mut app, 1);
+
+    let sentence = app.world().resource::<EditorState>().status.problem_text().to_owned();
+    assert!(sentence.contains(&mine), "the refusal names the person's line `{mine}`: {sentence}");
+    let table = app
+        .world()
+        .resource::<Asked>()
+        .0
+        .clone()
+        .unwrap_or_else(|| panic!("a refused step puts the blocker table up"));
+    assert!(table.rows.iter().any(|r| r.who == Who::You), "the table says the person made the blocking change: {table:?}");
+    assert_eq!(app.world().resource::<OpenMap>().map, before, "a refused step changed nothing");
+    assert_eq!(the_log(&app).len(), log_before, "and nothing was written to the log");
+    assert_eq!(app.world().resource::<EditorState>().redo_depth(), 0, "and nothing is waiting to be redone");
 }
 
 /// **A jump into the turn shows the blocker table first, and undoes only on the second press.**
@@ -244,24 +262,27 @@ fn a_jump_shows_its_blockers_before_it_undoes_anything() {
     let (mut app, _ids) = a_two_step_turn_with_a_persons_edit("jump_price");
     let depth = app.world().resource::<EditorState>().undo_depth();
     let before = app.world().resource::<OpenMap>().map.clone();
-    let jumps = depth.saturating_sub(1);
+    // **Before the turn**: the jump would take back the agent's turn and the person's own edit after it.
+    let target = depth.saturating_sub(2);
+    assert!(target < depth.saturating_sub(1), "the turn and the person's edit are two entries: {depth}");
 
     // **The first press is the question.**
-    editor::click_history_line_for_test(app.world_mut(), jumps);
+    editor::click_history_line_for_test(app.world_mut(), target);
     updates(&mut app, 3);
     assert_eq!(app.world().resource::<EditorState>().undo_depth(), depth, "the first press undid something");
     assert_eq!(app.world().resource::<OpenMap>().map, before, "the first press changed the map");
     let asked = app
         .world()
-        .resource::<bevy_dark_factory::history_blockers::Asked>()
+        .resource::<Asked>()
         .0
         .clone()
         .unwrap_or_else(|| panic!("the jump asked nothing, so there is no table for the person to read"));
-    assert!(!asked.entries.is_empty(), "the table names what the jump would take: {asked:?}");
+    assert!(asked.rows.iter().any(|r| r.who == Who::You), "the table names the person's own change: {asked:?}");
+    assert!(asked.rows.iter().any(|r| r.who == Who::TheAgent), "and the agent's turn: {asked:?}");
 
     // **The second press is the jump.**
-    editor::click_history_line_for_test(app.world_mut(), jumps);
+    editor::click_history_line_for_test(app.world_mut(), target);
     updates(&mut app, 3);
     assert!(app.world().resource::<EditorState>().undo_depth() < depth, "the second press did not jump");
-    assert!(app.world().resource::<bevy_dark_factory::history_blockers::Asked>().0.is_none(), "the question is spent once answered");
+    assert!(app.world().resource::<Asked>().0.is_none(), "the question is spent once answered");
 }
