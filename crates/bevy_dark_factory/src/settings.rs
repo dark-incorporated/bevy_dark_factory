@@ -427,6 +427,11 @@ pub struct EditorSettings {
     /// same list either way — which is the switch Park et al. 2026 (10.1145/3772318.3790793) suggests
     /// a person needs, since a cue at the object improves the shared model and adds clutter.
     pub mark_agent_changes: bool,
+    /// **Whether the right dock follows the selection** (UX-44, #766): in Compact it floats open over the room when a piece,
+    /// a note or a library piece is selected by a person, and goes back to its rail when nothing is. On by default, since the
+    /// inspector is chrome that costs the room when there is nothing to inspect. **Off, nothing moves**: the dock keeps
+    /// whatever state the person left.
+    pub inspector_follows: bool,
     /// The map's grid is drawn in the viewport.
     pub show_grid: bool,
     /// How strongly the map's grid is drawn: 1.0 is the skin's grid colour, less is fainter.
@@ -631,6 +636,7 @@ impl Default for EditorSettings {
             reduced_motion: false,
             follow_agent: true,
             mark_agent_changes: true,
+            inspector_follows: true,
             show_grid: true,
             grid_strength: 1.0,
             show_statistics: false,
@@ -694,6 +700,10 @@ pub struct SettingsLayer {
     /// decide, so an `editor.yaml` written before this key existed reads as on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mark_agent_changes: Option<bool>,
+    /// **The right dock follows the selection** (UX-44, #766). `None` leaves the layer below to decide, so an `editor.yaml`
+    /// written before this key existed reads as on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inspector_follows: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_grid: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -790,6 +800,7 @@ impl Default for SettingsLayer {
             reduced_motion: None,
             follow_agent: None,
             mark_agent_changes: None,
+            inspector_follows: None,
             show_grid: None,
             grid_strength: None,
             show_statistics: None,
@@ -933,6 +944,7 @@ impl EditorSettings {
             out.reduced_motion = layer.reduced_motion.unwrap_or(out.reduced_motion);
             out.follow_agent = layer.follow_agent.unwrap_or(out.follow_agent);
             out.mark_agent_changes = layer.mark_agent_changes.unwrap_or(out.mark_agent_changes);
+            out.inspector_follows = layer.inspector_follows.unwrap_or(out.inspector_follows);
             out.show_grid = layer.show_grid.unwrap_or(out.show_grid);
             out.grid_strength = layer.grid_strength.unwrap_or(out.grid_strength);
             out.show_statistics = layer.show_statistics.unwrap_or(out.show_statistics);
