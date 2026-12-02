@@ -468,8 +468,8 @@ pub struct InterfaceFit {
 /// adds that row back to both, so the limit holds on the Kit too and the dock comes where the shell's own rule brings it.
 pub const LAYOUT_BY_TEXT_SIZE: [(f32, f32, f32); 11] = [
     (0.5, 108.0, 240.0),
-    (0.75, 112.0, 267.0),
-    (1.0, 118.0, 299.0),
+    (0.75, 112.0, 281.0),
+    (1.0, 118.0, 307.0),
     (1.25, 126.0, 343.0),
     (1.5, 136.0, 376.0),
     (1.75, 145.0, 450.0),
