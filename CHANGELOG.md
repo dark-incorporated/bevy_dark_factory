@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ux36-places-held** `1fb1b706` A workspace switch keeps the camera you left on Map and World, per map *For you: Zoom into a room, look at another workspace, come back — and the room is still where you left it. Each map remembers its own view.* *No clip: visible, not yet recorded: fleet worker*
 - **fleet-slots-and-where** A lanes file sets each host's slot cap, and an entry can name its host *No clip: tooling only; proved by tools/loop/fleet/test_deploy.py*
 - **ux735-job-on-big** A fleet job on big runs its command, not the string bash flock, so it stops exiting 126 without doing anything *No clip: a fix inside the fleet tooling; proved by tools/loop/fleet/test_job_command.py*
 - **ux06-footprint-undo** `9d49ed1b` Every operation declares the ground it touches, so an undo is refused only by a change that overlaps it, and the refusal names every change in the way *No clip: visible, not yet recorded: fleet worker*
