@@ -189,7 +189,8 @@ fn the_list_says_who_made_each_change() {
     );
 }
 
-/// **A click on a history row is the jump, and is one group (E-018 option C).** The row is the
+/// **A click on a history row is the jump, and is one group (E-018 option C).** The first click shows the table of
+/// what the jump takes and the second click on the same row runs it. The row is the
 /// `Pointer<Click>` the mouse sends, delivered to the row entity the inspector spawned, so this goes
 /// through the same observer a click does. The keyboard route to the same row is k presses of Cmd+Z,
 /// which `a_jump_back_over_three_edits_is_one_group` already covers through `jump_for_test`.
@@ -208,44 +209,48 @@ fn clicking_a_history_row_jumps_there_as_one_group() {
     assert_eq!(pieces(&app), 4);
 
     // The row that jumps to position 1: gooey's pool row whose key is that line's position.
-    let tree = app
-        .world_mut()
-        .query_filtered::<Entity, With<bevy_dark_factory::editor::HistoryTree>>()
-        .single(app.world())
-        .expect("the INSPECTOR draws one history list");
-    let row = {
-        let world = app.world_mut();
-        let mut rows = world.query::<(Entity, &bevy_gooey::TableRow)>();
-        rows.iter(world)
-            .find(|(_, row)| row.table == tree && row.key == 1)
-            .map(|(entity, _)| entity)
-            .expect("a history row for position 1 is on screen")
-    };
+    // **Two presses**: a jump into the turn first shows the table of what it takes, and the second click on the
+    // same row runs it. The row is looked up again for each press, as the table can rebind the pool.
+    for _press in 0..2 {
+        let tree = app
+            .world_mut()
+            .query_filtered::<Entity, With<bevy_dark_factory::editor::HistoryTree>>()
+            .single(app.world())
+            .expect("the INSPECTOR draws one history list");
+        let row = {
+            let world = app.world_mut();
+            let mut rows = world.query::<(Entity, &bevy_gooey::TableRow)>();
+            rows.iter(world)
+                .find(|(_, row)| row.table == tree && row.key == 1)
+                .map(|(entity, _)| entity)
+                .expect("a history row for position 1 is on screen")
+        };
 
-    app.world_mut().trigger(PointerClick {
-        entity: row,
-        pointer: Pointer::new(
-            PointerId::Mouse,
-            Location {
-                target: NormalizedRenderTarget::Image(ImageRenderTarget {
-                    handle: Default::default(),
-                    scale_factor: 1.0,
-                }),
-                position: Vec2::ZERO,
+        app.world_mut().trigger(PointerClick {
+            entity: row,
+            pointer: Pointer::new(
+                PointerId::Mouse,
+                Location {
+                    target: NormalizedRenderTarget::Image(ImageRenderTarget {
+                        handle: Default::default(),
+                        scale_factor: 1.0,
+                    }),
+                    position: Vec2::ZERO,
+                },
+            ),
+            button: PointerButton::Primary,
+            hit: HitData {
+                camera: Entity::PLACEHOLDER,
+                depth: 0.0,
+                position: None,
+                normal: None,
+                extra: None,
             },
-        ),
-        button: PointerButton::Primary,
-        hit: HitData {
-            camera: Entity::PLACEHOLDER,
-            depth: 0.0,
-            position: None,
-            normal: None,
-            extra: None,
-        },
-        duration: std::time::Duration::ZERO,
-        count: 1,
-    });
-    app.update();
+            duration: std::time::Duration::ZERO,
+            count: 1,
+        });
+        app.update();
+    }
 
     assert_eq!(
         state(&app).undo_depth(),

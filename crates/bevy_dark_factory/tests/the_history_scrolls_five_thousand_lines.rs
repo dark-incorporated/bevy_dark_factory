@@ -281,6 +281,9 @@ fn a_click_on_a_line_steps_back_to_it() {
         "a click on the line the editor stands on is not a jump"
     );
 
+    // **Two clicks**: the first shows the table of what the jump takes, the second on the same line runs it.
+    editor::click_history_line_for_test(app.world_mut(), 1);
+    updates(&mut app, 3);
     editor::click_history_line_for_test(app.world_mut(), 1);
     updates(&mut app, 3);
     let after = app.world().resource::<EditorState>();
@@ -294,6 +297,8 @@ fn a_click_on_a_line_steps_back_to_it() {
 
     // **The line before the first change** is a jump target too, which the seven-row window could reach only
     // three presses back.
+    editor::click_history_line_for_test(app.world_mut(), 0);
+    updates(&mut app, 3);
     editor::click_history_line_for_test(app.world_mut(), 0);
     updates(&mut app, 3);
     assert_eq!(app.world().resource::<EditorState>().undo_depth(), 0, "a click on the top line takes every change back");
