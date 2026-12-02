@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-02
 
+- **ux14-candidates-at-the-note** `fc87fa8e01` A question can offer up to three changes, each tried in a scratch copy and shown on its card with Leave as is beside them; only the pick is written, as one undo step (UX-14, #745) *For you: When the editor asks you something, it can now offer a few ready-made changes to choose from, each already tried out, and Leave as is. Nothing changes until you pick, and one undo takes a pick back.* *No clip: visible, not yet recorded: fleet worker*
 - **one-line-of-chrome** `818bcfae` The folded bands show one 24 px line: the editor's menu, the project, map, workspace, selection, the Art control, the problems and jobs counts and one overflow glyph (#768) *No clip: visible, not yet recorded: fleet worker*
 - **ux-45-pie-at-the-cursor** `1927dc57` A right-press on a piece, a note or a library row opens a pie of eight verbs at the pointer, in fixed places (UX-45, #767) *No clip: visible, not yet recorded: fleet worker*
 - **ux42-compact-opens** `87deb2a492` The editor opens Compact: the four bands folded and both docks on rails, so the art has 0.90 of the window on Map, and Option+Cmd+L brings the Classic layout back *For you: The editor now opens with just the art and a thin rail at each edge. Rest the pointer on a rail to peek at its panel, click its icon to dock it, and press Option+Cmd+L (Alt+Ctrl+L on Windows) for the full layout; press it again to return.* *No clip: visible, not yet recorded: fleet worker*
