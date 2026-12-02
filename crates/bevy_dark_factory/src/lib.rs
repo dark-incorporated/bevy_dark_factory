@@ -104,6 +104,7 @@ pub mod bench_draft;
 pub mod shell_view;
 pub mod app_verbs;
 pub mod menu_bar;
+pub mod one_line;
 pub mod empty_state;
 pub mod family_host;
 #[cfg(feature = "bevy_elements")]

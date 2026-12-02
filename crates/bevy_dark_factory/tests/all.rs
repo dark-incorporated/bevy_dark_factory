@@ -919,3 +919,4 @@ mod the_empty_maps_prompt_belongs_to_the_map_viewport;
 mod one_night_shift_cue_in_look;
 mod the_sweep_of_layout_scales_keeps_the_floor;
 mod the_floor_is_on_a_control_before_its_first_layout;
+mod the_bars_are_one_line;

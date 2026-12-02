@@ -153,13 +153,20 @@ impl Plugin for ShellViewPlugin {
                     collapse_the_left_pane.after(FrameSystems),
                     give_the_bottom_dock_its_room.after(FrameSystems),
                     fold_the_shell.after(FrameSystems),
+                    // **The one line stands while the bands are folded** (UX-46, #768): spawned before the Art control is placed, so the control
+                    // moves into it in the frame the fold is made, and taken down after the control has left it.
+                    crate::one_line::keep_the_line_up,
                     float_the_art_share,
+                    crate::one_line::drop_the_line,
+                    crate::one_line::paint_the_line,
                     paint_the_art_share,
                     tick_the_menu_rows,
                 )
                     .chain()
                     .run_if(in_state(Screen::Editor)),
             )
+            // **The line is the target floor tall at the scale it is laid at** (#731), as every control is.
+            .add_systems(PostUpdate, crate::one_line::floor_the_line.before(bevy::ui::UiSystems::Layout))
             // **After the frame's own ask, before gooey steps it**: the glide that ask inserted is the
             // one this takes off, and the edge to `update_split_glides` is what puts a sync point
             // between the two so layout reads the fraction where the press put it (#748).
@@ -865,18 +872,26 @@ fn the_art_share_flips_the_view(
     look_or_work(&mut view, &mut focus, &bindings, &mut commands, false);
 }
 
-/// **In Look the control floats on the window's root, in Work it stands in the band where it was** (#669).
+/// **In Look the control floats on the window's root, in the bands scope it stands on the one line, and in Work it stands in the band
+/// where it was** (#669, UX-46 #768).
 ///
 /// Look folds the status band with the rest ([`fold_the_shell`]), and a folded node's children are not drawn, so
 /// the control is moved, not left behind: onto [`Frame::root`], `Absolute` at the bottom-right corner a step in,
-/// which takes no room from the art. Work puts it back at the place in the band it was taken from, so the band
-/// and the rects are what they were before the first press.
-fn float_the_art_share(
+/// which takes no room from the art. **The bands scope folds the band too, so the control goes up to the one line**
+/// ([`crate::one_line`]), in the flow, at the place of the problems count. Work puts it back at the place in the band it
+/// was taken from, so the band and the rects are what they were before the first press.
+///
+/// Runs after `keep_the_line_up` (so the line is there in the frame the fold is made) and before `drop_the_line` (so the control has left
+/// it when it goes).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn float_the_art_share(
     view: Res<ShellView>,
     frame: Option<Res<Frame>>,
     mut controls: Query<(Entity, &ChildOf, &mut Node), With<ArtShare>>,
     children: Query<&Children>,
     floats: Query<(), With<crate::chrome::Floats>>,
+    lines: Query<(Entity, &Children), With<crate::one_line::OneLine>>,
+    problems: Query<(), With<crate::one_line::LineProblems>>,
     mut home: Local<usize>,
     mut commands: Commands,
 ) {
@@ -884,8 +899,16 @@ fn float_the_art_share(
     let look = view.the_rest_is_hidden();
     let inset = Val::Px(crate::chrome::space(crate::chrome::STEP_PAD));
     let in_band = |control: Entity| children.get(frame.status).ok().and_then(|kids| kids.iter().position(|kid| kid == control));
+    // **The line the control belongs on**, when the scope wants one and it stands in this frame.
+    let line = if crate::one_line::wanted(*view) { lines.iter().next() } else { None };
+    let in_flow = |node: &mut Node| {
+        node.position_type = PositionType::Relative;
+        node.right = Val::Auto;
+        node.bottom = Val::Auto;
+    };
     for (control, parent, mut node) in &mut controls {
-        let floating = parent.parent() == frame.root;
+        let parent = parent.parent();
+        let floating = parent == frame.root;
         if look && !floating {
             if let Some(at) = in_band(control) {
                 *home = at;
@@ -895,16 +918,25 @@ fn float_the_art_share(
             node.position_type = PositionType::Absolute;
             node.right = inset;
             node.bottom = inset;
-        } else if !look && floating {
-            let at = (*home).min(children.get(frame.status).map_or(0, |kids| kids.len()));
-            commands.entity(frame.status).insert_children(at, &[control]);
-            node.position_type = PositionType::Relative;
-            node.right = Val::Auto;
-            node.bottom = Val::Auto;
+        } else if !look {
+            if let Some((line, kids)) = line {
+                if parent != line {
+                    if let Some(at) = in_band(control) {
+                        *home = at;
+                    }
+                    let at = kids.iter().position(|kid| problems.contains(kid)).unwrap_or(kids.len());
+                    commands.entity(line).insert_children(at, &[control]);
+                    in_flow(&mut node);
+                }
+            } else if parent != frame.status {
+                let at = (*home).min(children.get(frame.status).map_or(0, |kids| kids.len()));
+                commands.entity(frame.status).insert_children(at, &[control]);
+                in_flow(&mut node);
+            }
         }
         // **The marker follows the view, not the control** (NS-25, #727): in Work the control is a chip in the
-        // band's flow, which takes no art; in Look it is drawn out of the flow over the map, and
-        // `rects.art_share_net` subtracts it. Written only on a change, like the geometry above.
+        // band's flow, which takes no art; on the line it is in the flow too; in Look it is drawn out of the flow
+        // over the map, and `rects.art_share_net` subtracts it. Written only on a change, like the geometry above.
         if look != floats.contains(control) {
             if look {
                 commands.entity(control).insert(crate::chrome::Floats);
