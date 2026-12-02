@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-02
 
+- **siren-row-audition** `782e03d263` Every result row in the Sound panel's SEMANTIC section has an Audition through the crate's cue table and buses, showing the bus against the voice budget, the crate's log entry, and any refusal's reason (dark-incorporated/bevy_siren#33) *For you: Each track the Sound panel finds can be auditioned in the mix it will sit in, and if it cannot play the panel says why.* *No clip: visible, not yet recorded: fleet worker*
 - **siren-semantic-panel** `4147212e79` The Sound workspace's SEMANTIC section turns a description into three tracks with their scores, score breakdowns and provenance, and a Pick makes one the anchor of the compatible music and effects (dark-incorporated/bevy_siren#32) *For you: In the Sound panel, describe a sound in words and see the three best tracks with why each scored as it did and where it came from; pick one to see the music and effects that fit beside it.* *No clip: visible, not yet recorded: fleet worker*
 - **one-line-of-chrome** `818bcfae` The folded bands show one 24 px line: the editor's menu, the project, map, workspace, selection, the Art control, the problems and jobs counts and one overflow glyph (#768) *No clip: visible, not yet recorded: fleet worker*
 - **ux-45-pie-at-the-cursor** `1927dc57` A right-press on a piece, a note or a library row opens a pie of eight verbs at the pointer, in fixed places (UX-45, #767) *No clip: visible, not yet recorded: fleet worker*
