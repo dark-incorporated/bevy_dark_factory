@@ -350,6 +350,7 @@ mod the_state_answers_which_screen_once;
 mod the_editor_chrome_speaks_plainly;
 mod the_environment_panel_is_reachable;
 mod the_family_panel_draws_the_crates_own_reflected_settings;
+mod the_family_panel_keeps_what_it_always_promised;
 mod the_kit_lists_hold_their_fixed_columns_in_gooey_cells;
 mod the_kit_panels_are_built_from_gooey_widgets;
 mod the_kit_widgets_are_gooeys_and_measured_on_screen;
