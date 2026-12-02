@@ -2,6 +2,10 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-12-02
+
+- **ux28-workspace-mark** `74b8b32fdb` In Look, a 24 px mark in the viewport's corner names the workspace with its icon, its title and its chord *For you: When the editor's chrome is out of the way, a small mark in the corner of the map still says which workspace you are in and which keys switch to it* *No clip: visible, not yet recorded: fleet worker*
+
 ## 2026-12-01
 
 - **ux27-committed-press** `b9d5cf6478` A committed press brings the shell back from Look in the frame it is made, so the map never animates in after a stroke you have already committed *For you: Pressing Look or the Art chip now snaps the editor straight back to its normal layout, with no sliding animation; dragging the divider and Cmd+B still slide.* *No clip: motion only; no visible still to record ahead of the director's capture*
