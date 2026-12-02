@@ -111,6 +111,7 @@ These keys work in the Map workspace.
 | `Shift+B` | Any time | Clone. |
 | `Shift+Cmd+B` | Any time | Run. |
 | `Cmd+B` | Any time | Show or hide the left panel (`Ctrl+B` elsewhere; View, Show left panel). |
+| `Option+Cmd+B` | Any time | **Fold the bands, or bring them back** (`Alt+Ctrl+B` elsewhere; the keymap screen's `shell.bands`). The menu bar, the chrome bar, the toolbar and the status band go; both docks, the terminal, the workspace strip and the viewport stay exactly where they were. A toast names the chord that brings them back, since the status band that would say so is folded. |
 | `Shift+Cmd+M` | Any time | Zen mode: hide everything but the viewport, and bring it back (`Shift+Ctrl+M` elsewhere; View, Zen mode). **Note pills and an open note card stay**, because they are drawn on the viewport and not in a dock: a Night Shift waiting on a question is seen in the state a person went to for the picture. `F6` reaches the pills; `Tab` walks into the card's buttons (`Esc` closes it). |
 | `Shift+Cmd+X` | Any time | Show the problems list: the Map inspector's PROBLEMS, scrolled on screen from any workspace (`Shift+Ctrl+X` elsewhere; View, Show problems). |
 | `Shift+Cmd+L` | Any time | Look at the agent's last change: frame what the Night Shift touched (`Shift+Ctrl+L` elsewhere). Rebind it in the keymap screen if you want it elsewhere. |

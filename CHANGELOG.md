@@ -4,6 +4,8 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-01
 
+- **ux27-committed-press** `b9d5cf6478` A committed press brings the shell back from Look in the frame it is made, so the map never animates in after a stroke you have already committed *For you: Pressing Look or the Art chip now snaps the editor straight back to its normal layout, with no sliding animation; dragging the divider and Cmd+B still slide.* *No clip: motion only; no visible still to record ahead of the director's capture*
+- **ux26-bands-scope** `711207b994` One key folds the menu bar, the chrome bar, the toolbar and the status band and keeps both docks, so the map takes the bands' room without losing the work *For you: Press Option+Cmd+B (Alt+Ctrl+B on Windows) and the four bars at the top and bottom fold away while your docks, the terminal and the workspace strip stay exactly where they are — so you get more map without losing your work. Press it again and they come back.* *No clip: visible, not yet recorded: fleet worker*
 - **ux732-note-on-a-kit-piece** `69c0a0ad` A note can point at a library piece, picked from a Kit row or the Inspector, and an agent's write to that piece is admitted under a Change anchor *No clip: visible, not yet recorded: fleet worker*
 - **ux732-note-on-a-kit-piece** An Option-click on a Kit row or an Inspector row opens a note anchored on a library piece, and the fence admits a write to that piece under a Change anchor *No clip: visible, not yet recorded: fleet worker*
 - **ux35-live-measures** `a1d1b4182a` The chrome bar's height and the shell's divider width follow the style file live, with no rebuild *No clip: visible, not yet recorded: fleet worker*
