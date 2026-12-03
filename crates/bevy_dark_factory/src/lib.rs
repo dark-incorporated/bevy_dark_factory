@@ -178,7 +178,7 @@ pub mod ops_tile_page;
 pub mod ops_dialogue;
 #[cfg(feature = "bevy_siren")]
 pub mod audio_panel;
-#[cfg(feature = "bevy_siren_semantic")]
+#[cfg(feature = "siren_semantic")]
 pub mod semantic_library;
 #[cfg(feature = "bevy_siren")]
 pub mod semantic_panel;

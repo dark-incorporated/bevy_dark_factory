@@ -3,7 +3,7 @@
 //! would be a second implementation of the same rules. There is no inference code here: the index, the ranking, the model and
 //! the breakdown are `bevy_siren::semantic`'s, and this file only turns its answers into the rows the panel draws.
 //!
-//! Built only with the `bevy_siren_semantic` feature, because the crate's `semantic` feature brings the ONNX Runtime.
+//! Built only with the `siren_semantic` feature, because the crate's `semantic` feature brings the ONNX Runtime.
 //!
 //! # Where the library is
 //!

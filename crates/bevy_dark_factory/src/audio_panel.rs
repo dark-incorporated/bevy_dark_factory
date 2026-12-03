@@ -226,7 +226,7 @@ pub(crate) fn read_audio(
 /// have is [`None`] here and **stays absent when the file is written back**, so reading and writing a file never adds a
 /// section a person did not ask for.
 ///
-/// **An unknown key is refused, never dropped.** RON and YAML both ignore a key the reader's type does not name unless the
+/// **An unknown key is refused, never dropped.** `serde` ignores a key the reader's type does not name in a YAML file unless the
 /// type says otherwise, so a reader with fewer fields than the writer deleted the data it did not know about: the
 /// `music` section was exactly that, silently lost on every save until it had a field here (bevy_siren#34's own
 /// measurement). `deny_unknown_fields` makes the same file a refusal that names the key, which the panel shows and which

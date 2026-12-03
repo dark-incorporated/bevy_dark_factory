@@ -26,7 +26,7 @@
 //! # The search is behind a trait
 //!
 //! The crate's search needs the ONNX Runtime, which is its `semantic` feature and a download at build time, so the panel talks
-//! to [`MusicLibrary`]. With the editor's `bevy_siren_semantic` feature the library is the crate's own tool surface
+//! to [`MusicLibrary`]. With the editor's `siren_semantic` feature the library is the crate's own tool surface
 //! (`semantic_library`); a test supplies a deterministic one. There is no inference code in this crate.
 
 use std::collections::BTreeMap;
@@ -70,11 +70,11 @@ pub const SHORT_ID_DIGITS: usize = 8;
 pub const AUDIO_DIR: &str = "audio";
 
 /// What the person is told while the panel has no library to ask, in a build that does not have the crate's search.
-#[cfg(not(feature = "bevy_siren_semantic"))]
-pub const NO_SEARCH: &str = "this editor was built without the crate's semantic search: build it with `--features bevy_siren_semantic`";
+#[cfg(not(feature = "siren_semantic"))]
+pub const NO_SEARCH: &str = "this editor was built without the crate's semantic search: build it with `--features siren_semantic`";
 
 /// What the person is told before the project's library has opened.
-#[cfg(feature = "bevy_siren_semantic")]
+#[cfg(feature = "siren_semantic")]
 pub const NO_SEARCH: &str = "the project's music library has not opened yet";
 
 /// **An asset's identity: its content hash**, never a path (a path is absolute to the machine that indexed it).
@@ -861,7 +861,7 @@ impl Plugin for SemanticPanelPlugin {
                 .chain(),
         );
         // With the crate's search built in, the project's library opens when the project does.
-        #[cfg(feature = "bevy_siren_semantic")]
+        #[cfg(feature = "siren_semantic")]
         app.init_resource::<crate::semantic_library::Opening>().add_systems(Update, crate::semantic_library::open_the_projects_library);
     }
 }
