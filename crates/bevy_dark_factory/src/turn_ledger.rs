@@ -223,6 +223,8 @@ pub struct HandBackInput<'a> {
     pub specified: &'a [String],
     pub inferred: &'a [String],
     pub check: Vec<String>,
+    /// **The placements each of `check`'s places names**, in the same order (#759): what a Look on the answered hand-back frames.
+    pub check_placements: Vec<Vec<String>>,
     /// A note's text.
     pub note: Option<&'a str>,
     /// **What the note's claim declared the result would hold** (#714, NS-19): each becomes one
@@ -259,6 +261,9 @@ pub struct TurnLedger {
     /// Pictures that landed, by ticket, until the record that asked for them takes them.
     landed: BTreeMap<u64, Shot>,
     open: Option<OpenTurn>,
+    /// **Every presentation handed back this session, kept for the Agent workspace to walk** (#759). Not collection: nothing here is written
+    /// or photographed, so it is kept whether or not the ledger is on, and a person who turned collection off still walks their own session.
+    walk: Vec<Walked>,
     finishing: Vec<Draft>,
     /// The ids of the turns written this session.
     written: Vec<String>,
@@ -540,6 +545,7 @@ impl TurnLedger {
     /// A hand-back with no turn open (the editor was started after the agent's writes, or the agent handed back twice) is recorded all the same,
     /// with a before picture that says there was none.
     pub fn hand_back(&mut self, input: HandBackInput<'_>) -> bool {
+        self.remember_to_walk(&input);
         if !self.collecting() {
             return false;
         }
@@ -759,6 +765,73 @@ impl TurnLedger {
             }
             Err(why) => self.stop(why),
         }
+    }
+}
+
+/// **One place an agent said was worth a look**, and the placements it named (#759): `what` in the agent's words, `placements` what a Look frames.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckPlace {
+    pub what: String,
+    pub placements: Vec<String>,
+}
+
+/// **A presentation the Agent workspace can walk back to** (#759): what the turn said was worth a look, and every placement its operations touched.
+///
+/// Answered hand-backs used to be a title and the operation ids; a Look on one needs a place. The ledger holds the turn's record
+/// ([`Request::check`] is the same list in words), so the places are kept here, beside it, and the workspace reads both from one owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Walked {
+    /// The hand-back's id (`present-3`), which [`crate::present::HandBacks`] numbers.
+    pub hand_back: String,
+    pub root: PathBuf,
+    /// The places the agent asked to be checked, in its order.
+    pub check: Vec<CheckPlace>,
+    /// **Every placement its listed operations touched**, by id, in the log's order: a turn that named no place is looked at by what it changed.
+    pub touched: Vec<String>,
+}
+
+impl Walked {
+    /// **The placements a Look on this turn frames**: the first check that names any, else the pieces the turn touched. Empty when the turn
+    /// named no place and touched no piece, which is a Look with nothing to frame.
+    pub fn frame(&self) -> &[String] {
+        self.check.iter().find(|place| !place.placements.is_empty()).map(|place| place.placements.as_slice()).unwrap_or(&self.touched)
+    }
+}
+
+/// **The placements one log line names**: the id it answered with (an add's `after.id`) and the id it was called with (`params.id`), as
+/// [`TurnLedger::operation_seen`] reads them while a turn is open.
+fn named_by(entry: &Entry) -> impl Iterator<Item = &str> {
+    [entry.after.as_ref().and_then(|after| after.get("id")), entry.params.get("id")].into_iter().flatten().filter_map(Value::as_str)
+}
+
+impl TurnLedger {
+    /// **Note a presentation so it can be walked later** (#759). Notes are not kept: a note's own card and Asks state are its walk.
+    fn remember_to_walk(&mut self, input: &HandBackInput<'_>) {
+        if input.kind != HandBackKind::Presentation {
+            return;
+        }
+        let mut touched: Vec<String> = Vec::new();
+        for id in input.listed {
+            let Some(entry) = input.log.iter().find(|e| &e.operation_id == id && e.outcome == "applied") else { continue };
+            for named in named_by(entry) {
+                if !touched.iter().any(|known| known == named) {
+                    touched.push(named.to_owned());
+                }
+            }
+        }
+        let check = input
+            .check
+            .iter()
+            .enumerate()
+            .map(|(at, what)| CheckPlace { what: what.clone(), placements: input.check_placements.get(at).cloned().unwrap_or_default() })
+            .collect();
+        self.walk.retain(|kept| !(kept.hand_back == input.id && kept.root == input.root));
+        self.walk.push(Walked { hand_back: input.id.to_owned(), root: input.root.to_path_buf(), check, touched });
+    }
+
+    /// **The presentation with this id in this project**, as it was handed back, if the session saw it (#759).
+    pub fn walked(&self, hand_back: &str, root: &Path) -> Option<&Walked> {
+        self.walk.iter().rev().find(|w| w.hand_back == hand_back && w.root == root)
     }
 }
 

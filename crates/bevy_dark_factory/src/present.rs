@@ -545,6 +545,9 @@ pub struct HandBacks {
     /// number read off it restarts at `present-1` on the next door and two different hand-backs end
     /// up sharing an id — which the one-wish rule would then silently treat as one hand-back.
     pub asked: u32,
+    /// **How each presentation was answered, by its key** (#759): `kept`, `dismissed` or `undone`. A presentation with no entry is still
+    /// waiting. Beside [`HandBack`] rather than in it, so a hand-back's record stays what the agent sent.
+    answers: std::collections::BTreeMap<String, String>,
 }
 
 /// **Which kind of hand-back a record is** (#353's review, must-fix 1).
@@ -624,6 +627,20 @@ impl HandBacks {
         {
             held.accepted = true;
         }
+    }
+
+    /// **Record how the person answered a presentation** (#759): the Agent workspace lists every answered hand-back, not only the kept ones.
+    pub fn answer(&mut self, id: &str, answer: &str) {
+        if let Some(held) = self.hands.iter().rev().find(|h| h.kind == HandBackKind::Presentation && h.id == id) {
+            self.answers.insert(held.key.clone(), answer.to_owned());
+        }
+    }
+
+    /// **The presentations of one project that were answered, newest first**, each with its answer (#759).
+    pub fn answered_in<'a>(&'a self, root: &'a std::path::Path) -> impl Iterator<Item = (&'a HandBack, &'a str)> {
+        self.hands.iter().rev().filter(move |h| h.kind == HandBackKind::Presentation && h.root == root).filter_map(|h| {
+            self.answers.get(&h.key).map(|answer| (h, answer.as_str()))
+        })
     }
 
     /// **The hand-backs of one project the person kept, newest first**: the rows an Agent workspace offers
@@ -896,6 +913,7 @@ pub fn record_handed_back_notes(
                 specified: &[],
                 inferred: &[],
                 check: Vec::new(),
+                check_placements: Vec::new(),
                 note: Some(&note.text),
                 declared: &declared,
                 listed: &ops,
@@ -979,10 +997,11 @@ fn answer_presentation(
         }
         // **Kept is the one answer that makes a hand-back a task a person can ask for** (BM-07, #417): the
         // person read it and accepted what it made. A dismissal kept the result unread, which proves nothing.
-        if answer == "kept"
-            && let Some(handbacks) = handbacks.as_mut()
-        {
-            handbacks.accept(&presented.id);
+        if let Some(handbacks) = handbacks.as_mut() {
+            handbacks.answer(&presented.id, answer);
+            if answer == "kept" {
+                handbacks.accept(&presented.id);
+            }
         }
         if let Some(state) = state.as_mut() {
             state.status.note(said.to_owned());
@@ -1013,6 +1032,9 @@ fn answer_presentation(
     // same path every other undo takes, so an undone turn reaches the viewport.
     if let Some(due) = due.as_mut() {
         due.map_replaced = true;
+    }
+    if let Some(handbacks) = handbacks.as_mut() {
+        handbacks.answer(&presented.id, "undone");
     }
     if let Some(why) = stopped {
         presented.answer = Some(why.clone());

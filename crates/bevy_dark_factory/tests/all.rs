@@ -417,6 +417,7 @@ mod an_agents_steps_are_on_screen;
 mod an_agents_turn_is_one_undo_step;
 mod an_agents_turn_opens_into_its_steps_in_the_history;
 mod an_agents_undo_can_be_redone_by_the_person;
+mod an_answered_hand_back_stays_walkable;
 mod an_f32_in_the_log_still_undoes;
 mod an_imported_piece_names_the_standards_it_breaks;
 mod an_undo_across_a_rename_names_the_rename;
