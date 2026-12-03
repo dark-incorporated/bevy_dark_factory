@@ -375,6 +375,7 @@ mod the_split_divider_is_a_seam_not_a_bar;
 mod the_pages_and_spacers_are_gooeys;
 mod the_placed_nodes_are_gooeys;
 mod the_borders_and_paddings_are_gooeys;
+mod the_card_shows_the_turn_before_and_after;
 mod the_cards_and_rows_are_button_boxes;
 mod the_g87_nodes_are_gooeys;
 mod the_g89_nodes_are_gooeys;

@@ -52,7 +52,7 @@ use serde_json::{Value, json};
 use crate::ops::Entry;
 use crate::present::HandBackKind;
 use crate::turn_store::{
-    AgentRef, Dismissed, HandBackRef, ImageRef, Item, Label, Line, OperationRecord, Provenance, Request, Shot, Store, Turn,
+    AgentRef, Dismissed, HandBackRef, ImageRef, Item, Label, Line, OperationRecord, Provenance, Request, Shot, ShotCamera, Store, Turn,
 };
 use crate::turn_questions::{Engine, EngineAnswer, FLOATING_LIFT_M, Input, Templates, questions_for};
 
@@ -148,6 +148,8 @@ struct Ask {
     /// **This picture is a turn's result, so no question may stand on it** (DL-01, #471): `issue_shots` hides the confirm modal while the readback
     /// this ticket spawns is the frame being copied, and the record's `render.question_open` says whether a question was still on it.
     without_the_question: bool,
+    /// **The camera as it stood when this picture was asked for** (#761): the one [`watch_the_camera`] last saw.
+    camera: Option<ShotCamera>,
 }
 
 /// Where a turn's before picture is.
@@ -264,6 +266,8 @@ pub struct TurnLedger {
     /// **Every presentation handed back this session, kept for the Agent workspace to walk** (#759). Not collection: nothing here is written
     /// or photographed, so it is kept whether or not the ledger is on, and a person who turned collection off still walks their own session.
     walk: Vec<Walked>,
+    /// **Where the camera was at the last frame** (#761), which every picture asked for is stamped with.
+    camera: Option<ShotCamera>,
     finishing: Vec<Draft>,
     /// The ids of the turns written this session.
     written: Vec<String>,
@@ -435,7 +439,7 @@ impl TurnLedger {
         if without_the_question {
             self.without_the_question += 1;
         }
-        self.asks.push(Ask { ticket: self.next_ticket, issued: false, age: 0, without_the_question });
+        self.asks.push(Ask { ticket: self.next_ticket, issued: false, age: 0, without_the_question, camera: self.camera });
         self.next_ticket
     }
 
@@ -602,6 +606,7 @@ impl TurnLedger {
             revised: false,
             superseded: false,
             person_kept: false,
+            shots: None,
         });
         self.finishing.push(Draft {
             id,
@@ -647,7 +652,7 @@ impl TurnLedger {
     /// picture came late) is dropped. Returns whether the ticket was one the ledger was waiting on.
     pub fn deliver_shot(&mut self, ticket: u64, picture: Result<ShotImage, String>) -> bool {
         let Some(at) = self.asks.iter().position(|a| a.ticket == ticket) else { return false };
-        self.asks.remove(at);
+        let camera = self.asks.remove(at).camera;
         let shot = match picture {
             Ok(image) => match self.keep(&image) {
                 Ok(stored) => Shot::taken(stored),
@@ -657,7 +662,8 @@ impl TurnLedger {
                 }
             },
             Err(why) => Shot::missing(why),
-        };
+        }
+        .from_camera(camera);
         self.landed.insert(ticket, shot);
         true
     }
@@ -738,6 +744,7 @@ impl TurnLedger {
             questions.items.splice(at..at, declared_items);
         }
         questions.skipped.extend(declared_skipped);
+        let shots = (before.clone(), after.clone());
         let turn = Turn {
             id: id.clone(),
             bench: std::env::var_os(BENCH_ENV).is_some(),
@@ -758,6 +765,9 @@ impl TurnLedger {
         match store.append(&Line::turn(turn)) {
             Ok(()) => {
                 self.written.push(id.clone());
+                if let Some(covered) = self.covered.iter_mut().find(|c| c.turn == id) {
+                    covered.shots = Some(shots);
+                }
                 self.turn_written(&id);
                 for pair in pairs {
                     self.append_line(&Line::assess_fix(pair));
@@ -835,6 +845,82 @@ impl TurnLedger {
     }
 }
 
+/// **What the hand-back card shows of a turn's pictures** (UX-40, #761).
+///
+/// The card draws two frames of the turn side by side, small, with a caption; a preview of the latest output in the person's own pane is how a
+/// design tool presents work in progress (<https://doi.org/10.1145/3613904.3642812>). **The pictures are often absent** (the view was not the map,
+/// a dialog stood over it, the readback never landed), so every case here has words, and the card is never a blank rectangle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TurnPictures {
+    /// The ledger is off, or never saw this turn: nothing was taken.
+    Off,
+    /// The turn is handed back and its pictures are being taken.
+    Waiting,
+    /// At least one of the two is not there, and the ledger's reasons.
+    Missing(String),
+    /// Both are there.
+    Pair(TurnPair),
+}
+
+/// **A turn's before and after**, as the ledger stored them, and whether the camera moved between them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnPair {
+    pub before: ImageRef,
+    pub after: ImageRef,
+    pub camera: CameraMove,
+}
+
+/// **Whether the camera moved between a turn's two pictures.**
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameraMove {
+    Moved,
+    Stayed,
+    /// One of the pictures records no camera (a line from before the camera was recorded).
+    Unrecorded,
+}
+
+impl TurnLedger {
+    /// **The pictures of a presented turn, for its hand-back card** (#761): from the record's own shots, by hand-back id and project.
+    pub fn pictures_of(&self, hand_back: &str, root: &Path) -> TurnPictures {
+        if !self.collecting() {
+            return TurnPictures::Off;
+        }
+        let Some(covered) = self.covered.iter().rev().find(|c| c.kind == HandBackKind::Presentation && c.hand_back == hand_back && c.root == root) else {
+            return TurnPictures::Off;
+        };
+        let Some((before, after)) = &covered.shots else { return TurnPictures::Waiting };
+        match (&before.image, &after.image) {
+            (Some(b), Some(a)) => TurnPictures::Pair(TurnPair {
+                before: b.clone(),
+                after: a.clone(),
+                camera: match (before.camera, after.camera) {
+                    (Some(then), Some(now)) if now.moved_since(&then) => CameraMove::Moved,
+                    (Some(_), Some(_)) => CameraMove::Stayed,
+                    _ => CameraMove::Unrecorded,
+                },
+            }),
+            _ => TurnPictures::Missing(
+                [("before", before), ("after", after)]
+                    .into_iter()
+                    .filter(|(_, shot)| shot.image.is_none())
+                    .map(|(which, shot)| format!("{which}: {}", shot.missing.as_deref().unwrap_or("no picture was taken")))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ),
+        }
+    }
+}
+
+/// **Remember where the camera is** (#761), every frame, so a picture asked for between frames (an agent's first write, answered at the end of a frame) is
+/// stamped with the camera the person last saw. A headless editor has a rig too, and a picture that never lands still says where it was asked for from.
+fn watch_the_camera(mut ledger: ResMut<TurnLedger>, rig: Option<Res<crate::view::Rig>>) {
+    let Some(rig) = rig else { return };
+    let now = ShotCamera { focus_m: rig.focus.to_array(), view_height_m: rig.height, yaw_rad: rig.yaw, elevation_rad: rig.elevation };
+    if ledger.camera != Some(now) {
+        ledger.camera = Some(now);
+    }
+}
+
 /// **One turn handed back this session, as a label finds it.**
 #[derive(Debug)]
 struct Covered {
@@ -857,6 +943,8 @@ struct Covered {
     superseded: bool,
     /// Whether the person kept the result. A later agent edit of a kept turn's pieces is the follow-up they asked for, not a correction.
     person_kept: bool,
+    /// **The turn's two pictures as the record holds them** (#761), set once the line is in the file: what the hand-back card draws.
+    shots: Option<(Shot, Shot)>,
 }
 
 /// When a Keep was given, and how much of the operation log was already behind it.
@@ -1599,7 +1687,7 @@ impl Plugin for TurnLedgerPlugin {
         app.init_resource::<TurnLedger>()
             .add_systems(
                 Update,
-                (sync_collection, issue_shots, advance_turns, watch_revisions, say_problems)
+                (sync_collection, watch_the_camera, issue_shots, advance_turns, watch_revisions, say_problems)
                     .chain()
                     // **After the settings are read this frame**, so a person who just turned collection off is not collected from for one more frame.
                     .after(crate::settings::sync_settings),
