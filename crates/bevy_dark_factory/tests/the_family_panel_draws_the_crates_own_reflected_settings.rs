@@ -17,6 +17,8 @@
 //!   and the hour is still a scrub that writes nothing;
 //! - **nothing in `crates/` names the mirror any more**.
 
+#![cfg(feature = "bevy_elements")]
+
 use std::collections::HashSet;
 
 use bevy::prelude::*;
