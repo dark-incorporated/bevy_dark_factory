@@ -310,6 +310,16 @@ impl Following {
         self.note_what_waits();
     }
 
+    /// **Ask the camera to go somewhere now, ahead of the follows already waiting** (UX-39, #760).
+    ///
+    /// For a person's own press — a refusal's Show, a Look on an answered turn — which asks to see one piece **now**, not after the agent's earlier changes have each had their
+    /// ease and dwell. The waiting follows stay queued behind it and still play, as [`Self::look_now`] leaves them.
+    pub fn request_now(&mut self, request: FollowRequest, summary: impl Into<String>) {
+        self.queue.push_front((request, Some(summary.into()), Manner::Applied, None));
+        self.note_what_waits();
+        self.look_now();
+    }
+
     /// **Ask the camera to go somewhere, and say what changed** — `the Night Shift placed bed@1`, the
     /// receipt's own words (AF-04, #360).
     ///

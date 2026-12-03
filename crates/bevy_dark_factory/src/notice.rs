@@ -73,6 +73,8 @@ fn source_of(tab: Mode) -> u8 {
 pub(crate) struct Toast {
     shown: Option<String>,
     cause: Option<String>,
+    /// The log line of the change standing in the way of the refused undo, when the newest refusal names one (UX-39, #760).
+    blocker: Option<String>,
     /// The line or the tab changed since the toast was last raised: [`raise_toast`] answers it once.
     fresh: bool,
     /// The refusal's own text (the journal row's), without the tally, which is what finds the journal's row for it.
@@ -83,10 +85,19 @@ pub(crate) struct Toast {
 #[derive(Component)]
 struct RefusalToast {
     cause: Option<String>,
+    /// The log line of the change standing in the way of the refused undo, when the refusal names one (UX-39, #760).
+    blocker: Option<String>,
 }
 
 /// The id of the Show button's action.
 const SHOW: &str = "show";
+
+/// The id of the "Undo it first" action, raised by a refused undo that names its blocker (UX-39, #760).
+///
+/// A refused undo is shown at the change in its way, because an undo is understood when its target is highlighted
+/// where it stands (<https://doi.org/10.1145/3613904.3642462>), and a conflict is best met at the thing it is about
+/// (<https://doi.org/10.1145/3772318.3790793>).
+const UNDO_FIRST: &str = "undo_first";
 
 pub struct NoticePlugin;
 
@@ -96,6 +107,7 @@ impl Plugin for NoticePlugin {
             .init_resource::<Toast>()
             .init_resource::<crate::chrome::Journal>()
             .add_observer(show_the_cause)
+            .add_observer(undo_the_blocker)
             .add_observer(on_notification_action)
             .add_systems(
                 OnEnter(crate::screen::Screen::Editor),
@@ -182,6 +194,7 @@ fn paint_notices(mode: Res<Mode>, tabs: TabStatuses, mut showing: ResMut<Showing
     let newest = status.problems().last().map(|p| p.line());
     if toast.shown != newest || showing.source != Some(source_of(tab)) {
         toast.cause = status.problems().last().and_then(|p| p.cause()).map(str::to_owned);
+        toast.blocker = status.problems().last().and_then(|p| p.blocker.clone());
         toast.text = status.problems().last().map(|p| p.text.clone());
         toast.shown = newest;
         toast.fresh = true;
@@ -431,7 +444,11 @@ fn raise_toast(
             if raised.cause.as_deref().is_some_and(is_there) {
                 bundle = bundle.action("Show", SHOW);
             }
-            commands.spawn((bundle, RefusalToast { cause: raised.cause.clone() }));
+            // **A refusal that names the change in its way offers to take that change back** (UX-39, #760).
+            if raised.blocker.is_some() {
+                bundle = bundle.action("Undo it first", UNDO_FIRST);
+            }
+            commands.spawn((bundle, RefusalToast { cause: raised.cause.clone(), blocker: raised.blocker.clone() }));
             up = true;
         }
     } else if journal_open && up {
@@ -483,6 +500,17 @@ fn show_the_cause(action: On<bevy_gooey::ToastAction>, toasts: Query<&RefusalToa
     commands.queue(move |world: &mut World| show(world, &id));
 }
 
+/// **Undo it first: take back the change a refused undo named** (UX-39, #760), through the same undo Cmd+Z uses, so the refused entry is next.
+fn undo_the_blocker(action: On<bevy_gooey::ToastAction>, toasts: Query<&RefusalToast>, mut commands: Commands) {
+    if action.id != UNDO_FIRST {
+        return;
+    }
+    let Some(line) = toasts.get(action.toast).ok().and_then(|t| t.blocker.clone()) else {
+        return;
+    };
+    commands.queue(move |world: &mut World| crate::editor::undo_the_blocker_in(world, &line));
+}
+
 fn show(world: &mut World, id: &str) {
     let on_map = world.get_resource::<crate::project::OpenMap>().is_some_and(|o| o.map.placements.iter().any(|p| p.id == id));
     let in_library = world.get_resource::<crate::project::Project>().is_some_and(|p| p.library.get(id).is_some());
@@ -526,6 +554,10 @@ fn finish_show(world: &mut World) {
         let door = world.get_resource::<crate::workspace::Workspace>().copied();
         if door == Some(crate::workspace::Workspace::Map) && crate::editor::lock_on_placement(world, &id) {
             world.resource_mut::<crate::editor::EditorState>().status.note(format!("targeting `{id}`, which the refusal was about"));
+            // **Ringed as well as targeted** (UX-39, #760): the follow frames the piece and outlines it, the way a Look on an agent's change does.
+            if let Some(mut following) = world.get_resource_mut::<crate::follow::Following>() {
+                following.request_now(crate::follow::FollowRequest { target: crate::editor::FrameTarget::Placements(vec![id.clone()]), ids: vec![id.clone()] }, format!("`{id}`, which the refusal was about"));
+            }
         } else if door == Some(crate::workspace::Workspace::Kit) && world.get_resource::<Mode>() == Some(&Mode::Meshes) {
             world.resource_scope(|world, mut import: Mut<crate::tiles::ImportState>| {
                 if let Some(project) = world.get_resource::<crate::project::Project>() {

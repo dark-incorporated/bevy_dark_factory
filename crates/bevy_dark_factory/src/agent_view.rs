@@ -41,6 +41,13 @@ use crate::workspace::Workspace;
 /// How many of the agent's last changes the history lists.
 pub const HISTORY_ROWS: usize = 3;
 
+/// **How many answered hand-backs the Agent workspace lists**, newest first (#759). More than the three changes above it: a person back from
+/// a night's work reads the five turns before the last, and a row is one line.
+///
+/// A person returning to an agent's work reads its past turns as a trail, newest first, and goes back to any one: walking an agent's changes to review them is
+/// the pattern of <https://doi.org/10.1145/3772318.3790648>, and keeping the trail after the answer that of <https://doi.org/10.1145/3630106.3658948>.
+pub const WALKED_ROWS: usize = 8;
+
 /// **How much of the end of the operation log is read** when it changes, in bytes. A log is one line per operation, so this holds
 /// hundreds of them; the whole file is read only when it does not hold [`HISTORY_ROWS`] of the agent's.
 pub const TAIL_BYTES: u64 = 64 * 1024;
@@ -95,6 +102,14 @@ pub struct AgentHandBackRow;
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct AgentMakeTask(pub String);
 
+/// **The Look button of an answered hand-back's row** (#759): the placements the turn's Look frames, from the turn ledger ([`crate::turn_ledger::Walked::frame`]),
+/// and the row's words, which the follow's chip says when it goes there.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct AgentTurnLook {
+    pub placements: Vec<String>,
+    pub text: String,
+}
+
 /// **One of the agent's changes**, as the history lists it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
@@ -134,6 +149,7 @@ impl Plugin for AgentViewPlugin {
             // Runs in every workspace: the Look is carried out on the Map, after it has been left for.
             .add_systems(Update, finish_the_look.run_if(in_state(Screen::Editor)))
             .add_observer(on_look)
+            .add_observer(on_turn_look)
             .add_observer(on_undo)
             .add_observer(on_make_task);
     }
@@ -346,44 +362,71 @@ fn spawn_agent_panel(mut commands: Commands, frame: Res<Frame>, pause: Res<Agent
     });
 }
 
-/// **One kept hand-back, as the history lists it** (BM-07, #417): its id, its title, the draft already made from it, and why one cannot be.
+/// **One answered hand-back, as the history lists it** (BM-07, #417; #759): its id, its title, how it was answered, how much of it still stands,
+/// the place a Look frames, and — for a kept one — the draft already made from it and why one cannot be.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandBackRow {
     pub id: String,
     pub title: String,
+    /// How the person answered it: `kept`, `dismissed` or `undone`.
+    pub answer: String,
+    /// **The turn in words, marked by how much of it a later undo took back** ([`crate::turn_steps::turn_label`]): the phrase the History rows use.
+    pub words: String,
+    /// **Every change it listed was taken back since** (#759): the row is dimmed.
+    pub taken_back: bool,
+    /// **What a Look frames**, from the turn ledger: the first check that names a piece, else the pieces the turn touched. Empty: nothing to frame.
+    pub frame: Vec<String>,
+    /// Whether the person kept it, which is what makes it a task a person can ask for.
+    pub kept: bool,
     /// The draft's path under the project, once Make a benchmark task was pressed.
     pub draft: Option<String>,
     /// **Why no task can be made of it**, which is the disabled button's tooltip.
     pub cannot: Option<String>,
 }
 
-/// **The kept hand-backs of this project, newest first**, each with the reason it cannot be made a task, when it cannot.
+/// **The answered hand-backs of this project, newest first**, each with the reason it cannot be made a task, when it cannot (a kept one only).
 ///
 /// **No open map is a reason**: the draft is named for the map the hand-back was made on, so with none open there is nothing to rebuild it from.
-fn kept_handbacks(project: &Project, has_map: bool, handbacks: &crate::present::HandBacks) -> Vec<HandBackRow> {
+fn answered_handbacks(
+    project: &Project,
+    has_map: bool,
+    handbacks: &crate::present::HandBacks,
+    ledger: Option<&crate::turn_ledger::TurnLedger>,
+    log: &[crate::ops::Entry],
+) -> Vec<HandBackRow> {
     handbacks
-        .kept_in(&project.root)
-        .take(HISTORY_ROWS)
-        .map(|h| HandBackRow {
-            id: h.id.clone(),
-            title: h.title.clone(),
-            draft: h.draft.clone(),
-            cannot: if h.draft.is_some() {
-                None
-            } else if !has_map {
-                Some("no map is open, so the map before this hand-back cannot be rebuilt: open the map it was made on".to_owned())
-            } else {
-                crate::bench_draft::cannot(project, h)
-            },
+        .answered_in(&project.root)
+        .take(WALKED_ROWS)
+        .map(|(h, answer)| {
+            let ids: Vec<&str> = h.operation_ids.iter().map(String::as_str).collect();
+            let standing = crate::ops::standing(log, &ids).iter().filter(|s| s.stands).count();
+            HandBackRow {
+                id: h.id.clone(),
+                title: h.title.clone(),
+                answer: answer.to_owned(),
+                words: crate::turn_steps::turn_label(&h.title, standing, ids.len()),
+                taken_back: !ids.is_empty() && standing == 0,
+                frame: ledger.and_then(|l| l.walked(&h.id, &project.root)).map(|w| w.frame().to_vec()).unwrap_or_default(),
+                kept: h.accepted,
+                draft: h.draft.clone(),
+                cannot: if !h.accepted || h.draft.is_some() {
+                    None
+                } else if !has_map {
+                    Some("no map is open, so the map before this hand-back cannot be rebuilt: open the map it was made on".to_owned())
+                } else {
+                    crate::bench_draft::cannot(project, h)
+                },
+            }
         })
         .collect()
 }
 
-/// **Draw the agent's last changes**, and the hand-backs the person kept, when the log or the hand-backs moved and they are different.
+/// **Draw the agent's last changes**, and the hand-backs the person answered, when the log or the hand-backs moved and they are different.
 fn draw_the_history(
     project: Option<Res<Project>>,
     open: Option<Res<OpenMap>>,
     handbacks: Option<Res<crate::present::HandBacks>>,
+    ledger: Option<Res<crate::turn_ledger::TurnLedger>>,
     list: Query<(Entity, Option<&Children>), With<AgentHistory>>,
     mut watch: Local<Watch>,
     mut commands: Commands,
@@ -404,7 +447,14 @@ fn draw_the_history(
         return;
     }
     let rows = if unchanged && !watch.rows.is_empty() { watch.rows.clone() } else { agent_changes(&project.root, HISTORY_ROWS) };
-    let hands = handbacks.as_deref().map(|h| kept_handbacks(&project, has_map, h)).unwrap_or_default();
+    // **The log is read whole only when there is an answered hand-back to say what became of**, and only here, where it has moved.
+    let hands = match handbacks.as_deref() {
+        Some(h) if h.answered_in(&project.root).next().is_some() => {
+            let log = crate::ops::read_entries(&path);
+            answered_handbacks(&project, has_map, h, ledger.as_deref(), &log)
+        }
+        _ => Vec::new(),
+    };
     watch.had_map = has_map;
     watch.root = Some(project.root.clone());
     watch.length = length;
@@ -435,18 +485,27 @@ fn draw_the_history(
                     r.spawn((bevy_gooey::button("Undo this"), AgentChangeUndo(row.operation_id.clone())));
                 });
         }
-        // **The hand-backs the person kept** (BM-07, #417): a result is a benchmark task once somebody accepted it. Drawn only when there is
-        // one, so a workspace that has kept nothing holds no extra button.
+        // **The hand-backs the person answered** (BM-07, #417; #759): each is a line of the walk, with a Look on its place, dimmed and read as
+        // taken back when a later undo took it back. A kept one is also a benchmark task once somebody accepted it. Drawn only when there is
+        // one, so a workspace that has answered nothing holds no extra button.
         for hand in &hands {
             chrome::gapped_row(c, Some(chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::FlexStart)
                 .with_children(|r| {
+                    let words = format!("{}: {}", hand.answer, hand.words);
                     r.spawn(bevy_gooey::fill_column(0.0)).with_children(|col| {
-                        chrome::row_value(col, format!("kept: {}", hand.title), chrome::ink().text, AgentHandBackRow);
+                        let ink = if hand.taken_back { chrome::ink().dim } else { chrome::ink().text };
+                        chrome::row_value(col, words.clone(), ink, AgentHandBackRow);
                     });
-                    let label = if hand.draft.is_some() { "Open the benchmark task" } else { "Make a benchmark task" };
-                    let mut button = r.spawn((bevy_gooey::button(label), AgentMakeTask(hand.id.clone())));
-                    if let Some(why) = &hand.cannot {
-                        button.insert((InteractionDisabled, bevy_gooey::Tooltip::new(why.clone())));
+                    let mut look = r.spawn((bevy_gooey::button("Look"), AgentTurnLook { placements: hand.frame.clone(), text: words }));
+                    if hand.frame.is_empty() {
+                        look.insert((InteractionDisabled, bevy_gooey::Tooltip::new("this turn named no place to look at and touched no piece")));
+                    }
+                    if hand.kept {
+                        let label = if hand.draft.is_some() { "Open the benchmark task" } else { "Make a benchmark task" };
+                        let mut button = r.spawn((bevy_gooey::button(label), AgentMakeTask(hand.id.clone())));
+                        if let Some(why) = &hand.cannot {
+                            button.insert((InteractionDisabled, bevy_gooey::Tooltip::new(why.clone())));
+                        }
                     }
                 });
         }
@@ -486,10 +545,17 @@ fn on_make_task(
     }
 }
 
+/// **What a Look asked for**: one logged change, asked of its operation, or a whole answered turn's pieces (#759).
+#[derive(Clone, Debug, PartialEq)]
+enum Looking {
+    Change(AgentChangeLook),
+    Turn { placements: Vec<String>, text: String },
+}
+
 /// **A Look asked for and not yet carried out.** A `Session` resource: the switch it asks for resets every workspace's own state, and a
 /// request kept there would be erased by the very switch it needs.
 #[derive(Resource, Default)]
-pub struct PendingLook(Option<AgentChangeLook>);
+pub struct PendingLook(Option<Looking>);
 
 impl PendingLook {
     /// **Whether a Look is waiting to be carried out**, for a test that asks the click reached the
@@ -502,7 +568,7 @@ impl PendingLook {
     /// thing as this workspace's, so it hands its row here rather than carrying a second path to the
     /// follow and the reveal.
     pub fn ask(&mut self, look: AgentChangeLook) {
-        self.0 = Some(look);
+        self.0 = Some(Looking::Change(look));
     }
 }
 
@@ -510,7 +576,18 @@ impl PendingLook {
 /// — and the camera is asked for once the Map is up ([`finish_the_look`]).
 fn on_look(activate: On<Activate>, looks: Query<&AgentChangeLook>, mut pending: ResMut<PendingLook>, mut commands: Commands) {
     let Ok(look) = looks.get(activate.entity) else { return };
-    pending.0 = Some(look.clone());
+    pending.0 = Some(Looking::Change(look.clone()));
+    commands.queue(|world: &mut World| {
+        if world.contains_resource::<crate::editor::EditorState>() {
+            crate::editor::open_door(world, Workspace::Map, None);
+        }
+    });
+}
+
+/// **Look on an answered turn goes to the Map first, as a change's does**, and frames the turn's pieces once it is up (#759).
+fn on_turn_look(activate: On<Activate>, looks: Query<&AgentTurnLook>, mut pending: ResMut<PendingLook>, mut commands: Commands) {
+    let Ok(look) = looks.get(activate.entity) else { return };
+    pending.0 = Some(Looking::Turn { placements: look.placements.clone(), text: look.text.clone() });
     commands.queue(|world: &mut World| {
         if world.contains_resource::<crate::editor::EditorState>() {
             crate::editor::open_door(world, Workspace::Map, None);
@@ -543,6 +620,8 @@ fn on_undo(
 /// **Carry out a Look**: asked of the operation itself for its parameters — a place on the map (its pieces, framed) goes to the follow, once the
 /// Map is the workspace and its camera has a viewport to frame in; anything else goes to the reveal, which opens its own page. A "Stay" to the
 /// leaving question drops the Look: nothing moved, and the camera is where it was. The same two mechanisms and one decision as the finder's row.
+///
+/// **An answered turn's Look is a place on the map from the start** (#759): its pieces, framed through the same follow.
 #[allow(clippy::too_many_arguments)]
 fn finish_the_look(
     mut pending: ResMut<PendingLook>,
@@ -555,20 +634,30 @@ fn finish_the_look(
     following: Option<ResMut<crate::follow::Following>>,
     state: Option<ResMut<crate::editor::EditorState>>,
 ) {
-    let Some(look) = pending.0.as_ref() else { return };
+    let Some(looking) = pending.0.clone() else { return };
     let (Some(mut revealing), Some(mut following), Some(mut state)) = (revealing, following, state) else { return };
-    let ctx = crate::ops::Ctx { project: project.as_deref().cloned(), open: open.as_deref().cloned(), source: crate::ops::Source::Human, ..crate::ops::Ctx::default() };
-    let Some(op) = crate::ops::registry().into_iter().find(|op| op.name() == look.operation) else {
-        // **Whoever made the line**, since the strip's Look reaches this for a person's own row too.
-        state.status.problem(format!("the change `{}` is not an operation this editor knows, so there is no page to show it on", look.operation));
-        pending.0 = None;
-        return;
-    };
-    let shown = crate::ops::preview_shows(&ctx, op.as_ref(), &look.params);
-    let Some(request) = crate::follow::request_of(&shown) else {
-        revealing.request_by_person(&look.operation, &shown);
-        pending.0 = None;
-        return;
+    let a_turn = matches!(looking, Looking::Turn { .. });
+    let (request, text, seq) = match looking {
+        Looking::Change(look) => {
+            let ctx = crate::ops::Ctx { project: project.as_deref().cloned(), open: open.as_deref().cloned(), source: crate::ops::Source::Human, ..crate::ops::Ctx::default() };
+            let Some(op) = crate::ops::registry().into_iter().find(|op| op.name() == look.operation) else {
+                // **Whoever made the line**, since the strip's Look reaches this for a person's own row too.
+                state.status.problem(format!("the change `{}` is not an operation this editor knows, so there is no page to show it on", look.operation));
+                pending.0 = None;
+                return;
+            };
+            let shown = crate::ops::preview_shows(&ctx, op.as_ref(), &look.params);
+            let Some(request) = crate::follow::request_of(&shown) else {
+                revealing.request_by_person(&look.operation, &shown);
+                pending.0 = None;
+                return;
+            };
+            (request, look.text, look.seq)
+        }
+        Looking::Turn { placements, text } => {
+            let request = crate::follow::FollowRequest { target: crate::editor::FrameTarget::Placements(placements.clone()), ids: placements };
+            (request, text, None)
+        }
     };
     let on_the_map = workspace.as_deref().is_some_and(|w| *w == Workspace::Map);
     if !on_the_map {
@@ -583,15 +672,21 @@ fn finish_the_look(
         // The Map has just been built; its camera has no viewport to frame in yet.
         return;
     }
+    // **A Look on an answered turn goes ahead of the follows already waiting**: the person pressed it to see that turn, not the agent's later ones.
+    if a_turn {
+        following.request_now(request, text);
+        pending.0 = None;
+        return;
+    }
     following.look_now();
     // **The row's own words**, which for a person's own change are the person's: a chip that said "the
     // agent's change" over a row a person made was wrong about who did it (#716's review).
     //
     // **A row that is a log line carries its `seq`** (NS-16, #724): the camera landing on it is the
     // person seeing it, and the watermark moves so the cue stops counting it.
-    match look.seq {
-        Some(seq) => following.request_at(request, look.text.clone(), seq),
-        None => following.request_named(request, look.text.clone()),
+    match seq {
+        Some(seq) => following.request_at(request, text, seq),
+        None => following.request_named(request, text),
     }
     pending.0 = None;
 }

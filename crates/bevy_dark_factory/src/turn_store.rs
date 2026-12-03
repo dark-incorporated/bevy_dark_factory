@@ -47,26 +47,67 @@ pub struct ImageRef {
     pub flat: bool,
 }
 
-/// **A capture the record has, or says it has not and why.** Exactly one of the two is set: a record never carries a picture field that is
-/// silently empty.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+/// **How far the camera's focus or zoom may differ between two pictures and still be the same view**, in metres: a hand's width, which an eased
+/// camera at rest is well inside and a follow's move is far outside.
+pub const CAMERA_SAME_WITHIN_M: f32 = 0.05;
+
+/// **How far the camera's yaw or elevation may differ between two pictures and still be the same view**, in radians: a third of a degree.
+pub const CAMERA_SAME_WITHIN_RAD: f32 = 0.005;
+
+/// **The camera a picture was asked for from** (UX-40, #761), so the hand-back card can say when the camera moved between the two pictures of a
+/// turn: two frames of a 3D scene at different camera matrices cannot be compared by eye, and a caption is cheaper than a wipe.
+///
+/// A preview of the latest output is how a design tool shows work in progress (<https://doi.org/10.1145/3613904.3642812>).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct ShotCamera {
+    /// Where the camera looked, in world metres.
+    pub focus_m: [f32; 3],
+    /// The orthographic viewport's height, in metres: the zoom.
+    pub view_height_m: f32,
+    pub yaw_rad: f32,
+    pub elevation_rad: f32,
+}
+
+impl ShotCamera {
+    /// **Whether this camera is somewhere else than `earlier` was**: any of focus, zoom, yaw or elevation differs by more than the named tolerance.
+    pub fn moved_since(&self, earlier: &ShotCamera) -> bool {
+        let focus_moved = self.focus_m.iter().zip(earlier.focus_m.iter()).any(|(now, then)| (now - then).abs() > CAMERA_SAME_WITHIN_M);
+        focus_moved
+            || (self.view_height_m - earlier.view_height_m).abs() > CAMERA_SAME_WITHIN_M
+            || (self.yaw_rad - earlier.yaw_rad).abs() > CAMERA_SAME_WITHIN_RAD
+            || (self.elevation_rad - earlier.elevation_rad).abs() > CAMERA_SAME_WITHIN_RAD
+    }
+}
+
+/// **A capture the record has, or says it has not and why.** Exactly one of `image` and `missing` is set: a record never carries a picture field
+/// that is silently empty.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Shot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<ImageRef>,
     /// **Why there is no picture**: the capture did not land, the view did not settle, no write was seen. A sentence, for a reader of the ledger.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing: Option<String>,
+    /// **The camera the picture was asked for from** (#761); a line from before this existed, and a shot never asked for, carry none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<ShotCamera>,
 }
 
 impl Shot {
     /// A picture that was taken and stored.
     pub fn taken(image: ImageRef) -> Shot {
-        Shot { image: Some(image), missing: None }
+        Shot { image: Some(image), missing: None, camera: None }
     }
 
     /// A picture that is not there, and the reason.
     pub fn missing(why: impl Into<String>) -> Shot {
-        Shot { image: None, missing: Some(why.into()) }
+        Shot { image: None, missing: Some(why.into()), camera: None }
+    }
+
+    /// The same shot, asked for from `camera`.
+    pub fn from_camera(mut self, camera: Option<ShotCamera>) -> Shot {
+        self.camera = camera;
+        self
     }
 }
 

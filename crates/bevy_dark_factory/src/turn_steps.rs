@@ -126,11 +126,30 @@ impl TurnLine {
         if self.mine {
             return format!("{MINE_DURING_TURN}: {}  · you", self.label);
         }
-        if self.stands {
-            self.label.clone()
-        } else {
-            format!("{}, taken back", self.label)
-        }
+        if self.stands { self.label.clone() } else { taken_back(&self.label) }
+    }
+}
+
+/// **The words a change or a turn that is gone is marked with**, after a comma: the one phrase the history's operation rows and the Agent
+/// workspace's answered hand-backs (#759) both say, so a person reads the same thing in both.
+pub const TAKEN_BACK: &str = "taken back";
+
+/// **`label`, marked as taken back**: `put a crate at (4, 1), taken back`.
+pub fn taken_back(label: &str) -> String {
+    format!("{label}, {TAKEN_BACK}")
+}
+
+/// **A whole turn's words, marked by how much of it still stands** (#759): the title alone when every change stands, [`taken_back`] when none
+/// does, and `<n> of <m> changes taken back` between. `of` is how many changes the turn listed; a turn that listed none stands, because
+/// nothing of it can be gone.
+pub fn turn_label(title: &str, standing: usize, of: usize) -> String {
+    let gone = of.saturating_sub(standing);
+    if gone == 0 {
+        title.to_owned()
+    } else if standing == 0 {
+        taken_back(title)
+    } else {
+        format!("{title}, {gone} of {of} changes {TAKEN_BACK}")
     }
 }
 

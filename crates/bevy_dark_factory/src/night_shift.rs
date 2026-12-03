@@ -170,7 +170,8 @@ impl Plugin for NightShiftPlugin {
                     follow_the_hand_back,
                 )
                     .run_if(in_state(Screen::Editor)),
-            );
+            )
+            .add_systems(Update, show_the_turns_pictures.after(follow_the_hand_back).run_if(in_state(Screen::Editor)));
     }
 }
 
@@ -621,6 +622,137 @@ fn tick_the_menu_row(pause: Res<AgentPause>, items: Query<(Entity, Has<Checked>)
             }
             _ => {}
         }
+    }
+}
+
+/// **One of the two pictures the hand-back card shows of its turn** (UX-40, #761): `after` says which, `sha256` is the ledger's own digest of the PNG
+/// it was drawn from. The node that carries it is an `ImageNode` of that file's pixels.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct HandBackShot {
+    pub after: bool,
+    pub sha256: String,
+}
+
+/// **The words under the card's pictures**: when the camera moved between them, or why there are none. The box is never a blank rectangle.
+#[derive(Component)]
+pub struct HandBackShotsCaption;
+
+/// **How wide each of the turn's two pictures is drawn on the card**, in logical pixels: small enough that the pair and the answers fit the block
+/// without scrolling, large enough to tell a moved piece from a moved camera. Their height follows the picture's own shape.
+pub const HAND_BACK_SHOT_WIDTH_PX: f32 = 160.0;
+
+/// **The box of pictures on the card**, remembering what it was drawn for so it is drawn again only when the ledger says something new.
+#[derive(Component)]
+struct HandBackShotsBox(crate::turn_ledger::TurnPictures);
+
+/// **A picture of the ledger's, as an image the card can draw**: read from the file the ledger stored it in, by its digest.
+fn load_the_picture(ledger: &crate::turn_ledger::TurnLedger, picture: &crate::turn_store::ImageRef, images: &mut Assets<Image>) -> Result<Handle<Image>, String> {
+    let path = ledger.picture_path(&picture.sha256).ok_or_else(|| "the ledger has no folder to read the picture from".to_owned())?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let decoded = Image::from_buffer(
+        &bytes,
+        bevy::image::ImageType::Extension("png"),
+        bevy::image::CompressedImageFormats::NONE,
+        true,
+        bevy::image::ImageSampler::default(),
+        bevy::asset::RenderAssetUsages::default(),
+    )
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(images.add(decoded))
+}
+
+/// **The turn's two pictures as the card draws them**: whether each is the after, the ledger's reference to it, and the image read from its file.
+type DrawnPair = [(bool, crate::turn_store::ImageRef, Handle<Image>); 2];
+
+/// **What the box says in words** under (or instead of) the pictures.
+fn pictures_say(wanted: &crate::turn_ledger::TurnPictures, unreadable: Option<&str>) -> String {
+    use crate::turn_ledger::{CameraMove, TurnPictures};
+    if let Some(why) = unreadable {
+        return format!("The pictures of this turn could not be read: {why}");
+    }
+    match wanted {
+        TurnPictures::Off => "No pictures of this turn: the editor takes none while Learn from my use is off, or it did not see the turn begin.".to_owned(),
+        TurnPictures::Waiting => "The pictures of this turn are being taken.".to_owned(),
+        TurnPictures::Missing(why) => format!("No before and after pictures for this turn: {why}."),
+        TurnPictures::Pair(pair) => match pair.camera {
+            CameraMove::Moved => "The camera moved between the two pictures.".to_owned(),
+            CameraMove::Stayed => "The camera stayed where it was between the two pictures.".to_owned(),
+            CameraMove::Unrecorded => "Before on the left, after on the right.".to_owned(),
+        },
+    }
+}
+
+/// **The card shows the turn's before and after, side by side, small** (UX-40, #761), from the turn ledger's own pictures, with a caption that says
+/// when the camera moved between them. **The box is always there**: with no pictures it is its caption alone, never a blank rectangle, and the
+/// answers above it work either way. One pair only: two frames of a 3D scene at different camera matrices cannot be wiped.
+fn show_the_turns_pictures(
+    presenting: Res<crate::present::Presenting>,
+    ledger: Option<Res<crate::turn_ledger::TurnLedger>>,
+    project: Option<Res<crate::project::Project>>,
+    cards: Query<Entity, With<HandBackCard>>,
+    boxes: Query<(Entity, &HandBackShotsBox, &ChildOf)>,
+    mut images: Option<ResMut<Assets<Image>>>,
+    mut commands: Commands,
+) {
+    use crate::turn_ledger::TurnPictures;
+    let Some(presented) = presenting.0.as_ref().filter(|presented| presented.inline && presented.answer.is_none()) else { return };
+    let wanted = match (ledger.as_deref(), project.as_deref()) {
+        (Some(ledger), Some(project)) => ledger.pictures_of(&presented.id, &project.root),
+        _ => TurnPictures::Off,
+    };
+    for card in &cards {
+        let shown = boxes.iter().find(|(_, _, parent)| parent.parent() == card);
+        if shown.is_some_and(|(_, drawn, _)| drawn.0 == wanted) {
+            continue;
+        }
+        if let Some((old, ..)) = shown {
+            commands.entity(old).despawn();
+        }
+        // **Read once, when the pair first shows**: a picture that cannot be read is said, and not read again every frame.
+        let loaded: Option<Result<DrawnPair, String>> = match (&wanted, ledger.as_deref(), images.as_deref_mut()) {
+            (TurnPictures::Pair(pair), Some(ledger), Some(images)) => Some(
+                load_the_picture(ledger, &pair.before, images)
+                    .and_then(|before| load_the_picture(ledger, &pair.after, images).map(|after| [(false, pair.before.clone(), before), (true, pair.after.clone(), after)])),
+            ),
+            _ => None,
+        };
+        let says = pictures_say(&wanted, loaded.as_ref().and_then(|loaded| loaded.as_ref().err()).map(String::as_str));
+        let pair = loaded.and_then(Result::ok);
+        let row = commands
+            .spawn((
+                HandBackShotsBox(wanted.clone()),
+                Name::new("hand-back pictures"),
+                bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::FlexStart), shrink: Some(0.0), ..default() }),
+                crate::chrome::Gap::Tight.class(),
+            ))
+            .with_children(|row| {
+                crate::chrome::row_label(row, crate::editor::READOUT_LABEL, "PICTURES");
+                row.spawn(bevy_gooey::fill_column(0.0)).with_children(|col| {
+                    if let Some(pair) = &pair {
+                        crate::chrome::wrapping_row(col, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::FlexStart).with_children(|both| {
+                            for (after, picture, handle) in pair {
+                                both.spawn(bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() })).with_children(|one| {
+                                    let height = if picture.width == 0 { HAND_BACK_SHOT_WIDTH_PX } else { HAND_BACK_SHOT_WIDTH_PX * picture.height as f32 / picture.width as f32 };
+                                    one.spawn((
+                                        bevy_gooey::sized(bevy_gooey::Sizing {
+                                            width: Some(bevy_gooey::Extent::Px(HAND_BACK_SHOT_WIDTH_PX)),
+                                            height: Some(bevy_gooey::Extent::Px(height)),
+                                            ..default()
+                                        }),
+                                        ImageNode::new(handle.clone()),
+                                        HandBackShot { after: *after, sha256: picture.sha256.clone() },
+                                    ));
+                                    crate::chrome::row_value(one, if *after { "AFTER" } else { "BEFORE" }, crate::chrome::ink().dim, ());
+                                });
+                            }
+                        });
+                    }
+                    crate::chrome::row_value(col, says, crate::chrome::ink().dim, HandBackShotsCaption);
+                });
+            })
+            .id();
+        // Right under the answers, the card's first child: the pictures are what the answer is about.
+        commands.entity(card).insert_children(1, &[row]);
     }
 }
 

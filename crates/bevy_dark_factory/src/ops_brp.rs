@@ -5050,6 +5050,7 @@ fn editor_present(
             specified: &p.specified,
             inferred: &p.inferred,
             check: p.check.iter().map(|item| item.what.clone()).collect(),
+            check_placements: p.check.iter().map(|item| item.placements.clone()).collect(),
             note: None,
             // **A presentation is not a note's claim**: there is nothing it declared in advance.
             declared: &[],
