@@ -1,7 +1,7 @@
 //! **What the family panel promised before it drew the crates' own reflected settings, and still does** (UX-18, #746).
 //!
 //! The rewrite deleted `a_family_panel_is_the_crates_own_settings.rs` and the `#[cfg(test)]` block of
-//! `family_panel.rs`, because they named `FamilyView`, the editor's hand-written mirror. Most of what they held
+//! `family_panel.rs`, because they named the editor's hand-written mirror of the crate's settings. Most of what they held
 //! was not the mirror's: it was the panel's promise, and the panel still makes it. This file holds the panel
 //! to those promises again, through the panel's own API and gooey's own rows:
 //!
