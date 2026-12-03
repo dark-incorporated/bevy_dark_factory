@@ -17,6 +17,8 @@
 //! `bevy_gooey`'s `ValueChange<String>` on the row, and gooey holds it to the row's range, writes the field and
 //! says so (`InspectorChange`) — so the clamp and the float's point are the real ones, not a test's.
 
+#![cfg(feature = "bevy_elements")]
+
 use bevy::prelude::*;
 use bevy::ui_widgets::ValueChange;
 use bevy_dark_factory::editor::EditorState;
