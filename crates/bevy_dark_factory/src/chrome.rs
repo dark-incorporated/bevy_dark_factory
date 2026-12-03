@@ -1847,6 +1847,9 @@ pub struct Problem {
     /// unprefixed so the log, the journal and an agent's answer carry the same parts. `None` for a
     /// journal row written from a bare string ([`Journal::record`]).
     pub problem: Option<blueprint_model::problem::Problem>,
+    /// **The log line of the change that stands in the way of the undo this refusal is about**, when one does
+    /// (UX-39, #760): what the toast's "Undo it first" takes back.
+    pub blocker: Option<String>,
 }
 
 impl Problem {
@@ -1936,7 +1939,25 @@ impl Status {
         self.push_problem(text, problem);
     }
 
+    /// **A refusal that names the change standing in its way** (UX-39, #760): the line is `text`, the piece
+    /// the blocking change touched is kept as where it happened (so the toast's Show goes to it), and the
+    /// blocking log line is kept beside it (so the toast's "Undo it first" can take it back).
+    pub fn problem_blocked(&mut self, text: impl Into<String>, piece: Option<&str>, blocker: &str) {
+        use blueprint_model::problem::{Detail, Location, Problem as Core};
+        let text = text.into();
+        let detail = match piece {
+            Some(piece) => Detail::default().at(Location::entity(piece)),
+            None => Detail::default(),
+        };
+        let problem = Core::with(text.clone(), detail);
+        self.push_problem_with(text, problem, Some(blocker.to_owned()));
+    }
+
     fn push_problem(&mut self, text: String, problem: blueprint_model::problem::Problem) {
+        self.push_problem_with(text, problem, None);
+    }
+
+    fn push_problem_with(&mut self, text: String, problem: blueprint_model::problem::Problem, blocker: Option<String>) {
         // Counted before the fold, because a repeat is a thing that happened — see [`Self::raised`].
         self.raised += 1;
         if let Some(last) = self.problems.last_mut()
@@ -1945,7 +1966,7 @@ impl Status {
             last.count += 1;
             return;
         }
-        self.problems.push(Problem { text, count: 1, problem: Some(problem) });
+        self.problems.push(Problem { text, count: 1, problem: Some(problem), blocker });
         if self.problems.len() > MAX_PROBLEMS {
             self.problems.remove(0);
             self.dropped += 1;
@@ -2142,7 +2163,7 @@ impl Journal {
             last.count += times;
             return;
         }
-        self.entries.push(Problem { text: text.to_owned(), count: times, problem: problem.cloned() });
+        self.entries.push(Problem { text: text.to_owned(), count: times, problem: problem.cloned(), blocker: None });
         self.log_ids.push(Slot::Unwritten);
         if self.entries.len() > JOURNAL_CAP {
             self.entries.remove(0);

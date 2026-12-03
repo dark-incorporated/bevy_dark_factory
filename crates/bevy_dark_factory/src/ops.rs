@@ -545,19 +545,41 @@ pub(crate) fn shown_rows(ctx: &Ctx, rows: &[blueprint_model::map::Placed]) -> Sh
 /// the same place, with the same text — which is what makes the two front ends interchangeable
 /// rather than merely similar.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Refusal(pub String, Option<Box<blueprint_model::problem::Detail>>);
+pub struct Refusal(pub String, Option<Box<blueprint_model::problem::Detail>>, Option<Box<str>>);
 
 impl Refusal {
     /// A refusal that is its sentence. The sentence is `.0`, and is the problem's `what`.
     pub fn new(text: impl Into<String>) -> Refusal {
-        Refusal(text.into(), None)
+        Refusal(text.into(), None, None)
     }
 
     /// **A refusal that says where, why and what to do** (UI-05). The toast, the log row and an
     /// agent's answer are all printed from [`Self::problem`], so none of them can leave a part out.
     /// The detail is boxed so `Result<_, Refusal>`, which every operation returns, stays small.
     pub fn with(text: impl Into<String>, detail: blueprint_model::problem::Detail) -> Refusal {
-        Refusal(text.into(), (!detail.is_empty()).then(|| Box::new(detail)))
+        Refusal(text.into(), (!detail.is_empty()).then(|| Box::new(detail)), None)
+    }
+
+    /// **A refusal that names what stands in its way** (UX-39, #760): the log line of the change that
+    /// blocks it, and the placement that change touched when it touched one.
+    ///
+    /// **The piece is the refusal's `where`**, so the toast's Show, the journal row and an agent's answer
+    /// all read it from the one place a refusal already keeps what it is about. **The line is the thing
+    /// to take back first**: it is what the toast's "Undo it first" hands to the same undo Cmd+Z uses.
+    pub fn blocked_by(text: impl Into<String>, line: &str, piece: Option<&str>) -> Refusal {
+        use blueprint_model::problem::{Detail, Location};
+        let detail = piece.map(|piece| Detail::default().at(Location::entity(piece)));
+        Refusal(text.into(), detail.filter(|d| !d.is_empty()).map(Box::new), Some(line.into()))
+    }
+
+    /// **The log line whose change stands in the way of this refusal's undo**, when one does.
+    pub fn blocker(&self) -> Option<&str> {
+        self.2.as_deref()
+    }
+
+    /// **The placement the blocking change touched**, when it touched one: the refusal's own `where`.
+    pub fn subject(&self) -> Option<&str> {
+        self.1.as_deref()?.where_.as_ref()?.entity.as_deref()
     }
 
     /// **The one shape every surface prints**: `what` is `.0`, the rest is what the refusal was
@@ -717,6 +739,19 @@ impl Footprint {
                 }
                 files.iter().find(|file| f.contains(file)).map(|file| format!("file {file}"))
             }
+        }
+    }
+
+    /// **The placement two footprints both name**, when they share one: what a refusal's Show goes to (UX-39, #760).
+    ///
+    /// A library piece and a pack are not on the map, so they are not it.
+    pub fn shared_placement(&self, other: &Footprint) -> Option<String> {
+        match (self, other) {
+            (Footprint::Named { rows, .. }, Footprint::Named { rows: r, .. }) => rows
+                .iter()
+                .find(|row| r.contains(row) && !row.starts_with(LIBRARY_ROW_PREFIX) && !row.starts_with(PACK_ROW_PREFIX))
+                .cloned(),
+            _ => None,
         }
     }
 }
@@ -9808,6 +9843,9 @@ pub mod route {
     pub const MESHES_TAB: &str = "the Meshes tab's Undo";
     /// The hand-back's walk through a turn, made by the editor on the person's behalf (E-071's groups).
     pub const EDITOR: &str = "the editor's own take-back";
+    /// The refusal toast's "Undo it first": the change that stood in the way of a refused undo, taken back by its line
+    /// (`crate::editor::undo_the_blocker_in`, UX-39, #760).
+    pub const REFUSAL_TOAST: &str = "a refusal's Undo it first";
 }
 
 fn dispatch_as(
@@ -9963,7 +10001,7 @@ fn take_the_change_back(ctx: &mut Ctx, op: &dyn Operation, outcome: &Outcome, lo
             "the operation could not be logged, so it was taken back and nothing was changed: \
              {log_error}"
         )),
-        Err(Refusal(why, _)) => Refusal::new(format!(
+        Err(Refusal(why, _, _)) => Refusal::new(format!(
             "the operation was applied but could not be logged, and taking it back failed, so the \
              change is still in place: {log_error}. Taking it back said: {why}"
         )),
@@ -10263,15 +10301,21 @@ fn undo_target_under(ctx: &Ctx, target: Option<&str>) -> Result<UndoPlan, Refusa
             .iter()
             .map(|b| format!("`{}` ({} by {:?}) changed {}", b.operation_id, b.op, b.source, b.shares))
             .collect();
-        return Err(Refusal::new(format!(
-            "`{}` was not taken back: {} changed after it, so putting the old values back would \
-             overwrite {}. Undo {}, or leave {} as it is.",
-            line.operation_id,
-            named.join("; "),
-            if blockers.len() == 1 { "it" } else { "them" },
-            if blockers.len() == 1 { format!("`{}` first", blockers[0].operation_id) } else { "those first, one at a time".to_owned() },
-            line.operation_id
-        )));
+        // **The newest blocker is the one to take back first** (UX-39, #760): the older ones are only reachable once it is gone.
+        let newest = &blockers[blockers.len() - 1];
+        return Err(Refusal::blocked_by(
+            format!(
+                "`{}` was not taken back: {} changed after it, so putting the old values back would \
+                 overwrite {}. Undo {}, or leave {} as it is.",
+                line.operation_id,
+                named.join("; "),
+                if blockers.len() == 1 { "it" } else { "them" },
+                if blockers.len() == 1 { format!("`{}` first", blockers[0].operation_id) } else { "those first, one at a time".to_owned() },
+                line.operation_id
+            ),
+            &newest.operation_id,
+            newest.piece.as_deref(),
+        ));
     }
     // **An agent does not take a person's change back unasked** (#744, UX-10). The untargeted undo already
     // leaves a person's line alone (#530); naming the line by id was the door left open, and this is the
@@ -10555,6 +10599,8 @@ struct Overlap {
     source: Source,
     /// What the two changes share, said the way a refusal names it: `placement site/wall@3`.
     shares: String,
+    /// **The placement the two share**, when what they share is one: what a refusal's Show goes to (UX-39, #760).
+    piece: Option<String>,
 }
 
 /// **What stands in the way of undoing one line**, by the one declaration: each later change still in
@@ -10665,7 +10711,8 @@ fn overlaps_after(
             let op = find(&later.op)?;
             let theirs = op.footprint(later, map);
             let shares = mine.shares_with(&theirs)?;
-            Some(Overlap { operation_id: later.operation_id.clone(), op: later.op.clone(), source: later.source, shares })
+            let piece = mine.shared_placement(&theirs);
+            Some(Overlap { operation_id: later.operation_id.clone(), op: later.op.clone(), source: later.source, shares, piece })
         })
         .collect()
 }
@@ -10759,10 +10806,16 @@ fn moved_under_a_put_back(
     if index < first {
         return None;
     }
-    Some(Refusal::new(format!(
-        "`{piece}` has moved since `{}` (`{move_line}`), and putting that removal back would push it          along. Have the person take the move back (Cmd+Z) first, then undo the removal — or leave the          piece where it is.",
-        plan.line.operation_id
-    )))
+    Some(Refusal::blocked_by(
+        format!(
+            "`{piece}` has moved since `{}` (`{move_line}`), and putting that removal back would push it \
+             along. Have the person take the move back (Cmd+Z) first, then undo the removal — or leave the \
+             piece where it is.",
+            plan.line.operation_id
+        ),
+        &move_line,
+        Some(&piece),
+    ))
 }
 
 /// **Take one change back, or put it back, by dispatching the inverse its newest line recorded.**

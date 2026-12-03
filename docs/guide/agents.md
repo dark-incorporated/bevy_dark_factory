@@ -350,6 +350,7 @@ After a person takes one of your changes back, `blueprint_state.standing` names 
 An undo refuses, and says why, in these cases:
 
 - A newer change to the same ground is still in effect: it touched a placement, a grid cell or a project file this change touched. A change elsewhere on the map is not in the way, and the refusal names **every** change that is, so you can undo those first. Each operation declares that ground once, in its own `footprint`; an operation added without one does not compile.
+- A newer change to the same ground is in the way, and the undo is Cmd+Z: the refusal comes up as a toast that stands until you dismiss it, and it has two buttons. **Show** selects that piece, frames it and rings it. **Undo it first** takes that change back through the same undo, newest blocker first, and puts it on the redo stack, so the Cmd+Z you pressed goes through the next time. A change in the way that touched no piece (a terrain stroke) offers only **Undo it first**.
 - A different map is open than the one the change was made on. The refusal names both.
 - The change was logged before undo existed, so it has nothing to put back.
 - The operation id is not in the log. `blueprint_read_oplog` lists the ids.

@@ -15090,6 +15090,46 @@ fn undo_step(
     StepOutcome::Taken
 }
 
+/// **Take back the change a refused undo named, so the undo can go through** (UX-39, #760): the toast's "Undo it first".
+///
+/// **The same undo, the same guard.** The blocker's line goes through [`crate::ops::undo_under_its_own_guard_by`] — the footprint guard
+/// Cmd+Z, the strip's Undo and a step's Undo stand on — so an Undo-it-first that the log would refuse says why and changes nothing, and one
+/// that lands cannot rewrite anything Cmd+Z would have protected. **What was taken back leaves both stacks and goes onto redo once**
+/// ([`EditorState::record_step_undone`]), so the refused entry is the next Cmd+Z and a redo puts the blocker back.
+///
+/// Run from the toast's action as a one-shot system, so it reads the same resources the keys do.
+pub(crate) fn undo_the_blocker_in(world: &mut World, line: &str) {
+    use bevy::ecs::system::RunSystemOnce;
+    let line = line.to_owned();
+    let ran = world.run_system_once(
+        move |mut commands: Commands,
+              assets: Res<AssetServer>,
+              mut project: ResMut<Project>,
+              mut open: ResMut<OpenMap>,
+              mut state: ResMut<EditorState>,
+              placed: Query<(Entity, &Placement)>,
+              transforms: Query<&Transform>| {
+            let mut ctx = step_ctx(&project, &mut open);
+            let undone = crate::ops::undo_under_its_own_guard_by(&mut ctx, &line, crate::ops::route::REFUSAL_TOAST);
+            put_the_map_back(&mut open, &mut project, &mut ctx);
+            match undone {
+                Ok((taken, crate::ops::Applied::Done { operation_id, .. })) => {
+                    let phrase = taken.line.result.clone().unwrap_or_else(|| taken.line.op.clone());
+                    state.record_step_undone(&[line.as_str()], vec![(operation_id, phrase)]);
+                    state.status.note(format!("took back `{line}`, which stood in the way"));
+                    if let Err(e) = draw_every_placement(&mut commands, &assets, &project, &open, &placed, &transforms) {
+                        state.status.problem(format!("`{line}` was taken back, but the map cannot be drawn: {e}"));
+                    }
+                }
+                Ok((_, crate::ops::Applied::Refused(e))) | Err(e) => state.status.problem(format!("`{line}` was not taken back: {}", e.0)),
+            }
+        },
+    );
+    if let Err(e) = ran {
+        bevy::log::warn!("Undo it first could not run: {e}");
+    }
+}
+
 /// **Take the map and the project back out of a step's context.**
 fn put_the_map_back(open: &mut OpenMap, project: &mut Project, ctx: &mut crate::ops::Ctx) {
     if let Some(fresh) = ctx.open.take() {
@@ -15509,9 +15549,13 @@ fn apply(
                     // Cmd+Z on a turn said "took away 1 row(s)" and stopped with no word about the
                     // two it could not take. Measured on E-071's own test: three placements, one
                     // Cmd+Z, two left on the map.
-                    state
-                        .status
-                        .problem(format!("cannot undo {phrase}: {}", e.0));
+                    // **A refusal that names a blocker keeps it** (UX-39, #760): the piece the blocking change
+                    // touched is where the toast's Show goes, and its line is what "Undo it first" takes back.
+                    let text = format!("cannot undo {phrase}: {}", e.0);
+                    match e.blocker() {
+                        Some(blocker) => state.status.problem_blocked(text, e.subject(), blocker),
+                        None => state.status.problem(text),
+                    }
                     return Reversal::Refused;
                 }
             }
