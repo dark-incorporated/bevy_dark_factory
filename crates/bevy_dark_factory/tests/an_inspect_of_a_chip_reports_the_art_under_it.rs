@@ -365,6 +365,11 @@ fn a_chip_at_a_tenth_alpha_over_snow_flips_the_verdict() {
     let root = app.world().resource::<bevy_dark_factory::project::Project>().root.clone();
     let checkout = checkout(&root);
     app.insert_resource(bevy_dark_factory::settings::UserSettingsFile(checkout.join("settings.yaml")));
+    // The copied sheet is read from the checkout, which only development mode does (HC-04, #771). `staged` is on a real
+    // device, so its app is already finished and `add_plugins` refuses; `DevModePlugin` is `DevMode` and `ChromeFollowPlugin`,
+    // so both are put in by hand.
+    app.insert_resource(bevy_dark_factory::dev_mode::DevMode);
+    Plugin::build(&bevy_dark_factory::chrome_files::ChromeFollowPlugin, &mut app);
     settle_support::until(&mut app, "the chip's plate thinned", |app| app.world().get::<BackgroundColor>(chip).is_some_and(|plate| srgb(plate.0)[3] < THIN_PLATE_ALPHA_MAX));
 
     let (thinned, _, plate, _, _) = read_and_check(&mut app, chip);
