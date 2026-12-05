@@ -700,6 +700,9 @@ fn build_stepped(
     // frame it is seen (the setting the player has as Reduced, but stronger: fades land too). A test of
     // the motion itself puts `MotionSettings::default()` back and steps a manual clock.
     app.insert_resource(bevy_gooey::MotionSettings::off());
+    // **A stepped editor never opens the system's file chooser**: the dialog is a main-thread, window-owning object (rfd panics off the main thread on macOS), and a test that
+    // presses Choose… reads the `PickRequest` it wrote and answers with a `Picked` of its own. Off, a request is the toast that says there is no chooser.
+    app.insert_resource(crate::picker::PickerOff);
 
     // **The injected-pointer resource, without the plugin that owns it.**
     //

@@ -1,0 +1,12 @@
+version: 1
+# The update controls of the editor's chrome bar (HC-24, #791): the button that offers, downloads or retries an update, and the download bar beside it while one is
+# coming down. Both read the updater (`common_updater`) and press through `common_update_activate`, as the home's sidebar does (`launcher.yaml`). The mount at the
+# end of the chrome bar is hidden until the updater has something to say (`update::show_the_chrome_controls`), so the bar is as it was with no button.
+root:
+  widget: row_with
+  id: controls
+  class: chrome-update-row
+  props: {gap: 0.0, align: Center}
+  children:
+    - {widget: button, id: update, when: common_updater.offer, mark: [update_button], text: !Bind common_updater.label, on_press: {verb: common_update_activate}}
+    - {widget: meter, id: bar, when: common_updater.downloading, mark: [update_bar], props: {value: 0.0, max: 0.0}}

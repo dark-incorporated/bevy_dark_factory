@@ -26,6 +26,7 @@ use crate::chrome::{self, FieldWidth, Gap, text};
 use crate::command_run::Chords;
 use crate::keys::Live;
 
+pub mod anim;
 pub mod home;
 pub mod project_page;
 pub mod tiles;
@@ -47,6 +48,12 @@ pub enum HostReason {
 /// panel is a view (C5). `tests/the_host_widgets_stay_small.rs` counts each.
 pub const HOST_WIDGET_NODE_BUDGET: usize = 12;
 
+/// **The mount of a node that stands over the window at its edges**: gooey's `placed`, absolute, so it takes no room in the flow. The band that says the view is being
+/// prepared (`loading_band.yaml`) is built in one.
+pub fn placed_mount(inset: UiRect) -> impl Bundle {
+    bevy_gooey::placed(inset)
+}
+
 /// **The registry the editor builds views from**: gooey's catalogue, the furniture of `chrome.rs` and a verb per command.
 pub fn register(app: &mut App) {
     {
@@ -58,6 +65,8 @@ pub fn register(app: &mut App) {
         tiles::register(&mut registry);
         // The Projects home's host widgets and marks (HC-23, #790).
         home::register(&mut registry);
+        // The rig bench's host widget and marks (HC-26, #793).
+        anim::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);

@@ -1,0 +1,40 @@
+version: 1
+# The rig bench's list: the RIGS panel in the Animation workspace's right dock (HC-26, #793).
+# The whole bench is put away until `Cmd`/`Ctrl`+`R` shows it (#522), so its column is the node that starts closed.
+root:
+  widget: chrome_panel_root
+  id: panel
+  props: {side: right, width_px: 264.0, full_height: true, hidden: true}
+  mark: [anim_root]
+  text: !Word panel_label
+  children:
+    # A real layout node: a column that grows into what the panel leaves, so the list is bounded by the panel's height. Its gap is the sheet's `.anim-rig-bench`.
+    - widget: column
+      id: bench
+      class: anim-rig-bench
+      mark: [anim_rig_bench]
+      props: {gap: 0.0}
+      children:
+        # The heading and the chord, then the filter and the list.
+        - widget: row_with
+          id: heading
+          class: chrome-gap-tight
+          mark: [anim_rig_heading]
+          props: {gap: 0.0, align: Center}
+          children:
+            - {widget: chrome_typed, id: title, props: {role: heading, ink: label}, text: !Word heading}
+            - {widget: chrome_typed, id: chord, mark: [anim_no_pick, anim_rig_chord], props: {role: label, ink: label}, text: !Bind anim_rig_state.toggle}
+        - {widget: chrome_text_field, id: filter, mark: [anim_rig_filter], props: {width: fill, role: body, ink: dim}, text: !Word filter}
+        - widget: chrome_scroll_list
+          id: list
+          mark: [anim_rig_list]
+          for: anim_rig_state.rigs
+          key: item.key
+          children:
+            # A rig's name breaks inside its row (#494): a bare text kept its whole width and was drawn past the panel's border.
+            - widget: chrome_list_row
+              id: row
+              mark_bind: {anim_rig_row: item.index}
+              on_press: {verb: anim_rig_pick, bind: {index: item.index}}
+              children:
+                - {widget: chrome_fill_text, id: name, props: {role: label, ink: text}, text: !Bind item.name}

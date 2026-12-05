@@ -1,0 +1,17 @@
+version: 1
+# The popover listing every running job, and the one verb a person has on it (UI-22, #223; HC-25, #792): a Stop row per job, kept by the
+# job's key so a bake ticking from 3 of 40 to 4 of 40 changes a row's words and rebuilds nothing.
+root:
+  widget: column
+  id: list
+  children:
+    - {widget: heading, id: title, text: !Word title}
+    - widget: column
+      id: rows
+      for: jobs_list_state.rows
+      key: item.key
+      children:
+        - widget: plain_button
+          id: stop
+          mark_bind: {jobs_list_cancel: item.key}
+          text: !Format {word: stop, args: {job: item.said}}

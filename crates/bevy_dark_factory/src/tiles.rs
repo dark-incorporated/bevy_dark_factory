@@ -9147,7 +9147,7 @@ fn tiles_list_rows(drawn: Option<Res<DrawnRows>>, words: Option<Res<Words>>) -> 
     serde_json::json!({ "rows": rows })
 }
 
-/// **Which library piece's portrait a row's slot holds**, put on the slot by the view (`mark_bind: tiles_portrait_of`): [`paint_portraits`] holds its image.
+/// **Which library piece's portrait a row's slot holds**, put on the slot by the view (`mark_bind: tiles_portrait_of`): `paint_portraits` holds its image.
 #[derive(Component, Clone, serde::Deserialize)]
 pub struct PortraitOf(String);
 

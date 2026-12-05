@@ -17,13 +17,10 @@
 //! Controls left, list right, both from [`crate::chrome`]. A third tab costs a `Mode` row and this
 //! file rather than another copy of the panel furniture — which is why `chrome` was extracted first.
 
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, Button as UiButton};
-use blueprint_model::rig_check::{Level, Staleness};
 use blueprint_model::rigs::{Playback, Rigs};
 
-use crate::tiles::{AnimRoot, Mode};
+use crate::tiles::Mode;
 
 /// How many manifest snapshots the bench keeps. The undo unit is the whole file's text — writes are
 /// rare and a manifest is ~10 KB, so the cost of a text snapshot is nothing next to the cost of a
@@ -115,17 +112,14 @@ impl BenchState {
     }
 }
 
-/// One rig row, carrying its index.
-#[derive(Component, Clone, Copy)]
-struct RigRow(usize);
+/// **One rig row of the list**, carrying its index: the view's data mark (`anim_rig_row`), which the list's follower and the selection read.
+#[derive(Component, Clone, Copy, serde::Deserialize)]
+pub struct RigRow(pub usize);
 
-/// One summary row in the check-all view, carrying the rig index it jumps to.
-#[derive(Component, Clone, Copy)]
-struct JumpRow(usize);
-
-/// The node the rig list is rebuilt into.
-#[derive(Component)]
-struct RigList;
+/// **The scroll list the rig rows stand in**, named by `anim_rig.yaml` (`anim_rig_list`).
+#[derive(Component, Default)]
+#[require(crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Rigs))]
+pub(crate) struct RigList;
 
 /// **Transient per-slot adopt exclusion** — "adopt everything except slot 3, this once". The
 /// durable opt-out is `keep:` in rigs.yaml (a recorded decision with a why); this is the trial
@@ -154,22 +148,10 @@ impl AdoptExclude {
     }
 }
 
-/// The per-gait-slot `[skip]` chip, carrying its slot index.
-#[derive(Component, Clone, Copy)]
-pub(crate) struct SkipChip(pub usize);
-
 /// A skip-chip click toggles the slot in the transient exclude set. NOT mod-click on the row —
 /// mod-click already means "mix in/out" on the stage chips, and one gesture with two meanings in
 /// one panel is how muscle memory betrays people.
-pub(crate) fn on_skip_click(
-    activate: On<bevy::ui_widgets::Activate>,
-    chips: Query<&SkipChip>,
-    bench: Res<BenchState>,
-    mut exclude: ResMut<AdoptExclude>,
-) {
-    let Ok(chip) = chips.get(activate.entity) else {
-        return;
-    };
+pub(crate) fn toggle_skip(bench: &BenchState, exclude: &mut AdoptExclude, slot: usize) {
     let Some(name) = bench.names().get(bench.selected).map(|s| (*s).to_owned()) else {
         return;
     };
@@ -177,20 +159,20 @@ pub(crate) fn on_skip_click(
         exclude.rig = Some(name);
         exclude.slots.clear();
     }
-    if !exclude.slots.remove(&chip.0) {
-        exclude.slots.insert(chip.0);
+    if !exclude.slots.remove(&slot) {
+        exclude.slots.insert(slot);
     }
 }
 
-/// The node the selected rig's slot table is rebuilt into.
 /// **The bench's slot pane**, `pub` since UI-58 (#244) so a test can scope its widget counts to the
-/// pane rather than to the whole world (`Role::Row` is on every screen's tab strip).
-#[derive(Component)]
+/// pane rather than to the whole world (`Role::Row` is on every screen's tab strip). The inspector's view
+/// names it `anim_detail_pane`, and the pane is what the sheet's `.chrome-scroll` gives its gap to.
+#[derive(Component, Default)]
+#[require(
+    crate::notice::CopyPane = crate::notice::CopyPane(&[crate::tiles::Mode::Anim]),
+    crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Detail)
+)]
 pub struct SlotPane;
-
-/// The transient line.
-#[derive(Component)]
-struct BenchLine;
 
 pub struct AnimTabPlugin;
 
@@ -270,7 +252,7 @@ impl Plugin for AnimTabPlugin {
             .add_systems(
                 OnEnter(crate::screen::Screen::Editor),
                 (
-                    spawn_panels,
+                    crate::anim_view::ask_for_the_panels,
                     crate::anim_plots::create_plot_images,
                     crate::anim_stage::create_ghost_material,
                     // The persisted cache warms the reports before the first frame, so the STALE
@@ -304,21 +286,11 @@ impl Plugin for AnimTabPlugin {
                         .run_if(resource_changed::<crate::anim_watch::BenchGeneration>),
                     crate::anim_cache::save_bench_cache
                         .run_if(resource_changed::<crate::anim_watch::BenchGeneration>),
-                    rebuild_list.run_if(
-                        resource_changed::<BenchState>
-                            .or_else(resource_changed::<crate::filter::Filters>),
-                    ),
-                    rebuild_slots.run_if(
-                        resource_changed::<BenchState>
-                            .or_else(resource_changed::<crate::anim_watch::BenchGeneration>)
-                            .or_else(resource_changed::<AdoptExclude>),
-                    ),
                     crate::anim_plots::render_plots.run_if(
                         resource_changed::<BenchState>
                             .or_else(resource_changed::<crate::anim_watch::BenchGeneration>)
                             .or_else(resource_changed::<crate::anim_stage::BenchAb>),
                     ),
-                    refresh_line,
                     // The staged figure: spawned per selection, driven exactly like a game
                     // creature — after attach, before the blend pass writes the player.
                     // Nested: a flat `add_systems` tuple caps at 20 entries, the same
@@ -338,11 +310,8 @@ impl Plugin for AnimTabPlugin {
                 ),)
                     .run_if(in_state(crate::screen::Screen::Editor)),
             )
-            .add_observer(on_rig_click)
-            .add_observer(on_jump_click)
-            .add_observer(crate::anim_stage::on_chip_click)
-            .add_observer(crate::anim_stage::on_ghost_chip_click)
-            .add_observer(on_skip_click);
+            ;
+        crate::anim_view::register(app);
     }
 }
 
@@ -354,11 +323,11 @@ impl Plugin for AnimTabPlugin {
 /// `gait` is 4 glyphs, about 2.4. The first draft wrote 3.5 and 1.3 — about 38 px and 14 px — which
 /// cut `0 - clip 14` after six glyphs and drew `ga` for `gait`: the very column this table exists to
 /// line up. The numbers are computed from the character width rather than guessed.
-fn slot_cell() -> f32 {
+pub fn slot_cell() -> f32 {
     SLOT_CHARS * crate::chrome::body_char_w() / crate::chrome::text::BODY.px()
 }
 /// See [`slot_cell`].
-fn kind_cell() -> f32 {
+pub fn kind_cell() -> f32 {
     KIND_CHARS * crate::chrome::body_char_w() / crate::chrome::text::BODY.px()
 }
 /// The glyphs `0 - clip 14` takes, the widest first column a ten-slot rig draws.
@@ -369,144 +338,45 @@ const KIND_CHARS: f32 = 4.0;
 /// **An indent one panel inset wide**, in body text sizes, for the lines that hang under a slot row:
 /// a panel's inset (`STEP_PAD`, 12 px) plus the row's gap (`STEP_ROW`) over the body size — the 12 px the
 /// old `margin: left(PAD)` stood for (review of #244).
-fn indent_cell() -> f32 {
+pub fn indent_cell() -> f32 {
     (crate::chrome::space(crate::chrome::STEP_PAD) + crate::chrome::space(crate::chrome::STEP_ROW)) / crate::chrome::text::BODY.px()
 }
 
-fn spawn_panels(
-    mut commands: Commands,
-    frame: Res<crate::chrome::Frame>,
-    // **A list heading's ink, from the editor's skin** (UI-02, #210).
-    skin: Option<Res<bevy_gooey::GooeySkin>>,
-) {
-    let heading = crate::chrome::ListHeadingInk::of(skin.as_deref());
-    crate::chrome::panel_root(
-        &mut commands,
-        &frame,
-        crate::chrome::Side::Left,
-        crate::style::metrics().layout.controls_w,
-        true,
-        true,
-        // What a screen reader calls this panel (UI-30, #224).
-        "ANIMATION",
-    )
-    .insert(AnimRoot)
-    .with_children(|p| {
-        // **`INSPECTOR`, like every other left dock** — left is the thing being inspected, right is
-        // the list (the 2026-09-03 audit's F12, decision D9). `ANIMATION` named the door rather
-        // than the panel's job, and the door strip above already says which door this is. `title`
-        // rather than `list_heading` is the left/right half of the same rule; the argument is
-        // written out once, at `tiles::spawn_tiles_panel`.
-        crate::chrome::title(p, "INSPECTOR");
-        p.spawn((
-            Text::new(""),
-            TextColor(crate::chrome::ink().dim),
-            crate::chrome::typed(crate::chrome::text::LABEL),
-            // No `Node` of its own: `chrome::title` carries the gap below itself and `panel_root`'s
-            // `row_gap` carries the rest. The bare 6 that stood here was one of the four different
-            // margins the audit counted above a heading, one per file (F8).
-            BenchLine,
-        ));
-        // **Where the rig bench's chord is stated** (#522): the bench is put away by default, and its own heading goes with it, so the
-        // sentence a person needs — that the bench exists and what opens it — stands here in the left panel, which is drawn whenever the
-        // bench is. A control that can vanish has to say how it comes back, and this is the place it can say it from in both states.
-        p.spawn((
-            RigToggleHere,
-            Text::new(rigs_toggle_words()),
-            TextColor(crate::chrome::ink().dim),
-            crate::chrome::typed(crate::chrome::text::LABEL),
-            bevy::picking::Pickable::IGNORE,
-        ));
-        // FOLLOW-OK: a table, not a list. The slots are read and copied, not walked — there is no
-        // highlight for the arrows to move, so the scroll exists for HEIGHT alone.
-        // The slot table scrolls: a rig has up to ten slots and each is two lines with its measured
-        // number under the declared one. The declared-beside-measured table is the block an author
-        // asking about a gait is looking at, and the one worth handing to somebody else verbatim —
-        // hence the `CopyPane`.
-        crate::chrome::scroll_list(
-            p,
-            (
-                SlotPane,
-                crate::notice::CopyPane(&[crate::tiles::Mode::Anim]),
-                crate::chrome::Control(crate::keys::ControlId::Detail),
-            ),
-        );
-    });
-
-    // **The rig bench is put away until it is asked for** (#522, the owner: *"I'd rather this not show by default, but a keyboard
-    // shortcut (Cmd+some key) to show here so it may be opened quickly"*). The column below the panel's heading is `Display::None` at boot
-    // — the 264 logical px the capture measures — and `Cmd`/`Ctrl`+`R` draws it.
-    //
-    // **The heading lives inside the column**, so the whole bench (its words, its filter and its list) is what is away; a heading that
-    // stayed drawn would be a column on screen, which is the thing the issue asks to remove.
-    //
-    // **The chord is stated in the left panel**, which is drawn in both states — a control that can vanish has to say how it comes back,
-    // and this one is a panel, so its own heading cannot be where the words are.
-    crate::chrome::panel_root(
-        &mut commands,
-        &frame,
-        crate::chrome::Side::Right,
-        crate::style::metrics().layout.list_w,
-        true,
-        false,
-        // What a screen reader calls this panel (UI-30, #224).
-        "RIGS",
-    )
-    .insert(AnimRoot)
-    .with_children(|p| {
-        p.spawn((
-            RigBench,
-            // **A real layout node**: a column that grows into what the panel leaves, so the list is bounded by the panel's height
-            // (`chrome::scroll_list` needs a definite height to clip against). `ShownFollow` writes its `display`.
-            bevy_gooey::column(0.0),
-            // Its children's gap is the sheet's `.anim-rig-bench`.
-            bevy_gooey::StyleClass::of("anim-rig-bench"),
-            bevy_gooey::TextFlow { grow: Some(1.0), ..default() },
-            bevy_gooey::ShownFollow::closed(),
-            bevy_gooey::Tooltip::new(format!("{}: show or hide this list", crate::keys::chord(crate::keys::Action::ToggleRigs))),
-        ))
-        .with_children(|list| {
-            // The heading and the chord, then the filter and the list.
-            list.spawn((
-                (bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Center), ..default() }), crate::chrome::Gap::Tight.class()),
-                RigHeading,
-            ))
-            .with_children(|row| {
-                crate::chrome::list_heading_in(row, "RIGS", heading);
-                row.spawn((
-                    RigToggleChord,
-                    Text::new(rigs_toggle_words()),
-                    TextColor(heading.0),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                    bevy::picking::Pickable::IGNORE,
-                ));
-            });
-            crate::filter::spawn(list, crate::filter::Pane::Rigs, None);
-            crate::chrome::scroll_list(list, (RigList, crate::chrome::Control(crate::keys::ControlId::Rigs)));
-        });
-    });
-}
-
 /// **The rig list's whole column**, so `toggle_the_rig_list` names one node. It carries `ShownFollow`.
-#[derive(Component)]
+///
+/// **The rig bench is put away until it is asked for** (#522, the owner: *"I'd rather this not show by default, but a keyboard
+/// shortcut (Cmd+some key) to show here so it may be opened quickly"*). The column below the panel's heading is `Display::None` at boot
+/// — the 264 logical px the capture measures — and `Cmd`/`Ctrl`+`R` draws it. The heading lives inside the column, so the whole bench
+/// (its words, its filter and its list) is what is away; the chord is stated in the left panel, which is drawn in both states.
+///
+/// The column is a real layout node that grows into what the panel leaves, so the list is bounded by the panel's height
+/// (`chrome::scroll_list` needs a definite height to clip against), and `ShownFollow` follows the `display` this module writes.
+#[derive(Component, Default)]
+#[component(on_add = crate::view_widgets::anim::start_put_away)]
 pub struct RigBench;
 
-/// **The `Cmd+R` the RIGS heading prints** (#522), rewritten when the person rebinds the verb.
-#[derive(Component)]
+/// **Whether the rig list is shown**, kept beside the node's own `display`: a list drawn again after a hot reload of its view comes back as it
+/// stood, not put away.
+#[derive(Resource, Default)]
+pub(crate) struct RigBenchOpen(pub(crate) bool);
+
+/// **The `Cmd+R` the RIGS heading prints** (#522), drawn from `anim_rig_state.toggle` so a rebind moves it.
+#[derive(Component, Default)]
 pub struct RigToggleChord;
 
 /// **The sentence in the left panel that says what shows the bench** (#522), drawn in both states.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct RigToggleHere;
 
 /// The heading row, so a test can find the pair (the words and the chord) as one line.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct RigHeading;
 
 /// **What the RIGS heading says about the chord**: `Cmd+R on a mac, Ctrl+R elsewhere`, as the census spells it — so the heading and the
-/// key badge name one chord and a rebind moves both.
+/// key badge name one chord and a rebind moves both. The sentence is the word `anim_detail.rigs_toggle`, read from the files this binary was
+/// built with; the views draw the same word through [`crate::anim_view`]'s sources, from the live words.
 pub fn rigs_toggle_words() -> String {
-    format!("{} shows the rig bench", crate::keys::chord(crate::keys::Action::ToggleRigs))
+    crate::anim_view::compiled_words().format(crate::anim_view::RIGS_TOGGLE, &[("chord", &crate::keys::chord(crate::keys::Action::ToggleRigs).to_string())])
 }
 
 /// **`Cmd`/`Ctrl`+`R` shows the rig list, or puts it away** (#522), and each press says which it did in the heading's tooltip.
@@ -517,7 +387,7 @@ fn toggle_the_rig_list(
     keyboard: Res<ButtonInput<KeyCode>>,
     live: Res<crate::keys::Live>,
     mut benches: Query<&mut Node, With<RigBench>>,
-    mut chords: Query<&mut Text, With<RigToggleHere>>,
+    mut shown: ResMut<RigBenchOpen>,
 ) {
     if !crate::keys::just_pressed(&keyboard, *live, crate::keys::Action::ToggleRigs) {
         return;
@@ -536,17 +406,10 @@ fn toggle_the_rig_list(
     let open = ctx.view.map(|view| view.rigs_open).unwrap_or(open);
     let _ = outcome;
     let want = if open { Display::Flex } else { Display::None };
+    shown.0 = open;
     for mut node in &mut benches {
         if node.display != want {
             node.display = want;
-        }
-    }
-    // **The sentence stays true in both states**: the workspace's own words, and the operation's summary in the hover so a person
-    // can read what the last press did.
-    let words = rigs_toggle_words();
-    for mut text in &mut chords {
-        if text.0 != words {
-            text.0.clone_from(&words);
         }
     }
 }
@@ -562,6 +425,7 @@ fn load_on_entry(
     mut bench: ResMut<BenchState>,
     mut queue: ResMut<crate::anim_watch::MeasureQueue>,
     reports: Res<crate::anim_watch::BenchReports>,
+    words: Res<crate::words::Words>,
 ) {
     if *mode != Mode::Anim || bench.loaded {
         return;
@@ -571,7 +435,7 @@ fn load_on_entry(
     match std::fs::read_to_string(&path) {
         Ok(text) => match Rigs::parse(&text) {
             Ok(rigs) => {
-                bench.status.note(format!("{} rig(s) in this project", rigs.rigs.len()));
+                bench.status.note(words.format(crate::anim_view::RIGS_LOADED, &[("count", &rigs.rigs.len().to_string())]));
                 // **Check-all runs on open — for whatever is not already measured.** The audit
                 // should not wait to be asked for: unmeasured rigs enter the queue now (one
                 // measures per frame), so the stale badge and the C summary are warm from the
@@ -593,7 +457,7 @@ fn load_on_entry(
         },
         // **A project with no rigs file has no rigs, which is not a fault** (#302): every new project
         // starts so, and the panel said `cannot read <a path inside the project>` on its first open.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => bench.status.note("no rigs in this project yet".to_owned()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => bench.status.note(words.text(crate::anim_view::NO_RIGS).to_owned()),
         Err(e) => bench.status.problem(format!("cannot read rigs.yaml: {e}")),
     }
 }
@@ -1066,43 +930,12 @@ fn move_selection(
     }
 }
 
-fn on_rig_click(
-    activate: On<Activate>,
-    rows: Query<&RigRow>,
-    mut bench: ResMut<BenchState>,
-    project: Option<Res<crate::project::Project>>,
-) {
-    // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in the application, and in
-    // Bevy 0.20 a missing resource panics at param validation rather than skipping.
-    let (Ok(row), Some(project)) = (rows.get(activate.entity), project) else {
-        return;
-    };
-    // **Through the operation the arrows and an agent use** (E-002, #129 review): a click that wrote `selected` itself was
-    // a second path to the same state, and `rig_walk` is where "landing on a rig is looking at one" is stated.
-    walk_through_operation(&project, &mut bench, &serde_json::json!({ "to": row.0 }));
-}
-
-/// A summary row click: land on the rig it names.
-fn on_jump_click(
-    activate: On<Activate>,
-    rows: Query<&JumpRow>,
-    mut bench: ResMut<BenchState>,
-    project: Option<Res<crate::project::Project>>,
-) {
-    // **`Option`, because this is a GLOBAL observer**, as [`on_rig_click`] is.
-    let (Ok(row), Some(project)) = (rows.get(activate.entity), project) else {
-        return;
-    };
-    // **Through the operation**, as [`on_rig_click`] is: the summary's rows land on the same cursor.
-    walk_through_operation(&project, &mut bench, &serde_json::json!({ "to": row.0 }));
-}
-
 /// **Dispatch `rig_walk` with the bench's cursor in `Ctx::view`, and write the answer back only when it moved.**
 ///
 /// The arrows, a rig row's click and a summary row's click all come through here (E-002, #129 slice 24), so the rule
 /// that landing on a rig is looking at one is stated once, in the operation. Compared before writing, because a write
 /// through a `ResMut` marks the bench changed and every system gated on that rebuilds.
-fn walk_through_operation(project: &crate::project::Project, bench: &mut BenchState, params: &serde_json::Value) {
+pub(crate) fn walk_through_operation(project: &crate::project::Project, bench: &mut BenchState, params: &serde_json::Value) {
     let mut ctx = crate::ops::Ctx {
         project: Some(project.clone()),
         source: crate::ops::Source::Human,
@@ -1221,71 +1054,42 @@ impl BenchInk {
     }
 }
 
-fn rebuild_list(
-    mut commands: Commands,
-    bench: Res<BenchState>,
-    filters: Res<crate::filter::Filters>,
-    lists: Query<Entity, With<RigList>>,
-    // **The list's ink, from the editor's skin** (UI-02, #210).
-    skin: Option<Res<bevy_gooey::GooeySkin>>,
-) {
-    let read = BenchInk::of(skin.as_deref()).read;
-    let pane = crate::filter::Pane::Rigs;
-    let names = bench.names();
-    for list in &lists {
-        commands.entity(list).despawn_related::<Children>();
-        commands.entity(list).with_children(|p| {
-            for (ix, name) in names.iter().enumerate() {
-                if !filters.keeps(pane, name) {
-                    continue;
-                }
-                crate::chrome::list_row(p, ix == bench.selected, RigRow(ix)).with_children(|row| {
-                    // **A rig's name breaks inside its row** (#494): a bare `Text` kept its whole width, so a long name was drawn
-                    // past the RIGS panel's border (measured, 392 px at the capture's window).
-                    crate::chrome::fill_text(row, (*name).to_owned(), read, crate::chrome::text::LABEL);
-                });
-            }
-        });
-    }
-}
-
-/// The selected rig's slot table: what the manifest declares, slot by slot.
-/// The measured half of a gait slot's row — `measured: 1.402s  ph +0.020  1.386m`, mirroring the
-/// declared detail column so the pair reads as declared-above-measured. Distances arrive in FILE
-/// units on `SlotMeasure`; the rig's scale converts them to the world units the manifest declares.
-/// A field that could not be measured is simply absent rather than printed as a guess. The one
-/// extension point for per-slot measured data — the skate summary rides here too.
 /// **Why slot `index`'s `clip:` cannot resolve, or `None` when it does** (#679).
 ///
 /// A slot names a glTF animation *index*, and the index resolves against the clips the asset brings.
 /// When it does not — four slots written for a mesh that has three — the slot used to be drawn with
 /// an empty detail column and the plots legend drew a colour with no curve under it, with nothing
-/// anywhere saying a clip was missing. This is the one sentence both places print, so the table and
-/// the legend cannot disagree about which slot the asset cannot supply.
+/// anywhere saying a clip was missing. This is the one sentence both places print (the word
+/// `anim_detail.clip_missing`), so the table and the legend cannot disagree about which slot the
+/// asset cannot supply.
 ///
-/// `None` while the report is absent (the queue has not reached this rig) and `None` when the asset
+/// `None` while the report is absent (the queue has not reached this rig yet) and `None` when the asset
 /// brought no clips at all: an unreadable mesh has its own finding, and `0 clips` here would be a
 /// second, wrong answer to the same question.
-fn a_clip_that_cannot_resolve(
+pub(crate) fn a_clip_that_cannot_resolve(
     slot: &blueprint_model::rigs::SlotDef,
     index: usize,
     report: Option<&crate::anim_watch::RigReport>,
+    words: &crate::words::Words,
 ) -> Option<String> {
     let report = report?;
     if report.clip_names.is_empty() {
         return None;
     }
     (slot.clip >= report.clip_names.len()).then(|| {
-        format!(
-            "slot {index}: clip {} is not in the asset, which has {} clip(s) — it was re-exported; \
-             re-measure and update rigs.yaml",
-            slot.clip,
-            report.clip_names.len(),
+        words.format(
+            crate::anim_view::CLIP_MISSING,
+            &[("slot", &index.to_string()), ("clip", &slot.clip.to_string()), ("count", &report.clip_names.len().to_string())],
         )
     })
 }
 
-fn slot_measured_line(
+/// **The measured half of a gait slot's row** — `measured: 1.402s  ph +0.020  1.386m`, mirroring the
+/// declared detail column so the pair reads as declared-above-measured. Distances arrive in FILE
+/// units on `SlotMeasure`; the rig's scale converts them to the world units the manifest declares.
+/// A field that could not be measured is simply absent rather than printed as a guess. The one
+/// extension point for per-slot measured data — the skate summary rides here too.
+pub(crate) fn slot_measured_line(
     m: &blueprint_model::rig_check::SlotMeasure,
     skate: Option<&blueprint_model::rig_check::SkateReport>,
     scale: f32,
@@ -1307,490 +1111,6 @@ fn slot_measured_line(
         ));
     }
     line
-}
-
-fn rebuild_slots(
-    mut commands: Commands,
-    bench: Res<BenchState>,
-    reports: Option<Res<crate::anim_watch::BenchReports>>,
-    plots: Option<Res<crate::anim_plots::BenchPlots>>,
-    exclude: Option<Res<AdoptExclude>>,
-    panes: Query<Entity, With<SlotPane>>,
-    // **The bench's ink, from the editor's skin** (UI-02, #210).
-    skin: Option<Res<bevy_gooey::GooeySkin>>,
-) {
-    let BenchInk { read, quiet, danger, accent, rest, label, on: row_selected } =
-        BenchInk::of(skin.as_deref());
-    let names = bench.names();
-    let rig = names
-        .get(bench.selected)
-        .and_then(|n| bench.rigs.as_ref().and_then(|r| r.get(n)));
-    let excluded = names
-        .get(bench.selected)
-        .zip(exclude.as_ref())
-        .map(|(n, e)| e.for_rig(n))
-        .unwrap_or_default();
-    // Reports are keyed by rig NAME, so this lookup can never pair a slot table with another
-    // rig's measurements — the race the old per-selection index cache had to guard against.
-    // `None` simply means the queue has not reached this rig yet.
-    let report = names
-        .get(bench.selected)
-        .and_then(|n| reports.as_ref().and_then(|r| r.by_rig.get(*n)));
-    for pane in &panes {
-        commands.entity(pane).despawn_related::<Children>();
-        commands.entity(pane).with_children(|p| {
-            // **The project-wide summary** — every rig's verdict at a glance, worst first in the
-            // reader's eye because only the offenders get a rail. One keystroke reproduces what CI
-            // sees, which is what makes a red build cheap instead of mysterious.
-            if bench.view == View::All {
-                let names = bench.names();
-                let (mut ok, mut note, mut bad, mut pending) = (0usize, 0usize, 0usize, 0usize);
-                for n in &names {
-                    match reports.as_ref().and_then(|r| r.by_rig.get(*n)).map(|r| r.worst) {
-                        None => pending += 1,
-                        Some(Level::Ok) => ok += 1,
-                        Some(Level::Note) => note += 1,
-                        Some(Level::Bad) => bad += 1,
-                    }
-                }
-                p.spawn((
-                    Text::new(format!(
-                        "{bad} bad, {note} with notes, {ok} ok{}",
-                        if pending > 0 {
-                            format!(", {pending} measuring...")
-                        } else {
-                            String::new()
-                        }
-                    )),
-                    TextColor(if bad > 0 { danger } else { read }),
-                    crate::chrome::typed(crate::chrome::text::BODY),
-                ));
-                for (ix, n) in names.iter().enumerate() {
-                    let Some(report) = reports.as_ref().and_then(|r| r.by_rig.get(*n)) else {
-                        continue;
-                    };
-                    if report.worst == Level::Ok {
-                        continue;
-                    }
-                    // The one severity rail, through the one map — this used to be a 3 px dialect
-                    // whose every non-blocking verdict rendered LABEL, so "worth checking" here and
-                    // "worth checking" on the Tiles findings wore different inks (unified
-                    // 2026-08-17). `rig_check`'s middle tier is worded "worth checking", so it IS
-                    // the vocabulary's Warn.
-                    let (tint, word) = crate::chrome::severity_style(match report.worst {
-                        Level::Bad => blueprint_model::import::Severity::Blocking,
-                        _ => blueprint_model::import::Severity::Warn,
-                    });
-                    let first = report
-                        .findings
-                        .iter()
-                        .find(|f| f.level == report.worst)
-                        .map(|f| f.text.clone())
-                        .unwrap_or_default();
-                    crate::chrome::severity_rail(
-                        p,
-                        tint,
-                        (
-                            // A clickable severity rail, whose shape IS the finding's weight — it
-                            // goes through `chrome::severity_rail` and carries `RowRest`, so the
-                            // five states still come from `chrome::style_list_rows`.
-                            // CHROME-OK: a severity rail, not one of the three shapes.
-                            UiButton,
-                            Hovered::default(),
-                            JumpRow(ix),
-                            // The rest fill, carried so `chrome::style_list_rows` gives this rail
-                            // the same five states every row and chip has. It sensed `Hovered` and
-                            // nothing repainted it.
-                            crate::chrome::RowRest(rest),
-                            BackgroundColor(rest),
-                        ),
-                    )
-                    .with_children(|row| {
-                        row.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Row.class()))
-                        .with_children(|head| {
-                            head.spawn((
-                                Text::new((*n).to_owned()),
-                                TextColor(read),
-                                crate::chrome::typed(crate::chrome::text::BODY),
-                            ));
-                            head.spawn((
-                                Text::new(word),
-                                TextColor(tint),
-                                crate::chrome::typed(crate::chrome::text::HINT),
-                            ));
-                        });
-                        row.spawn((
-                            Text::new(first),
-                            TextColor(quiet),
-                            crate::chrome::typed(crate::chrome::text::HINT),
-                        ));
-                    });
-                }
-                return;
-            }
-
-            let Some(rig) = rig else {
-                p.spawn((
-                    Text::new("no rig selected"),
-                    TextColor(quiet),
-                    crate::chrome::typed(crate::chrome::text::BODY),
-                ));
-                return;
-            };
-            // **The path breaks at a letter** (#733's follow-up): `characters/0.glb` is one token to Bevy's
-            // word-boundary break, so a left dock squeezed to its floor laid it 59.4 design px past a 132.9-px
-            // content box at text 150% (`a_panel_census_at_five_scales_over_populated_content`'s `scale 1 text 1.5`
-            // cell, and the `left pane` cell with it) — and a rig's file name is not bounded by anything the sheet
-            // could reserve room for. This is the crate's standing answer to an unbreakable token: the same
-            // `WordOrCharacter` [`crate::chrome::body`], [`crate::chrome::section`] and [`crate::chrome::row_value`]
-            // carry, so the box wraps instead of drawing over its own border.
-            p.spawn((
-                Text::new(rig.mesh.clone()),
-                TextColor(accent),
-                crate::chrome::typed(crate::chrome::text::BODY),
-                TextLayout::new(Justify::Left, LineBreak::WordOrCharacter),
-            ));
-            // **The staged figure's controls, directly under the rig they belong to.**
-            //
-            // These were the pane's last block — below the slot table, the plot legend, three
-            // charts, the hover readout and the top-down trace. They are the one part of this pane
-            // an author *drives* rather than reads: which clip is soloed, what is in the mix, where
-            // the scrub sits. Everything they were buried under is a report about the choice they
-            // make here, so the choice goes first and the evidence follows it.
-            crate::anim_stage::spawn_chips(
-                p,
-                rig,
-                BenchInk { read, quiet, danger, accent, rest, label, on: row_selected },
-            );
-            // **The provenance line** — is the recorded measurement about the file on disk? A
-            // standing fact about the rig, so it sits with the mesh path rather than among the
-            // findings, and STALE is the one word here allowed to shout.
-            match report {
-                None => {
-                    p.spawn((
-                        Text::new("measuring..."),
-                        TextColor(quiet),
-                        crate::chrome::typed(crate::chrome::text::HINT),
-                    ));
-                }
-                Some(report) => {
-                    if let Some(st) = report.staleness {
-                        let date = report.date.as_deref().unwrap_or("an unknown date");
-                        let (line, colour) = match st {
-                            Staleness::NeverMeasured => ("never measured".to_owned(), quiet),
-                            Staleness::Current => (format!("measured {date}, current"), quiet),
-                            Staleness::Stale => {
-                                (format!("STALE: asset changed since {date}"), danger)
-                            }
-                        };
-                        p.spawn((
-                            Text::new(line),
-                            TextColor(colour),
-                            crate::chrome::typed(crate::chrome::text::HINT),
-                        ));
-                        for d in &report.diff {
-                            // One panel inset of indent — `PAD`, not a bare 12, so the provenance
-                            // block steps in by the same unit the panel does. An empty `cell` is how a
-                            // row begins with a gap, and it is gooey's own: a text node with a margin
-                            // was the last raw `Node` in this file's provenance block (UI-58, #244).
-                            p.spawn(((bevy_gooey::row(0.0), crate::chrome::Gap::Row.class()), TextColor(danger))).with_children(|row| {
-                                row.spawn(bevy_gooey::cell(indent_cell()));
-                                row.spawn((
-                                    Text::new(d.clone()),
-                                    TextColor(danger),
-                                    crate::chrome::typed(crate::chrome::text::HINT),
-                                ));
-                            });
-                        }
-                    }
-                }
-            }
-            for (i, slot) in rig.slots.iter().enumerate() {
-                let (kind, detail) = match slot.playback {
-                    Playback::Free { speed } => ("free", format!("x{speed:.2}")),
-                    Playback::OneShot { speed } => ("once", format!("x{speed:.2}")),
-                    Playback::Gait {
-                        duration,
-                        phase_offset,
-                        cycle_distance,
-                    } => (
-                        "gait",
-                        match slot.tolerance {
-                            // An explicit tolerance is a decision; it reads beside the number it
-                            // governs.
-                            Some(t) => format!(
-                                "{duration:.3}s  ph {phase_offset:+.3}  {cycle_distance:.3}m +-{:.0}%",
-                                t * 100.0
-                            ),
-                            None => format!(
-                                "{duration:.3}s  ph {phase_offset:+.3}  {cycle_distance:.3}m"
-                            ),
-                        },
-                    ),
-                };
-                // **The legend wraps** (#596): four gait chips on one non-wrapping row measured 346 px in a 324 px
-                // column, so the last one drew 22 px past the panel's own edge. Every other wrapping row in the
-                // editor says the same thing this way (`chrome::wrapping_row`, and the bare gooey rows at
-                // `editor.rs`'s palette headings and `project_page.rs`'s guide grid).
-                p.spawn((
-                    bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { wrap: Some(FlexWrap::Wrap), ..default() }),
-                    crate::chrome::Gap::Row.class(),
-                ))
-                .with_children(|row| {
-                    // **A `cell` is the two fixed columns** (UI-58, #244). Its width is in body text
-                    // sizes, so the column keeps its share of the row as the person enlarges the type
-                    // — which is the thing the old fixed pixel column was standing in for, and the
-                    // reason a 52 px column wrapped "0 - clip 14" onto two lines and made a ten-slot
-                    // rig unreadable. The width is `slot_cell()`'s: `SLOT_CHARS` (11) glyphs of
-                    // `chrome::body_char_w` (6.6 px at the 11 px body) over that body, about 6.6 body
-                    // sizes and 72.6 px at the shipped type size. A cell cuts what does not fit
-                    // rather than overlapping its neighbour, which is the `NoWrap` this used to carry.
-                    row.spawn(bevy_gooey::cell(slot_cell())).with_children(|cell| {
-                        cell.spawn((
-                            Text::new(format!("{i} - clip {}", slot.clip)),
-                            TextColor(label),
-                            crate::chrome::typed(crate::chrome::text::LABEL),
-                        ));
-                    });
-                    row.spawn(bevy_gooey::cell(kind_cell())).with_children(|cell| {
-                        cell.spawn((
-                            Text::new(kind.to_owned()),
-                            // A gait is the only kind carrying measured numbers, so it is the only one
-                            // worth picking out of the column.
-                            TextColor(if kind == "gait" { accent } else { quiet }),
-                            crate::chrome::typed(crate::chrome::text::LABEL),
-                        ));
-                    });
-                    row.spawn((
-                        Text::new(detail),
-                        TextColor(read),
-                        // **The value, not the label** — this is the measured number the author came
-                        // to the bench to check. The audit found this pairing rendered inverted,
-                        // the declared half larger than the measured one.
-                        crate::chrome::typed(crate::chrome::text::BODY),
-                    ));
-                    // The transient adopt-exclude chip — gaits only, since adopt writes nothing
-                    // else. The durable form is `keep:` in the manifest; this is "not this once".
-                    // The chip's inset, like every other chip (its 4/1 was the last padding outlier;
-                    // unified 2026-08-17 against the sheet's `.chrome-chip` rule), keeping its quieter
-                    // 9 px word.
-                    if matches!(slot.playback, Playback::Gait { .. }) {
-                        crate::chrome::chip(
-                            row,
-                            SkipChip(i),
-                            "skip",
-                            crate::chrome::text::HINT,
-                            if excluded.contains(&i) { read } else { quiet },
-                            if excluded.contains(&i) { row_selected } else { rest },
-                            Color::NONE,
-                        );
-                    }
-                });
-                // **One sub-line per slot, not three.** The note, the asset's own clip name
-                // (which is what makes the LEFTWARD mismatch self-evidencing rather than
-                // folklore), and a kept-reason each used to be their own line — on a ten-slot rig
-                // that is twenty lines of annotation around ten of data. Joined with an ASCII
-                // separator; the line wraps if it must.
-                let asset_name = report
-                    .and_then(|r| r.clip_names.get(slot.clip))
-                    .and_then(Option::as_deref);
-                let mut sub: Vec<String> = Vec::new();
-                if let Some(note) = &slot.note {
-                    sub.push(note.clone());
-                }
-                if let Some(name) = asset_name {
-                    sub.push(format!("asset: {name}"));
-                }
-                if let Some(reason) = &slot.keep {
-                    sub.push(format!("kept: {reason}"));
-                }
-                if !sub.is_empty() {
-                    p.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Row.class())).with_children(|row| {
-                        row.spawn(bevy_gooey::cell(slot_cell()));
-                        // **The note wraps inside the row and breaks a long word at a letter** (#535): a bare `Text` kept a 50-character
-                        // clip name's whole width, laid out 162 px past the ANIMATION panel's content box at the capture's scale.
-                        crate::chrome::fill_text(row, sub.join(" | "), quiet, crate::chrome::text::HINT);
-                    });
-                }
-                // **A slot the asset cannot supply is drawn and says why** (#679): the row above
-                // used to be the whole of the slot, so a `clip: 3` on a three-clip mesh read as a
-                // slot with no name and no curve, and nothing said a clip was missing.
-                if let Some(why) = a_clip_that_cannot_resolve(slot, i, report) {
-                    p.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Row.class())).with_children(|row| {
-                        row.spawn(bevy_gooey::cell(slot_cell()));
-                        crate::chrome::fill_text(row, why, danger, crate::chrome::text::HINT);
-                    });
-                }
-                // **Declared above, measured below** — the module's own promise, kept structurally
-                // rather than buried in finding prose. Only gaits carry measured numbers.
-                if matches!(slot.playback, Playback::Gait { .. })
-                    && let Some(r) = report
-                    && let Some(m) = r.slots.iter().find(|m| m.slot == i)
-                {
-                    let skate = r.skates.iter().find(|s| s.slot == i);
-                    let mut line = slot_measured_line(m, skate, rig.scale);
-                    if excluded.contains(&i) {
-                        line.push_str(" | excluded from adopt");
-                    }
-                    p.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Row.class())).with_children(|row| {
-                        row.spawn(bevy_gooey::cell(slot_cell()));
-                        crate::chrome::fill_text(row, line, quiet, crate::chrome::text::HINT);
-                    });
-                }
-            }
-
-            // **Measured against the asset, under the table it is measuring.** A finding with no
-            // fix is a finding that gets read once, so each says what to do — and a finding that
-            // says "fine" earns one line for ALL of them, not one each: the alert-fatigue rule the
-            // tolerance policy already cites. Every Note and Bad still prints in full.
-            let findings = report.map(|r| r.findings.as_slice()).unwrap_or_default();
-            if !findings.is_empty() {
-                // A real `section`, like "PLOTS" thirty lines down — two heading styles in one
-                // pane was the 2026-08-17 audit's clearest type drift.
-                crate::chrome::section(p, "MEASURED");
-                let ok = findings.iter().filter(|f| f.level == Level::Ok).count();
-                // **Each line wraps in a row of its own and breaks a long word at a letter** (#535), as the slot sub-lines above do.
-                if ok > 0 {
-                    p.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Row.class())).with_children(|row| {
-                        crate::chrome::fill_text(row, format!("{ok} measurement(s) agree with the manifest"), quiet, crate::chrome::text::HINT);
-                    });
-                }
-                for f in findings.iter().filter(|f| f.level != Level::Ok) {
-                    let ink = match f.level {
-                        Level::Note => label,
-                        _ => danger,
-                    };
-                    p.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Row.class())).with_children(|row| {
-                        crate::chrome::fill_text(row, f.text.clone(), ink, crate::chrome::text::HINT);
-                    });
-                }
-            }
-
-            // **The plots**, under the findings they explain — a scalar verdict says a problem
-            // exists; the curves say where in the cycle it lives. The images are the stable
-            // handles `render_plots` repaints; captions and legends are Text nodes, never pixels,
-            // per the ASCII-only rule.
-            let has_curves = report.is_some_and(|r| !r.curves.is_empty());
-            if let (true, Some(plots)) = (has_curves, plots.as_ref()) {
-                crate::chrome::section(p, "PLOTS");
-                // The legend: which color is which gait slot, labelled by the asset's clip name
-                // when it has one.
-                p.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Row.class()))
-                .with_children(|legend| {
-                    // The same rank walk `render_plots` colors by: gait slots when the rig has
-                    // any, else every free slot — lockstep or the legend lies.
-                    let mut rank = 0usize;
-                    for (i, slot) in rig.slots.iter().enumerate() {
-                        let plotted = match slot.playback {
-                            Playback::Gait { .. } => true,
-                            Playback::Free { .. } => !rig.has_gaits(),
-                            _ => false,
-                        };
-                        if !plotted {
-                            continue;
-                        }
-                        // **A chip whose curve is missing says why** (#679): the legend is the
-                        // plots' key, so a colour with no curve under it is the one place a reader
-                        // notices the slot went unplotted, and it must not have to guess.
-                        let label = match a_clip_that_cannot_resolve(slot, i, report) {
-                            Some(why) => format!("{i} {why}"),
-                            None => report
-                                .and_then(|r| r.clip_names.get(slot.clip))
-                                .and_then(Option::as_deref)
-                                .map(|n| format!("{i} {n}"))
-                                .unwrap_or_else(|| format!("{i} clip {}", slot.clip)),
-                        };
-                        legend.spawn((
-                            Text::new(label),
-                            TextColor(crate::anim_plots::slot_ui_color(rank)),
-                            crate::chrome::typed(crate::chrome::text::HINT),
-                        ));
-                        rank += 1;
-                    }
-                });
-                let charts = [
-                    ("foot height / phase (contact ticks below; dim = measured, G)", &plots.height),
-                    ("foot speed / phase (m/s; stance should sit flat; dim = measured, G)", &plots.speed),
-                    ("root drift / phase (m; red line = in-place limit)", &plots.drift),
-                ];
-                for (caption, handle) in charts {
-                    // **A caption over its plot, as a column** (UI-58, #244): `column`'s gap is the
-                    // spacing step, where the caption carried a top margin of its own.
-                    p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Row.class())).with_children(|chart| {
-                        chart.spawn((
-                            Text::new(caption),
-                            TextColor(label),
-                            crate::chrome::typed(crate::chrome::text::HINT),
-                        ));
-                        // **The plot and its hover readout, in an `overlay`** — gooey's own stacked
-                        // box, which puts every later child over its first, filling it. The overlay is
-                        // the cursor's surface: `image_box` takes no pointer (every picture in the
-                        // crate is `Pickable::IGNORE`), so `RelativeCursorPosition` and `Hovered` go on
-                        // the host that reads them, which is the line gooey's `image_box` doc gives.
-                        let size = Vec2::new(crate::anim_plots::show_w(), crate::anim_plots::SHOW_PLOT_H);
-                        chart
-                            .spawn((
-                                bevy_gooey::overlay(),
-                                bevy::ui::RelativeCursorPosition::default(),
-                                Hovered::default(),
-                                crate::anim_plots::PhasePlotNode,
-                            ))
-                            .with_children(|plot| {
-                                plot.spawn(bevy_gooey::image_box(handle.clone(), size));
-                                plot.spawn(bevy_gooey::image_box(plots.hover.clone(), size));
-                            });
-                    });
-                }
-                // The hover readout — per-slot values at the cursor's phase, written by
-                // `drive_plot_hover`.
-                p.spawn((
-                    Text::new(String::new()),
-                    TextColor(quiet),
-                    crate::chrome::typed(crate::chrome::text::HINT),
-                    crate::anim_plots::PlotReadout,
-                ));
-                p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Row.class())).with_children(|trace| {
-                    trace.spawn((
-                        Text::new("top-down trace (fwd = up; arrow = declared cycle along measured travel; dim arrow = measured, G)"),
-                        TextColor(label),
-                        crate::chrome::typed(crate::chrome::text::HINT),
-                    ));
-                    trace.spawn(bevy_gooey::image_box(
-                        plots.trace.clone(),
-                        Vec2::new(crate::anim_plots::show_w(), crate::anim_plots::SHOW_TRACE_H),
-                    ));
-                });
-            }
-
-        });
-    }
-}
-
-/// The running commentary, and the block above it.
-///
-/// **The colour rule is gone rather than fixed.** It read `bench.rigs.is_none() && bench.loaded` —
-/// a fact about whether a *file* had parsed, standing in for whether the *sentence* was bad news. So
-/// `NOT WRITTEN:` from a failed adopt drew in the same grey as `adopted` whenever `rigs.yaml` had
-/// loaded, which is every session in which anyone gets far enough to adopt anything. The write site
-/// says which it is now (`crate::chrome::Status`), and this line is only ever the receipt.
-fn refresh_line(
-    bench: Res<BenchState>,
-    mut lines: Query<(&mut Text, &mut TextColor), With<BenchLine>>,
-    // **The line's ink, from the editor's skin** (UI-02, #210).
-    skin: Option<Res<bevy_gooey::GooeySkin>>,
-) {
-    if !bench.is_changed() {
-        return;
-    }
-    let quiet = BenchInk::of(skin.as_deref()).quiet;
-    for (mut text, mut colour) in &mut lines {
-        if text.0 != bench.status.note_text() {
-            text.0 = bench.status.note_text().to_owned();
-        }
-        if colour.0 != quiet {
-            colour.0 = quiet;
-        }
-    }
 }
 
 /// **The writer, proven against a disposable copy of the real project.** The model is

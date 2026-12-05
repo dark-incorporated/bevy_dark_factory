@@ -15,31 +15,19 @@
 //! one place.
 
 use bevy::prelude::*;
-use bevy_gooey::{Activate, button, observe};
+use bevy_gooey::{ViewApp as _, ViewCall, ViewRoot, ViewSet};
+use serde_json::{Value, json};
 
 use crate::editor::EditorState;
 use crate::project::{OpenMap, Project};
 use crate::undo_ask::{self, PendingAsk};
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
-/// **The block's container for these rows**, spawned by [`crate::night_shift::spawn_the_block`].
-#[derive(Component)]
+/// **The block's container for these rows**: a node of [`crate::night_shift`]'s view, which mounts the rows' own view in it
+/// (`src/views/undo_ask_view.yaml`).
+#[derive(Component, Default)]
 pub struct UndoAskRows;
-
-/// One drawn row: the question about this change.
-#[derive(Component)]
-pub struct UndoAskRow {
-    /// The change the question is about.
-    pub target: String,
-}
-
-/// **An answer's button**: which change, and which answer it gives.
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
-pub struct UndoAskButton {
-    /// The change the question is about.
-    pub target: String,
-    /// [`undo_ask::YES`] or [`undo_ask::NO`].
-    pub answer: &'static str,
-}
 
 /// **What the rows follow**: the log's stamp when it was last read, the questions it held, and the answers pressed and not yet written.
 #[derive(Resource, Default)]
@@ -50,18 +38,68 @@ pub struct UndoAsks {
     answers: Vec<(String, &'static str)>,
 }
 
-/// What a container last drew, so an unchanged list is not respawned.
-#[derive(Component, PartialEq)]
-struct Drawn(Vec<PendingAsk>);
+/// The view the rows are drawn from.
+const ROWS_VIEW: &str = "undo_ask_view";
 
-/// **The plugin**: the three systems, in the order an answer travels.
+/// **What the module says in Rust**: the status line's refusal. The rows' own words are the view's.
+const CANNOT_ANSWER: Word = Word("undo_ask_view.cannot_answer(why)");
+const REQUIRED_WORDS: &[Word] = &[CANNOT_ANSWER];
+
+/// **The plugin**: the systems, in the order an answer travels, the rows' source and the verb that answers.
 pub struct UndoAskViewPlugin;
 
 impl Plugin for UndoAskViewPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<UndoAsks>()
-            .add_systems(Update, (write_the_answers, read_the_log, follow_the_rows).chain());
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(REQUIRED_WORDS);
+        app.view_mark::<UndoAskRows>("undo_ask_view_rows");
+        app.add_view_source("undo_ask_view_asks", asks_state);
+        app.add_view_verb("undo_ask_view_answer", answer);
+        app.init_resource::<UndoAsks>().add_systems(
+            Update,
+            (write_the_answers, read_the_log, mount_the_rows.after(crate::view_host::sync_views).before(ViewSet::Bind)).chain(),
+        );
     }
+}
+
+/// **Mount the rows' view in each container the block spawns**, from `Update` after the views are read: a root spawned before any view
+/// is read is never built. The view's column is the container's one child.
+fn mount_the_rows(mut commands: Commands, containers: Query<Entity, Added<UndoAskRows>>) {
+    for container in &containers {
+        commands.spawn((ViewRoot { view: ROWS_VIEW.to_owned() }, crate::agent_marks::mount_node(), ChildOf(container)));
+    }
+}
+
+/// **What the rows read**: a row per question, each with its table.
+fn asks_state(asks: Res<UndoAsks>) -> Value {
+    let rows: Vec<Value> = asks
+        .pending
+        .iter()
+        .map(|ask| {
+            let lines: Vec<Value> = ask
+                .table
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(n, line)| json!({ "n": n, "id": line.operation_id, "op": line.op, "who": line.who, "said": line.said }))
+                .collect();
+            json!({ "target": ask.target, "question": ask.question, "has_question": !ask.question.is_empty(), "no_question": ask.question.is_empty(), "lines": lines })
+        })
+        .collect();
+    json!({ "rows": rows })
+}
+
+/// **An answer's button was pressed**: the answer is queued, and [`write_the_answers`] writes it.
+fn answer(call: In<ViewCall>, mut asks: ResMut<UndoAsks>) -> Result<(), String> {
+    let target = call.args.get("target").and_then(Value::as_str).ok_or("the answer names no change")?.to_owned();
+    let answer = match call.args.get("answer").and_then(Value::as_str) {
+        Some(undo_ask::YES) => undo_ask::YES,
+        Some(undo_ask::NO) => undo_ask::NO,
+        other => return Err(format!("`{other:?}` is not an answer to the agent's question")),
+    };
+    asks.answers.push((target, answer));
+    Ok(())
 }
 
 /// **Write the answers pressed**, each as a person's `undo_answer`, and ask for the log to be read again.
@@ -70,6 +108,7 @@ fn write_the_answers(
     project: Option<Res<Project>>,
     open: Option<ResMut<OpenMap>>,
     state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     if asks.answers.is_empty() {
         return;
@@ -92,7 +131,7 @@ fn write_the_answers(
         }
         let said = match outcome {
             Ok(crate::ops::Applied::Done { outcome, .. }) => outcome.summary,
-            Ok(crate::ops::Applied::Refused(e)) | Err(e) => format!("cannot answer the agent: {}", e.0),
+            Ok(crate::ops::Applied::Refused(e)) | Err(e) => words.format(CANNOT_ANSWER, &[("why", e.0.as_str())]),
         };
         if let Some(state) = state.as_deref_mut() {
             state.status.note(said);
@@ -122,64 +161,4 @@ fn read_the_log(project: Option<Res<Project>>, mut asks: ResMut<UndoAsks>, conta
     if asks.pending != now {
         asks.pending = now;
     }
-}
-
-/// **A row per question**, each with its table and its two answers.
-fn follow_the_rows(
-    mut commands: Commands,
-    asks: Res<UndoAsks>,
-    lists: Query<(Entity, Option<&Drawn>), With<UndoAskRows>>,
-    rows: Query<Entity, With<UndoAskRow>>,
-) {
-    for (list, drawn) in &lists {
-        if drawn.is_some_and(|d| d.0 == asks.pending) {
-            continue;
-        }
-        for row in &rows {
-            commands.entity(row).try_despawn();
-        }
-        commands.entity(list).insert(Drawn(asks.pending.clone())).with_children(|list| {
-            for ask in &asks.pending {
-                spawn_a_row(list, ask);
-            }
-        });
-    }
-}
-
-fn spawn_a_row(list: &mut ChildSpawnerCommands, ask: &PendingAsk) {
-    list.spawn((
-        UndoAskRow { target: ask.target.clone() },
-        Name::new(format!("undo ask {}", ask.target)),
-        (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class()),
-    ))
-    .with_children(|row| {
-        let said = if ask.question.is_empty() { "The agent asks to take back this change." } else { ask.question.as_str() };
-        row.spawn((
-            Text::new(said),
-            TextColor(crate::chrome::ink().text),
-            crate::chrome::typed(crate::chrome::text::BODY),
-            crate::chrome::text_keeps_its_width(),
-            TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-        ));
-        // The table: each line the undo would take, and who made it.
-        for line in &ask.table.rows {
-            row.spawn((
-                Text::new(format!("{}  {}  by {}  {}", line.operation_id, line.op, line.who, line.said)),
-                TextColor(crate::chrome::ink().dim),
-                crate::chrome::typed(crate::chrome::text::LABEL),
-                crate::chrome::text_keeps_its_width(),
-                TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-            ));
-        }
-        crate::chrome::rigid_row(row, Some(crate::chrome::Gap::Tight), AlignItems::Stretch).with_children(|buttons| {
-            for (words, answer) in [("Yes, take it back", undo_ask::YES), ("No, leave it", undo_ask::NO)] {
-                let target = ask.target.clone();
-                buttons.spawn((
-                    button(words),
-                    UndoAskButton { target: target.clone(), answer },
-                    observe(move |_: On<Activate>, mut asks: ResMut<UndoAsks>| asks.answers.push((target.clone(), answer))),
-                ));
-            }
-        });
-    });
 }

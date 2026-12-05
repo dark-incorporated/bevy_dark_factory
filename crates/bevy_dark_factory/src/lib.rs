@@ -43,10 +43,12 @@
 
 pub mod activity_bar;
 pub mod agent_guide;
+pub mod agent_marks;
 pub mod anim_cache;
 pub mod anim_plots;
 pub mod anim_stage;
 pub mod anim_tab;
+pub mod anim_view;
 pub mod anim_watch;
 pub mod args;
 #[cfg(feature = "asset_spike")]

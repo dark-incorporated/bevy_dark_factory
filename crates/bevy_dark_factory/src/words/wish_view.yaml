@@ -1,0 +1,18 @@
+version: 1
+words:
+  tool: "TOOL"
+  open: "Open on GitHub"
+  discard: "Discard"
+  keep: "Keep"
+  show_page: "Show the page"
+  answered_wish: "you {state} it"
+  github_did_not_open: "GitHub did not open: {note}"
+  taken_out: "(taken out)"
+  opening: "opening {title} on GitHub{left_out}"
+  opened: "opened {title} on GitHub{left_out}"
+  discarded_wish: "discarded {title}"
+  discarded_lesson: "discarded `{title}`"
+  kept_lesson_allowed: "kept the lesson, and allowed the guide it is in"
+  kept_lesson_waiting: "kept the lesson; the guide is still waiting to be allowed"
+  kept_change: "kept the change: {summary}"
+  discarded_change: "discarded the change to {path}"

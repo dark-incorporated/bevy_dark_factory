@@ -1,0 +1,5 @@
+version: 1
+words:
+  row: "{what}  ·  {who}"
+  more: "and {count} more"
+  undo_step: "Undo step"

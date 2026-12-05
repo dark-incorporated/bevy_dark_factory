@@ -1,0 +1,7 @@
+version: 1
+words:
+  question_default: "The agent asks to take back this change."
+  table_line: "{id}  {op}  by {who}  {said}"
+  yes: "Yes, take it back"
+  no: "No, leave it"
+  cannot_answer: "cannot answer the agent: {why}"

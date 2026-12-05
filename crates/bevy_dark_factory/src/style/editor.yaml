@@ -221,6 +221,8 @@ rules:
   ".editor-category-header": {gap: !Step 1, margin: {top: !Step 1}, padding: {x: !Px 6, y: !Step 0}}
   ".editor-fold-mark": {width: !Px 16}
   ".anim-rig-bench": {gap: !Px 25}
+  # **The animation bench's inspector** (HC-26, #793), drawn from `src/views/anim_detail.yaml`: the panel's title stands a row step above what follows it, as `chrome::title` did.
+  ".anim-detail-title": {margin: {bottom: !Step 1}}
   ".console-pills": {gap: !Px 25}
   ".badge-cluster": {gap: !Step 0}
   ".badge-cluster-labelled": {padding: {x: !Px 6, y: !Step 0}}
@@ -235,6 +237,8 @@ rules:
   ".launcher-home-measure": {width: !Px 380, max_width: !Px 380}
   ".launcher-home-body": {min_height: !Px 0}
   ".chrome-update-bar": {width: !Px 216, height: !Px 6}
+  # The update controls at the end of the chrome bar keep the bar's own step between the button and the download bar.
+  ".chrome-update-row": {gap: !Step 3}
   ".launcher-page": {padding: !Step 2, gap: !Step 3}
   # **The project page** (HC-22, #789), drawn from `src/views/project_*.yaml`: what the hand-built page wrote as `Spacing`, `Sizing` and a card's
   # gap are rules now. A block of cards or rows stands a row step in from the section's title; a card is `CARD_PX` wide (184), its lines a tight
@@ -246,6 +250,7 @@ rules:
   ".project-page-card-line": {margin: {bottom: !Step 0}}
   ".project-page-badge": {max_width: !Percent 100}
   ".project-workspace-title": {margin: {bottom: !Step 1}}
+  ".agent-view-title": {margin: {bottom: !Step 1}}
   ".terminal-bar": {gap: !Step 0, padding: {x: !Step 2}}
   ".terminal-float": {gap: !Step 0, padding: !Step 0}
   ".tiles-mesh-detail-note-field": {margin: {bottom: !Step 1}}

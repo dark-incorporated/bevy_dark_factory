@@ -1,0 +1,15 @@
+version: 1
+words:
+  panel_label: "AGENT"
+  history: "HISTORY"
+  none: "The agent has made no changes yet"
+  look: "Look"
+  undo: "Undo this"
+  make_task: "Make a benchmark task"
+  open_task: "Open the benchmark task"
+  hand: "{answer}: {words}"
+  no_place: "this turn named no place to look at and touched no piece"
+  no_map: "no map is open, so the map before this hand-back cannot be rebuilt: open the map it was made on"
+  took_back: "took back the agent's change `{id}`"
+  made_task: "made the benchmark task `{id}`: {rel}"
+  drafted_task: "the benchmark task `{id}` is already drafted: {rel}"

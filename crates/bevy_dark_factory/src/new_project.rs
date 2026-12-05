@@ -554,7 +554,7 @@ fn register_the_view(app: &mut App) {
     app.require_words(REQUIRED_WORDS);
 }
 
-/// The registration of [`register_the_view`], once, from whichever plugin comes first.
+/// The registration of `register_the_view`, once, from whichever plugin comes first.
 pub struct NewProjectViewPlugin;
 
 impl Plugin for NewProjectViewPlugin {
