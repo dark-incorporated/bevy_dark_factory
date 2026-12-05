@@ -152,7 +152,7 @@ impl DeclaredHold {
 
 /// **The chip naming the holder** (UX-32, #753): `None` when no note is held.
 ///
-/// It holds the sentence the chip says, made from the word [`CHIP_WORD`] (`src/words/declared_hold.yaml`), so what a test reads
+/// It holds the sentence the chip says, made from the word `CHIP_WORD` (`src/words/declared_hold.yaml`), so what a test reads
 /// and what the view draws are one text.
 #[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
 pub struct HolderChip(Option<String>);
