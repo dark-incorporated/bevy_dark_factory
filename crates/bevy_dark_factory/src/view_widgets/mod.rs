@@ -26,6 +26,7 @@ use crate::chrome::{self, FieldWidth, Gap, text};
 use crate::command_run::Chords;
 use crate::keys::Live;
 
+pub mod anim;
 pub mod project_page;
 
 /// **Why a widget is written in Rust and not as a view** (C5): one of these closed reasons, or it is a view.
@@ -52,6 +53,8 @@ pub fn register(app: &mut App) {
         furniture(&mut registry);
         // The project page's own host widgets and marks (HC-22, #789).
         project_page::register(&mut registry);
+        // The rig bench's host widget and marks (HC-26, #793).
+        anim::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);
@@ -153,6 +156,10 @@ enum InkName {
     Muted,
     RowBg,
     PanelBg,
+    /// The row that is on: a lit chip, a selected row.
+    RowSelected,
+    /// No colour at all: the edge of a chip that has none.
+    None,
 }
 
 impl InkName {
@@ -168,6 +175,8 @@ impl InkName {
             InkName::Muted => ink.muted,
             InkName::RowBg => ink.row_bg,
             InkName::PanelBg => ink.panel_bg,
+            InkName::RowSelected => ink.row_selected,
+            InkName::None => Color::NONE,
         }
     }
 }

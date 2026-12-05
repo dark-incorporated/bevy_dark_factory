@@ -976,6 +976,7 @@ mod every_compiled_chrome_file_reads_clean;
 mod every_timing_in_the_sheet_is_read;
 mod every_word_is_drawn_somewhere;
 mod patch_support;
+mod the_anim_view_reloads_live;
 mod the_chrome_is_built_from_views;
 mod the_compiled_table_is_the_checkout;
 mod the_editor_dev_feature_is_named_on_one_line;

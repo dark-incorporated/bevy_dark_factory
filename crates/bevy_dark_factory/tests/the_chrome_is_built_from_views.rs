@@ -27,10 +27,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("agent_guide.rs", 2),
     // HC-25
     ("agent_view.rs", 16),
-    // HC-26
-    ("anim_stage.rs", 9),
-    // HC-26
-    ("anim_tab.rs", 76),
     // HC-36
     ("anim_watch.rs", 1),
     // HC-36
