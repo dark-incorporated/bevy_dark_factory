@@ -413,16 +413,14 @@ pub fn follow_the_saved_layout(
     // of the workbench, and writing the workspace's layout into that one would replace the panels it
     // holds with the split that arranges the shell.
     mut docks: Query<&mut bevy_gooey::Dock, With<crate::chrome::ArrangementDock>>,
+    defaults: Option<Res<crate::chrome_defaults::ChromeDefaults>>,
 ) {
     let Some(settings) = settings else { return };
     let workspace = workspace.as_deref().copied().unwrap_or_default();
     // **This workspace's arrangement, else its own default.** The `Dock` is rebuilt in the same
     // frame a workspace is entered, so the layout on screen is the one the person left.
-    let want = settings
-        .workspace_layout
-        .get(workspace.id())
-        .cloned()
-        .unwrap_or_else(|| workspace.default_layout());
+    // **A saved layout that is the old default is not an arrangement** (HC-16, #783): see `ChromeDefaults::shown_layout`.
+    let want = crate::chrome_defaults::shown_layout(defaults.as_deref(), workspace, settings.workspace_layout.get(workspace.id()));
     for mut dock in &mut docks {
         if dock.0 != want {
             dock.0 = want.clone();

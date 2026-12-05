@@ -1421,6 +1421,7 @@ pub fn spawn_frame(
     mut commands: Commands,
     settings: Option<Res<crate::settings::EditorSettings>>,
     workspace: Option<Res<crate::workspace::Workspace>>,
+    defaults: Option<Res<crate::chrome_defaults::ChromeDefaults>>,
 ) {
     let _timed = crate::profile::door_span("chrome::spawn_frame");
     // **The workspace's own arrangement, else its default** (UI-33, #227; per workspace since
@@ -1428,10 +1429,11 @@ pub fn spawn_frame(
     // layout the editor opens on — and it is keyed by the workspace, so Map's inspector being wide
     // says nothing about Kit's.
     let workspace = workspace.as_deref().copied().unwrap_or_default();
-    let layout = settings
-        .as_deref()
-        .and_then(|s| s.workspace_layout.get(workspace.id()).cloned())
-        .unwrap_or_else(|| crate::ui::shell_layout(workspace));
+    let layout = crate::chrome_defaults::shown_layout(
+        defaults.as_deref(),
+        workspace,
+        settings.as_deref().and_then(|s| s.workspace_layout.get(workspace.id())),
+    );
     // **A bar** (G-87): a gooey row the sheet's `bar_h` tall and the window wide, its parts centred, never shrinking, its gap and its inset from each
     // end the sheet's `.chrome-bar`, with a hairline along the one side that faces the rest of the screen. Its colours are the editor's (`InkFollow`):
     // `Ground`/`BandGround` paint the fill and the theme moves them.

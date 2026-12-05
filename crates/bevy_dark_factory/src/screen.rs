@@ -791,6 +791,9 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // from the same files.
     ("bevy_dark_factory::chrome_files::ChromeFiles", Ownership::Session),
     ("bevy_dark_factory::chrome_files::ChromeVerdicts", Ownership::Session),
+    // **`Session`: the defaults the editor opens on** (`crate::chrome_defaults`, HC-16, #783): the settings and the dock layouts as the
+    // defaults files say them, and the defaults they replaced this session. The files are the process's, whichever door is open.
+    ("bevy_dark_factory::chrome_defaults::ChromeDefaults", Ownership::Session),
     // **`Session`**: which seed the running skin derives from, and the pairs the last refused one named (#754). The
     // sheet is the process's look, whichever door is open, and a door change rebuilds panels under the same skin.
     ("bevy_dark_factory::style::SeedState", Ownership::Session),

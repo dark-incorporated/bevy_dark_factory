@@ -1,0 +1,15 @@
+# The sound workspace opens on this dock layout (docs/design/hot-chrome.md C2, HC-16, #783).
+# The cue table beside the view.
+# Every panel is a shell region (inspector, viewport, place, status); a divider is a share between 0 and 1.
+version: 1
+layout: !Split
+  axis: Horizontal
+  fraction: 0.3
+  first: !Group
+    panels:
+    - inspector
+    selected: 0
+  second: !Group
+    panels:
+    - viewport
+    selected: 0
