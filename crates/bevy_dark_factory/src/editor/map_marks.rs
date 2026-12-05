@@ -15,8 +15,6 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use super::{Axis, Field};
-use crate::chrome::Control;
-use crate::keys::ControlId;
 
 /// One of the readout's value cells: the unit type that requires `Field::$field`.
 macro_rules! field_marks {
@@ -451,6 +449,11 @@ fn put_the_picker_body(mut world: DeferredWorld, HookContext { entity, .. }: Hoo
     world.commands().entity(entity).insert(crate::compose::picker::PickerBody);
 }
 
+/// **A box that takes the keyboard when it appears**: the note's text area and the data cell's field are typed into the moment they open.
+#[derive(Component, Default)]
+#[require(bevy::input_focus::AutoFocus)]
+pub(super) struct MapTakesTheKeys;
+
 /// **Register every mark of the Map's views** in the plugin that owns them.
 pub(super) fn register(app: &mut App) {
     use crate::view_host::ViewHostAppExt as _;
@@ -494,6 +497,7 @@ pub(super) fn register(app: &mut App) {
         .view_data_mark::<MapScriptRow>("map_script_row")
         .view_mark::<super::NotesList>("map_notes_list")
         .view_mark::<super::NotesEditor>("map_notes_editor")
+        .view_mark::<MapTakesTheKeys>("map_takes_the_keys")
         .view_mark::<MapSubmitButton>("map_submit_button")
         .view_mark::<MapNotesFilterButton>("map_notes_filter_button")
         .view_mark::<MapNotesSendAll>("map_notes_send_all")

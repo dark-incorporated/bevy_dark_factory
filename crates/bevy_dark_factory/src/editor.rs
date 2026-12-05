@@ -28,7 +28,7 @@ use crate::project::{OpenMap, Project};
 use crate::view::{MainCamera, cursor_ground};
 
 mod map_marks;
-mod map_view;
+pub(crate) mod map_view;
 pub(crate) use map_view::spawn_terrain_section;
 
 /// **The authoring grid, from the one place that defines it.**
@@ -1764,14 +1764,6 @@ struct DataTableSlot;
 #[derive(Component, Clone, Copy, Default)]
 struct DataCellEditor;
 
-/// The text field open over one leaf's value: which leaf, and its value when the field opened.
-#[derive(Component, Clone, Debug)]
-struct DataCellEdit {
-    file: String,
-    path: String,
-    was: String,
-}
-
 /// Column widths of the DATA table, in body text sizes (gooey's `Column::width`): a registry id such as `tuning/mob`, a leaf
 /// path such as `mob.speed`, and the value, which takes the room that is left.
 const DATA_COLUMN_FILE_W: f32 = 5.0;
@@ -1918,15 +1910,6 @@ pub struct NoteEditButton {
 #[derive(Component, Clone, Copy, Default)]
 pub struct NotesEditor;
 
-/// The text area open on one note: which note, and what its text was when the area opened.
-#[derive(Component, Clone, Debug)]
-struct NoteBodyEdit {
-    id: String,
-    was: String,
-}
-
-/// How many lines high the Notes panel's text area stands before it scrolls.
-const NOTE_BODY_ROWS: usize = 5;
 
 /// The status the Notes list is filtered to; `None` shows every note.
 #[derive(Resource, Default)]
@@ -6623,51 +6606,13 @@ fn on_script_row_click(
 
 
 /// **A row opened (Enter, or a double click) puts a text field over its value** (UI-56): the field holds the leaf's value as the file
-/// has it, and its final change writes it through `data_set` ([`write_the_cell`]).
-fn open_the_cell(
-    activated: On<bevy_gooey::RowActivated>,
-    tables: Query<&bevy_gooey::Table, With<DataTable>>,
-    editors: Query<Entity, With<DataCellEditor>>,
-    words: Res<crate::words::Words>,
-    mut commands: Commands,
-) {
+/// has it, and its final change writes it through `data_set` (`map_view::cell_changed`).
+fn open_the_cell(activated: On<bevy_gooey::RowActivated>, tables: Query<&bevy_gooey::Table, With<DataTable>>, mut editing: ResMut<map_view::CellBeingEdited>) {
     use bevy_gooey::RowSource;
     let Ok(table) = tables.get(activated.entity) else { return };
     let Some(rows) = table.source::<DataRows>() else { return };
     let Some(leaf) = (0..rows.len()).find(|row| rows.key(*row) == activated.key).map(|row| rows.0[row].clone()) else { return };
-    for editor in &editors {
-        commands.entity(editor).despawn_related::<Children>();
-        commands.entity(editor).with_children(|slot| {
-            slot.spawn((
-                crate::view_widgets::map::text_input_box(words.format(map_view::CELL_EDITOR_LABEL, &[("file", &leaf.file), ("path", &leaf.path)]), leaf.value.clone()),
-                DataCellEdit { file: leaf.file.clone(), path: leaf.path.clone(), was: leaf.value.clone() },
-                bevy::input_focus::AutoFocus,
-                bevy_gooey::observe(write_the_cell),
-            ));
-        });
-    }
-}
-
-/// **The cell's field ends its edit**: the final change (Enter, or the field losing the keys) writes the value through `data_set`,
-/// the same operation, parse and refusals the DATA field's Enter uses ([`write_data_leaf`]). Text left as it was writes nothing. The
-/// field goes either way.
-fn write_the_cell(
-    change: On<bevy_gooey::ValueChange<String>>,
-    edits: Query<&DataCellEdit>,
-    project: Option<Res<Project>>,
-    state: Option<ResMut<EditorState>>,
-    mut commands: Commands,
-) {
-    if !change.is_final {
-        return;
-    }
-    let Ok(edit) = edits.get(change.source) else { return };
-    commands.entity(change.source).despawn();
-    let Some(mut state) = state else { return };
-    if change.value.trim() == edit.was {
-        return;
-    }
-    write_data_leaf(project.as_deref(), &mut state, &edit.file, &edit.path, change.value.trim());
+    editing.0 = Some(map_view::CellValue { file: leaf.file, path: leaf.path, was: leaf.value.clone(), text: leaf.value });
 }
 
 /// **The Notes panel's actions** (#90): a row flies the camera to its note, the filter button
@@ -6681,8 +6626,7 @@ fn on_notes_click(
     leases: Query<&NoteLeaseButton>,
     op_buttons: Query<&NoteOpButton>,
     edit_buttons: Query<&NoteEditButton>,
-    editors: Query<Entity, With<NotesEditor>>,
-    mut commands: Commands,
+    editing: Option<ResMut<map_view::NoteBeingEdited>>,
     filter: Option<ResMut<NotesFilter>>,
     project: Option<ResMut<Project>>,
     open: Option<ResMut<OpenMap>>,
@@ -6715,16 +6659,8 @@ fn on_notes_click(
             state.status.problem(format!("note {} is no longer on the map", button.id));
             return;
         };
-        for editor in &editors {
-            commands.entity(editor).despawn_related::<Children>();
-            commands.entity(editor).with_children(|slot| {
-                slot.spawn((
-                    crate::view_widgets::map::text_area_box(words.format(map_view::NOTE_EDITOR_LABEL, &[("id", &note.id)]), note.text.clone(), NOTE_BODY_ROWS),
-                    NoteBodyEdit { id: note.id.clone(), was: note.text.clone() },
-                    bevy::input_focus::AutoFocus,
-                    bevy_gooey::observe(save_the_note_body),
-                ));
-            });
+        if let Some(mut editing) = editing {
+            editing.0 = Some(map_view::NoteBody { id: note.id.clone(), was: note.text.clone(), text: note.text.clone() });
         }
         state.status.note(words.format(map_view::NOTE_EDITING, &[("id", &note.id)]));
     } else if let Ok(button) = op_buttons.get(e) {
@@ -6801,33 +6737,6 @@ fn on_notes_click(
     }
 }
 
-/// **The Notes panel's text area ends its edit** (UI-55, #241): on the final change (Ctrl+Enter or Cmd+Enter, or the field losing the
-/// keys) the text goes through `note_edit`, as the ground note box's Enter does, or `note_remove` when it was emptied. Text the
-/// same as when the area opened writes nothing. The area goes either way; the list shows the saved note on its next read.
-fn save_the_note_body(
-    change: On<bevy_gooey::ValueChange<String>>,
-    edits: Query<&NoteBodyEdit>,
-    project: Option<ResMut<Project>>,
-    open: Option<ResMut<OpenMap>>,
-    state: Option<ResMut<EditorState>>,
-    mut commands: Commands,
-) {
-    if !change.is_final {
-        return;
-    }
-    let Ok(edit) = edits.get(change.source) else { return };
-    commands.entity(change.source).despawn();
-    let (Some(mut open), Some(mut state)) = (open, state) else { return };
-    let mut project = project;
-    if change.value == edit.was {
-        return;
-    }
-    if change.value.trim().is_empty() {
-        remove_note(project.as_deref_mut(), &mut open, &mut state, &edit.id);
-    } else {
-        edit_note(project.as_deref_mut(), &mut open, &mut state, &edit.id, &change.value);
-    }
-}
 
 /// What [`refresh_reload_list`] last drew, and how long ago it looked.
 #[derive(Default)]

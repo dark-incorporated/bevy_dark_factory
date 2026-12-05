@@ -63,12 +63,12 @@ const NOTE_ASK: Word = Word("map.note_ask");
 const NOTE_DONE: Word = Word("map.note_done");
 const NOTE_KEEP: Word = Word("map.note_keep");
 const NOTE_UNDO: Word = Word("map.note_undo");
-pub(super) const NOTE_EDITOR_LABEL: Word = Word("map.note_editor_label(id)");
-pub(super) const CELL_EDITOR_LABEL: Word = Word("map.cell_editor_label(file,path)");
 pub(super) const NOTE_EDITING: Word = Word("map.note_editing(id)");
 pub(super) const NOTE_FRAMED_OPS: Word = Word("map.note_framed_ops(count,op)");
 pub(super) const NOTE_FRAMED: Word = Word("map.note_framed(id,status)");
 const CHIP_FLIPPED: Word = Word("map.chip_flipped(said)");
+pub(super) const NOTE_EDITOR_LABEL: Word = Word("map.note_editor_label(id)");
+pub(super) const CELL_EDITOR_LABEL: Word = Word("map.cell_editor_label(file,path)");
 const CHANGE_CHIP: Word = Word("map.change_chip(what)");
 const LIKE_CHIP: Word = Word("map.like_chip(what)");
 const RULE: Word = Word("map_palette.rule(mark)");
@@ -109,11 +109,11 @@ const REQUIRED: &[Word] = &[
     NOTE_DONE,
     NOTE_KEEP,
     NOTE_UNDO,
-    NOTE_EDITOR_LABEL,
-    CELL_EDITOR_LABEL,
     NOTE_EDITING,
     NOTE_FRAMED_OPS,
     NOTE_FRAMED,
+    NOTE_EDITOR_LABEL,
+    CELL_EDITOR_LABEL,
     CHIP_FLIPPED,
     CHANGE_CHIP,
     LIKE_CHIP,
@@ -233,7 +233,7 @@ fn map_scripts(time: Res<Time>, words: Res<Words>, project: Option<Res<Project>>
 /// **What the DATA list last read**: the leaves of every registered file, and the refusal of a registry the loader would not read. A resource, so the source and the
 /// table the slot holds read one answer.
 #[derive(Resource, Default, Clone, PartialEq)]
-pub(super) struct DataListed {
+pub(crate) struct DataListed {
     rows: Vec<crate::ops_data::LeafRow>,
     refusal: Option<String>,
     read: bool,
@@ -665,6 +665,106 @@ fn tag_the_readouts(
     }
 }
 
+
+// ── the two editors that open over a row ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/// **The note a person is correcting in the Notes list** (UI-55, #241): which note, what its text was when the area opened and what is typed now. `None` while no area
+/// is open; the view draws its text area only while there is one (`when: map_note_editing.open`).
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub(crate) struct NoteBeingEdited(pub(super) Option<NoteBody>);
+
+/// What the Notes list's text area holds.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct NoteBody {
+    pub(super) id: String,
+    pub(super) was: String,
+    pub(super) text: String,
+}
+
+/// **The data leaf a person is correcting in the DATA table** (UI-56, #242): which leaf, its value when the field opened and what is typed now.
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub(crate) struct CellBeingEdited(pub(super) Option<CellValue>);
+
+/// What the DATA table's text field holds.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CellValue {
+    pub(super) file: String,
+    pub(super) path: String,
+    pub(super) was: String,
+    pub(super) text: String,
+}
+
+/// **`map_note_editing`**: whether the note area is open, and what it is called and holds.
+fn map_note_editing(editing: Res<NoteBeingEdited>, words: Res<Words>) -> Value {
+    match &editing.0 {
+        Some(body) => json!({ "open": true, "label": words.format(NOTE_EDITOR_LABEL, &[("id", &body.id)]), "text": body.text }),
+        None => json!({ "open": false, "label": "", "text": "" }),
+    }
+}
+
+/// **`map_cell_editing`**: whether the cell's field is open, and what it is called and holds.
+fn map_cell_editing(editing: Res<CellBeingEdited>, words: Res<Words>) -> Value {
+    match &editing.0 {
+        Some(cell) => json!({ "open": true, "label": words.format(CELL_EDITOR_LABEL, &[("file", &cell.file), ("path", &cell.path)]), "text": cell.text }),
+        None => json!({ "open": false, "label": "", "text": "" }),
+    }
+}
+
+/// **The value a verb's `on_change` carries**, and whether it is the last change (`is_final`: the focus left the box, or a chord said so).
+fn change_of(call: &ViewCall) -> Result<(String, bool), String> {
+    let value = call.args.get("value").and_then(Value::as_str).ok_or("a text box's change carries its text")?.to_owned();
+    let is_final = call.args.get("is_final").and_then(Value::as_bool).ok_or("a change says whether it is the last")?;
+    Ok((value, is_final))
+}
+
+/// **The Notes panel's text area changed** (verb `map_note_body_changed`): every change is what the area holds now; **the final change** (Ctrl+Enter or Cmd+Enter, or
+/// the field losing the keys) goes through `note_edit`, as the ground note box's Enter does, or `note_remove` when it was emptied. Text the same as when the area
+/// opened writes nothing. The area goes either way; the list shows the saved note on its next read.
+fn note_body_changed(
+    call: In<ViewCall>,
+    mut editing: ResMut<NoteBeingEdited>,
+    project: Option<ResMut<Project>>,
+    open: Option<ResMut<OpenMap>>,
+    state: Option<ResMut<EditorState>>,
+) -> Result<(), String> {
+    let (value, is_final) = change_of(&call)?;
+    let Some(body) = editing.0.as_mut() else { return Ok(()) };
+    if !is_final {
+        body.text = value;
+        return Ok(());
+    }
+    let Some(body) = editing.0.take() else { return Ok(()) };
+    let (Some(mut open), Some(mut state)) = (open, state) else { return Ok(()) };
+    let mut project = project;
+    if value == body.was {
+        return Ok(());
+    }
+    if value.trim().is_empty() {
+        remove_note(project.as_deref_mut(), &mut open, &mut state, &body.id);
+    } else {
+        edit_note(project.as_deref_mut(), &mut open, &mut state, &body.id, &value);
+    }
+    Ok(())
+}
+
+/// **The DATA cell's field changed** (verb `map_cell_changed`): the final change (Enter, or the field losing the keys) writes the value through `data_set`, the same
+/// operation, parse and refusals the DATA field's Enter uses (`write_data_leaf`). Text left as it was writes nothing. The field goes either way.
+fn cell_changed(call: In<ViewCall>, mut editing: ResMut<CellBeingEdited>, project: Option<Res<Project>>, state: Option<ResMut<EditorState>>) -> Result<(), String> {
+    let (value, is_final) = change_of(&call)?;
+    let Some(cell) = editing.0.as_mut() else { return Ok(()) };
+    if !is_final {
+        cell.text = value;
+        return Ok(());
+    }
+    let Some(cell) = editing.0.take() else { return Ok(()) };
+    let Some(mut state) = state else { return Ok(()) };
+    if value.trim() == cell.was {
+        return Ok(());
+    }
+    write_data_leaf(project.as_deref(), &mut state, &cell.file, &cell.path, value.trim());
+    Ok(())
+}
+
 /// How far above its viewport a scroll rail and an edge fade stand among the viewport's siblings: one step.
 const SCROLL_OVERLAY_Z: i32 = 1;
 
@@ -682,7 +782,7 @@ pub(super) fn register(app: &mut App) {
     crate::view_host::ensure(app);
     app.require_words(REQUIRED);
     map_marks::register(app);
-    app.init_resource::<DataListed>()
+    app.init_resource::<DataListed>().init_resource::<NoteBeingEdited>().init_resource::<CellBeingEdited>()
         .add_view_source("map_features", map_features)
         .add_view_source("map_chips", map_chips)
         .add_view_source("map_scripts", map_scripts)
@@ -690,6 +790,10 @@ pub(super) fn register(app: &mut App) {
         .add_view_source("map_plan", map_plan)
         .add_view_source("map_notes", map_notes)
         .add_view_source("map_cost_state", map_cost)
+        .add_view_source("map_note_editing", map_note_editing)
+        .add_view_source("map_cell_editing", map_cell_editing)
+        .add_view_verb("map_note_body_changed", note_body_changed)
+        .add_view_verb("map_cell_changed", cell_changed)
         .add_view_source("map_palette_state", map_palette_state)
         .add_view_verb("map_anchor_chip", anchor_chip_pressed)
         .add_systems(Update, mount_the_views.after(crate::view_host::sync_views).before(ViewSet::Bind))

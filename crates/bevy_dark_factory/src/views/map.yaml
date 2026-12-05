@@ -317,7 +317,19 @@ root:
                 - {widget: chrome_typed, id: data_none, when: map_data.none, props: {role: label, ink: dim}, text: !Word no_data_files}
                 - {widget: chrome_typed, id: data_refused, when: map_data.refused, props: {role: label, ink: danger}, text: !Bind map_data.refusal}
                 - {widget: column, id: data_table_slot, when: map_data.rows, mark: [map_data_table_slot], props: {gap: 0.0}}
-            - {widget: column, id: data_cell_editor, mark: [map_data_cell_editor], props: {gap: 0.0}}
+            - widget: column
+              id: data_cell_editor
+              mark: [map_data_cell_editor]
+              props: {gap: 0.0}
+              children:
+                # A row opened (Enter, or a double click) puts a text field over its value (UI-56); its final change writes it.
+                - widget: text_input
+                  id: data_cell
+                  when: map_cell_editing.open
+                  mark: [map_takes_the_keys]
+                  value: map_cell_editing.text
+                  on_change: {verb: map_cell_changed}
+                  text: !Bind map_cell_editing.label
         # Scripts (#105): every trigger of the open map; a row opens the terrain line to edit it.
         - widget: column
           id: scripts
@@ -407,7 +419,20 @@ root:
                   children:
                     - {widget: button, id: note_edit, when: item.is_edit, mark_bind: {map_note_edit: item.id}, text: !Word note_edit}
                     - {widget: button, id: note_lease, when: item.is_lease, mark_bind: {map_note_lease: item.lease}, text: !Bind item.label}
-            - {widget: column, id: notes_editor, mark: [map_notes_editor], props: {gap: 0.0}}
+            - widget: column
+              id: notes_editor
+              mark: [map_notes_editor]
+              props: {gap: 0.0}
+              children:
+                # The Edit button opens a text area holding the note's text under the list (UI-55); its final change saves it.
+                - widget: text_area
+                  id: note_body
+                  when: map_note_editing.open
+                  mark: [map_takes_the_keys]
+                  props: {rows: 5}
+                  value: map_note_editing.text
+                  on_change: {verb: map_note_body_changed}
+                  text: !Bind map_note_editing.label
         # Plan (E-069): what the agent means to do on this map and how far it has got.
         - widget: column
           id: plan

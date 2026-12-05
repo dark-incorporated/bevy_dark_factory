@@ -9,10 +9,6 @@
 //! - **`map_palette_filter`** is the PLACE palette's filter box: the box owns the keyboard (`FilterBox`) and its readout is the text the filter draws what is typed in
 //!   (`FilterText`). It is the palette's one host widget.
 //!
-//! Two editors are not widgets a view names: the note body's text area and the data cell's text input open on demand over the list that was pressed, in a slot of
-//! the view, and end their edit on the *final* change of the value (the focus leaving the box or a chord), which a view's `on_change` does not say (`bevy_gooey#138`
-//! gives it an `is_final`). [`text_input_box`] and [`text_area_box`] are the bundles those two observers spawn, so the editor's own file holds no constructor.
-//!
 //! The mounts ([`panel_mount`], [`bar_mount`], [`slot_mount`]) are the boxes a view is mounted in: the room a dock leaves, the chrome bar's cell, and a column.
 
 use bevy::prelude::*;
@@ -44,16 +40,6 @@ pub fn bar_mount() -> impl Bundle {
 /// **A column a section's view is mounted in**, in a panel the section is added to.
 pub fn slot_mount() -> impl Bundle {
     bevy_gooey::column(0.0)
-}
-
-/// **A text field that opens over a data cell**: gooey's `text_input`, holding the cell's value under the cell's own name.
-pub fn text_input_box(label: String, value: String) -> impl Bundle {
-    bevy_gooey::text_input(label, value)
-}
-
-/// **A text area that opens over a note**: gooey's `text_area`, `rows` high before it scrolls.
-pub fn text_area_box(label: String, value: String, rows: usize) -> impl Bundle {
-    bevy_gooey::text_area(label, value, rows)
 }
 
 /// **The history section** (E-018, UI-53, #691): gooey's own collapsible section, whose header is `title`, around the virtualised tree, then the step bar.
