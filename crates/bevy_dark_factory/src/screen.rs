@@ -1144,10 +1144,13 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // `family/bevy_siren.yaml`, and the lists and the library are this project's.
     #[cfg(feature = "bevy_siren")]
     ("bevy_dark_factory::semantic_panel::SemanticPanel", Ownership::Workspace),
-    // **`Session`, not `Door`**: the icon sheet is decoded from the binary (`icons::ATLAS_PNG`) once and
+    // **`Session`, not `Door`**: the icon sheet is decoded from the chrome file `assets/ui/icons.png` (`ChromeFiles`) once and
     // its handles live in `Assets`, which outlives a door switching. Decoding it again on every door
-    // would leak one image per switching.
+    // would leak one image per switching; a sheet saved in the checkout replaces the image under the same handle.
     ("bevy_dark_factory::toolbar::ToolbarAtlas", Ownership::Session),
+    // **`Session`: the faces waiting to replace a face a chrome file changed, and the revision of each face's file the store holds**
+    // (`crate::chrome_fonts`, HC-17, #784). The faces are the process's, whichever door is open.
+    ("bevy_dark_factory::chrome_fonts::FontSwaps", Ownership::Session),
     ("bevy_dark_factory::editor::Folded", Ownership::Workspace),
     ("bevy_dark_factory::editor::StampPicture", Ownership::Workspace),
     // **`Workspace`, except across a switch**: a leave empties the lock, but `close_the_door` keeps it

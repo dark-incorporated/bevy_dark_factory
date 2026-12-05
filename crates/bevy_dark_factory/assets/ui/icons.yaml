@@ -1,0 +1,33 @@
+# The editor's icon names, in the order of the cells of `icons.png` (docs/design/hot-chrome.md C2, HC-17, #784).
+#
+# An icon is named by the command it stands for (`edit.undo`, the id in `commands`), or by `panel.<id>` for a dock panel.
+# The sheet is `COLUMNS` cells wide, filled left to right and top to bottom, so a name's index is its place in this list.
+# `tools/ui/make_icons.py` draws the sheet from this list, and `tests/every_toolbar_command_has_an_icon.rs` reads the PNG
+# back, so a name with no art, art with no name or two glyphs drawn alike fails a test rather than showing a blank button.
+version: 1
+icons:
+- edit.undo
+- edit.redo
+- file.save
+- map.fill
+- map.remove_mode
+- map.move_mode
+- map.clone_mode
+# The piece's right-click Note still draws this icon (#709): the Note tool is gone, but the menu entry that opens the same box is not.
+- map.note
+- map.run_mode
+- map.generate
+- view.frame
+- tools.snip
+- panel.outliner
+- panel.library
+- panel.inspector
+- panel.history
+- panel.problems
+- panel.notes
+- panel.data
+- panel.night_shift
+- panel.reload
+- panel.log
+- map.place_mode
+- panel.help

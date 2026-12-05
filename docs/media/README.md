@@ -20,4 +20,4 @@ The README's and the guide's GIFs, recorded from the running editor by a storybo
 
 | File | Made by | Shows |
 |---|---|---|
-| `crates/bevy_dark_factory/assets/ui/icons.png` | `python3 tools/ui/make_icons.py` (hand-drawn from the primitives in the script; the names and order are `ICONS` in `crates/bevy_dark_factory/src/icons.rs`) | the editor's icon atlas: 22 glyphs of 16 x 16 pixels, white on transparent, 8 to a row, one for each toolbar command and dock panel; bevy_gooey's `Icon` tints them from the skin |
+| `crates/bevy_dark_factory/assets/ui/icons.png` | `python3 tools/ui/make_icons.py` (hand-drawn from the primitives in the script; the names and order are `crates/bevy_dark_factory/assets/ui/icons.yaml`) | the editor's icon atlas: 22 glyphs of 16 x 16 pixels, white on transparent, 8 to a row, one for each toolbar command and dock panel; bevy_gooey's `Icon` tints them from the skin |

@@ -34,6 +34,7 @@ use bevy::ui::{ComputedNode, InteractionDisabled, UiGlobalTransform};
 
 use crate::commands::{self, Command};
 use crate::editor::{EditorState, Tool};
+use crate::chrome_files::{self, ChromeFiles, ChromeOutcome, ChromeVerdict, ChromeVerdicts};
 use crate::icons;
 use crate::tiles::Mode;
 use crate::workspace::Workspace;
@@ -55,7 +56,9 @@ impl Plugin for ToolbarPlugin {
         if !app.is_plugin_added::<crate::command_run::CommandRunPlugin>() {
             app.add_plugins(crate::command_run::CommandRunPlugin);
         }
+        crate::chrome_files::ensure(app);
         app.add_systems(OnEnter(crate::screen::Screen::Editor), decode_the_sheet)
+        .add_systems(Update, follow_the_sheet)
         .add_systems(
             Update,
             (
@@ -180,12 +183,68 @@ pub fn shown() -> Vec<Command> {
 }
 
 /// **The icon sheet, decoded once**, so a bar with no project and no working directory still has its
-/// glyphs: the PNG is embedded in the binary ([`icons::ATLAS_PNG`]). The activity bar and the panels' help
+/// glyphs: the PNG is a chrome file (`assets/ui/icons.png`, HC-17, #784), read from [`ChromeFiles`] — the copy compiled into
+/// the binary, or in development mode the checkout's. The activity bar and the panels' help
 /// marks draw from it too, so it is decoded on every workspace, whether or not that workspace draws a bar.
+///
+/// A sheet saved in the checkout replaces the image **under the same handle** ([`follow_the_sheet`]), so every button that draws
+/// from it draws the new pixels without being spawned again.
 #[derive(Resource)]
 pub struct ToolbarAtlas {
     pub image: Handle<Image>,
     pub layout: Handle<TextureAtlasLayout>,
+    /// The revision of the sheet's file the image was decoded from.
+    pub revision: u64,
+}
+
+/// **Decode the sheet's file** as the bytes [`ChromeFiles`] holds at this revision, or say why it cannot be drawn.
+///
+/// A sheet is whole cells: [`icons::COLUMNS`] wide and as many rows as the names in `icons.yaml` need. A picture of any other
+/// size would cut the cells in the wrong places, so it is refused by its size rather than drawn.
+fn read_the_sheet(files: &ChromeFiles) -> Result<Image, String> {
+    let bytes = files.bytes(icons::SHEET_FILE).ok_or_else(|| format!("{} is not a chrome file", icons::SHEET_FILE))?;
+    let image = Image::from_buffer(
+        bytes,
+        bevy::image::ImageType::Extension("png"),
+        bevy::image::CompressedImageFormats::NONE,
+        true,
+        bevy::image::ImageSampler::default(),
+        bevy::asset::RenderAssetUsages::default(),
+    )
+    .map_err(|error| format!("the icon sheet does not decode: {error}"))?;
+    let want = icons::sheet_size();
+    if (image.width(), image.height()) != (want.x, want.y) {
+        return Err(format!(
+            "the sheet is {} x {} px; the names in {} need {} x {} ({} columns of {} px cells)",
+            image.width(),
+            image.height(),
+            icons::NAMES_FILE,
+            want.x,
+            want.y,
+            icons::COLUMNS,
+            icons::CELL
+        ));
+    }
+    Ok(image)
+}
+
+/// **The verdict on one revision of the sheet**: applied, or refused with the last good content still drawn.
+fn record_the_sheet(files: &ChromeFiles, verdicts: &mut ChromeVerdicts, revision: u64, read: &Result<Image, String>, status: Option<&mut crate::chrome::Status>) {
+    let verdict = match read {
+        Ok(_) => ChromeVerdict::new(revision, ChromeOutcome::Applied, files.bytes(icons::SHEET_FILE).map(chrome_files::sha256_hex).unwrap_or_default()),
+        Err(reason) => {
+            if let Some(status) = status {
+                status.problem(chrome_files::refusal_sentence(icons::SHEET_FILE, None, reason));
+            }
+            let live = verdicts
+                .latest(icons::SHEET_FILE)
+                .map(|v| v.live_sha.clone())
+                .or_else(|| chrome_files::compiled(icons::SHEET_FILE).map(chrome_files::sha256_hex))
+                .unwrap_or_default();
+            ChromeVerdict::new(revision, ChromeOutcome::Refused { reason: reason.clone(), line: None, waiting_on: None }, live)
+        }
+    };
+    verdicts.record(icons::SHEET_FILE, verdict);
 }
 
 /// **Decode the sheet**, on the first frame the editor screen opens: the atlas is the session's
@@ -194,29 +253,52 @@ pub fn decode_the_sheet(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
+    files: Res<ChromeFiles>,
+    mut verdicts: ResMut<ChromeVerdicts>,
     atlas: Option<Res<ToolbarAtlas>>,
 ) {
     if atlas.is_some() {
         return;
     }
-    let image = match Image::from_buffer(
-        icons::ATLAS_PNG,
-        bevy::image::ImageType::Extension("png"),
-        bevy::image::CompressedImageFormats::NONE,
-        true,
-        bevy::image::ImageSampler::default(),
-        bevy::asset::RenderAssetUsages::default(),
-    ) {
+    let revision = files.revision(icons::SHEET_FILE);
+    let read = read_the_sheet(&files);
+    record_the_sheet(&files, &mut verdicts, revision, &read, None);
+    let image = match read {
         Ok(image) => images.add(image),
-        // A sheet that will not decode is a build fault, not a runtime one: the file is in the binary.
-        // Say so once rather than spawning eleven blank buttons with no explanation.
+        // A sheet that will not read has no last good one to keep. Say so once rather than spawning eleven blank
+        // buttons with no explanation.
         Err(error) => {
-            bevy::log::error!("the toolbar's icon sheet does not decode: {error}");
+            bevy::log::error!("the toolbar's icon sheet cannot be drawn: {error}");
             return;
         }
     };
     let layout = layouts.add(icons::layout());
-    commands.insert_resource(ToolbarAtlas { image, layout });
+    commands.insert_resource(ToolbarAtlas { image, layout, revision });
+}
+
+/// **A sheet saved in the checkout reaches the toolbar** (HC-17, #784): when the sheet's file has a new revision it is decoded
+/// again and put in the store under the handle the buttons already hold. A file that does not read leaves the last good sheet
+/// drawn, and its verdict says why.
+pub fn follow_the_sheet(
+    files: Res<ChromeFiles>,
+    atlas: Option<ResMut<ToolbarAtlas>>,
+    mut images: ResMut<Assets<Image>>,
+    mut verdicts: ResMut<ChromeVerdicts>,
+    mut state: Option<ResMut<EditorState>>,
+) {
+    let Some(mut atlas) = atlas else { return };
+    let revision = files.revision(icons::SHEET_FILE);
+    if atlas.revision == revision {
+        return;
+    }
+    atlas.revision = revision;
+    let read = read_the_sheet(&files);
+    record_the_sheet(&files, &mut verdicts, revision, &read, state.as_deref_mut().map(|s| &mut s.status));
+    if let Ok(image) = read
+        && let Err(error) = images.insert(atlas.image.id(), image)
+    {
+        bevy::log::error!("the toolbar's icon sheet could not replace the one drawn: {error}");
+    }
 }
 
 /// **The bar follows the workspace** (#690): one bar in the frame while the workspace has the map's tools
