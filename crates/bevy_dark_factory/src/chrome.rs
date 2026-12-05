@@ -1178,7 +1178,7 @@ fn the_seam_takes_the_sheets_width(
 
 /// **This ground is a band's** — the chrome bar and the status bar. Painted from
 /// [`PanelFills::band`], which is the skin's `"bar_bg"` tone, through the same system that paints a
-/// panel's, so a project's skin restyles both and the editor keeps one place that decides a ground.
+/// panel's, so the compiled skin decides both and the editor keeps one place that decides a ground.
 #[derive(Component)]
 pub struct BandGround;
 
@@ -1202,8 +1202,8 @@ pub struct PanelFills {
     /// A band's ground — the status bar and the chrome bar. A skin that carries a `"bar_bg"` tone paints
     /// the bands with it; one that does not (including the editor's own, whose exact tone set is pinned
     /// by `the_skin_carries_the_editors_other_colours.rs`) falls back to `Ink::bar_bg`, which is what the
-    /// editor has always painted. So a *project's* skin can restyle the bands today without a protected
-    /// assertion moving, and the editor's own look is unchanged by construction.
+    /// editor has always painted. No person and no project restyles the bands: the editor's skin is its
+    /// compiled sheet's, and its look is unchanged by construction.
     pub band: Color,
 }
 

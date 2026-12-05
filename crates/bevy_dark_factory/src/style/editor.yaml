@@ -2,9 +2,9 @@
 #
 # Live only in an `editor_dev` build, which follows this checkout and draws an edit about a quarter of a second after the
 # save (`chrome_files::CHROME_SWEEP`), with no rebuild; a release draws the compiled copy. A theme (`theme_parchment.yaml`,
-# `theme_high_contrast.yaml`) is laid over it, then the person's `<config_dir>/Blueprint/style.yaml`, then a project's
-# `assets/blueprint/editor_style.yaml`; a later layer wins key by key. A file that does not read keeps the last good
-# one and is refused in `chrome_files::ChromeVerdicts` and on the status line.
+# `theme_high_contrast.yaml`) is laid over it, and a later layer wins key by key; no person and no project lays another over
+# these two. A file that does not read keeps the last good one and is refused in `chrome_files::ChromeVerdicts` and on the
+# status line.
 #
 # - `skin`: bevy_gooey's `GooeySkin`, the colours, the spacing/radius/type scales and the surface ladder.
 # - `metrics`: the editor's own measures — type sizes (`type`), panel widths and docks (`layout`), stacking
