@@ -516,7 +516,9 @@ pub const TOOLS: &[ToolDoc] = &[
                       an image. It reads files the editor wrote, so it needs no editor running and \
                       changes nothing. Returns how many reports there are, how many are shown, and \
                       each .json file in the folder that is not a report or has no picture, with \
-                      the reason.",
+                      the reason. With id (a report's stem, the id in the message that handed it over) the \
+                      answer is that one report whether or not it is among the newest, and its picture comes \
+                      back as the image; an id the folder does not hold is refused.",
         read_only: true,
         destructive: false,
         idempotent: true,
@@ -1037,7 +1039,8 @@ pub fn schemas() -> Value {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "How many reports to list, newest first. The default is 5."}
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "How many reports to list, newest first. The default is 5."},
+                "id": {"type": "string", "description": "One report, by its id: the stem the message that handed it over names (feedback-1794921159460). Without it, the newest `limit` reports."}
             }
         },
         "blueprint_project_feedback_list": {

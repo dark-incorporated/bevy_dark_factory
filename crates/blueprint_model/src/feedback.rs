@@ -761,6 +761,111 @@ pub mod issue {
     }
 }
 
+/// **The clock of one developer report** (`docs/design/hot-chrome.md` C7; HC-13 #780, HC-14 #781): a line for each step of the loop from
+/// the person's `Cmd+D` to their verdict, in `<stem>_clock.jsonl` beside the report's own files.
+///
+/// **The file is the one record of where a report is in the loop.** The editor that saved the report, the editor that
+/// restarted after a relaunch and the MCP server all read the same lines, so a report's state survives the editor that wrote it.
+/// A line is `{"mark": "...", "at_ms": ...}`; [`clock::Mark::Reported`] is written when the report is saved, so a report with **no clock file
+/// is one from before the clock** and is never handed to an agent: only a report that was `reported` and not yet `delivered` waits
+/// in the inbox.
+///
+/// The file's extension is `jsonl`, so [`read_reports`], which reads only `.json`, never mistakes it for a report.
+pub mod clock {
+    use std::io::Write;
+    use std::path::Path;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use serde::{Deserialize, Serialize};
+
+    /// What a report's clock file is called after its stem: `feedback-<ms>_clock.jsonl`.
+    pub const FILE_SUFFIX: &str = "_clock.jsonl";
+
+    /// **A step of the loop**, in the order a report meets them.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum Mark {
+        /// The person saved the report.
+        Reported,
+        /// The open editor development agent was handed it and said so (`editor/report_ack`).
+        Delivered,
+    }
+
+    /// **One line of a clock file.**
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct MarkLine {
+        pub mark: Mark,
+        /// When, in milliseconds since the Unix epoch.
+        pub at_ms: u64,
+    }
+
+    /// The clock file's name for the report `stem`.
+    pub fn file(stem: &str) -> String {
+        format!("{stem}{FILE_SUFFIX}")
+    }
+
+    /// **Milliseconds since the Unix epoch**, for a mark made now; `0` for a clock set before it.
+    pub fn now_ms() -> u64 {
+        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    /// **Every line of the report `stem`'s clock, in the order written.** A report with no clock file has no lines. A line that does
+    /// not read is an error naming the file and the line, never skipped: a clock that lost a line would time the loop wrong.
+    pub fn read(dir: &Path, stem: &str) -> Result<Vec<MarkLine>, String> {
+        let path = dir.join(file(stem));
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        text.lines()
+            .enumerate()
+            .filter(|(_, line)| !line.trim().is_empty())
+            .map(|(n, line)| serde_json::from_str::<MarkLine>(line).map_err(|e| format!("{}:{}: {e}", path.display(), n + 1)))
+            .collect()
+    }
+
+    /// **Add a line for `mark` at `at_ms` to the report `stem`'s clock.** A step happens once and its first time is the time, so a mark
+    /// that is already there is left as it is, and the answer says so (`false`).
+    pub fn append(dir: &Path, stem: &str, mark: Mark, at_ms: u64) -> Result<bool, String> {
+        if read(dir, stem)?.iter().any(|line| line.mark == mark) {
+            return Ok(false);
+        }
+        let path = dir.join(file(stem));
+        let mut line = serde_json::to_string(&MarkLine { mark, at_ms }).map_err(|e| format!("{}: {e}", path.display()))?;
+        line.push('\n');
+        let mut out = std::fs::OpenOptions::new().create(true).append(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        out.write_all(line.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(true)
+    }
+
+    /// **The stem of the newest report that was saved and not yet handed to an agent**, or `None`.
+    ///
+    /// Read from the clock files alone, so asking is cheap and a report from before the clock (no file) is never found. A stem sorts
+    /// as its millisecond does (`feedback-<13 digits>`), so the newest is the greatest.
+    pub fn undelivered(dir: &Path) -> Result<Option<String>, String> {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("{}: {e}", dir.display())),
+        };
+        let mut stems: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str().and_then(|name| name.strip_suffix(FILE_SUFFIX)).map(str::to_owned))
+            .collect();
+        stems.sort_unstable_by(|a, b| b.cmp(a));
+        for stem in stems {
+            let lines = read(dir, &stem)?;
+            let has = |mark| lines.iter().any(|line| line.mark == mark);
+            if has(Mark::Reported) && !has(Mark::Delivered) {
+                return Ok(Some(stem));
+            }
+        }
+        Ok(None)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

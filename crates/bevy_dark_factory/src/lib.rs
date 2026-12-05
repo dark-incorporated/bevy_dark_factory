@@ -241,6 +241,7 @@ pub mod reference_view;
 pub mod relaunch;
 pub mod reload_files;
 pub mod report;
+pub mod report_inbox;
 pub mod report_issue;
 pub mod ops_play;
 pub mod ops_notes;

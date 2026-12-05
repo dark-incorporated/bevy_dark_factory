@@ -114,24 +114,49 @@ const OMP_EXTENSION_ENTRY: &str = "index.ts";
 /// inside omp, and that the agent left its session when omp shuts down. That is how the editor can resume the session the
 /// next time it opens the project ([`crate::agent_resume`]); omp has no flag that prints its session id, and the id is the
 /// extension's to read (`ctx.sessionManager.getSessionId()`). A report the editor cannot take is said in omp's own UI.
-pub const OMP_EXTENSION_SOURCE: &str = r#"// Written by Dark Factory on every agent launch. An omp extension whose folder carries the editor's MCP server (.mcp.json), and which tells the editor which omp session its tab is in, so the editor can resume that session the next time it opens this project.
+///
+/// **For the editor development agent only** (`DARK_FACTORY_AGENT_KIND` is `editor_dev`) it also asks the editor every `REPORT_POLL_MS`
+/// (1 second) for the report the person filed with `Cmd+D` and has not been handed over (`editor/report_inbox`), hands it to omp as a
+/// user message delivered `aside` (omp starts a turn when idle and lands it at the next step boundary when busy), and then says it was
+/// handed (`editor/report_ack`): [`crate::report_inbox`]. The project's agent never asks.
+pub const OMP_EXTENSION_SOURCE: &str = r#"// Written by Dark Factory on every agent launch. An omp extension whose folder carries the editor's MCP server (.mcp.json), which tells the editor which omp session its tab is in, so the editor can resume that session the next time it opens this project, and, for the editor development agent only, hands it the reports the person files with Cmd+D.
 const port = process.env.BEVY_BRP_PORT;
 const token = process.env.DARK_FACTORY_AGENT_TOKEN;
+const kind = process.env.DARK_FACTORY_AGENT_KIND;
+// How often the editor development agent asks the editor for a report it has not been handed (src/report_inbox.rs).
+const REPORT_POLL_MS = 1000;
 
-async function tell(session: string | null): Promise<string | null> {
-	if (!port || !token) return "BEVY_BRP_PORT or DARK_FACTORY_AGENT_TOKEN is not set";
+async function ask(method: string, params: object): Promise<{ result?: any; error: string | null }> {
+	if (!port || !token) return { error: "BEVY_BRP_PORT or DARK_FACTORY_AGENT_TOKEN is not set" };
 	try {
 		const reply = await fetch(`http://127.0.0.1:${port}/`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "blueprint/agent_session", params: { token, session } }),
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
 			signal: AbortSignal.timeout(1000),
 		});
 		const body: any = await reply.json();
-		return body.error ? String(body.error.message ?? body.error) : null;
+		return body.error ? { error: String(body.error.message ?? body.error) } : { result: body.result, error: null };
 	} catch (e) {
-		return String(e);
+		return { error: String(e) };
 	}
+}
+
+async function tell(session: string | null): Promise<string | null> {
+	return (await ask("blueprint/agent_session", { token, session })).error;
+}
+
+// One report at a time: the editor answers a report once, and the call that follows says it was handed over. `aside` lands at the next step boundary of a turn in progress and starts a turn when omp is idle (omp's extensions.md, "Message delivery semantics"), so there is no idle-or-busy branch here.
+async function deliver(pi: any): Promise<string | null> {
+	const inbox = await ask("editor/report_inbox", { token });
+	if (inbox.error) return inbox.error;
+	const report = inbox.result?.report;
+	if (!report) return null;
+	await pi.sendUserMessage(
+		`Editor report ${report.id}: ${JSON.stringify(String(report.note))}. Read it with editor_reports id=${report.id}, fix it in development mode, prove it with blueprint_capture_still, then close it with editor_report_close after the person answers.`,
+		{ deliverAs: "aside" },
+	);
+	return (await ask("editor/report_ack", { token, id: report.id })).error;
 }
 
 export default function (pi: any) {
@@ -144,6 +169,30 @@ export default function (pi: any) {
 	pi.on("session_shutdown", async () => {
 		await tell(null);
 	});
+	if (kind === "editor_dev") {
+		let polling = false;
+		let started = false;
+		let said: string | null = null;
+		pi.on("session_start", async (_event: unknown, ctx: any) => {
+			// A subagent runs these factories too, and only the tab's own session is handed reports. ctx.setInterval is cleared at shutdown and contains a throw.
+			if (started || ctx.agent?.kind === "sub") return;
+			started = true;
+			ctx.setInterval(async () => {
+				if (polling) return;
+				polling = true;
+				try {
+					const failed = await deliver(pi);
+					if (failed && failed !== said) ctx.ui?.notify?.(`Dark Factory could not hand over a report: ${failed}`, "warning");
+					said = failed;
+				} finally {
+					polling = false;
+				}
+			}, REPORT_POLL_MS);
+		});
+		pi.on("session_shutdown", async () => {
+			started = false;
+		});
+	}
 }
 "#;
 

@@ -1624,6 +1624,14 @@ fn save(report: &mut ReportEdit, world: &mut World) {
             return refuse(report, world, &why);
         }
     }
+    // **A report for the developers starts its clock** (HC-13, #780; `blueprint_model::feedback::clock`): `reported` is what makes it a report the open
+    // editor development agent is handed, so one saved before the clock existed is never delivered. After the four files, so an agent that
+    // reads the clock finds the files it names.
+    if record.audience == Audience::Developers
+        && let Err(e) = feedback::clock::append(&dir, &stem, feedback::clock::Mark::Reported, feedback::clock::now_ms())
+    {
+        return refuse(report, world, &format!("the report was saved, but its clock could not be started, so no agent will be handed it: {e}"));
+    }
     // **What the person said about these pieces is a label on the turn that made them** (DL-02, #461): a report whose scene picks chose a placement.
     if let (Some(project), Some(mut ledger)) = (record.project.as_deref(), world.get_resource_mut::<crate::turn_ledger::TurnLedger>()) {
         ledger.report_taken(&record, std::path::Path::new(project));
