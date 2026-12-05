@@ -122,6 +122,18 @@ fn ink_as_a_button_label(mut world: DeferredWorld, HookContext { entity, .. }: H
     world.commands().entity(entity).insert(Role::ButtonText);
 }
 
+/// **The mount of the Project workspace's panel, in the left dock**: gooey's fill region (a column that grows into what the dock leaves and may
+/// narrow to nothing), which is what the panel's own `full_height` asked of it.
+pub fn dock_mount() -> impl Bundle {
+    (bevy_gooey::fill_region(), Pickable::IGNORE)
+}
+
+/// **The mount of a context-menu overlay**: gooey's placed node with no side pinned, which takes no room in the column it stands in; the menu's
+/// panel inside it is absolute and hidden until it is opened.
+pub fn menu_mount() -> impl Bundle {
+    bevy_gooey::placed(UiRect::all(Val::Auto))
+}
+
 /// **Register this file's widgets and marks.**
 pub fn register(r: &mut ViewRegistry) {
     r.mark::<CardColumn>("project_page_card_column")

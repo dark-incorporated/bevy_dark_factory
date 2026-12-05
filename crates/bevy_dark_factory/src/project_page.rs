@@ -1169,12 +1169,9 @@ fn mount_the_page(mut commands: Commands, pending: Option<Res<MountPage>>, frame
         MountPage::Home(content) => mount_the_body(&mut commands, content),
         MountPage::Workspace => {
             let Some(frame) = frame else { return };
-            commands.spawn((
-                ViewRoot { view: WORKSPACE_VIEW.to_owned() },
-                Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, min_height: Val::Px(0.0), ..default() },
-                Pickable::IGNORE,
-                ChildOf(frame.left),
-            ));
+            // The mount is the panel's dock entry, so it is a ground of its own kind (`headless::every_panel_and_band_is_ground` reads a dock's
+            // direct children): transparent, because the panel inside it is the one that is drawn.
+            commands.spawn((ViewRoot { view: WORKSPACE_VIEW.to_owned() }, crate::view_widgets::project_page::dock_mount(), crate::chrome::Ground(Color::NONE), ChildOf(frame.left)));
         }
     }
     commands.remove_resource::<MountPage>();
@@ -1186,7 +1183,7 @@ fn mount_the_body(commands: &mut Commands, parent: Entity) {
     let Ok(mut parent) = commands.get_entity(parent) else { return };
     parent.with_children(|parent| {
         for view in [MAP_MENU_VIEW, KIT_MENU_VIEW] {
-            parent.spawn((ViewRoot { view: view.to_owned() }, Node { position_type: PositionType::Absolute, ..default() }, Pickable::IGNORE));
+            parent.spawn((ViewRoot { view: view.to_owned() }, crate::view_widgets::project_page::menu_mount()));
         }
         parent.spawn(ViewRoot { view: PAGE_VIEW.to_owned() });
     });
@@ -2028,13 +2025,10 @@ fn redraw(
 
 // ── the dialogs ──────────────────────────────────────────────────────────────────────────────────
 
-/// **The node a dialog's view is mounted on**: the window, so the dialog's own scrim (`dialog`, absolute and a window wide) has a window to fill,
-/// and nothing the pointer stops at.
+/// **The node a dialog's view is mounted on**: `ViewRoot`'s own, a window-sized root, so the dialog's scrim (`dialog`, absolute and a window wide)
+/// has a window to fill; nothing the pointer stops at.
 pub(crate) fn dialog_mount() -> impl Bundle {
-    (
-        Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
-        Pickable::IGNORE,
-    )
+    Pickable::IGNORE
 }
 
 /// Opens the dialog for `form`, unless one is already up.
