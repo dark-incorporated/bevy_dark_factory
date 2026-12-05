@@ -28,6 +28,15 @@ fn editor(tag: &str) -> App {
     app
 }
 
+/// The editor in development mode (HC-06, #773): the style inspector, and so its catalog entry, exist only there.
+fn dev_editor(tag: &str) -> App {
+    let root = fixtures::Fixture::new(tag).descriptor("site/wall", "alpha").build("m");
+    let mut app = bevy_dark_factory::harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
+    app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin);
+    updates(&mut app, 8);
+    app
+}
+
 /// The tab each group of `layout` shows, one entry per group, in tree order.
 fn shown_tabs(layout: &DockLayout) -> Vec<(Vec<String>, String)> {
     fn walk(node: &DockLayout, out: &mut Vec<(Vec<String>, String)>) {
@@ -84,7 +93,7 @@ fn the_catalog_is_the_shells_own_panels() {
 /// the editor cannot follow.
 #[test]
 fn every_panel_in_the_catalog_stages() {
-    let mut app = editor(&format!("stage_every_{}", std::process::id()));
+    let mut app = dev_editor(&format!("stage_every_{}", std::process::id()));
     // **What the workbench states need to be shown** (#696): a style page for `design_styles` to open, and a POSIX shell
     // for `terminal_shell` to wait on, so the walk does not depend on the host's login shell.
     let root = app.world().resource::<bevy_dark_factory::project::Project>().root.clone();
@@ -155,7 +164,7 @@ fn the_states_three_reviews_could_not_reach_are_stage_ids() {
 /// what a picture of it needs.
 #[test]
 fn the_style_inspector_stages_up_on_a_panel_edge() {
-    let mut app = editor(&format!("stage_style_{}", std::process::id()));
+    let mut app = dev_editor(&format!("stage_style_{}", std::process::id()));
     let staged = stage_panels::arrange(app.world_mut(), "style_inspector").unwrap_or_else(|e| panic!("#696's style inspector stage: {e}"));
     assert_eq!(staged.id, "style_inspector");
     assert_eq!(staged.screen, Screen::Editor, "the inspector is up over the workbench");

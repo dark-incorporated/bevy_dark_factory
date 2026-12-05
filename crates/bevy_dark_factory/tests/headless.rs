@@ -11481,7 +11481,19 @@ const TABS: [bevy_dark_factory::tiles::Mode; bevy_dark_factory::tiles::Mode::ALL
 
 /// An editor open on `mode` with the shortcut key held, stepped until its layout is real.
 fn badges_up(root: &std::path::Path, mode: bevy_dark_factory::tiles::Mode) -> App {
+    badges_up_in(root, mode, false)
+}
+
+/// [`badges_up`] in development mode (HC-06, #773): a badge for the style inspector's chord is drawn only there.
+fn dev_badges_up(root: &std::path::Path, mode: bevy_dark_factory::tiles::Mode) -> App {
+    badges_up_in(root, mode, true)
+}
+
+fn badges_up_in(root: &std::path::Path, mode: bevy_dark_factory::tiles::Mode, development: bool) -> App {
     let mut app = harness::build_headless_at(root, "m", None, mode).unwrap_or_else(|e| panic!("{e}"));
+    if development {
+        app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin);
+    }
     hold(
         &mut app,
         vec![bevy_dark_factory::keys::binding(bevy_dark_factory::keys::Action::Shortcuts).key],
@@ -11689,7 +11701,7 @@ fn holding_k_puts_a_badge_on_everything_this_tab_can_do() {
         .build("m");
 
     for mode in TABS {
-        let mut app = badges_up(&root, mode);
+        let mut app = dev_badges_up(&root, mode);
         let want = expected_badges(&mut app, mode);
 
         // **Every `Text` beneath the badge, not just its direct children.** The legend's description
