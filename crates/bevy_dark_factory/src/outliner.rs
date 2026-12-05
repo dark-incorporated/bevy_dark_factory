@@ -52,12 +52,13 @@ use blueprint_model::descriptor::{Descriptor, Mount};
 use blueprint_model::library::Library;
 use blueprint_model::map::{Map, Placed};
 use blueprint_model::stack::descriptor_of;
-use bevy_gooey::{Checked, SelectMode, Table, TableSelection, Tree, TreeNode, ValueChange, observe, text_input, tree};
+use bevy_gooey::{Checked, Table, TableSelection, Tree, TreeNode, ValueChange, ViewApp as _, ViewCall, ViewRoot};
 
 use crate::editor::{MapControlsPane, TargetLock};
 use crate::project::{OpenMap, Project};
 use crate::screen::Screen;
 use crate::selection::Selection;
+use crate::view_host::ViewHostAppExt as _;
 
 /// The top bit of a key: set on a group's, clear on a piece's.
 const GROUP_BIT: u64 = 1 << 63;
@@ -201,12 +202,17 @@ impl Outliner {
         }
 }
 
+/// The views of the outliner: the block in the INSPECTOR panel (`src/views/outliner.yaml`) and the two row menus.
+const VIEW: &str = "outliner";
+const ROW_MENU_VIEW: &str = "outliner_row_menu";
+const LAYER_MENU_VIEW: &str = "outliner_layer_menu";
+
 /// The tree widget.
 #[derive(Component)]
 pub struct OutlinerTree;
 
 /// The search box.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct OutlinerSearch;
 
 /// FNV-1a over `text`, which is stable across runs and platforms (a `HashMap`'s hasher is not).
@@ -265,7 +271,16 @@ impl Plugin for OutlinerPlugin {
         );
         // **A row's menu** (UI-51, #237): gooey's own `context_menu`, named on the piece rows and taken off the
         // others — never a control built here.
-        app.add_systems(OnEnter(Screen::Editor), spawn_row_menu)
+        crate::words::ensure(app);
+        app.view_mark::<OutlinerSearch>("outliner_search")
+            .view_mark::<OutlinerRowMenu>("outliner_row_menu")
+            .view_mark::<OutlinerLayerMenu>("outliner_layer_menu")
+            .add_view_verb("outliner_search", type_in_the_search)
+            .add_view_verb("outliner_row_menu_pin", on_row_verb(RowVerb::Pin))
+            .add_view_verb("outliner_row_menu_hide", on_row_verb(RowVerb::Hide))
+            .add_view_verb("outliner_row_menu_lock", on_row_verb(RowVerb::Lock))
+            .add_view_verb("outliner_layer_menu_hide", on_layer_verb)
+            .add_systems(Update, mount_the_menus.after(crate::view_host::sync_views).run_if(in_state(Screen::Editor)))
             .add_systems(Update, name_the_menu_on_rows.run_if(in_state(Screen::Editor)));
     }
 }
@@ -294,29 +309,20 @@ pub fn toggle_the_outliner(
         return;
     }
     let Ok(pane) = panes.single() else { return };
-    let block = commands
-        .spawn((
-            Outliner::default(),
-            Name::new("outliner"),
-            (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-        ))
-        .with_children(|block| {
-            crate::chrome::list_heading(block, "OUTLINER");
-            block.spawn((
-                text_input("Find a piece", ""),
-                OutlinerSearch,
-                observe(|typed: On<ValueChange<String>>, mut outliners: Query<&mut Outliner>| {
-                    if let Ok(mut outliner) = outliners.single_mut()
-                        && outliner.query != typed.value
-                    {
-                        outliner.query = typed.value.clone();
-                    }
-                }),
-            ));
-            block.spawn((tree(Vec::<TreeNode>::new()), OutlinerTree, SelectMode::Multi, observe(select_the_pieces)));
-        })
-        .id();
+    // The block is a mount with its view on it (`view_widgets::shell::outliner_mount`): a heading, the search box and the tree.
+    let block = commands.spawn((ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::shell::outliner_mount())).id();
     commands.entity(pane).insert_children(0, &[block]);
+}
+
+/// **What typed in the search box is the outliner's query**, through the view's `on_change`: a change that says what the query already is writes nothing.
+fn type_in_the_search(call: In<ViewCall>, mut outliners: Query<&mut Outliner>) -> Result<(), String> {
+    let typed = call.args.get("value").and_then(serde_json::Value::as_str).ok_or("the search box carried no text")?;
+    if let Ok(mut outliner) = outliners.single_mut()
+        && outliner.query != typed
+    {
+        outliner.query = typed.to_owned();
+    }
+    Ok(())
 }
 
 /// **The tick on the menu row says whether the section is there**, whichever way it came or went (a door
@@ -338,7 +344,7 @@ fn tick_the_menu_row(items: Query<(Entity, Has<Checked>), With<OutlinerItem>>, b
 
 /// **A click on rows selects the pieces they name**, the first of them the primary. A group row names no
 /// piece, so a click on one changes nothing.
-fn select_the_pieces(
+pub(crate) fn select_the_pieces(
     picked: On<ValueChange<TableSelection>>,
     outliners: Query<&Outliner>,
     open: Option<Res<OpenMap>>,
@@ -1230,11 +1236,11 @@ pub const LAYERS: [&str; 6] = [LAYER_FLOOR, LAYER_WALL, LAYER_CEILING, LAYER_SUR
 
 /// **The one context menu an outliner piece row names.** A component on the entity, not a resource, for the reason
 /// [`crate::piece_menu::PieceMenu`] gives: it is one entity's identity, not editor state.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct OutlinerRowMenu;
 
 /// **The context menu a layer row names** (UI-51, #237): one item, which hides the layer whole or shows it again.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct OutlinerLayerMenu;
 
 /// **What one item of a row's menu does.** Public because [`ROW_ITEMS`] is: a table of labels decoded by an index
@@ -1249,11 +1255,7 @@ pub enum RowVerb {
     Lock,
 }
 
-/// What the menu holds, top to bottom: the words and what each one does. One table, so the menu and its test read
-/// the same list, and there is no index to decode.
-pub const ROW_ITEMS: [(&str, RowVerb); 3] = [("Pin", RowVerb::Pin), ("Hide", RowVerb::Hide), ("Lock", RowVerb::Lock)];
-
-/// What a layer row's menu says: it hides the layer, or shows it again, through `layer_set_visible`.
+/// What a layer row's menu says: it hides the layer, or shows it again, through `layer_set_visible`. It is the word `outliner.hide_layer`, and what a test finds the item by.
 pub const LAYER_ITEM: &str = "Hide layer";
 
 /// **Dispatch one of the three sight operations the way the editor's own front ends do**: the sight travels in
@@ -1295,68 +1297,84 @@ fn dispatch_sight(
     }
 }
 
-/// **The row's menus, spawned once with the screen.** gooey's `context_menu`; the items are gooey's
-/// `menu_item`s, and the row they were opened for is gooey's `ContextTarget`.
-fn spawn_row_menu(mut commands: Commands) {
-    let _timed = crate::profile::door_span("outliner::spawn_row_menu");
-    let menu = commands.spawn((bevy_gooey::context_menu(()), OutlinerRowMenu)).id();
-    for (label, verb) in ROW_ITEMS {
-        commands
-            .spawn((bevy_gooey::menu_item(label), ChildOf(menu)))
-            .observe(move |activate: On<bevy::ui_widgets::Activate>,
-                           parents: Query<&ChildOf>,
-                           targets: Query<&bevy_gooey::ContextTarget>,
-                           rows: Query<&bevy_gooey::TableRow>,
-                           outliners: Query<&Outliner>,
-                           mut project: Option<ResMut<Project>>,
-                           mut open: Option<ResMut<OpenMap>>,
-                           mut state: Option<ResMut<crate::editor::EditorState>>,
-                           mut eyes: ResMut<Eyes>,
-                           mut locks: ResMut<Locks>| {
-                let Some(row) = bevy_gooey::ContextTarget::of(activate.entity, &parents, &targets) else { return };
-                let Ok(table_row) = rows.get(row) else { return };
-                let Ok(outliner) = outliners.single() else { return };
-                // A row rebound to a group or to something that is not a piece offers nothing: the menu is taken
-                // off such a row below, and this is the same answer if a click races that.
-                let Some(id) = outliner.piece_of(table_row.key).map(str::to_owned) else { return };
-                match verb {
-                    RowVerb::Pin => {
-                        let (Some(project), Some(open), Some(state)) = (project.as_deref_mut(), open.as_deref_mut(), state.as_deref_mut()) else { return };
-                        crate::editor::pin_or_unpin(project, open, state, &id);
-                    }
-                    RowVerb::Hide => {
-                        let params = serde_json::json!({ "id": id, "hidden": !eyes.is_hidden(&id) });
-                        dispatch_sight("placement_set_hidden", &params, project.as_deref(), open.as_deref(), &mut eyes, &mut locks, state.as_deref_mut());
-                    }
-                    RowVerb::Lock => {
-                        let params = serde_json::json!({ "id": id, "locked": !locks.is_locked(&id) });
-                        dispatch_sight("placement_set_locked", &params, project.as_deref(), open.as_deref(), &mut eyes, &mut locks, state.as_deref_mut());
-                    }
-                }
-            });
+/// **Mount the row's menus once, after the views are read**: gooey's `context_menu`, each in a mount that takes no room (`view_widgets::shell::menu_mount`);
+/// the items are gooey's `menu_item`s, and the row they were opened for is gooey's `ContextTarget`.
+fn mount_the_menus(mut commands: Commands, row_menus: Query<(), With<OutlinerRowMenu>>, mounted: Query<(), With<OutlinerMenuMount>>) {
+    if !row_menus.is_empty() || !mounted.is_empty() {
+        return;
     }
-    // **A layer row's menu** (UI-51, #237): the layer hidden whole, or shown again.
-    let layer_menu = commands.spawn((bevy_gooey::context_menu(()), OutlinerLayerMenu)).id();
-    commands
-        .spawn((bevy_gooey::menu_item(LAYER_ITEM), ChildOf(layer_menu)))
-        .observe(|activate: On<bevy::ui_widgets::Activate>,
-                  parents: Query<&ChildOf>,
-                  targets: Query<&bevy_gooey::ContextTarget>,
-                  rows: Query<&bevy_gooey::TableRow>,
-                  outliners: Query<&Outliner>,
-                  project: Option<Res<Project>>,
-                  open: Option<Res<OpenMap>>,
-                  mut state: Option<ResMut<crate::editor::EditorState>>,
-                  mut eyes: ResMut<Eyes>,
-                  mut locks: ResMut<Locks>| {
-            let Some(row) = bevy_gooey::ContextTarget::of(activate.entity, &parents, &targets) else { return };
-            let Ok(table_row) = rows.get(row) else { return };
-            let Ok(outliner) = outliners.single() else { return };
-            let Some(layer) = outliner.layer_of_row(table_row.key) else { return };
-            // `visible` is what the layer becomes: hidden now means shown next.
-            let params = serde_json::json!({ "layer": layer, "visible": eyes.layer_hidden(layer) });
-            dispatch_sight("layer_set_visible", &params, project.as_deref(), open.as_deref(), &mut eyes, &mut locks, state.as_deref_mut());
-        });
+    let _timed = crate::profile::door_span("outliner::mount_the_menus");
+    for view in [ROW_MENU_VIEW, LAYER_MENU_VIEW] {
+        commands.spawn((ViewRoot { view: view.to_owned() }, OutlinerMenuMount, DespawnOnExit(Screen::Editor), crate::view_widgets::project_page::menu_mount()));
+    }
+}
+
+/// **A menu's mount**, so it is mounted once and a screen's exit takes it away with its menu.
+#[derive(Component)]
+struct OutlinerMenuMount;
+
+/// **A piece row's menu item**: what `verb` does to the piece the menu was opened for.
+fn on_row_verb(
+    verb: RowVerb,
+) -> impl FnMut(
+    In<ViewCall>,
+    Query<&ChildOf>,
+    Query<&bevy_gooey::ContextTarget>,
+    Query<&bevy_gooey::TableRow>,
+    Query<&Outliner>,
+    Option<ResMut<Project>>,
+    Option<ResMut<OpenMap>>,
+    Option<ResMut<crate::editor::EditorState>>,
+    ResMut<Eyes>,
+    ResMut<Locks>,
+) -> Result<(), String> {
+    move |call, parents, targets, rows, outliners, mut project, mut open, mut state, mut eyes, mut locks| {
+        let Some(row) = bevy_gooey::ContextTarget::of(call.node, &parents, &targets) else { return Ok(()) };
+        let Ok(table_row) = rows.get(row) else { return Ok(()) };
+        let Ok(outliner) = outliners.single() else { return Ok(()) };
+        // A row rebound to a group or to something that is not a piece offers nothing: the menu is taken
+        // off such a row below, and this is the same answer if a click races that.
+        let Some(id) = outliner.piece_of(table_row.key).map(str::to_owned) else { return Ok(()) };
+        match verb {
+            RowVerb::Pin => {
+                let (Some(project), Some(open), Some(state)) = (project.as_deref_mut(), open.as_deref_mut(), state.as_deref_mut()) else { return Ok(()) };
+                crate::editor::pin_or_unpin(project, open, state, &id);
+            }
+            RowVerb::Hide => {
+                let params = serde_json::json!({ "id": id, "hidden": !eyes.is_hidden(&id) });
+                dispatch_sight("placement_set_hidden", &params, project.as_deref(), open.as_deref(), &mut eyes, &mut locks, state.as_deref_mut());
+            }
+            RowVerb::Lock => {
+                let params = serde_json::json!({ "id": id, "locked": !locks.is_locked(&id) });
+                dispatch_sight("placement_set_locked", &params, project.as_deref(), open.as_deref(), &mut eyes, &mut locks, state.as_deref_mut());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// **A layer row's menu item** (UI-51, #237): the layer hidden whole, or shown again.
+#[allow(clippy::too_many_arguments)]
+fn on_layer_verb(
+    call: In<ViewCall>,
+    parents: Query<&ChildOf>,
+    targets: Query<&bevy_gooey::ContextTarget>,
+    rows: Query<&bevy_gooey::TableRow>,
+    outliners: Query<&Outliner>,
+    project: Option<Res<Project>>,
+    open: Option<Res<OpenMap>>,
+    mut state: Option<ResMut<crate::editor::EditorState>>,
+    mut eyes: ResMut<Eyes>,
+    mut locks: ResMut<Locks>,
+) -> Result<(), String> {
+    let Some(row) = bevy_gooey::ContextTarget::of(call.node, &parents, &targets) else { return Ok(()) };
+    let Ok(table_row) = rows.get(row) else { return Ok(()) };
+    let Ok(outliner) = outliners.single() else { return Ok(()) };
+    let Some(layer) = outliner.layer_of_row(table_row.key) else { return Ok(()) };
+    // `visible` is what the layer becomes: hidden now means shown next.
+    let params = serde_json::json!({ "layer": layer, "visible": eyes.layer_hidden(layer) });
+    dispatch_sight("layer_set_visible", &params, project.as_deref(), open.as_deref(), &mut eyes, &mut locks, state.as_deref_mut());
+    Ok(())
 }
 
 /// **The menus sit on the rows they are for and on nothing else**, and a row that is rebound to something else loses

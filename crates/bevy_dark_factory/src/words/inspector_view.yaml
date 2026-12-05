@@ -1,0 +1,17 @@
+version: 1
+words:
+  # The two headings of the pose block.
+  pose: "POSE"
+  history: "HISTORY"
+  # What the history says when nothing has changed the selected piece.
+  none: "Nothing has changed this yet"
+  # A row's two buttons.
+  look: "Look"
+  undo: "Undo"
+  # A row of the strip: who made the change and what it did, and the same under the note that caused it.
+  line: "{actor} · {result}"
+  line_note: "{actor} · {result} · under note {note}"
+  # What the status line says when Undo on a row took that change back.
+  took_back: "took back `{id}`"
+  # What it says when a later change touched the same ground, so putting this one back would overwrite it.
+  not_taken_back: "`{id}` was not taken back: later change `{blocker}` touched {what}, so putting this one back would overwrite it. Undo `{blocker}` first."

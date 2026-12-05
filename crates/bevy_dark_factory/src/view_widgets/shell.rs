@@ -23,6 +23,8 @@ use bevy_gooey::view::NoProps;
 use super::HostReason;
 use crate::activity_bar::{ActivityBar, ActivityStrip, ActivityTabs, BAR_NAME};
 use crate::chrome::{self, Side};
+use crate::inspector_view::{PoseBlock, PoseInspector, PoseView, PoseWidget};
+use crate::outliner::{Outliner, OutlinerTree, select_the_pieces};
 use crate::session::{DocumentName, DocumentStrip};
 use crate::workspace::Workspace;
 use crate::dock_float::{DockPins, DockPinsOf, FoldButton, PinButton};
@@ -81,6 +83,32 @@ pub fn session_strip_mount() -> impl Bundle {
         bevy_gooey::Spacing { margin: chrome::margin_left(chrome::STEP_GROUP), ..default() },
         bevy::a11y::AccessibilityNode::from(accesskit::Node::new(accesskit::Role::TabList)),
     )
+}
+
+/// **The outliner block's own node**: a column in the Map door's INSPECTOR panel that holds the block's view and names it for the outliner's queries.
+pub fn outliner_mount() -> impl Bundle {
+    (Outliner::default(), Name::new("outliner"), bevy_gooey::column(0.0), chrome::Gap::Tight.class())
+}
+
+/// **The pose block's own node**: a column in the Map door's INSPECTOR panel, which holds the block's view.
+pub fn pose_block_mount() -> impl Bundle {
+    (PoseBlock, Name::new("pose block"), bevy_gooey::column(0.0))
+}
+
+/// **Make `id` gooey's reflect inspector over the selection's pose** ([`PoseView`], on the entity [`PoseInspector`] names): an edit made in it arrives as an
+/// `InspectorChange` on this node, and `inspector_view::pose_edits_are_operations` turns it into the operation that owns the field.
+fn make_the_pose_inspector(world: &mut World, id: Entity) {
+    let Some(view) = world.get_resource::<PoseInspector>().and_then(|slot| slot.0) else {
+        warn!("the pose inspector was asked for before the editor spawned the pose it edits: it is not drawn");
+        return;
+    };
+    let Ok(mut node) = world.get_entity_mut(id) else { return };
+    node.insert((
+        PoseWidget,
+        Name::new("pose inspector"),
+        bevy_gooey::inspector(bevy_gooey::InspectTarget::component::<PoseView>(view)),
+        bevy_gooey::InspectMixed::default(),
+    ));
 }
 
 /// **A rail's own node**: a column [`RAIL_W_PX`] wide in the bands' own ground, with the edge it shares with the room, which holds one icon button.
@@ -206,6 +234,18 @@ fn make_the_icon_button(world: &mut World, id: Entity, icon: &str) {
 /// **Register this file's widget and marks.**
 pub fn register(r: &mut ViewRegistry) {
     r.mark::<TabName>("session_tab_name").data_mark::<TipWords>("shell_tip").data_mark::<RailButton>("shell_rails_button").data_mark::<PinButton>("dock_float_pin").data_mark::<FoldButton>("dock_float_fold").data_mark::<bevy_gooey::Shown>("shell_shown");
+    r.widget("shell_outliner_tree", |e, _: &NoProps, _| {
+        e.insert((
+            bevy_gooey::tree(Vec::<bevy_gooey::TreeNode>::new()),
+            OutlinerTree,
+            bevy_gooey::SelectMode::Multi,
+            bevy_gooey::observe(select_the_pieces),
+        ));
+    });
+    r.widget("shell_pose_inspector", |e, _: &NoProps, _| {
+        let id = e.id();
+        e.commands().queue(move |world: &mut World| make_the_pose_inspector(world, id));
+    });
     r.widget("shell_activity_strip", |e, _: &NoProps, _| {
         let id = e.id();
         e.commands().queue(move |world: &mut World| make_the_activity_strip(world, id));

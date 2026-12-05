@@ -1,0 +1,11 @@
+version: 1
+words:
+  # The section's heading and what the empty search box says.
+  heading: "OUTLINER"
+  find: "Find a piece"
+  # What a piece row's menu offers.
+  pin: "Pin"
+  hide: "Hide"
+  lock: "Lock"
+  # What a layer row's menu offers; `outliner::LAYER_ITEM` is this text, which a test finds the item by.
+  hide_layer: "Hide layer"

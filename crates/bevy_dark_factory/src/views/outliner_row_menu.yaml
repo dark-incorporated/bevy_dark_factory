@@ -1,0 +1,11 @@
+version: 1
+# The menu a piece row of the outliner names: pin, hide and lock the piece (UI-51, #237; HC-27, #794).
+# The row it was opened for is gooey's `ContextTarget`, which each verb reads from the item's own node.
+root:
+  widget: context_menu
+  id: menu
+  mark: [outliner_row_menu]
+  children:
+    - {widget: menu_item, id: pin, text: !Word outliner.pin, on_press: {verb: outliner_row_menu_pin}}
+    - {widget: menu_item, id: hide, text: !Word outliner.hide, on_press: {verb: outliner_row_menu_hide}}
+    - {widget: menu_item, id: lock, text: !Word outliner.lock, on_press: {verb: outliner_row_menu_lock}}

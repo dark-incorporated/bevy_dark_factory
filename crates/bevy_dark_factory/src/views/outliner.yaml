@@ -1,0 +1,12 @@
+version: 1
+# The OUTLINER section of the Map door's INSPECTOR panel, put there by View ▸ Show outliner (UI-48, #234; HC-27, #794): a heading, a search box and the tree of what the map holds.
+# The tree is gooey's own `tree` (the one host widget: it is not in the registry); the rows it draws are `outliner::rebuild_the_tree`'s.
+root:
+  widget: column
+  id: block
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  children:
+    - {widget: chrome_typed, id: heading, props: {role: heading, ink: label}, text: !Word heading}
+    - {widget: text_input, id: search, mark: [outliner_search], on_change: {verb: outliner_search}, text: !Word find}
+    - {widget: shell_outliner_tree, id: tree}

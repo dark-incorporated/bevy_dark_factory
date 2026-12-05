@@ -240,6 +240,8 @@ rules:
   # The rails' icon buttons (UX-42, #764; HC-27, #794): a target above the audit's 24-px floor, with 4 px of air each side in the 36-px rail.
   # A dock's two buttons, a gap apart (UX-43, #765; HC-27, #794).
   ".chrome-dock-pair": {gap: !Px 4}
+  # A history row's Look and Undo are the bar's height tall (`layout.bar_h`, never under the 24-px target floor), so the audit sees them at `bar_h` and not at gooey's default (NS-23; HC-27, #794).
+  ".inspector-view-button": {height: !Px 26}
   ".chrome-rail-button": {width: !Px 28, height: !Px 28}
   ".launcher-page": {padding: !Step 2, gap: !Step 3}
   # **The project page** (HC-22, #789), drawn from `src/views/project_*.yaml`: what the hand-built page wrote as `Spacing`, `Sizing` and a card's

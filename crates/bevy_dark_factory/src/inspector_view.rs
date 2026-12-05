@@ -47,12 +47,17 @@
 
 use bevy::prelude::*;
 use bevy::reflect::Reflect;
+use bevy_gooey::{ViewApp as _, ViewRoot};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::editor::{EditorState, MapControlsPane, TargetLock};
 use crate::ops::{self, Ctx, Source};
 use crate::project::{OpenMap, Project};
 use crate::screen::Screen;
 use crate::selection::Selection;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **The selection's pose, as the reflect inspector edits it.**
 ///
@@ -110,16 +115,17 @@ pub struct InspectorPlugin;
 
 impl Plugin for InspectorPlugin {
     fn build(&self, app: &mut App) {
+        crate::words::ensure(app);
         app.register_type::<PoseView>()
             .init_resource::<PoseInspector>()
             .init_resource::<crate::oplog_index::FootprintIndex>()
             .add_systems(OnEnter(Screen::Editor), spawn_the_view.after(crate::chrome::FrameSystems))
-            .add_systems(
-                Update,
-                (mirror_the_selection, draw_the_history)
-                    .chain()
-                    .run_if(in_state(Screen::Editor)),
-            )
+            .add_systems(Update, mirror_the_selection.after(crate::view_host::sync_views).run_if(in_state(Screen::Editor)))
+            .view_mark::<HistoryStripRow>("inspector_view_row")
+            .view_data_mark::<InspectorHistoryLook>("inspector_view_look")
+            .view_data_mark::<InspectorHistoryUndo>("inspector_view_undo")
+            .add_view_source("inspector_view_state", inspector_view_state)
+            .require_words(REQUIRED_WORDS)
             .add_observer(pose_edits_are_operations)
             .add_observer(on_history_look)
             .add_observer(on_history_undo);
@@ -130,15 +136,19 @@ impl Plugin for InspectorPlugin {
 /// budget — enough for the morning's work on one wall and short enough to read without scrolling.
 pub const HISTORY_STRIP_ROWS: usize = 7;
 
-/// **How tall a strip row's controls are**, in logical pixels: the skin's `bar_h` token, but never under
-/// `bevy_gooey::MIN_TARGET_PX` (24 px, WCAG 2.2 SC 2.5.8).
-///
-/// The bar's height and the target floor are two facts, and the strip is a target: a sheet that shrinks
-/// `bar_h` under the floor would reopen the defect NS-23 fixed (`docs/ui/target-allow.yaml` lists the
-/// chips that are 23 px), so the floor is a *floor* and not a coincidence of the skin.
-fn history_button_h() -> f32 {
-    crate::style::metrics().layout.bar_h.max(bevy_gooey::MIN_TARGET_PX)
-}
+/// The block's view: `src/views/inspector_view.yaml`.
+const VIEW: &str = "inspector_view";
+
+/// A row of the strip: who made the change and what it did, and the same under the note that caused it.
+const LINE: Word = Word("inspector_view.line(actor,result)");
+const LINE_NOTE: Word = Word("inspector_view.line_note(actor,result,note)");
+/// What the status line says when Undo on a row took that change back.
+const TOOK_BACK: Word = Word("inspector_view.took_back(id)");
+/// What it says when a later change touched the same ground, so putting this one back would overwrite it.
+const NOT_TAKEN_BACK: Word = Word("inspector_view.not_taken_back(id,blocker,what)");
+
+/// Every word Rust says here, for the plugin's `require_words`. (`pose`, `history`, `none`, `look` and `undo` are the view's own.)
+const REQUIRED_WORDS: &[Word] = &[LINE, LINE_NOTE, TOOK_BACK, NOT_TAKEN_BACK];
 
 /// **One row of the strip**: what the log said about one line, in the words a person reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,12 +172,12 @@ pub struct HistoryRow {
 }
 
 /// **One row's text**, found by name in a test that reads what is on screen.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct HistoryStripRow;
 
 /// **Look on one row**: frames what that line touched, through the same follow and reveal the Agent
 /// workspace's Look asks for (`crate::agent_view::AgentChangeLook`).
-#[derive(Component, Clone)]
+#[derive(Component, Clone, Serialize, Deserialize)]
 pub struct InspectorHistoryLook {
     pub operation: String,
     pub params: serde_json::Value,
@@ -181,47 +191,32 @@ pub struct InspectorHistoryLook {
 }
 
 /// **Undo on one row**: takes that one change back through the log.
-#[derive(Component, Clone)]
+#[derive(Component, Clone, Deserialize)]
 pub struct InspectorHistoryUndo {
     pub operation_id: String,
 }
 
-/// **Draw the strip when the selection, its history or the block moved**, and only then: the rows are
-/// compared first, so a settled selection costs one index look and no rebuild. The strip is a child of
-/// the pose block ([`PoseBlock`]), which is up while something is selected and stands at the top of the
-/// panel.
-///
-/// **The drawn state is keyed by the block entity**, not by the piece alone: a workspace switch rebuilds
-/// the Map door, so the block a person comes back to is a new one with no rows, and a key of the piece
-/// alone would leave that fresh block with its heading and nothing under it until the history moved.
-#[allow(clippy::too_many_arguments)]
-fn draw_the_history(
-    mut commands: Commands,
+/// **What the history strip says** (`src/views/inspector_view.yaml`): a row for each of the newest changes that touched the selected piece (at
+/// most [`HISTORY_STRIP_ROWS`]), or the one line that nothing has changed it yet. Each row carries what its Look and its Undo are asked with.
+/// The pose block ([`PoseBlock`]) is up while something is selected and stands at the top of the panel.
+fn inspector_view_state(
     open: Option<Res<OpenMap>>,
     lock: Option<Res<TargetLock>>,
     selection: Option<Res<Selection>>,
     project: Option<Res<Project>>,
+    words: Res<Words>,
     // **Taken only when a piece is selected**: a `ResMut` marks the resource changed on every run, and
     // a frame that draws no strip would still touch the index the query shares — a write nobody reads.
     mut index: Option<ResMut<crate::oplog_index::FootprintIndex>>,
-    blocks: Query<Entity, With<PoseBlock>>,
-    rows: Query<Entity, With<HistoryStripRow>>,
-    mut drawn: Local<DrawnHistory>,
-) {
-    let (Some(open), Some(lock), Some(project)) = (open, lock, project) else { return };
+) -> Value {
+    let nothing = json!({ "rows": [] });
+    let (Some(open), Some(lock), Some(project)) = (open, lock, project) else { return nothing };
     let ids = selected_ids(&lock, selection.as_deref(), &open);
     // **Nothing selected is nothing to show**: the pose block goes, and the strip with it.
-    let Some(primary) = ids.first() else {
-        for row in &rows {
-            commands.entity(row).despawn();
-        }
-        drawn.what = None;
-        return;
-    };
-    let Some(block) = blocks.iter().next() else { return };
-    let Some(index) = index.as_mut() else { return };
+    let Some(primary) = ids.first() else { return nothing };
+    let Some(index) = index.as_mut() else { return nothing };
     let asked = crate::oplog_index::Object::Placement(primary.clone());
-    let Ok(entries) = index.history_of(&project, &asked) else { return };
+    let Ok(entries) = index.history_of(&project, &asked) else { return nothing };
     let want: Vec<HistoryRow> = entries
         .iter()
         .rev()
@@ -242,62 +237,32 @@ fn draw_the_history(
             params: e.params.clone(),
         })
         .collect();
-    if drawn.what.as_ref() == Some(&(block, primary.clone(), want.clone())) {
-        return;
+    if want.is_empty() {
+        return json!({ "rows": [{ "n": 0, "none": true, "is_row": false }] });
     }
-    drawn.what = Some((block, primary.clone(), want.clone()));
-    // **The rows only**: the heading stays, so the block does not blink when the log grows.
-    for row in &rows {
-        commands.entity(row).despawn();
-    }
-    commands.entity(block).with_children(|block| {
-        if want.is_empty() {
-            crate::chrome::row_value(block, "Nothing has changed this yet", crate::chrome::ink().dim, HistoryStripRow);
-        }
-        for row in &want {
-            crate::chrome::gapped_row(block, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::FlexStart)
-                .with_children(|r| {
-                    r.spawn(bevy_gooey::fill_column(0.0)).with_children(|col| {
-                        let line = match &row.note {
-                            Some(note) => format!("{} · {} · under note {note}", row.actor, row.result),
-                            None => format!("{} · {}", row.actor, row.result),
-                        };
-                        crate::chrome::row_value(col, line, crate::chrome::ink().text, HistoryStripRow);
-                    });
-                    // **The skin's target height**, so the audit sees them at `bar_h` and not at
-                    // gooey's default: NS-23 adds two targets a row and neither may be under 24 px.
-                    let sized = bevy_gooey::Sizing {
-                        width: None,
-                        height: Some(bevy_gooey::Extent::Px(history_button_h())),
-                        ..default()
-                    };
-                    r.spawn((
-                        bevy_gooey::button("Look"),
-                        sized,
-                        InspectorHistoryLook {
-                            operation: row.operation.clone(),
-                            params: row.params.clone(),
-                            // **Only an agent's row moves the cursor**: a person's own change is not one the
-                            // Night Shift made, and it is not what the cue counts (NS-16, #724).
-                            seq: (row.actor == "agent").then_some(row.seq),
-                            text: row.result.clone(),
-                        },
-                    ));
-                    r.spawn((
-                        bevy_gooey::button("Undo"),
-                        sized,
-                        InspectorHistoryUndo { operation_id: row.operation_id.clone() },
-                    ));
-                });
-        }
-    });
-}
-
-/// What the strip last drew: **the block it drew into**, the piece and its rows, so a frame that changed
-/// none of them rebuilds nothing and a rebuilt block is drawn into afresh.
-#[derive(Default)]
-struct DrawnHistory {
-    what: Option<(Entity, String, Vec<HistoryRow>)>,
+    let rows: Vec<Value> = want
+        .iter()
+        .enumerate()
+        .map(|(n, row)| {
+            let line = match &row.note {
+                Some(note) => words.format(LINE_NOTE, &[("actor", &row.actor), ("result", &row.result), ("note", note)]),
+                None => words.format(LINE, &[("actor", &row.actor), ("result", &row.result)]),
+            };
+            json!({
+                "n": n, "none": false, "is_row": true, "line": line,
+                // **Only an agent's row moves the cursor**: a person's own change is not one the
+                // Night Shift made, and it is not what the cue counts (NS-16, #724).
+                "look": InspectorHistoryLook {
+                    operation: row.operation.clone(),
+                    params: row.params.clone(),
+                    seq: (row.actor == "agent").then_some(row.seq),
+                    text: row.result.clone(),
+                },
+                "undo": { "operation_id": row.operation_id },
+            })
+        })
+        .collect();
+    json!({ "rows": rows })
 }
 
 /// **Look on a row** asks the same frame the Agent workspace's Look does, by handing the row's own
@@ -324,6 +289,7 @@ fn on_history_undo(
     mut open: Option<ResMut<OpenMap>>,
     mut state: Option<ResMut<EditorState>>,
     mut due: Option<ResMut<crate::watch::Due>>,
+    words: Res<Words>,
 ) {
     let Ok(InspectorHistoryUndo { operation_id }) = undos.get(activate.entity) else { return };
     let (Some(project), Some(open), Some(state)) = (project.as_mut(), open.as_mut(), state.as_mut()) else { return };
@@ -340,9 +306,7 @@ fn on_history_undo(
             return;
         }
     } {
-        state.status.problem(format!(
-            "`{operation_id}` was not taken back: later change `{blocker}` touched {what}, so putting this one back would overwrite it. Undo `{blocker}` first."
-        ));
+        state.status.problem(words.format(NOT_TAKEN_BACK, &[("id", operation_id), ("blocker", &blocker), ("what", &what)]));
         return;
     }
     let mut ctx = Ctx {
@@ -360,7 +324,7 @@ fn on_history_undo(
     match undone {
         Ok((_, crate::ops::Applied::Done { operation_id: wrote, outcome, .. })) => {
             state.record_logged(wrote, outcome.summary, false);
-            state.status.note(format!("took back `{operation_id}`"));
+            state.status.note(words.format(TOOK_BACK, &[("id", operation_id)]));
         }
         Ok((_, crate::ops::Applied::Refused(e))) | Err(e) => state.status.problem(e.0),
     }
@@ -380,26 +344,8 @@ fn spawn_the_view(mut commands: Commands, mut slot: ResMut<PoseInspector>) {
 /// panel's rows so it is on screen without scrolling, and goes out again when nothing is. It is not kept
 /// hidden: a hidden gooey inspector is still a set of entities (its number fields carry `TextHint`), and
 /// the screens that find "the one search box" by that component would find the wrong one.
-fn spawn_the_block(commands: &mut Commands, pane: Entity, view: Entity) {
-    let block = commands
-        .spawn((
-            PoseBlock,
-            Name::new("pose block"),
-            (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-        ))
-        .with_children(|block| {
-            crate::chrome::list_heading(block, "POSE");
-            block.spawn((
-                PoseWidget,
-                Name::new("pose inspector"),
-                bevy_gooey::inspector(bevy_gooey::InspectTarget::component::<PoseView>(view)),
-                bevy_gooey::InspectMixed::default(),
-            ));
-            // **The selected thing's own history** (#716), a heading now and its rows drawn when the
-            // selection or the log moves: a block that is rebuilt every frame would lose the pointer.
-            crate::chrome::list_heading(block, "HISTORY");
-        })
-        .id();
+fn spawn_the_block(commands: &mut Commands, pane: Entity) {
+    let block = commands.spawn((ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::shell::pose_block_mount())).id();
     commands.entity(pane).insert_children(0, &[block]);
 }
 
@@ -438,9 +384,10 @@ fn mirror_the_selection(
             commands.entity(block).despawn();
         }
     } else if blocks.is_empty()
-        && let (Some(view), Ok(pane)) = (slot.0, panes.single())
+        && slot.0.is_some()
+        && let Ok(pane) = panes.single()
     {
-        spawn_the_block(&mut commands, pane, view);
+        spawn_the_block(&mut commands, pane);
     }
     let Some(primary) = ids.first().and_then(|id| open.map.placements.iter().find(|p| p.id == *id)) else { return };
     let want = PoseView::of(primary);

@@ -97,7 +97,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-25
     ("history_blockers.rs", 9),
     // HC-27
-    ("inspector_view.rs", 6),
     // HC-36
     ("issue_compose_panel.rs", 19),
     // HC-25
@@ -138,7 +137,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("ops_pool.rs", 1),
     // HC-27
     // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
-    ("outliner.rs", 6),
     // HC-32
     // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
     ("palette_menu.rs", 4),
