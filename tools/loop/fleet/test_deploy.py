@@ -961,5 +961,50 @@ exit 0
                       "bash /tmp/fleet/job-uxprobe.sh", hc)
 
 
+class WorkerModel(Scratch):
+    """An entry names its own worker model; the default is `deploy.MODEL`, Sonnet 5.5."""
+
+    DEEPSEEK = "ollama-cloud/deepseek-v4.1-flash:1017"
+
+    def up(self, path):
+        fake = FakeRunner(rows_all())
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = deploy.main(["up", str(path)], runner=fake)
+        return rc, fake, err.getvalue()
+
+    def test_an_entry_with_a_model_is_launched_with_it(self):
+        rc, fake, err = self.up(self.lanes([entry("alpha", model=self.DEEPSEEK)]))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(fake.launches()[0][2]["FLEET_MODEL"], self.DEEPSEEK)
+
+    def test_an_entry_with_no_model_or_a_null_one_is_launched_with_the_default_which_is_sonnet(self):
+        self.assertEqual(deploy.MODEL, "anthropic/claude-sonnet-5-5")
+        for over in ({}, {"model": None}):
+            with self.subTest(over=over):
+                rc, fake, err = self.up(self.lanes([entry("alpha", **over)]))
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(fake.launches()[0][2]["FLEET_MODEL"], deploy.MODEL)
+
+    def test_a_model_that_is_not_a_non_empty_string_exits_2_naming_the_entry_and_launches_nothing(self):
+        for bad in ("", 3, ["ollama-cloud/x"], True, {}):
+            with self.subTest(model=bad):
+                path = self.lanes([entry("alpha"), entry("beta", model=bad)])
+                rc, fake, err = self.up(path)
+                self.assertEqual(rc, 2, err)
+                self.assertIn("'beta'", err)
+                self.assertIn(repr(bad), err)
+                self.assertIn(str(path), err)
+                self.assertEqual(fake.calls, [], "a refused file must not even probe a host")
+                self.assertEqual(json.loads(path.read_text())["entries"][0]["state"], "queued")
+
+    def test_two_entries_of_one_file_are_launched_with_their_own_models(self):
+        path = self.lanes([entry("alpha", model=self.DEEPSEEK), entry("beta")])
+        rc, fake, err = self.up(path)
+        self.assertEqual(rc, 0, err)
+        by_name = {argv[2]: env["FLEET_MODEL"] for argv, _stdin, env, _cwd in fake.launches()}
+        self.assertEqual(by_name, {"alpha": self.DEEPSEEK, "beta": deploy.MODEL})
+
+
 if __name__ == "__main__":
     unittest.main()
