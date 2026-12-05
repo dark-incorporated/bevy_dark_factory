@@ -17,6 +17,8 @@ fn editor(tag: &str) -> App {
     let mut app = bevy_dark_factory::harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
     app.add_plugins(bevy_debugger_bevy::DebuggerPlugin::default());
     app.add_plugins(bevy_dark_factory::ops_brp::OpsBridgePlugin);
+    // The style inspector, its command and `editor/inspect` exist only in development mode (HC-06, #773).
+    app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin);
     for _ in 0..8 {
         app.update();
     }
@@ -60,7 +62,7 @@ fn a_point_on_a_panel(app: &mut App) -> Vec2 {
 fn a_point_on_a_panel_names_the_panel_rule_its_file_and_its_line() {
     let mut app = editor("inspect_panel");
     let at = a_point_on_a_panel(&mut app);
-    let answer = call(&mut app, "blueprint/ui_style_inspect", json!({"x": at.x, "y": at.y})).unwrap_or_else(|e| panic!("{e}"));
+    let answer = call(&mut app, "editor/inspect", json!({"x": at.x, "y": at.y})).unwrap_or_else(|e| panic!("{e}"));
     let classes: Vec<&str> = answer["classes"].as_array().expect("classes").iter().filter_map(Value::as_str).collect();
     assert!(classes.contains(&"chrome-panel"), "the node at the panel's padding is the panel: {answer}");
     let rule = answer["rules"]
@@ -80,9 +82,9 @@ fn a_point_on_a_panel_names_the_panel_rule_its_file_and_its_line() {
 #[test]
 fn a_point_with_no_classed_node_is_refused_saying_so() {
     let mut app = editor("inspect_nothing");
-    let refused = call(&mut app, "blueprint/ui_style_inspect", json!({"x": -50.0, "y": -50.0})).expect_err("nothing is there");
+    let refused = call(&mut app, "editor/inspect", json!({"x": -50.0, "y": -50.0})).expect_err("nothing is there");
     assert!(refused.contains("no node with a style class"), "the refusal says why: {refused}");
-    let half = call(&mut app, "blueprint/ui_style_inspect", json!({"x": 10.0})).expect_err("one coordinate is not a point");
+    let half = call(&mut app, "editor/inspect", json!({"x": 10.0})).expect_err("one coordinate is not a point");
     assert!(half.contains("both x and y"), "{half}");
 }
 

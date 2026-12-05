@@ -1361,7 +1361,11 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&launch.line), format!("omp -e '{}'\r", omp.display()), "no prompt: the command is typed after the hello");
         let text = std::fs::read_to_string(omp.join(OMP_MCP_FILE)).unwrap_or_else(|e| panic!("{e}"));
         let config: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
-        assert_eq!(config["mcpServers"][MCP_SERVER_NAME]["args"], json!([]), "the server is told no project: it follows the editor");
+        assert_eq!(
+            config["mcpServers"][MCP_SERVER_NAME]["args"],
+            json!(["--surface", "editor_dev"]),
+            "the server is told no project (it follows the editor) and the editor_dev surface, which serves the development tools (HC-06, #773)"
+        );
         assert!(!setup.files.join(OMP_EXTENSION_DIR).exists(), "the project agent's folder is not written");
         assert!(launch.env.contains(&("DARK_FACTORY_AGENT_KIND".to_owned(), "editor_dev".to_owned())));
         let source = crate::chrome_files::editor_source().unwrap_or_else(|| panic!("this test runs in a checkout"));
