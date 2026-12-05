@@ -5,6 +5,7 @@
 //! | [`INSPECT`] | why the editor's chrome looks the way it does at a point ([`crate::ops_brp::ui_style_inspect`]) | `editor_inspect` |
 //! | [`RELAUNCH`] | start the build the editor development agent just made ([`crate::relaunch::request`]) | `editor_relaunch` |
 //! | [`REPORT_INBOX`], [`REPORT_ACK`] | a Cmd+D report reaches the open editor development agent ([`crate::report_inbox`]) | the extension, not a tool |
+//! | [`CLOCK_MARK`], [`REPORT_CLOSE`] | the report loop is timed from the report to the person's verdict ([`crate::loop_clock`]) | `editor_report_close`, and every still or snip on the editor development surface |
 //!
 //! [`DevBrpPlugin`] is added by [`crate::dev_mode::DevModePlugin`], so a release has **no `editor/*` command**: asked for one, the
 //! editor answers BRP "method not found", and the MCP server turns that into the sentence that names the build
@@ -28,6 +29,10 @@ pub const RELAUNCH: &str = "editor/relaunch";
 pub const REPORT_INBOX: &str = "editor/report_inbox";
 /// **The acknowledgement command** (HC-13, #780): the agent was handed the report.
 pub const REPORT_ACK: &str = "editor/report_ack";
+/// **The clock-mark command** (HC-14, #781): the tools server says a still or a snip was taken for the open report.
+pub const CLOCK_MARK: &str = "editor/clock_mark";
+/// **The close command** (HC-14, #781): the person answered, `fixed` or `not_fixed`; answers the report's clock.
+pub const REPORT_CLOSE: &str = "editor/report_close";
 
 /// **The parameters of `editor/relaunch`**: the asking agent's tab token (`DARK_FACTORY_AGENT_TOKEN`).
 #[derive(Debug, Clone, Deserialize)]
@@ -59,6 +64,38 @@ pub struct ReportAckParams {
     pub token: String,
     /// The report's id: its stem, as `editor/report_inbox` answered it.
     pub id: String,
+}
+
+/// **The parameters of `editor/clock_mark`**: the asking agent's tab token and the mark.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClockMarkParams {
+    /// The token the editor minted for the tab the asking agent runs in.
+    pub token: String,
+    /// The mark: only `proof` is an agent's side to set.
+    pub mark: String,
+}
+
+/// **The parameters of `editor/report_close`**: the asking agent's tab token, the report and the person's answer.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportCloseParams {
+    /// The token the editor minted for the tab the asking agent runs in.
+    pub token: String,
+    /// The report's id: its stem, as `editor/report_inbox` answered it.
+    pub id: String,
+    /// `fixed` or `not_fixed`.
+    pub verdict: String,
+}
+
+/// **`editor/clock_mark`** (HC-14, #781): a still or a snip was taken for the open report.
+fn clock_mark(In(p): In<ClockMarkParams>, world: &mut World) -> Result<Value, String> {
+    crate::loop_clock::mark(world, &p.token, &p.mark)
+}
+
+/// **`editor/report_close`** (HC-14, #781): the person's verdict on report `id`.
+fn report_close(In(p): In<ReportCloseParams>, world: &mut World) -> Result<Value, String> {
+    crate::loop_clock::close(world, &p.token, &p.id, &p.verdict)
 }
 
 /// **`editor/report_inbox`** (HC-13, #780): the report waiting for this agent, once (`crate::report_inbox`).
@@ -130,6 +167,28 @@ impl Plugin for DevBrpPlugin {
             .params("token: the asking agent's tab token. id: the report's id, as editor/report_inbox answered it.")
             .example(json!({"token": "1a2b", "id": "feedback-1794921159460"})),
             report_ack,
+        );
+        app.add_debug_command(
+            DebugCommandInfo::new(
+                CLOCK_MARK,
+                "The tools server says a still or a snip was taken on the editor development surface: adds a `proof` line to \
+                 the clock of the newest open report (delivered, no verdict). {marked: false} when no report is open. \
+                 Refused for any other mark, and for a project agent's token (`crate::loop_clock`).",
+            )
+            .params("token: the asking agent's tab token. mark: proof.")
+            .example(json!({"token": "1a2b", "mark": "proof"})),
+            clock_mark,
+        );
+        app.add_debug_command(
+            DebugCommandInfo::new(
+                REPORT_CLOSE,
+                "The person answered report `id`: adds the `verdict` line (fixed or not_fixed) to its clock and answers the \
+                 clock: {marks, wait_s, work_s, look_s, apply_ms}. Refused for a report that was not delivered or already \
+                 has its verdict (`crate::loop_clock`).",
+            )
+            .params("token: the asking agent's tab token. id: the report's id. verdict: fixed or not_fixed.")
+            .example(json!({"token": "1a2b", "id": "feedback-1794921159460", "verdict": "fixed"})),
+            report_close,
         );
     }
 }

@@ -64,6 +64,14 @@ fn kind_of(world: &mut World, token: &str) -> Result<AgentKind, String> {
     terminal.agent_with_token_mut(token).map(|post| post.kind).ok_or_else(|| format!("no agent tab of this editor has the token {token}"))
 }
 
+/// **Refuse a tab that is not an editor development agent's**, saying what it may not do.
+pub(crate) fn require_editor_dev(world: &mut World, token: &str, what: &str) -> Result<(), String> {
+    if kind_of(world, token)? != AgentKind::EditorDev {
+        return Err(format!("only the editor dev agent may {what}: this tab is the project's agent"));
+    }
+    Ok(())
+}
+
 /// **`editor/report_inbox`: the newest developer report this agent has not been handed.**
 pub fn inbox(world: &mut World, token: &str) -> Result<Value, String> {
     if kind_of(world, token)? != AgentKind::EditorDev {

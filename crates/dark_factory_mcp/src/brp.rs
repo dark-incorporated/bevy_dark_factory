@@ -15,6 +15,10 @@ use serde_json::{Value, json};
 pub const INSPECT_COMMAND: &str = "editor/inspect";
 /// **The editor's relaunch command**, which only a development-mode editor registers.
 pub const RELAUNCH_COMMAND: &str = "editor/relaunch";
+/// **The clock-mark command** (HC-14, #781): a still or a snip was taken for the open report.
+pub const CLOCK_MARK_COMMAND: &str = "editor/clock_mark";
+/// **The close command** (HC-14, #781): the person's verdict on a report.
+pub const REPORT_CLOSE_COMMAND: &str = "editor/report_close";
 /// **The prefix of every BRP command that exists only in a development-mode editor.**
 pub const DEV_COMMAND_PREFIX: &str = "editor/";
 /// **What an `editor/*` command that the editor does not know means**: the editor is up, so this is not a typo and not a missing

@@ -255,6 +255,18 @@ pub const TOOLS: &[ToolDoc] = &[
         idempotent: false,
     },
     ToolDoc {
+        name: "editor_report_close",
+        description: "Close a report the person filed about Dark Factory, once they have looked at your fix: id is the \
+                      report's stem (the id in the message that handed it over) and verdict is fixed or not_fixed, \
+                      what the person said. Adds the verdict to the report's clock and answers the clock: the marks \
+                      (reported, delivered, first_write, applied, relaunched, proof, verdict) and wait_s, work_s, \
+                      look_s and apply_ms. Refused, saying why, for a report that was not handed to an agent or \
+                      already has its verdict, and from any agent but the editor's own development agent.",
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+    },
+    ToolDoc {
         name: "blueprint_state",
         description: "What the editor is holding right now: the open map and its bounds, how many \
                        pieces it has, what is armed, what is selected, which workspace and panel are open, \
@@ -518,7 +530,9 @@ pub const TOOLS: &[ToolDoc] = &[
                       each .json file in the folder that is not a report or has no picture, with \
                       the reason. With id (a report's stem, the id in the message that handed it over) the \
                       answer is that one report whether or not it is among the newest, and its picture comes \
-                      back as the image; an id the folder does not hold is refused.",
+                      back as the image; an id the folder does not hold is refused. A report the editor timed carries its \
+                      clock: the marks (reported, delivered, first_write, applied, relaunched, proof, verdict) and wait_s, \
+                      work_s, look_s and apply_ms.",
         read_only: true,
         destructive: false,
         idempotent: true,
@@ -1159,6 +1173,18 @@ pub fn schemas() -> Value {
         map.insert(
             "editor_relaunch".to_owned(),
             serde_json::json!({"type": "object", "additionalProperties": false, "properties": {}}),
+        );
+        map.insert(
+            "editor_report_close".to_owned(),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "verdict"],
+                "properties": {
+                    "id": {"type": "string", "description": "The report's id: the stem the message that handed it over names (feedback-1794921159460)."},
+                    "verdict": {"type": "string", "enum": ["fixed", "not_fixed"], "description": "What the person said after looking: fixed or not_fixed."}
+                }
+            }),
         );
         // **`blueprint_decide`'s `hide`** (#472), for the same reason: one more property inside the literal
         // above pushes the whole table past the crate's recursion limit.

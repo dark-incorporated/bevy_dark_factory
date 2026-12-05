@@ -42,11 +42,12 @@
 //! | `blueprint_jobs_stop` | ask a background job, such as the palette's thumbnail bake, to stop |
 //! | `editor_inspect` | why the editor's own chrome looks the way it does at a point: classes, style sheet rules and their lines (the `editor_dev` surface only) |
 //! | `editor_relaunch` | the editor development agent's relaunch on the build it just made; its session is restored in the new editor (the `editor_dev` surface only) |
+//! | `editor_report_close` | the person's verdict on a report, `fixed` or `not_fixed`; answers the report's clock (the `editor_dev` surface only) |
 //! | `blueprint_read_log` | the editor's own log file, read from disk, so it answers when the editor does not |
 //! | `blueprint_open_project` | open a project folder in the running editor, from any screen including the Projects home |
 //! | `blueprint_self_test` | the power-on self test an agent runs when Dark Factory's terminal starts it |
 //!
-//! **Thirty-one tools, and the set is small on purpose.** An agent's context is spent on the tools it
+//! **Thirty-two tools, and the set is small on purpose.** An agent's context is spent on the tools it
 //! is offered, and a catalogue of ninety-six verbs is a catalogue of ninety-six things to choose
 //! badly from. **The operation tools are a discovery surface**: the first names what exists, and
 //! the others preview, run and take back what it names. Later iterations add one tool per
@@ -77,7 +78,7 @@ use serde_json::{Value, json};
 
 use dark_factory_mcp::{Surface, brp, docs, sequence};
 
-use brp::{Brp, INSPECT_COMMAND, RELAUNCH_COMMAND};
+use brp::{Brp, CLOCK_MARK_COMMAND, INSPECT_COMMAND, RELAUNCH_COMMAND, REPORT_CLOSE_COMMAND};
 
 /// **The parameters of `blueprint_list_operations`** (#141).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -325,6 +326,36 @@ pub struct EditorReportsParams {
     pub id: Option<String>,
 }
 
+/// **The person's answer to a report**, as the tool takes it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportVerdict {
+    /// The person looked and the report is mended.
+    Fixed,
+    /// The person looked and it is not.
+    NotFixed,
+}
+
+impl ReportVerdict {
+    /// The word the editor's `editor/report_close` takes.
+    fn word(self) -> &'static str {
+        match self {
+            ReportVerdict::Fixed => "fixed",
+            ReportVerdict::NotFixed => "not_fixed",
+        }
+    }
+}
+
+/// **The parameters of `editor_report_close`**: the report and the person's answer.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReportCloseParams {
+    /// **The report's id**: the stem the message that handed it over names (`feedback-1794921159460`).
+    pub id: String,
+    /// **What the person said after looking**: `fixed` or `not_fixed`.
+    pub verdict: ReportVerdict,
+}
+
 /// **The parameters of `blueprint_style`** (SG-02, #401).
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -377,7 +408,7 @@ pub struct StyleProposeParams {
 ///
 /// **Both readers answer with the same shape** — the developers' channel and the project's differ in
 /// where the files are, not in what a report is — so an agent that has read one has read both.
-fn list_reports(dir: &std::path::Path, limit: usize, id: Option<&str>) -> CallToolResult {
+fn list_reports(dir: &std::path::Path, limit: usize, id: Option<&str>, with_clock: bool) -> CallToolResult {
     if !(1..=20).contains(&limit) {
         return refusal(&format!(
             "limit is {limit}, and it must be from 1 to 20."
@@ -411,6 +442,18 @@ fn list_reports(dir: &std::path::Path, limit: usize, id: Option<&str>) -> CallTo
         .map(|report| {
             let mut entry = serde_json::to_value(report).unwrap_or(Value::Null);
             if let Value::Object(map) = &mut entry {
+                // **The report's clock** (HC-14, #781): the marks and the wait, the work and the look, for the reports the editor timed.
+                if with_clock {
+                    match blueprint_model::feedback::clock::read(dir, &report.stem) {
+                        Ok(marks) if !marks.is_empty() => {
+                            map.insert("clock".to_string(), serde_json::to_value(blueprint_model::feedback::clock::summarise(marks)).unwrap_or(Value::Null));
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            map.insert("clock_problem".to_string(), json!(e));
+                        }
+                    }
+                }
                 map.insert(
                     "picture_path".to_string(),
                     json!(dir.join(&report.picture.file).to_string_lossy()),
@@ -766,6 +809,19 @@ impl Blueprint {
     /// **Whether this server serves `name`.**
     fn serves(&self, name: &str) -> bool {
         self.tool_router.get(name).is_some() && !self.hidden.iter().any(|h| h == name)
+    }
+
+    /// **Tell the editor a still or a snip was taken, for the open report's clock** (HC-14, #781). Only the `editor_dev` surface does:
+    /// the project agent's pictures are not a report's proof. A mark the editor cannot take (a release has no `editor/*` command) is
+    /// said on stderr and never fails the picture.
+    async fn mark_proof(&self) {
+        if !self.serves("editor_report_close") {
+            return;
+        }
+        let Some(token) = agent_token() else { return };
+        if let Err(e) = self.editor.call(CLOCK_MARK_COMMAND, json!({"token": token, "mark": "proof"})).await {
+            eprintln!("the report's clock was not told of the picture: {e}");
+        }
     }
 
     /// **The project's root, for a tool that names a file**, when the server was given one.
@@ -1736,6 +1792,7 @@ impl Blueprint {
         if let Err(e) = std::fs::write(&path, &bytes) {
             return Ok(refusal(&format!("{}: {e}", path.display())));
         }
+        self.mark_proof().await;
         let answer = json!({
             "path": path.to_string_lossy(),
             "source": source,
@@ -1819,6 +1876,7 @@ impl Blueprint {
         if let Err(e) = std::fs::write(&path, &crop.png) {
             return Ok(refusal(&format!("{}: {e}", path.display())));
         }
+        self.mark_proof().await;
         let answer = json!({
             "path": path.to_string_lossy(),
             "bytes": crop.png.len(),
@@ -1980,7 +2038,9 @@ impl Blueprint {
                        each .json file in the folder that is not a report or has no picture, with \
                        the reason. With id (a report's stem, the id in the message that handed it over) the \
                        answer is that one report whether or not it is among the newest, and its picture comes \
-                       back as the image; an id the folder does not hold is refused.",
+                       back as the image; an id the folder does not hold is refused. A report the editor timed carries its \
+                       clock: the marks (reported, delivered, first_write, applied, relaunched, proof, verdict) and wait_s, \
+                       work_s, look_s and apply_ms.",
         annotations(
             title = "List the reports the person filed about Dark Factory",
             read_only_hint = true,
@@ -2001,7 +2061,7 @@ impl Blueprint {
                 ));
             }
         };
-        Ok(list_reports(&dir, p.limit, p.id.as_deref()))
+        Ok(list_reports(&dir, p.limit, p.id.as_deref(), true))
     }
 
     /// **`editor_report_file_issue` -- file one capture as a GitHub issue** (#495; the `editor_dev` surface only).
@@ -2105,7 +2165,7 @@ impl Blueprint {
             ));
         };
         let dir = project.join(blueprint_model::feedback::PROJECT_DIR);
-        Ok(list_reports(&dir, p.limit, None))
+        Ok(list_reports(&dir, p.limit, None, false))
     }
 
     /// **`blueprint_style` -- the style of one place, as an agent should read it** (SG-02, #401).
@@ -2644,6 +2704,35 @@ impl Blueprint {
             return Ok(refusal("this server was not started by an editor terminal tab (DARK_FACTORY_AGENT_TOKEN is not set), so it cannot ask for a relaunch"));
         };
         match self.editor.call(RELAUNCH_COMMAND, json!({"token": token})).await {
+            Ok(v) => Ok(CallToolResult::structured(v)),
+            Err(e) => Ok(refusal(&e)),
+        }
+    }
+
+    /// **`editor_report_close` — the person's verdict on a report** (the editor's `editor/report_close`; the `editor_dev` surface only).
+    ///
+    /// **The token is this server's own**, as `editor_relaunch`'s is.
+    #[tool(
+        name = "editor_report_close",
+        description = "Close a report the person filed about Dark Factory, once they have looked at your fix: id is the \
+                       report's stem (the id in the message that handed it over) and verdict is fixed or not_fixed, \
+                       what the person said. Adds the verdict to the report's clock and answers the clock: the marks \
+                       (reported, delivered, first_write, applied, relaunched, proof, verdict) and wait_s, work_s, \
+                       look_s and apply_ms. Refused, saying why, for a report that was not handed to an agent or \
+                       already has its verdict, and from any agent but the editor's own development agent.",
+        annotations(
+            title = "Close a report with the person's verdict",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn editor_report_close(&self, Parameters(p): Parameters<ReportCloseParams>) -> Result<CallToolResult, ErrorData> {
+        let Some(token) = agent_token() else {
+            return Ok(refusal("this server was not started by an editor terminal tab (DARK_FACTORY_AGENT_TOKEN is not set), so it cannot close a report"));
+        };
+        match self.editor.call(REPORT_CLOSE_COMMAND, json!({"token": token, "id": p.id, "verdict": p.verdict.word()})).await {
             Ok(v) => Ok(CallToolResult::structured(v)),
             Err(e) => Ok(refusal(&e)),
         }
