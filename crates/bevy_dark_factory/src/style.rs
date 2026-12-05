@@ -814,11 +814,6 @@ pub fn shipped_rule(selector: &str) -> Option<bevy_gooey::StyleDecl> {
 // `editor_source`, `detected_checkout` and `is_checkout` live in `crate::chrome_files` (HC-04, #771): the checkout is where
 // development mode reads chrome files from, and a release reads none.
 
-/// `crate::chrome_files::editor_source`, kept where the editor-development agent's own unit test reads it. The agent is in
-/// `terminal_agent.rs`, whose `#[cfg(test)]` block is not edited by this change.
-#[cfg(test)]
-pub use crate::chrome_files::editor_source;
-
 // ── watching ─────────────────────────────────────────────────────────────────────────────────────
 
 /// Names the person's style layer. Inserted by `main`; absent in a test, so no test reads the real one.

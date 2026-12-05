@@ -174,6 +174,8 @@ fn without_the_declaration_the_drawn_padding_is_the_skins_pad() {
 
     let mut app = bevy_dark_factory::harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
     app.insert_resource(bevy_dark_factory::settings::UserSettingsFile(settings));
+    // The checkout's sheet is read only in development mode (HC-04, #771).
+    app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin);
     // **Wait for the checkout's sheet to be the one running**, not merely for the frames to go quiet: the
     // binary starts on its compiled copy of the sheet, and the edited file reaches the skin when the
     // file index has listed it. A panel drawn 12 px in is still the compiled copy's declaration.

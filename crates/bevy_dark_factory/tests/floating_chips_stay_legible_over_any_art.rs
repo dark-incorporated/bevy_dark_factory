@@ -587,6 +587,8 @@ fn a_thinned_backing_is_caught_and_names_its_chip() {
     let checkout = checkout(&root);
     let mut thinned = editor(&root);
     thinned.insert_resource(bevy_dark_factory::settings::UserSettingsFile(checkout.join("settings.yaml")));
+    // The copied sheet is read from the checkout, which only development mode does (HC-04, #771).
+    thinned.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin);
     settle_support::until(&mut thinned, "the copied sheet to reach the running rules", |app| {
         app.world().resource::<bevy_gooey::StyleSheet>().rules.0.iter().any(|r| r.selector.text() == ".chrome-float")
     });
