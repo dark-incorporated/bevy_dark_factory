@@ -186,6 +186,12 @@ fn placeholders_of(text: &str) -> Result<Vec<String>, String> {
     Ok(found.into_iter().collect())
 }
 
+/// **The line of the top-level `words:` key**, counted from 1. The walk's own line for `words` is its first entry's, so a refusal that
+/// names a missing word would point below the key a person adds it under.
+fn words_key_line(text: &str) -> Option<usize> {
+    text.lines().position(|line| line.starts_with("words:")).map(|index| index + 1)
+}
+
 /// **Read one words file.** `path` is `src/words/<area>.yaml`; `text` its bytes as text.
 fn read_file(path: &str, text: &str) -> Result<(BTreeMap<String, Entry>, Option<usize>), WordsRefusal> {
     let refuse = |line: Option<usize>, reason: String| WordsRefusal { path: path.to_owned(), line, reason };
@@ -218,7 +224,7 @@ fn read_file(path: &str, text: &str) -> Result<(BTreeMap<String, Entry>, Option<
             }
         }
     }
-    Ok((entries, lines.get("words").copied()))
+    Ok((entries, words_key_line(text)))
 }
 
 /// **Whether `word` is in `files` as its site declares it**, or why not: the word's file, its entry, and its placeholders against
