@@ -237,6 +237,7 @@ rules:
   ".project-page-card-line": {margin: {bottom: !Step 0}}
   ".project-page-badge": {max_width: !Percent 100}
   ".project-workspace-title": {margin: {bottom: !Step 1}}
+  ".agent-view-title": {margin: {bottom: !Step 1}}
   ".terminal-bar": {gap: !Step 0, padding: {x: !Step 2}}
   ".terminal-float": {gap: !Step 0, padding: !Step 0}
   ".tiles-note-field": {margin: {bottom: !Step 1}}

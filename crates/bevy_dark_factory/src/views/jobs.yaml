@@ -1,0 +1,8 @@
+version: 1
+# The status band's job item (UI-22, #223; HC-25, #792): quiet, hidden until a job runs, and opening the list of jobs on a click.
+# Its words and whether it is shown are written by `jobs::refresh_band`, which the one-line bar's own jobs item shares.
+root:
+  widget: status_item_quiet
+  id: item
+  mark: [jobs_item]
+  text: !Glyph ""

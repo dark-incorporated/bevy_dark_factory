@@ -26,7 +26,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-36
     ("agent_guide.rs", 2),
     // HC-25
-    ("agent_view.rs", 16),
     // HC-26
     ("anim_stage.rs", 9),
     // HC-26
@@ -66,7 +65,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-36
     ("decision_model.rs", 3),
     // HC-25
-    ("declared_hold.rs", 3),
     // HC-30
     ("design_areas.rs", 5),
     // HC-30
@@ -102,13 +100,11 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-36
     ("help.rs", 2),
     // HC-25
-    ("history_blockers.rs", 9),
     // HC-27
     ("inspector_view.rs", 6),
     // HC-36
     ("issue_compose_panel.rs", 19),
     // HC-25
-    ("jobs.rs", 3),
     // HC-29
     ("keymap_screen.rs", 18),
     // HC-32
@@ -132,7 +128,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-23
     ("new_project.rs", 12),
     // HC-25
-    ("night_shift.rs", 28),
     // HC-28
     ("note_card.rs", 32),
     // HC-36
@@ -199,13 +194,11 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-27
     ("ui.rs", 2),
     // HC-25
-    ("undo_ask_view.rs", 9),
     // HC-24
     ("update.rs", 3),
     // HC-36
     ("view_lease.rs", 1),
     // HC-25
-    ("wish_view.rs", 70),
     // HC-36
     ("words.rs", 2),
     // HC-31

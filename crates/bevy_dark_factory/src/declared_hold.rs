@@ -35,10 +35,16 @@
 //! leased or what it promised. The read is keyed on the file's size and modification time, so a frame
 //! that changes nothing costs one `stat`.
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
+use bevy_gooey::{ViewApp as _, ViewRoot, ViewSet};
+use serde_json::{Value, json};
 
 use crate::project::OpenMap;
 use crate::project::Project;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **How far above a piece's centre the ring is drawn**, metres: [`crate::follow`]'s `OUTLINE_LIFT_M`,
 /// so the two rings sit on one plane and a piece carrying both reads as one mark rather than two.
@@ -145,6 +151,9 @@ impl DeclaredHold {
 }
 
 /// **The chip naming the holder** (UX-32, #753): `None` when no note is held.
+///
+/// It holds the sentence the chip says, made from the word [`CHIP_WORD`] (`src/words/declared_hold.yaml`), so what a test reads
+/// and what the view draws are one text.
 #[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
 pub struct HolderChip(Option<String>);
 
@@ -154,18 +163,19 @@ impl HolderChip {
     pub fn words(&self) -> Option<&str> {
         self.0.as_deref()
     }
-
-    /// **The words for a holder.**
-    fn for_holder(holder: &str) -> String {
-        format!("{holder} holds a note")
-    }
 }
+
+/// **The chip's word**: `{holder} holds a note`.
+const CHIP_WORD: Word = Word("declared_hold.chip(holder)");
+
+/// **Every word this module makes in Rust**, which the load refuses to start without.
+const REQUIRED_WORDS: &[Word] = &[CHIP_WORD];
 
 /// **Keep the ring and the chip equal to the held note**, compared before writing so a settled frame
 /// costs a comparison and dirties nothing.
-fn follow_the_held_note(mut held: ResMut<DeclaredHold>, mut chip: ResMut<HolderChip>, open: Option<Res<OpenMap>>) {
+fn follow_the_held_note(mut held: ResMut<DeclaredHold>, mut chip: ResMut<HolderChip>, open: Option<Res<OpenMap>>, words: Res<Words>) {
     held.refresh(open.as_deref());
-    let want = held.holder().map(HolderChip::for_holder);
+    let want = held.holder().map(|holder| words.format(CHIP_WORD, &[("holder", holder)]));
     if chip.0 != want {
         chip.0 = want;
     }
@@ -204,60 +214,77 @@ fn draw_the_declared_writes(held: Res<DeclaredHold>, project: Option<Res<Project
 }
 
 /// The chip's root node, while one is drawn.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct HolderChipNode;
 
-/// **Draw the chip naming the holder**, and take it away when the lease goes.
+/// **The chip's box**: the pieces of it that are components and not widgets, each as the hand-built chip carried them. A mark of the view
+/// `declared_hold`'s root node; the box's classes, its words and its place in the tree are the view's.
 ///
-/// **One chip, over the art, counted against it** (NS-25, #727): `Floats` is what `art_share_net`
-/// subtracts, and it stands inside the compass's own corner rect, so the subtraction's union is the
-/// compass's area and the art loses nothing it had.
-fn draw_the_holder_chip(mut commands: Commands, chip: Res<HolderChip>, nodes: Query<(Entity, &Children), With<HolderChipNode>>, mut words: Query<&mut Text>) {
-    let Some(said) = chip.words() else {
-        for (entity, _) in &nodes {
-            commands.entity(entity).despawn();
-        }
-        return;
-    };
-    if let Some((_, children)) = nodes.iter().next() {
-        for kid in children.iter() {
-            if let Ok(mut text) = words.get_mut(kid)
-                && text.0 != said
-            {
-                text.0 = said.to_owned();
-            }
-        }
-        return;
-    }
+/// **Inside the compass's own rect**, centred in it: the chip is a child-sized thing standing where the compass already stands, so
+/// `art_share_net`'s union is the compass's area and the art loses nothing it had. A chip placed beside the compass would cost its own
+/// 24 px of art, which is the sum the issue's Proposal forbids (NS-25, #727).
+#[derive(Component, Default)]
+#[component(on_add = give_the_chip_its_box)]
+struct ChipBox;
+
+fn give_the_chip_its_box(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
     let pad = crate::chrome::space(crate::chrome::STEP_PAD);
-    // **Inside the compass's own rect**, centred in it: the chip is a child-sized thing standing where
-    // the compass already stands, so `art_share_net`'s union is the compass's area and the art loses
-    // nothing. A chip placed beside the compass would cost its own 24 px of art, which is the sum the
-    // issue's Proposal forbids.
     let inside = (crate::compass::SIZE - CHIP_SIZE_PX) * 0.5;
-    commands
-        .spawn((
-            HolderChipNode,
-            crate::chrome::Floats,
-            bevy_gooey::placed(UiRect { left: Val::Px(pad + inside), bottom: Val::Px(pad + inside), ..UiRect::all(Val::Auto) }),
-            bevy_gooey::Sizing {
-                width: Some(bevy_gooey::Extent::Px(CHIP_SIZE_PX)),
-                height: Some(bevy_gooey::Extent::Px(CHIP_SIZE_PX)),
-                ..default()
-            },
-            bevy_gooey::Shape { radius: Some(bevy_gooey::Radius::Full), ..default() },
-            BackgroundColor(crate::chrome::ink().panel_bg.with_alpha(0.72)),
-            GlobalZIndex(crate::style::metrics().z.compass),
-            bevy_gooey::StyleClass::of("chrome-chip chrome-float declared-hold-chip"),
-        ))
-        .with_children(|root| {
-            root.spawn((
-                Text::new(said.to_owned()),
-                TextColor(crate::chrome::ink().suggest),
-                crate::chrome::typed(crate::chrome::text::HINT),
+    world.commands().entity(entity).insert((
+        HolderChipNode,
+        crate::chrome::Floats,
+        bevy_gooey::PlacedAt(UiRect { left: Val::Px(pad + inside), bottom: Val::Px(pad + inside), ..UiRect::all(Val::Auto) }),
+        bevy_gooey::Sizing {
+            width: Some(bevy_gooey::Extent::Px(CHIP_SIZE_PX)),
+            height: Some(bevy_gooey::Extent::Px(CHIP_SIZE_PX)),
+            ..default()
+        },
+        bevy_gooey::Shape { radius: Some(bevy_gooey::Radius::Full), ..default() },
+        BackgroundColor(crate::chrome::ink().panel_bg.with_alpha(0.72)),
+        GlobalZIndex(crate::style::metrics().z.compass),
+    ));
+}
+
+/// **The chip's words**: in the ink reserved for what a model proposes, and never the pointer's target.
+#[derive(Component, Default)]
+#[component(on_add = ink_the_chip_words)]
+struct ChipWords;
+
+fn ink_the_chip_words(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert((TextColor(crate::chrome::ink().suggest), bevy::picking::Pickable::IGNORE));
+}
+
+/// **Where the chip's view is mounted**: a node over the window that takes no room and no pointer, standing while a note is held.
+#[derive(Component)]
+struct ChipMount;
+
+/// The view the chip is drawn from (`src/views/declared_hold.yaml`).
+const CHIP_VIEW: &str = "declared_hold";
+
+/// **Mount the chip's view while a note is held, and take it down when the lease goes.** Mounted from `Update` after the views are read
+/// (`view_host::sync_views`), because a root spawned before any view is read is never built.
+fn mount_the_chip(mut commands: Commands, chip: Res<HolderChip>, mounts: Query<Entity, With<ChipMount>>) {
+    match (chip.words().is_some(), mounts.is_empty()) {
+        (true, true) => {
+            commands.spawn((
+                ChipMount,
+                ViewRoot { view: CHIP_VIEW.to_owned() },
+                Node { position_type: PositionType::Absolute, width: percent(100.0), height: percent(100.0), ..default() },
                 bevy::picking::Pickable::IGNORE,
             ));
-        });
+        }
+        (false, false) => {
+            for mount in &mounts {
+                commands.entity(mount).despawn();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// **What the chip's view reads**: the sentence it says.
+fn chip_state(chip: Res<HolderChip>) -> Value {
+    json!({ "words": chip.words().unwrap_or_default() })
 }
 
 /// Registers the held note's ring and its chip.
@@ -265,6 +292,11 @@ pub struct DeclaredHoldPlugin;
 
 impl Plugin for DeclaredHoldPlugin {
     fn build(&self, app: &mut App) {
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(REQUIRED_WORDS);
+        app.view_mark::<ChipBox>("declared_hold_box").view_mark::<ChipWords>("declared_hold_words");
+        app.add_view_source("declared_hold_chip", chip_state);
         app.init_resource::<DeclaredHold>()
             .init_resource::<HolderChip>()
             .add_systems(
@@ -272,7 +304,7 @@ impl Plugin for DeclaredHoldPlugin {
                 (
                     follow_the_held_note,
                     draw_the_declared_writes.after(follow_the_held_note),
-                    draw_the_holder_chip.after(follow_the_held_note),
+                    mount_the_chip.after(follow_the_held_note).after(crate::view_host::sync_views).before(ViewSet::Bind),
                 )
                     .run_if(in_state(crate::screen::Screen::Editor)),
             );

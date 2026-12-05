@@ -1,0 +1,331 @@
+version: 1
+# The rows of the AGENT block's list (#354, AW-02; #351, AG-06; #406, SG-07; HC-25, #792): a wish, a lesson or a style proposal each saying what it is on one
+# line, unfolding to its fields and its answers. The header is the row's own unfold. The search's answer is one line of text in its row, so a search
+# that comes back changes that line and rebuilds nothing.
+root:
+  widget: column_with
+  id: rows
+  class: chrome-gap-tight
+  props: {gap: 0.0, shrink: 0.0}
+  children:
+    - widget: column
+      id: wishes
+      when: wish_view_rows.has_wishes
+      class: chrome-gap-tight
+      props: {gap: 0.0}
+      for: wish_view_rows.wishes
+      key: item.id
+      children:
+        - widget: column_with
+          id: wish
+          class: chrome-gap-tight
+          mark: [wish_view_row_of]
+          mark_bind: {wish_view_row: item.row, wish_view_of: item.id}
+          props: {gap: 0.0, shrink: 0.0}
+          children:
+            # The header is the row's own unfold, which is what a person expects of a list row and keeps the body one press away.
+            - widget: column_with
+              id: wish_header
+              class: chrome-gap-tight
+              mark: [wish_view_unfold]
+              mark_bind: {wish_view_of: item.id}
+              props: {gap: 0.0, shrink: 0.0}
+              children:
+                - widget: chrome_rigid_row
+                  id: wish_line
+                  props: {gap: tight, align: center}
+                  children:
+                    - widget: chrome_typed
+                      id: wish_kind_label
+                      props: {ink: dim, role: label}
+                      text: !Bind item.kind_label
+                    - widget: chrome_text_narrows
+                      id: wish_title
+                      mark: [wish_view_title]
+                      mark_bind: {wish_view_of: item.id}
+                      props: {ink: text, role: body}
+                      text: !Bind item.title
+                - widget: chrome_rigid_row
+                  id: wish_tool
+                  props: {align: start}
+                  children:
+                    - widget: chrome_text_keeps_its_width
+                      id: wish_tool_label
+                      mark: [agent_readout_label, agent_no_wrap]
+                      props: {ink: label, role: label}
+                      text: !Word tool
+                    - widget: fill_column
+                      id: wish_tool_column
+                      props: {gap: 0.0}
+                      children:
+                        - widget: chrome_typed
+                          id: wish_tool_text
+                          mark_bind: {wish_view_field: item.tool_name, wish_view_of: item.id}
+                          props: {ink: text, role: body}
+                          text: !Bind item.tool
+                - widget: chrome_typed
+                  id: wish_answered
+                  when: item.answered
+                  mark_bind: {wish_view_answered: item.state, wish_view_of: item.id}
+                  props: {ink: dim, role: label}
+                  text: !Bind item.answered_says
+            - widget: column_with
+              id: wish_body
+              when: item.unfolded
+              class: chrome-gap-tight
+              mark: [wish_view_body]
+              mark_bind: {wish_view_of: item.id}
+              props: {gap: 0.0, shrink: 0.0}
+              children:
+                    - widget: column
+                      id: wish_fields
+                      class: chrome-gap-tight
+                      props: {gap: 0.0}
+                      for: item.fields
+                      key: item.n
+                      children:
+                        - widget: chrome_rigid_row
+                          id: wish_field
+                          props: {align: start}
+                          children:
+                            - widget: chrome_text_keeps_its_width
+                              id: wish_field_label
+                              mark: [agent_readout_label, agent_no_wrap]
+                              props: {ink: label, role: label}
+                              text: !Bind item.name
+                            - widget: fill_column
+                              id: wish_field_column
+                              props: {gap: 0.0}
+                              children:
+                                - widget: chrome_typed
+                                  id: wish_field_text
+                                  mark_bind: {wish_view_field: item.name, wish_view_of: item.id}
+                                  props: {ink: text, role: body}
+                                  text: !Bind item.text
+                    - widget: chrome_text_keeps_its_width
+                      id: wish_search
+                      mark: [wish_view_search]
+                      mark_bind: {wish_view_of: item.id}
+                      props: {ink: dim, role: label}
+                      text: !Bind item.search
+                    - widget: chrome_text_keeps_its_width
+                      id: wish_note
+                      when: item.has_note
+                      mark_bind: {wish_view_of: item.id}
+                      props: {ink: danger, role: label}
+                      text: !Bind item.note
+                    - widget: chrome_rigid_row
+                      id: wish_answers
+                      when: item.waiting
+                      props: {gap: tight, align: stretch}
+                      children:
+                        - widget: button
+                          id: wish_open
+                          mark: [wish_view_open]
+                          mark_bind: {wish_view_of: item.id}
+                          text: !Word open
+                        - widget: button
+                          id: wish_discard
+                          mark: [wish_view_discard]
+                          mark_bind: {wish_view_of: item.id}
+                          text: !Word discard
+    - widget: column
+      id: lessons
+      when: wish_view_rows.has_lessons
+      class: chrome-gap-tight
+      props: {gap: 0.0}
+      for: wish_view_rows.lessons
+      key: item.id
+      children:
+        - widget: column_with
+          id: lesson
+          class: chrome-gap-tight
+          mark: [wish_view_row_of]
+          mark_bind: {wish_view_row: item.row, wish_view_of: item.id}
+          props: {gap: 0.0, shrink: 0.0}
+          children:
+            # The header is the row's own unfold, which is what a person expects of a list row and keeps the body one press away.
+            - widget: column_with
+              id: lesson_header
+              class: chrome-gap-tight
+              mark: [wish_view_unfold]
+              mark_bind: {wish_view_of: item.id}
+              props: {gap: 0.0, shrink: 0.0}
+              children:
+                - widget: chrome_rigid_row
+                  id: lesson_line
+                  props: {gap: tight, align: center}
+                  children:
+                    - widget: chrome_typed
+                      id: lesson_kind_label
+                      props: {ink: dim, role: label}
+                      text: !Bind item.kind_label
+                    - widget: chrome_text_narrows
+                      id: lesson_title
+                      mark: [wish_view_lesson_title]
+                      mark_bind: {wish_view_of: item.id}
+                      props: {ink: text, role: body}
+                      text: !Bind item.title
+                - widget: chrome_typed
+                  id: lesson_answered
+                  when: item.answered
+                  mark_bind: {wish_view_lesson_answered: item.state, wish_view_of: item.id}
+                  props: {ink: dim, role: label}
+                  text: !Bind item.answered_says
+            - widget: column_with
+              id: lesson_body
+              when: item.unfolded
+              class: chrome-gap-tight
+              mark: [wish_view_body]
+              mark_bind: {wish_view_of: item.id}
+              props: {gap: 0.0, shrink: 0.0}
+              children:
+                    - widget: column
+                      id: lesson_fields
+                      class: chrome-gap-tight
+                      props: {gap: 0.0}
+                      for: item.fields
+                      key: item.n
+                      children:
+                        - widget: chrome_rigid_row
+                          id: lesson_field
+                          props: {align: start}
+                          children:
+                            - widget: chrome_text_keeps_its_width
+                              id: lesson_field_label
+                              mark: [agent_readout_label, agent_no_wrap]
+                              props: {ink: label, role: label}
+                              text: !Bind item.name
+                            - widget: fill_column
+                              id: lesson_field_column
+                              props: {gap: 0.0}
+                              children:
+                                - widget: chrome_typed
+                                  id: lesson_field_text
+                                  mark_bind: {wish_view_lesson_field: item.name, wish_view_of: item.id}
+                                  props: {ink: text, role: body}
+                                  text: !Bind item.text
+                    - widget: chrome_text_keeps_its_width
+                      id: lesson_note
+                      when: item.has_note
+                      mark_bind: {wish_view_of: item.id}
+                      props: {ink: danger, role: label}
+                      text: !Bind item.note
+                    - widget: chrome_rigid_row
+                      id: lesson_answers
+                      when: item.waiting
+                      props: {gap: tight, align: stretch}
+                      children:
+                        - widget: button
+                          id: lesson_keep
+                          mark: [wish_view_lesson_keep]
+                          mark_bind: {wish_view_of: item.id}
+                          text: !Word keep
+                        - widget: button
+                          id: lesson_discard
+                          mark: [wish_view_lesson_discard]
+                          mark_bind: {wish_view_of: item.id}
+                          text: !Word discard
+    - widget: column
+      id: styles
+      when: wish_view_rows.has_styles
+      class: chrome-gap-tight
+      props: {gap: 0.0}
+      for: wish_view_rows.styles
+      key: item.id
+      children:
+        - widget: column_with
+          id: style
+          class: chrome-gap-tight
+          mark: [wish_view_row_of]
+          mark_bind: {wish_view_row: item.row, wish_view_of: item.id}
+          props: {gap: 0.0, shrink: 0.0}
+          children:
+            # The header is the row's own unfold, which is what a person expects of a list row and keeps the body one press away.
+            - widget: column_with
+              id: style_header
+              class: chrome-gap-tight
+              mark: [wish_view_unfold]
+              mark_bind: {wish_view_of: item.id}
+              props: {gap: 0.0, shrink: 0.0}
+              children:
+                - widget: chrome_rigid_row
+                  id: style_line
+                  props: {gap: tight, align: center}
+                  children:
+                    - widget: chrome_typed
+                      id: style_kind_label
+                      props: {ink: dim, role: label}
+                      text: !Bind item.kind_label
+                    - widget: chrome_fill_text
+                      id: style_title
+                      mark: [wish_view_style_title]
+                      mark_bind: {wish_view_of: item.id}
+                      props: {ink: text, role: body}
+                      text: !Bind item.title
+                - widget: chrome_typed
+                  id: style_answered
+                  when: item.answered
+                  mark_bind: {wish_view_style_answered: item.state, wish_view_of: item.id}
+                  props: {ink: dim, role: label}
+                  text: !Bind item.answered_says
+            - widget: column_with
+              id: style_body
+              when: item.unfolded
+              class: chrome-gap-tight
+              mark: [wish_view_body]
+              mark_bind: {wish_view_of: item.id}
+              props: {gap: 0.0, shrink: 0.0}
+              children:
+                    - widget: column
+                      id: style_fields
+                      class: chrome-gap-tight
+                      props: {gap: 0.0}
+                      for: item.fields
+                      key: item.n
+                      children:
+                        - widget: chrome_rigid_row
+                          id: style_field
+                          props: {align: start}
+                          children:
+                            - widget: chrome_text_keeps_its_width
+                              id: style_field_label
+                              mark: [agent_readout_label, agent_no_wrap]
+                              props: {ink: label, role: label}
+                              text: !Bind item.name
+                            - widget: fill_column
+                              id: style_field_column
+                              props: {gap: 0.0}
+                              children:
+                                - widget: chrome_typed
+                                  id: style_field_text
+                                  mark_bind: {wish_view_style_field: item.name, wish_view_of: item.id}
+                                  props: {ink: text, role: body}
+                                  text: !Bind item.text
+                    - widget: chrome_text_keeps_its_width
+                      id: style_note
+                      when: item.has_note
+                      mark_bind: {wish_view_of: item.id}
+                      props: {ink: danger, role: label}
+                      text: !Bind item.note
+                    - widget: chrome_rigid_row
+                      id: style_answers
+                      props: {gap: tight, align: stretch}
+                      children:
+                        - widget: button
+                          id: style_show
+                          mark: [wish_view_style_show]
+                          mark_bind: {wish_view_of: item.id}
+                          text: !Word show_page
+                        - widget: button
+                          id: style_keep
+                          when: item.waiting
+                          mark: [wish_view_style_keep]
+                          mark_bind: {wish_view_of: item.id}
+                          text: !Word keep
+                        - widget: button
+                          id: style_discard
+                          when: item.waiting
+                          mark: [wish_view_style_discard]
+                          mark_bind: {wish_view_of: item.id}
+                          text: !Word discard
