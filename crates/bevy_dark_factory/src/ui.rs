@@ -127,8 +127,6 @@ impl Plugin for EditorUiPlugin {
         // first look, then the layers on disk (the checkout's sheet, its theme, the person's and the project's) are.
         app.insert_resource(crate::style::compiled_default().skin);
         app.add_plugins(crate::style::StylePlugin);
-        // **The style inspector** (`Cmd+Alt+I`): the classes and the style sheet rules of the node under the pointer.
-        app.add_plugins(crate::style_inspect::StyleInspectPlugin);
         // **The editor's own ink follows the running skin** (#428): the last system of every frame moves
         // everything drawn in the old ink onto the new one when a theme changes the skin's colours.
         app.add_plugins(crate::theme_ink::ThemeInkPlugin);

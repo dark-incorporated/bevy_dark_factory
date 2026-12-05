@@ -1,4 +1,4 @@
-//! **The editor relaunches itself on a new build, for the editor development agent** (`blueprint/relaunch_editor`).
+//! **The editor relaunches itself on a new build, for the editor development agent** (`editor/relaunch`, a development-only BRP command; tool `editor_relaunch`).
 //!
 //! The editor development agent (`terminal_agent::AgentKind::EditorDev`) changes the editor's own Rust, builds it, and asks to see
 //! it running. A relaunch is that: the editor saves the way `Cmd+S` does, starts the binary that was just built on the same
@@ -18,7 +18,7 @@ use bevy::prelude::*;
 
 use crate::terminal_agent::AgentKind;
 
-/// **When this editor started**, so a binary built since can be told from the one running. Inserted by `main`.
+/// **When this editor started**, so a binary built since can be told from the one running. Inserted by [`crate::dev_tools::DevToolsPlugin`].
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct StartedAt(pub SystemTime);
 
@@ -152,8 +152,8 @@ fn start_the_trampoline(_pending: &PendingRelaunch) -> Result<(), String> {
     Err("a relaunch waits for this editor through /bin/sh, which this platform has not got".to_owned())
 }
 
-/// **What carries a relaunch out.** Only `main` adds it, as the exit watchdog: a test editor that asks for a relaunch is told it
-/// will happen and goes on.
+/// **What carries a relaunch out.** Added by [`crate::dev_tools::DevToolsPlugin`] only, so a release cannot relaunch itself. A test
+/// that adds development mode and asks for a relaunch gets one.
 pub struct RelaunchPlugin;
 
 impl Plugin for RelaunchPlugin {

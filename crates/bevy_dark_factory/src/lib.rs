@@ -83,8 +83,12 @@ pub mod confirm;
 pub mod crowd_preview;
 pub mod decide_labels;
 pub mod decision_model;
+#[cfg(feature = "debugger")]
+pub mod dev_brp;
 // **Development mode** (HC-04, #771): the one thing `main` adds under `cfg!(feature = "editor_dev")`.
 pub mod dev_mode;
+// **The editor's development tools** (HC-06, #773): added by `DevModePlugin`, as `dev_brp` is.
+pub mod dev_tools;
 pub mod devshot;
 pub mod editor;
 pub mod file_outline;
@@ -233,7 +237,7 @@ pub mod oplog_index;
 pub mod oplog_view;
 pub mod data_view;
 pub mod reference_view;
-// **The editor relaunches itself on a new build, for the editor development agent** (`blueprint/relaunch_editor`).
+// **The editor relaunches itself on a new build, for the editor development agent** (`editor/relaunch`, development mode only).
 pub mod relaunch;
 pub mod reload_files;
 pub mod report;

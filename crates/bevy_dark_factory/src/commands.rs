@@ -123,6 +123,18 @@ pub fn all() -> Vec<Command> {
     Action::ALL.into_iter().map(command).collect()
 }
 
+/// **Does `id` name a command or a fixed chord that exists only in development mode?** (`keys::DEV_ONLY_ACTIONS`,
+/// `chords::DEV_ONLY_CHORDS`; HC-06, #773.) The one answer every reader of the registry asks: a reader that has a
+/// [`crate::dev_mode::DevMode`] in hand lists the id only when it is there.
+pub fn is_dev_only(id: &str) -> bool {
+    crate::chords::DEV_ONLY_CHORDS.contains(&id) || crate::keys::DEV_ONLY_ACTIONS.iter().any(|action| identity(*action).0 == id)
+}
+
+/// **[`all`] as a person sees it**: every command, less the development-only ones when `development` is false.
+pub fn all_in(development: bool) -> Vec<Command> {
+    all().into_iter().filter(|command| development || !is_dev_only(command.id)).collect()
+}
+
 /// The command with this id, if there is one.
 pub fn by_id(id: &str) -> Option<Command> {
     Action::ALL

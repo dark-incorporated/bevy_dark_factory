@@ -204,7 +204,7 @@ usage: bevy_dark_factory [ROOT] [MAP] [--workspace <id>] [--kit NAME] [--live] [
   --live        write every committed change to disk at once, for a game that watches the project
   --restore-dev-agent SESSION
                 open the editor development agent's omp SESSION again in the terminal, continuing its turn:
-                what a relaunch the agent asked for (blueprint_relaunch_editor) starts the new editor with
+                what a relaunch the agent asked for (editor_relaunch) starts the new editor with
   -h, --help    print this and exit
   --print-operations
                 print every operation this build has, one name a line, and exit (opens nothing)

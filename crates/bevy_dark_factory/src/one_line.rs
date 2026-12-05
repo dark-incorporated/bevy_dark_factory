@@ -97,6 +97,7 @@ pub(crate) fn keep_the_line_up(
     settings: Option<Res<crate::settings::EditorSettings>>,
     recents: Option<Res<crate::recent::RecentProjects>>,
     workspace: Option<Res<crate::workspace::Workspace>>,
+    dev: Option<Res<crate::dev_mode::DevMode>>,
 ) {
     let Some(frame) = frame else { return };
     if !wanted(*view) {
@@ -113,7 +114,7 @@ pub(crate) fn keep_the_line_up(
     if standing {
         return;
     }
-    spawn_the_line(&mut commands, &frame, live.as_deref().copied(), settings.as_deref(), recents.as_deref(), workspace.as_deref());
+    spawn_the_line(&mut commands, &frame, live.as_deref().copied(), settings.as_deref(), recents.as_deref(), workspace.as_deref(), dev.is_some());
 }
 
 /// **Take the line down when the bands are back, or Look has the window.** The Art control is moved out first by
@@ -136,6 +137,7 @@ fn spawn_the_line(
     settings: Option<&crate::settings::EditorSettings>,
     recents: Option<&crate::recent::RecentProjects>,
     workspace: Option<&crate::workspace::Workspace>,
+    development: bool,
 ) {
     let ink = chrome::ink();
     let line = commands
@@ -159,7 +161,7 @@ fn spawn_the_line(
         ))
         .id();
     commands.entity(frame.root).insert_children(0, &[line]);
-    crate::menu_bar::spawn_line_menu(commands, line, live, settings, recents, workspace);
+    crate::menu_bar::spawn_line_menu(commands, line, live, settings, recents, workspace, development);
 
     // **One line of words, never two**: a word is not wrapped and, when the window is narrow, the long ones (the project's name, the
     // cue's sentence) are clipped at the row's end while the short ones keep their width.

@@ -223,7 +223,7 @@ pub const TOOLS: &[ToolDoc] = &[
         idempotent: true,
     },
     ToolDoc {
-        name: "blueprint_ui_style_inspect",
+        name: "editor_inspect",
         description: "Why the editor's own interface looks the way it does at a point: the topmost node with a \
                       style class there, its classes and laid-out size, each style sheet rule that matches it in \
                       cascade order (selector, layer, file, line, specificity, what it sets; the last rule that \
@@ -243,8 +243,9 @@ pub const TOOLS: &[ToolDoc] = &[
         idempotent: true,
     },
     ToolDoc {
-        name: "blueprint_relaunch_editor",
-        description: "Relaunch the editor on the build you just made. Call only after `cargo build -p bevy_dark_factory` \
+        name: "editor_relaunch",
+        description: "Relaunch the editor on the build you just made. Call only after \
+                      `cargo build -p bevy_dark_factory --features bevy_dark_factory/editor_dev` \
                       succeeded. Your process is killed and this session is restored in the new editor, where you continue \
                       by verifying with blueprint_capture_still. Refused, saying why, when there is no new build (`no new \
                       build: ...`), when this session has not been recorded yet, or from any agent but the editor's own \
@@ -501,7 +502,7 @@ pub const TOOLS: &[ToolDoc] = &[
         idempotent: false,
     },
     ToolDoc {
-        name: "blueprint_feedback_list",
+        name: "editor_reports",
         description: "The reports the person filed about Dark Factory itself, newest first: each \
                       one's name, when it was taken, which screen and which project were up, \
                       the window's shape, each thing that was pointed at (a node of the \
@@ -521,7 +522,7 @@ pub const TOOLS: &[ToolDoc] = &[
         idempotent: true,
     },
     ToolDoc {
-        name: "blueprint_feedback_file_issue",
+        name: "editor_report_file_issue",
         description: "Turn one report a person filed about the editor into the GitHub issue the loop \
                       reads: the seven sections in the order docs/loop/captures/ISSUE-FORMAT.md states \
                       them — the provenance read from the record, both pictures embedded on the \
@@ -1032,7 +1033,7 @@ pub fn schemas() -> Value {
                 }}
             }
         },
-        "blueprint_feedback_list": {
+        "editor_reports": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
@@ -1115,10 +1116,10 @@ pub fn schemas() -> Value {
         map.insert("blueprint_style_propose".to_owned(), style_propose_schema());
         // **`blueprint_volume_report`** (#473), the same reason: the literal above is at the recursion
         // limit, and one more entry pushes it over.
-        // **`blueprint_feedback_file_issue`** (#495), the same reason: one more entry in the literal
+        // **`editor_report_file_issue`** (#495), the same reason: one more entry in the literal
         // above pushes it over the recursion limit.
         map.insert(
-            "blueprint_feedback_file_issue".to_owned(),
+            "editor_report_file_issue".to_owned(),
             serde_json::json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -1141,7 +1142,7 @@ pub fn schemas() -> Value {
         );
         // **The editor's own two tools** (the live style sheet), the same reason: the literal above is at the recursion limit.
         map.insert(
-            "blueprint_ui_style_inspect".to_owned(),
+            "editor_inspect".to_owned(),
             serde_json::json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -1153,7 +1154,7 @@ pub fn schemas() -> Value {
             }),
         );
         map.insert(
-            "blueprint_relaunch_editor".to_owned(),
+            "editor_relaunch".to_owned(),
             serde_json::json!({"type": "object", "additionalProperties": false, "properties": {}}),
         );
         // **`blueprint_decide`'s `hide`** (#472), for the same reason: one more property inside the literal

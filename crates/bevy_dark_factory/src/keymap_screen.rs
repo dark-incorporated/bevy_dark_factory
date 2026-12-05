@@ -289,6 +289,8 @@ fn open(mut asks: MessageReader<OpenKeymap>, existing: Query<(), With<KeymapDial
 struct Drawn<'w, 's> {
     rows: Query<'w, 's, Entity, With<Rows>>,
     problem_line: Query<'w, 's, &'static mut Text, With<ProblemLine>>,
+    /// **Development mode** (HC-06, #773): a release lists no row for a chord nothing reads.
+    dev: Option<Res<'w, crate::dev_mode::DevMode>>,
 }
 
 fn refresh(
@@ -302,6 +304,7 @@ fn refresh(
 ) {
     let rows = &drawn.rows;
     let problem_line = &mut drawn.problem_line;
+    let development = drawn.dev.is_some();
     let moved = news.moved(&mut heard, files.user().as_deref(), files.project().as_deref());
     let Ok((dialog, mut built)) = dialogs.single_mut() else { return };
     if !moved.any() && !dialog.is_changed() && built.0.is_some() {
@@ -350,6 +353,7 @@ fn refresh(
             chord: now.get(named.id).copied().unwrap_or_else(named.default),
             default: (named.default)(),
         }))
+        .filter(|row| development || !commands::is_dev_only(row.id))
         .filter(|row| {
             // **Both spellings find the row.** A search is a person typing what they read; the row draws
             // the host's words (`Cmd+S`) and gooey's own glyph spelling still has to find it for someone
