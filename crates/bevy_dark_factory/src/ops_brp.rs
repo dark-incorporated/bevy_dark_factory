@@ -1060,6 +1060,8 @@ struct Gates<'w, 's> {
     snip: Option<ResMut<'w, crate::snip::SnipEdit>>,
     ghost: Option<ResMut<'w, crate::anim_stage::BenchAb>>,
     journal: Query<'w, 's, &'static mut Node, With<crate::chrome::NotificationsOverlay>>,
+    /// **The words the status line's agent receipt is drawn from** (#787): the receipt is a note, so its text is a word.
+    words: Option<Res<'w, crate::words::Words>>,
     /// **The outliner's eye and locks** (UI-51, #237): what `placement_set_hidden`, `layer_set_visible` and
     /// `placement_set_locked` change, carried by the same view as the rest.
     eyes: Option<ResMut<'w, crate::outliner::Eyes>>,
@@ -3292,7 +3294,7 @@ fn operation_apply(
         Ok(ops::Applied::Done { outcome, .. }) => Ok(outcome.summary.clone()),
         Ok(ops::Applied::Refused(e)) | Err(e) => Err(e.problem()),
     };
-    if let Some(state) = state.as_mut() {
+    if let (Some(state), Some(words)) = (state.as_mut(), gates.words.as_deref()) {
         match &says {
             Ok(summary) => {
                 let on_the_map = matches!(
@@ -3304,9 +3306,10 @@ fn operation_apply(
                     state.receipt_agent_change(
                         &p.operation,
                         &crate::follow::as_the_night_shift(summary),
+                        words,
                     );
                 } else {
-                    state.receipt_agent_change(&p.operation, summary);
+                    state.receipt_agent_change(&p.operation, summary, words);
                 }
             }
             Err(why) => state.problem_agent_problem(&p.operation, why.clone()),
@@ -3511,8 +3514,8 @@ fn undo_by_id(p: UndoParams, person: bool, world: UndoWorld) -> Result<Value, St
                     }
                     took.push(id.clone());
                     redo_lines.push((operation_id, undo_phrase(&plan)));
-                    if let Some(state) = state.as_mut() {
-                        state.receipt_agent_change("undo", &outcome.summary);
+                    if let (Some(state), Some(words)) = (state.as_mut(), gates.words.as_deref()) {
+                        state.receipt_agent_change("undo", &outcome.summary, words);
                     }
                 }
                 Ok((_, ops::Applied::Refused(e))) | Err(e) => {
@@ -3671,7 +3674,7 @@ fn undo_by_id(p: UndoParams, person: bool, world: UndoWorld) -> Result<Value, St
 
     // **The person's receipt says what the agent undid (B-020)**, named `undo` — and, for a change
     // on the map, in the history's words (AF-02, #358), as the apply's receipt is.
-    if let Some(state) = state.as_mut() {
+    if let (Some(state), Some(words)) = (state.as_mut(), gates.words.as_deref()) {
         match &undone {
             Ok((_, ops::Applied::Done { outcome, .. })) if person => state.status.note(outcome.summary.clone()),
             Ok((_, ops::Applied::Refused(e))) | Err(e) if person => state.status.raise("", e.problem()),
@@ -3680,9 +3683,10 @@ fn undo_by_id(p: UndoParams, person: bool, world: UndoWorld) -> Result<Value, St
                     state.receipt_agent_change(
                         "undo",
                         &crate::follow::as_the_night_shift(&outcome.summary),
+                        words,
                     );
                 } else {
-                    state.receipt_agent_change("undo", &outcome.summary);
+                    state.receipt_agent_change("undo", &outcome.summary, words);
                 }
             }
             Ok((_, ops::Applied::Refused(e))) | Err(e) => {

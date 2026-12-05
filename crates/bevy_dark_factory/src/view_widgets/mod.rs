@@ -41,6 +41,7 @@ pub fn cover_mount() -> impl Bundle {
 
 pub mod anim;
 pub mod home;
+pub mod map;
 pub mod project_page;
 pub mod tiles;
 
@@ -74,6 +75,8 @@ pub fn register(app: &mut App) {
         furniture(&mut registry);
         // The project page's own host widgets and marks (HC-22, #789).
         project_page::register(&mut registry);
+        // The Map's host widgets (HC-19, #786).
+        map::register(&mut registry);
         // The Tiles and Meshes tabs' own host widget (HC-21, #788).
         tiles::register(&mut registry);
         // The Projects home's host widgets and marks (HC-23, #790).
@@ -181,10 +184,15 @@ enum InkName {
     Muted,
     /// The ink of a piece that has been judged (`Ink::labeled`): a library row's id once a person or a model has answered for it.
     Labeled,
+    /// The ink of a machine's proposal, a question and not an answer (`Ink::suggest`).
+    Suggest,
+    /// The ink of a label a model wrote and no person has confirmed (`Ink::unchecked`).
+    Unchecked,
     RowBg,
     /// The fill of a chip or a row that is the one chosen (`Ink::row_selected`).
     RowSelected,
     PanelBg,
+    EdgeStrong,
     /// No colour at all: a transparent border or fill.
     Clear,
 }
@@ -201,9 +209,12 @@ impl InkName {
             InkName::Danger => ink.danger,
             InkName::Muted => ink.muted,
             InkName::Labeled => ink.labeled,
+            InkName::Suggest => ink.suggest,
+            InkName::Unchecked => ink.unchecked,
             InkName::RowBg => ink.row_bg,
             InkName::RowSelected => ink.row_selected,
             InkName::PanelBg => ink.panel_bg,
+            InkName::EdgeStrong => ink.edge_strong,
             InkName::Clear => Color::NONE,
         }
     }
@@ -244,6 +255,12 @@ struct TextProps {
     ink: InkName,
     #[serde(default)]
     role: RoleName,
+    /// How the text breaks its lines, when the text is to break them otherwise than the host's own text does; absent, the text keeps that.
+    #[serde(default)]
+    wrap: Option<WrapName>,
+    /// The leading of wrapped prose, as a multiple of the font size, when it is not Bevy's 1.2.
+    #[serde(default)]
+    line_height: Option<f32>,
 }
 
 /// How a text breaks its lines: between words, or at a letter when one word is wider than its column (what `chrome::title` says, #692).
@@ -253,6 +270,21 @@ enum WrapName {
     #[default]
     Words,
     WordOrCharacter,
+    /// One line, whatever its width: a label keeps its words together.
+    NoWrap,
+}
+
+impl WrapName {
+    fn layout(self) -> TextLayout {
+        TextLayout::new(
+            Justify::Left,
+            match self {
+                WrapName::Words => LineBreak::WordBoundary,
+                WrapName::WordOrCharacter => LineBreak::WordOrCharacter,
+                WrapName::NoWrap => LineBreak::NoWrap,
+            },
+        )
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -266,6 +298,9 @@ struct SpacedProps {
     margin: Sides<Space>,
     #[serde(default)]
     wrap: WrapName,
+    /// The leading of wrapped prose, as a multiple of the font size, when it is not Bevy's 1.2.
+    #[serde(default)]
+    line_height: Option<f32>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -286,6 +321,13 @@ struct GapProps {
     gap: Option<GapName>,
     #[serde(default)]
     align: AlignName,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GapCellProps {
+    /// How wide the gap is, as a step of the skin's spacing scale.
+    width: Space,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -353,20 +395,88 @@ struct RailProps {
     tint: InkName,
 }
 
+/// **A panel's width stated by the sheet's layout**, by the name of the metric: every left dock is `controls_w` wide and every right
+/// one `list_w` (B-014), so a view that says which one it is follows the sheet and a person's edit of it.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WidthMetric {
+    Controls,
+    List,
+}
+
+impl WidthMetric {
+    fn px(self) -> f32 {
+        let layout = crate::style::metrics().layout;
+        match self {
+            WidthMetric::Controls => layout.controls_w,
+            WidthMetric::List => layout.list_w,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PanelProps {
+struct RawPanelProps {
     side: SideName,
-    width_px: f32,
+    #[serde(default)]
+    width_px: Option<f32>,
+    #[serde(default)]
+    width_metric: Option<WidthMetric>,
     #[serde(default)]
     full_height: bool,
     #[serde(default)]
     hidden: bool,
 }
 
+/// **The props of `chrome_panel_root`**: which side, how wide (`width_px`, or `width_metric` to follow the sheet, and exactly one of them),
+/// whether it takes the dock's height and whether it starts closed.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "RawPanelProps")]
+struct PanelProps {
+    side: SideName,
+    width: PanelWidthSpec,
+    full_height: bool,
+    hidden: bool,
+}
+
+/// How a panel's width was stated.
+#[derive(Clone, Copy, Debug)]
+enum PanelWidthSpec {
+    Px(f32),
+    Metric(WidthMetric),
+}
+
+impl PanelWidthSpec {
+    fn px(self) -> f32 {
+        match self {
+            PanelWidthSpec::Px(px) => px,
+            PanelWidthSpec::Metric(metric) => metric.px(),
+        }
+    }
+}
+
+impl TryFrom<RawPanelProps> for PanelProps {
+    type Error = String;
+
+    fn try_from(raw: RawPanelProps) -> Result<Self, String> {
+        let width = match (raw.width_px, raw.width_metric) {
+            (Some(px), None) => PanelWidthSpec::Px(px),
+            (None, Some(metric)) => PanelWidthSpec::Metric(metric),
+            _ => return Err("a panel states its width by `width_px` or by `width_metric`, one of the two".to_owned()),
+        };
+        Ok(PanelProps { side: raw.side, width, full_height: raw.full_height, hidden: raw.hidden })
+    }
+}
+
 /// **A text node**: its words in `ink` at `role`'s size, with whatever flow `flow` adds.
 fn the_text(e: &mut EntityCommands, words: &str, props: &TextProps) {
     e.insert((Text::new(words.to_owned()), TextColor(props.ink.color()), chrome::typed(props.role.into())));
+    if let Some(wrap) = props.wrap {
+        e.insert(wrap.layout());
+    }
+    if let Some(factor) = props.line_height {
+        e.insert(bevy::text::LineHeight::RelativeToFont(factor));
+    }
 }
 
 /// **Every `chrome_<fn>` widget.**
@@ -375,7 +485,10 @@ fn furniture(r: &mut ViewRegistry) {
     r.text_widget("chrome_spaced", |e, p: &SpacedProps, ctx| {
         e.insert((Text::new(ctx.text().to_owned()), TextColor(p.ink.color()), chrome::typed(p.role.into())));
         if matches!(p.wrap, WrapName::WordOrCharacter) {
-            e.insert(TextLayout::new(Justify::Left, LineBreak::WordOrCharacter));
+            e.insert(WrapName::WordOrCharacter.layout());
+        }
+        if let Some(factor) = p.line_height {
+            e.insert(bevy::text::LineHeight::RelativeToFont(factor));
         }
         e.insert(chrome::spaced(p.margin));
     });
@@ -425,6 +538,9 @@ fn furniture(r: &mut ViewRegistry) {
     r.widget("chrome_wrapping_row", |e, p: &RowProps, _| {
         e.insert(chrome::wrapping_row_bundle(p.gap.map(Gap::from), p.margin, p.align.into()));
     });
+    r.widget("chrome_gap_cell", |e, p: &GapCellProps, _| {
+        e.insert(chrome::gap_cell_bundle(chrome::space(p.width)));
+    });
     r.widget("chrome_rigid_row", |e, p: &GapProps, _| {
         e.insert(chrome::rigid_row_bundle(p.gap.map(Gap::from), p.align.into()));
     });
@@ -435,7 +551,7 @@ fn furniture(r: &mut ViewRegistry) {
         e.insert(chrome::scroll_list_bundle());
     });
     r.widget("chrome_small_box", |e, p: &SmallBoxProps, _| {
-        e.insert(chrome::small_box(&p.class, p.border, p.edge.color(), p.shrink));
+        e.insert((chrome::small_box(&p.class, p.border, p.edge.color(), p.shrink), BorderColor::all(p.edge.color())));
     });
     r.widget("chrome_list_row", |e, p: &SelectedProps, _| {
         e.insert(chrome::list_row_bundle());
@@ -463,11 +579,31 @@ fn furniture(r: &mut ViewRegistry) {
             SideName::Left => chrome::Side::Left,
             SideName::Right => chrome::Side::Right,
         };
-        e.insert(chrome::panel_bundle(side, p.width_px, p.full_height, ctx.text()));
+        e.insert(chrome::panel_bundle(side, p.width.px(), p.full_height, ctx.text()));
         if p.hidden {
             e.insert(bevy_gooey::ShownFollow::closed());
         } else {
             e.insert(bevy_gooey::ShownFollow);
         }
+    });
+    // **A panel's heading and its "?"** (`help::give_the_view_headings_their_help`): the row the two share, with the heading's words in the node's `text`. A title
+    // (the left docks') is `chrome::title`'s text with the gap under it moved to the row, which is what `help::mark_the_panel_headings` did to a hand-built one;
+    // any other role (a right dock's `list_heading_in`) is a bare text.
+    r.text_widget("chrome_panel_heading", |e, p: &TextProps, ctx| {
+        e.insert((
+            crate::help::PanelHeading,
+            bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Center), ..default() }),
+            Gap::Tight.class(),
+            Pickable::IGNORE,
+            bevy_gooey::Spacing { margin: chrome::margin_bottom(chrome::STEP_ROW), padding: default() },
+        ));
+        let (words, ink, role, title) = (ctx.text().to_owned(), p.ink.color(), text::Role::from(p.role), matches!(p.role, RoleName::Title));
+        e.with_children(|row| {
+            if title {
+                row.spawn((Text::new(words), TextLayout::new(Justify::Left, LineBreak::WordOrCharacter), TextColor(ink), chrome::typed(role), chrome::spaced(chrome::NO_MARGIN)));
+            } else {
+                row.spawn((Text::new(words), TextColor(ink), chrome::typed(role)));
+            }
+        });
     });
 }

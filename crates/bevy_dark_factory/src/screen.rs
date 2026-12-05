@@ -471,6 +471,8 @@ door_state![
     crate::editor::DataEdit,
     crate::editor::TerrainEdit,
     crate::editor::CrowdEdit,
+    crate::editor::map_view::NoteBeingEdited,
+    crate::editor::map_view::CellBeingEdited,
     crate::balloon::BalloonPreview,
     crate::editor::Folded,
     crate::editor::StampPicture,
@@ -815,9 +817,14 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // **`Session`: the project configuration screen's lines** (`crate::project_config`, HC-22, #789): read from `family.yaml` and the
     // policy while the screen is open and dropped by the screen's own refresh the frame none is, so a door change leaves nothing stale.
     ("bevy_dark_factory::project_config::ConfigShown", Ownership::Session),
+    // **`Workspace`: what the Map's Notes list and DATA table are being corrected to** (`crate::editor::map_view`, HC-19, #786): the Map's working state, dropped with the workspace.
+    ("bevy_dark_factory::editor::map_view::NoteBeingEdited", Ownership::Workspace),
+    ("bevy_dark_factory::editor::map_view::CellBeingEdited", Ownership::Workspace),
     // **`Session`: the lines the Reload panel's view draws** (`crate::editor`, HC-09, #776): decided from `EditorReloads`, which is
     // `Session`, and redecided every frame the panel is open.
     ("bevy_dark_factory::editor::ReloadLines", Ownership::Session),
+    // **`Project`: what the Map's DATA list last read of the registered files** (`crate::editor::map_view`, HC-19, #786): read off disk twice a second.
+    ("bevy_dark_factory::editor::map_view::DataListed", Ownership::Project),
     // **`Session`: the timings the editor reads** (`crate::style`, HC-08, #775): named by the modules that read a delay, so they are the
     // process's, whichever door is open.
     ("bevy_dark_factory::style::RequiredTimings", Ownership::Session),
