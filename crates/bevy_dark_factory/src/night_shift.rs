@@ -425,7 +425,7 @@ pub fn toggle_the_night_shift(
 /// than the panel, which draws one line over the next (found in a capture, where the headless layout, whose panel is not full, shows nothing wrong).
 pub fn spawn_the_block(commands: &mut Commands) -> Entity {
     commands
-        .spawn((BlockMount, Name::new("agent"), ViewRoot { view: BLOCK_VIEW.to_owned() }, crate::agent_marks::mount_node()))
+        .spawn((BlockMount, Name::new("agent"), ViewRoot { view: BLOCK_VIEW.to_owned() }, crate::view_widgets::mount_node()))
         .id()
 }
 

@@ -160,6 +160,8 @@ impl Plugin for AgentViewPlugin {
         app.require_words(REQUIRED_WORDS);
         app.view_mark::<AgentRoot>("agent_view_panel")
             .view_mark::<AgentPane>("agent_view_pane")
+            // **The title's class margin needs the layout role**: `Spacing` is written on a node with a `Role`, and a bare text has none (#792).
+            .view_mark::<crate::view_widgets::project_page::SizedLine>("agent_view_sized")
             .view_mark::<AgentHistory>("agent_view_history")
             .view_mark::<AgentChangeRow>("agent_view_change_row")
             .view_mark::<AgentHandBackRow>("agent_view_hand_row")

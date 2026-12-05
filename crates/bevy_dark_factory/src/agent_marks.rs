@@ -14,12 +14,6 @@ use serde::Deserialize;
 
 use crate::view_host::ViewHostAppExt as _;
 
-/// **The node a view is mounted in, when the mount takes a place in the layout** (Bevy's `Display` has no `contents`): a column that is never
-/// squeezed, so the view's root, which is stretched across it, is laid out as it would be if it stood where the mount does.
-pub fn mount_node() -> Node {
-    Node { flex_direction: FlexDirection::Column, flex_shrink: 0.0, ..default() }
-}
-
 /// **A line that never wraps**: a label in a `LABEL  value` row, which keeps its words' width.
 #[derive(Component, Default)]
 #[component(on_add = never_wrap)]

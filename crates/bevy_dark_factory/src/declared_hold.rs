@@ -269,8 +269,7 @@ fn mount_the_chip(mut commands: Commands, chip: Res<HolderChip>, mounts: Query<E
             commands.spawn((
                 ChipMount,
                 ViewRoot { view: CHIP_VIEW.to_owned() },
-                Node { position_type: PositionType::Absolute, width: percent(100.0), height: percent(100.0), ..default() },
-                bevy::picking::Pickable::IGNORE,
+                crate::view_widgets::cover_mount(),
             ));
         }
         (false, false) => {

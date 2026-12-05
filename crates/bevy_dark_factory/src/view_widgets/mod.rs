@@ -26,6 +26,19 @@ use crate::chrome::{self, FieldWidth, Gap, text};
 use crate::command_run::Chords;
 use crate::keys::Live;
 
+/// **The node a view is mounted in, when the mount takes a place in the layout** (Bevy's `Display` has no `contents`): a column that is never
+/// squeezed, so the view's root, which is stretched across it, is laid out as it would be if it stood where the mount does. A mount that stands
+/// only while its item is shown also carries [`bevy_gooey::Shown`], so it takes no gap in its band while the item is hidden.
+pub fn mount_node() -> impl Bundle {
+    bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() })
+}
+
+/// **The node a view is mounted in when the view covers its host**: gooey's placed node pinned at nought on every side, so it takes no room in the
+/// host and lets the pointer through to what is under it.
+pub fn cover_mount() -> impl Bundle {
+    bevy_gooey::placed(UiRect::all(Val::Px(0.0)))
+}
+
 pub mod anim;
 pub mod home;
 pub mod project_page;
