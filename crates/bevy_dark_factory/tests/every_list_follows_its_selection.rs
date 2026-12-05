@@ -31,6 +31,29 @@
 
 use std::path::Path;
 
+/// **The view lists that are exempt from a follower, by file and mark, with the reason.** The same meaning as `FOLLOW-OK:` at a `scroll_list(`
+/// call: the scroll exists for HEIGHT and nothing in it has a selection for a follower to key on. A view list says it in a `# FOLLOW-OK:`
+/// comment above it where its file can carry one; this table is for a view file that does not.
+const VIEW_LISTS_THAT_SCROLL_FOR_HEIGHT: &[(&str, &str, &str)] = &[(
+    "views/tiles_inspector.yaml",
+    "tiles_detail_pane",
+    "the detail pane draws a size, a layer, rows of chips and the findings' sentences; it scrolls because it would run off the bottom edge, and it has no selection (it carried FOLLOW-OK: as `DetailPane` before HC-21 moved it into the view)",
+)];
+
+fn views() -> Vec<(String, String)> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/views");
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{dir:?}: {e}")) {
+        let path = entry.unwrap_or_else(|e| panic!("{e}")).path();
+        if path.extension().is_some_and(|e| e == "yaml") {
+            let name = path.file_name().map(|n| format!("views/{}", n.to_string_lossy())).unwrap_or_default();
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            out.push((name, text));
+        }
+    }
+    out
+}
+
 fn sources() -> Vec<(String, String)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut out = Vec::new();
@@ -140,6 +163,46 @@ fn every_scrollable_list_has_something_that_follows_its_selection() {
             if marker.starts_with("marker") {
                 continue; // the definition itself
             }
+            markers.push((file.clone(), marker));
+        }
+    }
+
+    // **A list is drawn by a view as well** (HC-21, #788): `widget: chrome_scroll_list` in `src/views/*.yaml`. Its marker is the first name of the
+    // node's `mark: [..]`, and the Rust type a follower queries is the one `view_mark::<Type>("name")` registers for it. A view list that
+    // carries `# FOLLOW-OK:` in the comment block above it is exempt, with the same meaning as at a `scroll_list(` call.
+    for (file, text) in views() {
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.contains("widget: chrome_scroll_list") {
+                continue;
+            }
+            let exempt = lines[..i]
+                .iter()
+                .rev()
+                .take_while(|l| l.trim_start().starts_with('#'))
+                .any(|l| l.contains("FOLLOW-OK:"));
+            if exempt {
+                continue;
+            }
+            let mark = lines[i + 1..]
+                .iter()
+                .take_while(|l| !l.trim_start().starts_with("- widget:"))
+                .find_map(|l| l.trim_start().strip_prefix("mark: ["))
+                .and_then(|m| m.split([',', ']']).next())
+                .map(str::trim)
+                .unwrap_or_default();
+            assert!(!mark.is_empty(), "{file}: a `chrome_scroll_list` at line {} has no `mark: [..]`, so no follower can name it", i + 1);
+            if VIEW_LISTS_THAT_SCROLL_FOR_HEIGHT.iter().any(|(f, m, _)| *f == file && *m == mark) {
+                continue;
+            }
+            let registered = format!(">(\"{mark}\")");
+            let marker = all.split("view_mark::<").skip(1).find_map(|r| {
+                let (ty, _) = r.split_once(&registered[..])?;
+                ty.chars().all(|c| c.is_alphanumeric() || c == '_').then(|| ty.to_owned())
+            });
+            let Some(marker) = marker else {
+                panic!("{file}: the view list marked `{mark}` has no `view_mark::<Type>(\"{mark}\")` in src/, so no follower can name it");
+            };
             markers.push((file.clone(), marker));
         }
     }

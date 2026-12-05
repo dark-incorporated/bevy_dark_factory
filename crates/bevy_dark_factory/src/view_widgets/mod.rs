@@ -28,6 +28,7 @@ use crate::keys::Live;
 
 pub mod map;
 pub mod project_page;
+pub mod tiles;
 
 /// **Why a widget is written in Rust and not as a view** (C5): one of these closed reasons, or it is a view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +56,8 @@ pub fn register(app: &mut App) {
         project_page::register(&mut registry);
         // The Map's host widgets (HC-19, #786).
         map::register(&mut registry);
+        // The Tiles and Meshes tabs' own host widget (HC-21, #788).
+        tiles::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);
@@ -155,9 +158,13 @@ enum InkName {
     Danger,
     Muted,
     RowBg,
+    /// The fill of a chip or a row that is the one chosen (`Ink::row_selected`).
+    RowSelected,
     PanelBg,
     Suggest,
     EdgeStrong,
+    /// No colour at all: a transparent border or fill.
+    Clear,
 }
 
 impl InkName {
@@ -172,9 +179,11 @@ impl InkName {
             InkName::Danger => ink.danger,
             InkName::Muted => ink.muted,
             InkName::RowBg => ink.row_bg,
+            InkName::RowSelected => ink.row_selected,
             InkName::PanelBg => ink.panel_bg,
             InkName::Suggest => ink.suggest,
             InkName::EdgeStrong => ink.edge_strong,
+            InkName::Clear => Color::NONE,
         }
     }
 }
@@ -214,8 +223,28 @@ struct TextProps {
     ink: InkName,
     #[serde(default)]
     role: RoleName,
+}
+
+/// How a text breaks its lines: between words, or at a letter when one word is wider than its column (what `chrome::title` says, #692).
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WrapName {
+    #[default]
+    Words,
+    WordOrCharacter,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpacedProps {
+    #[serde(default)]
+    ink: InkName,
+    #[serde(default)]
+    role: RoleName,
     #[serde(default)]
     margin: Sides<Space>,
+    #[serde(default)]
+    wrap: WrapName,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -384,8 +413,11 @@ fn the_text(e: &mut EntityCommands, words: &str, props: &TextProps) {
 /// **Every `chrome_<fn>` widget.**
 fn furniture(r: &mut ViewRegistry) {
     r.text_widget("chrome_typed", |e, p: &TextProps, ctx| the_text(e, ctx.text(), p));
-    r.text_widget("chrome_spaced", |e, p: &TextProps, ctx| {
-        the_text(e, ctx.text(), p);
+    r.text_widget("chrome_spaced", |e, p: &SpacedProps, ctx| {
+        e.insert((Text::new(ctx.text().to_owned()), TextColor(p.ink.color()), chrome::typed(p.role.into())));
+        if matches!(p.wrap, WrapName::WordOrCharacter) {
+            e.insert(TextLayout::new(Justify::Left, LineBreak::WordOrCharacter));
+        }
         e.insert(chrome::spaced(p.margin));
     });
     r.text_widget("chrome_text_narrows", |e, p: &TextProps, ctx| {

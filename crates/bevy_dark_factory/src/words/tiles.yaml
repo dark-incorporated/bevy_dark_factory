@@ -1,0 +1,32 @@
+version: 1
+words:
+  # The controls' panel (the left dock of the Tiles and Meshes tabs).
+  inspector_label: "CONTROLS"
+  inspector_title: "INSPECTOR"
+  # The list's panel (the right dock): what a screen reader calls it, and what it is headed.
+  list_label: "TILES"
+  list_heading: "PIECES"
+  # The batch readout while a walk runs: the chord is the census's.
+  label_running: "LABELING {done}/{total}   {chord} holds"
+  label_held: "HELD AT {done}/{total}   {chord} resumes"
+  # The shelf strip: a shelf's name and what it counts, `12 of 90` while a filter narrows the list.
+  shelf_candidates: "NOT IMPORTED ({count})"
+  shelf_library: "MESHES ({count})"
+  shelf_tiles: "TILES ({count})"
+  shelf_count_of: "{shown} of {total}"
+  shelf_hint: "right: meshes / left: tiles"
+  # The tile in hand (the Tiles tab's detail pane): the headings, the lines and the member row.
+  tile_heading: "TILE"
+  tile_none: "no tile open — press N to start one"
+  tile_unbounded: "`{id}` claims no tile"
+  tile_size: "{x} x {y} x {z} m"
+  tile_big: "{nx} x {nz} tiles — hand-stamped, too big to generate"
+  grid_heading: "GRID"
+  grid_flush: "centre and flush — J for thirds"
+  grid_steps: "centre to flush in {n} steps — J deepens, and wraps"
+  focus_at: "focus ({x}, {y}) at {lift} m"
+  focus_empty: "empty — the next drop lands centred"
+  members_heading: "MEMBERS"
+  members_empty: "nothing yet — pick a piece in the list and press Enter"
+  member_at: "({x}, {y}) +{lift}"
+  member_at_yaw: "({x}, {y}) +{lift} yaw {yaw}"

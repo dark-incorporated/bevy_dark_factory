@@ -3716,14 +3716,15 @@ pub fn text_field<'a>(
 ) -> EntityCommands<'a> {
     let mut boxed = parent.spawn((text_field_box(width), field));
     boxed.with_children(|f| {
-        f.spawn((
-            Text::new(initial.0),
-            TextColor(initial.1),
-            typed(role),
-            readout,
-        ));
+        f.spawn(text_field_readout(initial, role, readout));
     });
     boxed
+}
+
+/// **A text field's readout**: what the box shows, in the ink and role it is shown in, beside the caller's `readout` marker. For [`text_field`] and for a host widget
+/// that puts a field's parts on a node a view spawned (`filter::fill_box`).
+pub fn text_field_readout(initial: (String, Color), role: text::Role, readout: impl Bundle) -> impl Bundle {
+    (Text::new(initial.0), TextColor(initial.1), typed(role), readout)
 }
 
 /// **What a field's readout shows**: the live keystrokes with a caret while focused, the committed

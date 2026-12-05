@@ -1,0 +1,81 @@
+# The Tiles and Meshes tabs' right panel (HC-21, #788): the list of pieces, named for what it lists. One word covers both pages of the list,
+# is not an anagram of the panel beside it, and the shelf strip below draws `TILES | MESHES` in the order the author asked for.
+# The rows are Rust's (`rebuild_candidates` fills `tiles_candidate_list`); the strip is the source `tiles_list_shelf`, frozen above the scroll.
+version: 1
+root:
+  widget: chrome_panel_root
+  id: panel
+  mark: [tiles_root]
+  props: {side: right, width_px: 264.0, full_height: true, hidden: true}
+  text: !Word tiles.list_label
+  children:
+    - widget: chrome_typed
+      id: heading
+      props: {ink: label, role: heading}
+      text: !Word tiles.list_heading
+    # The batch, while it runs: above the list it is filling, hidden until a walk exists, and a row of room under it when it shows.
+    # The bar is gooey's own `progress`: a trough with a fill whose width is the fraction, a readout where the number is not the point.
+    - widget: column
+      id: batch
+      class: chrome-gap-tight tiles-list-batch
+      mark: [tiles_label_progress]
+      props: {gap: 0.0}
+      children:
+        - widget: chrome_typed
+          id: head
+          props: {ink: accent, role: label}
+          text: !Bind tiles_list_lines.head
+        - widget: progress
+          id: bar
+          mark: [tiles_label_progress_bar]
+          props: {fraction: 0.0}
+        - widget: chrome_typed
+          id: now
+          props: {ink: dim, role: hint}
+          text: !Bind tiles_list_lines.now
+    - widget: tiles_filter_box
+      id: filter
+    # The strip sits outside the scroll container, so it cannot scroll away. It wraps, because two counted chips and a hint do not fit the
+    # panel: the hint drops to a second line rather than being cut.
+    - widget: column
+      id: header
+      mark: [tiles_list_header]
+      props: {gap: 0.0}
+      children:
+        - widget: chrome_wrapping_row
+          id: strip
+          when: tiles_list_shelf.shown
+          props: {gap: row, align: center}
+          children:
+            - widget: chrome_chip
+              id: first_on
+              when: tiles_list_shelf.first_on
+              mark_bind: {tiles_shelf_chip: tiles_list_shelf.first.shelf}
+              props: {role: control, ink: text, fill: row_selected, border: clear}
+              text: !Bind tiles_list_shelf.first.label
+            - widget: chrome_chip
+              id: first_off
+              when: tiles_list_shelf.first_off
+              mark_bind: {tiles_shelf_chip: tiles_list_shelf.first.shelf}
+              props: {role: control, ink: dim, fill: row_bg, border: clear}
+              text: !Bind tiles_list_shelf.first.label
+            - widget: chrome_chip
+              id: second_on
+              when: tiles_list_shelf.second_on
+              mark_bind: {tiles_shelf_chip: tiles_list_shelf.second.shelf}
+              props: {role: control, ink: text, fill: row_selected, border: clear}
+              text: !Bind tiles_list_shelf.second.label
+            - widget: chrome_chip
+              id: second_off
+              when: tiles_list_shelf.second_off
+              mark_bind: {tiles_shelf_chip: tiles_list_shelf.second.shelf}
+              props: {role: control, ink: dim, fill: row_bg, border: clear}
+              text: !Bind tiles_list_shelf.second.label
+            - widget: chrome_typed
+              id: hint
+              mark: [tiles_shelf_hint]
+              props: {ink: label, role: hint}
+              text: !Word tiles.shelf_hint
+    - widget: chrome_scroll_list
+      id: list
+      mark: [tiles_candidate_list]

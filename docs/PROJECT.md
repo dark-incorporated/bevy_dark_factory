@@ -127,7 +127,7 @@ This is the section to read if you are reading someone else's project.
 |---|---|
 | Workspaces | 10 |
 | Operations | 148 in the registry, 141 in a default build |
-| MCP tools | 35 |
+| MCP tools | 36 |
 | Test files (at `198b82ae`) | 844 under `crates/*/tests/` |
 | Published | `bevy_blueprint`, `_core`, `_solver`, `_rng`, `_anim`, `_rhai` and `_snip` on crates.io; what `blueprint_model` 0.12 removed (the `references` module and `trust::GuideGrant`) is under "Upgrading from 0.11" in [its README](https://github.com/dark-incorporated/bevy_dark_factory/blob/main/crates/blueprint_model/README.md) |
 | Editor release | the macOS app, on the [releases](https://github.com/dark-incorporated/bevy_dark_factory/releases) page |
