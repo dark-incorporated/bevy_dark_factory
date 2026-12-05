@@ -1,6 +1,7 @@
 # The Tiles and Meshes tabs' right panel (HC-21, #788): the list of pieces, named for what it lists. One word covers both pages of the list,
 # is not an anagram of the panel beside it, and the shelf strip below draws `TILES | MESHES` in the order the author asked for.
-# The rows are Rust's (`rebuild_candidates` fills `tiles_candidate_list`); the strip is the source `tiles_list_shelf`, frozen above the scroll.
+# The rows are the view's too: the source `tiles_list_rows` says one object per row (`DrawnRows`, computed by `rebuild_candidates` when the ink changes), and the
+# list's `for` keeps the nodes of a row whose key is still there. The strip is the source `tiles_list_shelf`, frozen above the scroll.
 version: 1
 root:
   widget: chrome_panel_root
@@ -76,6 +77,153 @@ root:
               mark: [tiles_shelf_hint]
               props: {ink: label, role: hint}
               text: !Word tiles.shelf_hint
+    # **The list**, a scroll column of the rows the source says, one variant of the template to a row (`when`). The marks put on a row the components the
+    # observers, the arming of the cursor's row and the scroll-follow find it by; the portrait slot's image is held by `tiles::paint_portraits`.
     - widget: chrome_scroll_list
       id: list
       mark: [tiles_candidate_list]
+      for: tiles_list_rows.rows
+      key: item.key
+      children:
+        # **A pack's heading** (and the excluded group's packs): gooey's `band`, a full-width button with a button's fill, frame, focus ring and states, so it
+        # shades under the pointer as a list's row does. The heading the cursor stands on is lit as gooey lights a primary button (`arm_list_rows`). The
+        # chevron is a mark, not the letters `v` and `>` (#493, `docs/design/icon-vocabulary.md`), and it takes no pick of its own, so a press on it
+        # reaches the band, which is the `Button` that folds.
+        - widget: band
+          id: pack
+          when: item.pack
+          mark_bind: {tiles_pack_header: item.pack_name}
+          children:
+            - widget: label
+              id: pack_fold
+              props: {role: ButtonText}
+              text: !Bind item.chevron
+            - widget: fill_text
+              id: pack_name
+              text: !Bind item.pack_label
+            - widget: count_text
+              id: pack_count
+              text: !Bind item.pack_count
+        # **The `EXCLUDED` band**: a signpost over rows rather than one of them; `arm_list_rows` can put the cursor on it, now that the arrows reach it (M8).
+        # The name column wraps within itself and the tally does not.
+        - widget: band
+          id: excluded
+          when: item.band
+          mark: [tiles_excluded_header]
+          children:
+            - widget: label
+              id: excluded_fold
+              props: {role: ButtonText}
+              text: !Bind item.chevron
+            - widget: fill_text
+              id: excluded_name
+              text: !Bind item.band_label
+            - widget: count_text
+              id: excluded_count
+              text: !Bind item.band_count
+        # **A mesh not yet imported.** The severity mark first, in a lane of its own (16 px of an 11 px body, in body sizes, so it grows with the person's reading
+        # size), so a list of 300 can be skimmed for the ones that need attention. Then the file's own name, not the full path: the pack heading already said where
+        # it came from, and a long name wraps inside its own column rather than widening the row.
+        - widget: chrome_list_row
+          id: mesh
+          when: item.mesh
+          mark_bind: {tiles_candidate_row: item.ix}
+          children:
+            - widget: cell
+              id: mark_lane
+              props: {width: 1.4545455}
+              children:
+                - widget: chrome_typed
+                  id: mark_none
+                  when: item.mark_none
+                  props: {ink: label, role: body}
+                  text: !Bind item.mark
+                - widget: chrome_typed
+                  id: mark_blocking
+                  when: item.mark_blocking
+                  props: {ink: danger, role: body}
+                  text: !Bind item.mark
+                - widget: chrome_typed
+                  id: mark_warn
+                  when: item.mark_warn
+                  props: {ink: accent, role: body}
+                  text: !Bind item.mark
+            - widget: chrome_fill_text
+              id: leaf
+              props: {ink: text, role: label}
+              text: !Bind item.leaf
+        # **A piece of the library**, in the palette's own row shape, portrait first (N10): the slot holds its room while the thumbnail is baked. Green when it has
+        # been judged, plain when it still owes an answer; on the Tiles tab every row is green by construction, which is the point of the split.
+        - widget: chrome_list_row
+          id: library
+          when: item.library
+          mark_bind: {tiles_library_row: item.id}
+          children:
+            - widget: tiles_portrait
+              id: portrait
+              mark_bind: {tiles_portrait_of: item.id}
+            - widget: chrome_fill_text
+              id: judged_id
+              when: item.judged
+              props: {ink: labeled, role: label}
+              text: !Bind item.id
+            - widget: chrome_fill_text
+              id: plain_id
+              when: item.plain
+              props: {ink: text, role: label}
+              text: !Bind item.id
+        # **One row of the Tiles page**, in the shape every other list in this editor uses, marked by its index so `keep_selection_on_screen` can follow the tile
+        # walk. Amber means a live edit and nothing else, so the open tile's id is the one in the accent; a composition this page cannot open is muted and says why
+        # at the row's right edge, where a count would stand. The reason wraps in its own column (#494) and is right-justified, so its right edge is the row's.
+        - widget: chrome_list_row
+          id: tile
+          when: item.tile
+          mark_bind: {tiles_kit_row: item.row}
+          children:
+            - widget: chrome_fill_text
+              id: tile_accent
+              when: item.tile_accent
+              props: {ink: accent, role: body}
+              text: !Bind item.tile_id
+            - widget: chrome_fill_text
+              id: tile_text
+              when: item.tile_text
+              props: {ink: text, role: body}
+              text: !Bind item.tile_id
+            - widget: chrome_fill_text
+              id: tile_muted
+              when: item.tile_muted
+              props: {ink: muted, role: body}
+              text: !Bind item.tile_id
+            - widget: count_text
+              id: tile_count
+              when: item.tile_counted
+              class: tiles-list-count
+              text: !Bind item.tile_count
+            - widget: fill_text
+              id: tile_reason
+              when: item.tile_refused
+              class: tiles-list-count
+              mark: [tiles_ends_at_the_right]
+              text: !Word tiles.row_no_tile
+        # **`+ New Tile`, page row zero**: the chooser's `+ new (N)` shape, one panel over. A click opens the same naming prompt `N` opens.
+        - widget: chrome_quiet_row
+          id: new_tile
+          when: item.new_tile
+          mark: [tiles_new_tile_row]
+          children:
+            - widget: chrome_typed
+              id: new_tile_words
+              props: {ink: accent, role: body}
+              text: !Word tiles.row_new_tile
+        # **A sentence where rows would be**, and **Add meshes…** under the one that says the project has no meshes.
+        - widget: chrome_typed
+          id: say
+          when: item.say
+          props: {ink: dim, role: body}
+          text: !Bind item.say_text
+        - widget: button
+          id: add_meshes
+          when: item.add_meshes
+          mark: [tiles_add_meshes_button]
+          text: !Bind item.add_text

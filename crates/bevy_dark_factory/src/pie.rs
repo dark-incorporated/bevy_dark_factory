@@ -592,6 +592,7 @@ fn on_a_note_or_library_verb(
     import: Option<ResMut<crate::tiles::ImportState>>,
     suggestions: Option<ResMut<crate::labels::Suggestions>>,
     generation: Option<ResMut<crate::labels::LabelGeneration>>,
+    words: Option<Res<crate::words::Words>>,
 ) {
     let Some(mut state) = state else {
         return;
@@ -613,8 +614,8 @@ fn on_a_note_or_library_verb(
             note_pick_subject(&mut state, &mut note_box, Subject::LibraryPiece(id.clone()), false);
         }
         (PieTarget::Library { id, .. }, PieVerb::Delete) => {
-            let (Some(mut project), Some(mut import), Some(mut suggestions), Some(mut generation)) =
-                (project, import, suggestions, generation)
+            let (Some(mut project), Some(mut import), Some(mut suggestions), Some(mut generation), Some(words)) =
+                (project, import, suggestions, generation, words)
             else {
                 return;
             };
@@ -624,6 +625,7 @@ fn on_a_note_or_library_verb(
                 &mut state,
                 &mut suggestions,
                 &mut generation,
+                &words,
                 id,
             );
         }

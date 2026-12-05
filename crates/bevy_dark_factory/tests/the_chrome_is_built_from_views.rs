@@ -191,7 +191,7 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-35
     ("terminal_view.rs", 4),
     // HC-21
-    ("tiles.rs", 151),
+    ("tiles.rs", 85),
     // HC-23
     ("token_prompt.rs", 5),
     // HC-27

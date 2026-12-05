@@ -42,7 +42,7 @@ const FALLBACK_FOLDER: &str = "meshes";
 pub struct AddMeshes(pub Vec<PathBuf>);
 
 /// **Add meshes…**, on a standing prompt, in the PLACE list or in the Meshes view.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AddMeshesButton;
 
 /// What one call added and what it refused, each refusal as a sentence.

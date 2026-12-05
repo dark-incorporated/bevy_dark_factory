@@ -3336,6 +3336,21 @@ pub fn gap_cell(row: &mut ChildSpawnerCommands, width_px: f32) {
     row.spawn(bevy_gooey::cell(width_px / text::BODY.px()));
 }
 
+/// **A trailing number, in a column of its own.**
+///
+/// The right dock's rows put their count *inside* the wrapping text flow, so a folder whose name
+/// wrapped rendered as `kenney_prototype-kit/Models/GLB 145 format` and
+/// `low_poly_furniture/glb/ 8 Electronics` — the 2026-09-03 audit's F6. The count is a second
+/// column, not the last word of a sentence: it never wraps and never shrinks, and the name beside
+/// it wraps *within* its own column instead of pushing the number out of the row.
+///
+/// **Gooey's `count_text`** (UI-59, #245), a text that is a flex item of its own and keeps its words whole. Its ink is the skin's
+/// (the skin writes a `CountText`'s colour, so a colour put over the bundle would be undone), and a row that needs a count in
+/// its own ink (`editor::rebuild_palette`'s triangle cost) spawns its own.
+pub fn count_cell(row: &mut ChildSpawnerCommands, text: String) {
+    row.spawn((bevy_gooey::count_text(text), spacing(margin_left(STEP_ROW))));
+}
+
 /// **A chip** — one small clickable word, and **gooey's chip** (#551): [`bevy_gooey::quiet_chip`], on
 /// the `Activate` bus.
 ///

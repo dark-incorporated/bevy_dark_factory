@@ -30,10 +30,92 @@ use blueprint_model::import::{self, Candidate, Severity};
 
 use crate::keys::{self, Action};
 use crate::project::Project;
+use crate::words::{Word, Words};
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
+
+/// **The status notes this module says, as words** (HC-21, #788; `docs/design/hot-chrome.md` C5): every one is a key of `src/words/tiles.yaml`,
+/// filled by `Words::format` where it carries a `{name}`, and named once in `require_words` by the plugin so a file that lacks one refuses the load.
+const NOTE_DESCRIBE: Word = Word("tiles.note_describe");
+const NOTE_DESCRIPTION_UNCHANGED: Word = Word("tiles.note_description_unchanged");
+const NOTE_DESCRIPTION_CLEARED: Word = Word("tiles.note_description_cleared");
+const NOTE_DESCRIBED: Word = Word("tiles.note_described(text)");
+const NOTE_WIDTH_OPEN: Word = Word("tiles.note_width_open");
+const NOTE_WIDTH_NOTHING: Word = Word("tiles.note_width_nothing");
+const NOTE_WIDTH_ALREADY: Word = Word("tiles.note_width_already(id,want)");
+const NOTE_WIDTH_UNCHANGED: Word = Word("tiles.note_width_unchanged");
+const NOTE_WIDTH_SCALED: Word = Word("tiles.note_width_scaled(id,w,dep,scale)");
+const NOTE_WIDTH_AUTHORED: Word = Word("tiles.note_width_authored(id,w,dep)");
+const NOTE_HEIGHT_NOTHING: Word = Word("tiles.note_height_nothing");
+const NOTE_HEIGHT_SET: Word = Word("tiles.note_height_set(id,want)");
+const NOTE_HEIGHT_UNCHANGED: Word = Word("tiles.note_height_unchanged");
+const NOTE_HISTORY_NOTHING: Word = Word("tiles.note_history_nothing(verb)");
+const NOTE_UNDID: Word = Word("tiles.note_undid");
+const NOTE_REDID: Word = Word("tiles.note_redid");
+const NOTE_PICK_CELL: Word = Word("tiles.note_pick_cell");
+const NOTE_NO_TILE: Word = Word("tiles.note_no_tile");
+const NOTE_SCANNED: Word = Word("tiles.note_scanned(mesh,solid,total)");
+const NOTE_EDGES_THROWN: Word = Word("tiles.note_edges_thrown");
+const NOTE_EDGES_READ: Word = Word("tiles.note_edges_read(count,changed,same,keep,throw)");
+const NOTE_CELL_UNCHANGED: Word = Word("tiles.note_cell_unchanged");
+const NOTE_NO_TOKEN: Word = Word("tiles.note_no_token(needle)");
+const NOTE_MANY_TOKENS: Word = Word("tiles.note_many_tokens(n,needle)");
+const NOTE_ID_OPEN: Word = Word("tiles.note_id_open");
+const NOTE_ID_IS: Word = Word("tiles.note_id_is(id)");
+const NOTE_ID_UNCHANGED: Word = Word("tiles.note_id_unchanged");
+const NOTE_MOUNT: Word = Word("tiles.note_mount(mount)");
+const NOTE_NO_PROPOSAL: Word = Word("tiles.note_no_proposal");
+const NOTE_RIGHTED: Word = Word("tiles.note_righted(name,turns,axis,said)");
+const NOTE_UP_TO_DATE: Word = Word("tiles.note_up_to_date(id)");
+const NOTE_SELECT_LIBRARY: Word = Word("tiles.note_select_library");
+const NOTE_SENT_BACK: Word = Word("tiles.note_sent_back(id)");
+const NOTE_LOADING: Word = Word("tiles.note_loading(mesh)");
+const NOTE_STAGED: Word = Word("tiles.note_staged(mesh)");
+const NOTE_NO_TILES_YET: Word = Word("tiles.note_no_tiles_yet(chord)");
+
+/// Every note word above, for the plugin's `require_words`.
+const NOTE_WORDS: &[Word] = &[
+    NOTE_DESCRIBE,
+    NOTE_DESCRIPTION_UNCHANGED,
+    NOTE_DESCRIPTION_CLEARED,
+    NOTE_DESCRIBED,
+    NOTE_WIDTH_OPEN,
+    NOTE_WIDTH_NOTHING,
+    NOTE_WIDTH_ALREADY,
+    NOTE_WIDTH_UNCHANGED,
+    NOTE_WIDTH_SCALED,
+    NOTE_WIDTH_AUTHORED,
+    NOTE_HEIGHT_NOTHING,
+    NOTE_HEIGHT_SET,
+    NOTE_HEIGHT_UNCHANGED,
+    NOTE_HISTORY_NOTHING,
+    NOTE_UNDID,
+    NOTE_REDID,
+    NOTE_PICK_CELL,
+    NOTE_NO_TILE,
+    NOTE_SCANNED,
+    NOTE_EDGES_THROWN,
+    NOTE_EDGES_READ,
+    NOTE_CELL_UNCHANGED,
+    NOTE_NO_TOKEN,
+    NOTE_MANY_TOKENS,
+    NOTE_ID_OPEN,
+    NOTE_ID_IS,
+    NOTE_ID_UNCHANGED,
+    NOTE_MOUNT,
+    NOTE_NO_PROPOSAL,
+    NOTE_RIGHTED,
+    NOTE_UP_TO_DATE,
+    NOTE_SELECT_LIBRARY,
+    NOTE_SENT_BACK,
+    NOTE_LOADING,
+    NOTE_STAGED,
+    NOTE_NO_TILES_YET,
+];
 
 crate::keys::enumerated! {
     /// Which job the editor is doing.
-    #[derive(Resource, Clone, Copy, PartialEq, Eq, Default)]
+    #[derive(Resource, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
     pub enum Mode {
         /// Place pieces and build the level.
         #[default]
@@ -748,6 +830,7 @@ fn on_note_click(
     project: Option<Res<Project>>,
     edit: Option<ResMut<NoteEdit>>,
     state: Option<ResMut<ImportState>>,
+    words: Option<Res<Words>>,
 ) {
     // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in
     // the application, and in Bevy 0.20 a missing resource panics at param validation rather
@@ -763,6 +846,7 @@ fn on_note_click(
         return;
     }
     let Some(project) = project else { return };
+    let Some(words) = words else { return };
     // Seeded with what is there, unlike the id and the tokens: a description is *edited*, not
     // replaced, and retyping a sentence to change one word is not an interaction.
     // From `measured`, which is what a description is written back to — reading the layered library
@@ -775,9 +859,7 @@ fn on_note_click(
         return;
     };
     edit.active = Some((target, now));
-    state
-        .status
-        .note("describe it — Enter to keep it, Esc to leave it".to_owned());
+    state.status.note(words.text(NOTE_DESCRIBE));
 }
 
 /// Typing a description. Free text, so unlike an id nothing is forced as you type.
@@ -786,6 +868,7 @@ fn note_keys(
     mut edit: ResMut<NoteEdit>,
     mut project: ResMut<Project>,
     mut state: ResMut<ImportState>,
+    words: Res<Words>,
 ) {
     for event in events.read() {
         // Drained even while shut, so the key that opens this field cannot be typed into it — see
@@ -810,9 +893,9 @@ fn note_keys(
                 // Empty clears, the same rule the edge and anchor tokens follow — one keystroke path
                 // for setting and unsetting rather than a second control for "remove".
                 let said = if text.is_empty() {
-                    "description cleared".to_owned()
+                    words.text(NOTE_DESCRIPTION_CLEARED).to_owned()
                 } else {
-                    format!("described: {text}")
+                    words.format(NOTE_DESCRIBED, &[("text", text.as_str())])
                 };
                 // **A library piece is written by `piece_set_note` (E-002, #129 slice 17)**, the
                 // operation an agent calls, so a typed description is one validated, saved and logged
@@ -827,7 +910,7 @@ fn note_keys(
                         .and_then(|l| l.by.get(blueprint_model::descriptor::Axis::Note))
                         == Some(blueprint_model::descriptor::By::Human);
                     if d.note.as_deref().unwrap_or("") == text && (mine || text.is_empty()) {
-                        state.status.note("description unchanged".to_owned());
+                        state.status.note(words.text(NOTE_DESCRIPTION_UNCHANGED));
                         return;
                     }
                     if crate::editor::set_note(&mut state, &mut project, &id, &text) {
@@ -843,7 +926,7 @@ fn note_keys(
             }
             Key::Escape => {
                 edit.active = None;
-                state.status.note("description unchanged".to_owned());
+                state.status.note(words.text(NOTE_DESCRIPTION_UNCHANGED));
             }
             Key::Backspace => {
                 if let Some((_, raw)) = edit.active.as_mut() {
@@ -981,6 +1064,7 @@ fn on_scale_click(
     height: Option<ResMut<HeightEdit>>,
     note: Option<ResMut<NoteEdit>>,
     cell: Option<ResMut<CellEdit>>,
+    words: Option<Res<Words>>,
 ) {
     // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in
     // the application, and in Bevy 0.20 a missing resource panics at param validation rather
@@ -1001,6 +1085,9 @@ fn on_scale_click(
     let Some(mut cell) = cell else {
         return;
     };
+    let Some(words) = words else {
+        return;
+    };
     if fields.get(activate.entity).is_err() {
         return;
     }
@@ -1019,8 +1106,7 @@ fn on_scale_click(
     // seeding it with the current number meant the first digit appended to it, and it looked like it
     // had worked. The value being replaced stays on screen until Enter.
     edit.active = Some((target, String::new()));
-    state.status.note("width: type the metres this piece should stand at, Enter to keep it, Esc to leave it alone"
-            .to_owned());
+    state.status.note(words.text(NOTE_WIDTH_OPEN));
 }
 
 /// Digits and a single point, filtered at the keystroke.
@@ -1033,6 +1119,7 @@ fn scale_keys(
     mut edit: ResMut<ScaleEdit>,
     mut project: ResMut<Project>,
     mut state: ResMut<ImportState>,
+    words: Res<Words>,
 ) {
     for event in events.read() {
         // Drained even while shut, so the click that opens this field cannot be typed into it — see
@@ -1047,9 +1134,7 @@ fn scale_keys(
                 };
                 let text = raw.trim().to_owned();
                 if text.is_empty() {
-                    state
-                        .status
-                        .note("width unchanged — nothing typed".to_owned());
+                    state.status.note(words.text(NOTE_WIDTH_NOTHING));
                     return;
                 }
                 let Ok(want) = text.parse::<f32>() else {
@@ -1083,9 +1168,7 @@ fn scale_keys(
                 };
                 // The width it already stands at: nothing changed, so nothing to record or write.
                 if r == 1.0 {
-                    state
-                        .status
-                        .note(format!("{id} already stands {want:.2} m wide"));
+                    state.status.note(words.format(NOTE_WIDTH_ALREADY, &[("id", id.as_str()), ("want", &format!("{want:.2}"))]));
                     return;
                 }
                 // **A library piece is written by `piece_set_width` (E-002, #129 slice 18)**, the
@@ -1100,10 +1183,7 @@ fn scale_keys(
                             .find(|d| d.id == id)
                             .map(|d| {
                                 let (w, dep) = d.extent.footprint.unwrap_or((want, 0.0));
-                                match d.align.scale {
-                                    Some(s) => format!("{id} — {w:.2} x {dep:.2} m (mesh scaled {s:.3}x)"),
-                                    None => format!("{id} — {w:.2} x {dep:.2} m, back at its authored size"),
-                                }
+                                width_said(&words, &id, w, dep, d.align.scale)
                             })
                             .unwrap_or_default();
                         state.record(before);
@@ -1112,16 +1192,13 @@ fn scale_keys(
                     return;
                 }
                 let (w, dep) = d.extent.footprint.unwrap_or((want, 0.0));
-                let said = match d.align.scale {
-                    Some(s) => format!("{id} — {w:.2} x {dep:.2} m (mesh scaled {s:.3}x)"),
-                    None => format!("{id} — {w:.2} x {dep:.2} m, back at its authored size"),
-                };
+                let said = width_said(&words, &id, w, dep, d.align.scale);
                 state.record(before);
                 state.status.say(persist(&mut project, where_to, said));
             }
             Key::Escape => {
                 edit.active = None;
-                state.status.note("width unchanged".to_owned());
+                state.status.note(words.text(NOTE_WIDTH_UNCHANGED));
             }
             Key::Backspace => {
                 if let Some((_, raw)) = edit.active.as_mut() {
@@ -1143,6 +1220,16 @@ fn scale_keys(
             }
             _ => {}
         }
+    }
+}
+
+/// **What a typed width left the piece at**, in the status row's words: the size it stands at, and either the factor its mesh was scaled by or
+/// that it is back at its authored size.
+fn width_said(words: &Words, id: &str, w: f32, dep: f32, scale: Option<f32>) -> String {
+    let (w, dep) = (format!("{w:.2}"), format!("{dep:.2}"));
+    match scale {
+        Some(s) => words.format(NOTE_WIDTH_SCALED, &[("id", id), ("w", w.as_str()), ("dep", dep.as_str()), ("scale", format!("{s:.3}").as_str())]),
+        None => words.format(NOTE_WIDTH_AUTHORED, &[("id", id), ("w", w.as_str()), ("dep", dep.as_str())]),
     }
 }
 
@@ -1233,6 +1320,7 @@ fn mount_height_keys(
     mut edit: ResMut<HeightEdit>,
     mut project: ResMut<Project>,
     mut state: ResMut<ImportState>,
+    words: Res<Words>,
 ) {
     for event in events.read() {
         // Drained even while shut, so the click that opens this field cannot be typed into it.
@@ -1246,9 +1334,7 @@ fn mount_height_keys(
                 };
                 let text = raw.trim().to_owned();
                 if text.is_empty() {
-                    state
-                        .status
-                        .note("height unchanged — nothing typed".to_owned());
+                    state.status.note(words.text(NOTE_HEIGHT_NOTHING));
                     return;
                 }
                 let Ok(want) = text.parse::<f32>() else {
@@ -1295,7 +1381,7 @@ fn mount_height_keys(
                 if where_to == Persist::Library {
                     if crate::editor::set_mount(&mut state, &mut project, &id, &next) {
                         state.record(before);
-                        state.status.note(format!("{id} — {want:.2} m up the wall"));
+                        state.status.note(words.format(NOTE_HEIGHT_SET, &[("id", id.as_str()), ("want", format!("{want:.2}").as_str())]));
                     }
                     return;
                 }
@@ -1308,12 +1394,12 @@ fn mount_height_keys(
                 d.mount = Some(next);
                 crate::labels::stamp_human(d, blueprint_model::descriptor::Axis::Mount);
                 state.record(before);
-                let said = format!("{id} — {want:.2} m up the wall");
+                let said = words.format(NOTE_HEIGHT_SET, &[("id", id.as_str()), ("want", format!("{want:.2}").as_str())]);
                 state.status.say(persist(&mut project, where_to, said));
             }
             Key::Escape => {
                 edit.active = None;
-                state.status.note("height unchanged".to_owned());
+                state.status.note(words.text(NOTE_HEIGHT_UNCHANGED));
             }
             Key::Backspace => {
                 if let Some((_, raw)) = edit.active.as_mut() {
@@ -1350,6 +1436,7 @@ fn tile_history_keys(
     live: Res<crate::keys::Live>,
     mut project: ResMut<Project>,
     mut state: ResMut<ImportState>,
+    words: Res<Words>,
 ) {
     let back = keys::just_pressed(&keyboard, *live, Action::UndoTile);
     let forward = keys::just_pressed(&keyboard, *live, Action::RedoTile);
@@ -1363,7 +1450,7 @@ fn tile_history_keys(
         state.redo.pop()
     };
     let Some(step) = taken else {
-        state.status.note(format!("nothing to {verb} on this tab"));
+        state.status.note(words.format(NOTE_HISTORY_NOTHING, &[("verb", verb)]));
         return;
     };
     let want = match step {
@@ -1449,10 +1536,10 @@ fn tile_history_keys(
             state.excluded_focused = want.cursor.excluded;
             if back {
                 state.push_step(false, Step::Snapshot(now));
-                state.status.note("undid the last tile edit".to_owned());
+                state.status.note(words.text(NOTE_UNDID));
             } else {
                 state.push_step(true, Step::Snapshot(now));
-                state.status.note("put the tile edit back".to_owned());
+                state.status.note(words.text(NOTE_REDID));
             }
         }
         Err(e) => {
@@ -1595,29 +1682,6 @@ fn tag_the_words<B: Bundle>(widget: &mut EntityCommands, markers: B) {
     });
 }
 
-/// **A folded tab's name is one of the chrome bar's readouts** (#670): `chrome::BAR_READOUT`, in the bar's ink, like the
-/// words beside it, so the bar does not draw a word at the menu titles' size (#480).
-///
-/// gooey's skin owns a `TabText`'s size and ink and writes them on every restyle, so the name is given back to this crate
-/// rather than written over: the role comes off and the words are typed as every other readout on the bar is. Queued like
-/// [`tag_the_words`], and on the same first text, which is the one `edge_tab` made; the tab's edge stays gooey's.
-fn read_as_the_bars_readout(tab: &mut EntityCommands) {
-    tab.queue(|mut entity: EntityWorldMut| {
-        let id = entity.id();
-        entity.world_scope(|world| {
-            let words = world
-                .get::<Children>(id)
-                .and_then(|children| children.iter().find(|child| world.get::<Text>(*child).is_some()));
-            if let Some(words) = words {
-                world
-                    .entity_mut(words)
-                    .remove::<bevy_gooey::Role>()
-                    .insert((crate::chrome::typed(crate::chrome::BAR_READOUT), TextColor(crate::chrome::ink().dim)));
-            }
-        });
-    });
-}
-
 /// One cell, in words. Used for the status line and the button glyph's tooltip role.
 fn describe_cell(c: &blueprint_model::descriptor::SubCell) -> String {
     let mut parts: Vec<String> = Vec::new();
@@ -1664,6 +1728,7 @@ fn on_cell_verb(
     edit: Option<ResMut<CellEdit>>,
     project: Option<ResMut<Project>>,
     state: Option<ResMut<ImportState>>,
+    words: Option<Res<Words>>,
 ) {
     // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in
     // the application, and in Bevy 0.20 a missing resource panics at param validation rather
@@ -1679,7 +1744,8 @@ fn on_cell_verb(
         return;
     };
     let Some(mut project) = project else { return };
-    apply_verb(*verb, &mut edit, &mut project, &mut state);
+    let Some(words) = words else { return };
+    apply_verb(*verb, &mut edit, &mut project, &mut state, &words);
 }
 
 /// **Do one of the four things to the selected cell.** The chip and the key both come here.
@@ -1687,9 +1753,9 @@ fn on_cell_verb(
 /// Split out of the observer so the keyboard is not a second implementation of the same four verbs —
 /// `docs/ui/vision.md`'s P11 requires everything reachable by mouse to be reachable by keyboard, and the way
 /// that requirement usually gets met is by writing it twice and letting the two drift.
-fn apply_verb(verb: CellVerb, edit: &mut CellEdit, project: &mut Project, state: &mut ImportState) {
+fn apply_verb(verb: CellVerb, edit: &mut CellEdit, project: &mut Project, state: &mut ImportState, words: &Words) {
     let Some(at) = edit.at else {
-        state.status.note("pick a cell first".to_owned());
+        state.status.note(words.text(NOTE_PICK_CELL));
         return;
     };
     apply_verb_to(verb, &[at], edit, project, state);
@@ -1776,6 +1842,7 @@ fn rotate_mesh(
     force: bool,
     project: &mut Project,
     state: &mut ImportState,
+    words: &Words,
 ) -> bool {
     // **A library piece is turned by `piece_turn` (E-002, #129 slice 9)**, the operation an agent
     // calls, so the key, the chip, the labeler's righting and an agent are one change with one log
@@ -1785,7 +1852,7 @@ fn rotate_mesh(
         return crate::editor::turn_piece(state, project, &id, axis, quarters, force);
     }
     if state.editing(&project.measured).is_none() {
-        state.status.note("no tile is selected".to_owned());
+        state.status.note(words.text(NOTE_NO_TILE));
         return false;
     }
     // **Before the extent moves.** A Y turn maps the cells onto the turned piece, and the mapping
@@ -1884,6 +1951,7 @@ fn on_rotate_click(
     keyboard: Res<ButtonInput<KeyCode>>,
     project: Option<ResMut<Project>>,
     state: Option<ResMut<ImportState>>,
+    words: Option<Res<Words>>,
 ) {
     // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in
     // the application, and in Bevy 0.20 a missing resource panics at param validation rather
@@ -1896,7 +1964,8 @@ fn on_rotate_click(
         return;
     };
     let Some(mut project) = project else { return };
-    rotate_mesh(*axis, 1, held_shift(&keyboard), &mut project, &mut state);
+    let Some(words) = words else { return };
+    rotate_mesh(*axis, 1, held_shift(&keyboard), &mut project, &mut state, &words);
 }
 
 /// **Shift, held, meaning "I know — do it anyway".**
@@ -1980,7 +2049,7 @@ enum ScanKind {
 /// without anybody asking, which silently changes what `Enter` means while an author is only walking
 /// the list. The automatic scan is deliberately unobtrusive — its own note says so — and a proposal
 /// that reassigns a key is not. Only the asked-for `B` stages.
-fn scan_mesh(project: &mut Project, state: &mut ImportState, kind: ScanKind) -> Option<Derived> {
+fn scan_mesh(project: &mut Project, state: &mut ImportState, kind: ScanKind, words: &Words) -> Option<Derived> {
     let div = match focused_div(state, project) {
         Ok(div) => div,
         Err(why) => {
@@ -2039,9 +2108,7 @@ fn scan_mesh(project: &mut Project, state: &mut ImportState, kind: ScanKind) -> 
         {
             return None;
         }
-        state
-            .status
-            .note(format!("scanned {mesh}: {} of {total} cells solid", cells.len()));
+        state.status.note(words.format(NOTE_SCANNED, &[("mesh", mesh.as_str()), ("solid", cells.len().to_string().as_str()), ("total", total.to_string().as_str())]));
         let proposal = state
             .editing(&project.measured)
             .and_then(|d| d.subgrid.as_ref())
@@ -2080,6 +2147,20 @@ fn scan_mesh(project: &mut Project, state: &mut ImportState, kind: ScanKind) -> 
         id,
         cells: proposal,
     })
+}
+
+/// **What a scan that staged a proposal says**: how many boundary cells it read, how many of them change the lattice, and the two keys.
+fn edges_read(words: &Words, count: usize, changed: usize, same: usize) -> String {
+    words.format(
+        NOTE_EDGES_READ,
+        &[
+            ("count", count.to_string().as_str()),
+            ("changed", changed.to_string().as_str()),
+            ("same", same.to_string().as_str()),
+            ("keep", crate::keys::chord(crate::keys::Action::AcceptEdges).as_str()),
+            ("throw", crate::keys::chord(crate::keys::Action::Cancel).as_str()),
+        ],
+    )
 }
 
 /// **Write derived tokens onto a descriptor's lattice**, returning how many cells actually moved.
@@ -2134,6 +2215,7 @@ fn accept_derived_edges(
     mut project: ResMut<Project>,
     mut state: ResMut<ImportState>,
     mut derived: ResMut<DerivedEdges>,
+    words: Res<Words>,
 ) {
     let accept = keys::just_pressed(&keyboard, *live, Action::AcceptEdges);
     // **The tab is named, because `Action::Cancel` is `Context::Global`.** Its sibling `AcceptEdges`
@@ -2146,9 +2228,7 @@ fn accept_derived_edges(
     }
     if discard {
         if derived.0.take().is_some() {
-            state
-                .status
-                .note("derived edges thrown away — the lattice is as it was".to_owned());
+            state.status.note(words.text(NOTE_EDGES_THROWN));
         }
         return;
     }
@@ -2261,6 +2341,7 @@ fn autoscan_candidate(
     mut marks: ResMut<AutoScanned>,
     mut project: ResMut<Project>,
     mut state: ResMut<ImportState>,
+    words: Res<Words>,
 ) {
     if state.selected_library_id.is_some() {
         // The library list has the focus. Forget where the candidate cursor was, so returning to it
@@ -2293,7 +2374,7 @@ fn autoscan_candidate(
     // Deliberately dropped: see `scan_mesh`'s note. An automatic scan marks solids and proposes
     // nothing, so walking the candidate list never changes what a key does — and it records no
     // history, so `Cmd+Z` never steps back through a walk.
-    let _ = scan_mesh(&mut project, &mut state, ScanKind::Automatic);
+    let _ = scan_mesh(&mut project, &mut state, ScanKind::Automatic, &words);
 }
 
 /// The chip.
@@ -2308,6 +2389,7 @@ fn on_scan_mesh(
     project: Option<ResMut<Project>>,
     state: Option<ResMut<ImportState>>,
     derived: Option<ResMut<DerivedEdges>>,
+    words: Option<Res<Words>>,
 ) {
     // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in
     // the application, and in Bevy 0.20 a missing resource panics at param validation rather
@@ -2323,9 +2405,10 @@ fn on_scan_mesh(
         return;
     }
     let Some(mut project) = project else { return };
+    let Some(words) = words else { return };
     // **Only the asked-for scan stages a proposal** — see `scan_mesh`'s note on why the automatic
     // one must not.
-    if let Some(proposal) = scan_mesh(&mut project, &mut state, ScanKind::Asked) {
+    if let Some(proposal) = scan_mesh(&mut project, &mut state, ScanKind::Asked, &words) {
         let count = proposal.cells.len();
         let (changed, same) = proposal.delta(
             state
@@ -2333,12 +2416,7 @@ fn on_scan_mesh(
                 .and_then(|d| d.subgrid.as_ref()),
         );
         *derived = DerivedEdges(Some(proposal));
-        state.status.note(format!(
-            "{count} boundary cell(s) read from the mesh — {changed} would change, {same} already \
-             match. {} keeps them, {} throws them away",
-            crate::keys::chord(crate::keys::Action::AcceptEdges),
-            crate::keys::chord(crate::keys::Action::Cancel),
-        ));
+        state.status.note(edges_read(&words, count, changed, same));
     }
 }
 
@@ -2664,6 +2742,7 @@ fn lattice_keys(
     mut project: ResMut<Project>,
     mut state: ResMut<ImportState>,
     mut derived: ResMut<DerivedEdges>,
+    words: Res<Words>,
 ) {
     let Ok((dx, dy, dz)) = focused_div(&state, &project) else {
         return;
@@ -2680,7 +2759,7 @@ fn lattice_keys(
     if pressed(Action::ScanMesh) {
         // **Only the asked-for scan stages a proposal** — see `scan_mesh`'s note on why the automatic
         // one must not.
-        if let Some(proposal) = scan_mesh(&mut project, &mut state, ScanKind::Asked) {
+        if let Some(proposal) = scan_mesh(&mut project, &mut state, ScanKind::Asked, &words) {
             let count = proposal.cells.len();
             let (changed, same) = proposal.delta(
                 state
@@ -2688,12 +2767,7 @@ fn lattice_keys(
                     .and_then(|d| d.subgrid.as_ref()),
             );
             *derived = DerivedEdges(Some(proposal));
-            state.status.note(format!(
-            "{count} boundary cell(s) read from the mesh — {changed} would change, {same} already \
-             match. {} keeps them, {} throws them away",
-            crate::keys::chord(crate::keys::Action::AcceptEdges),
-            crate::keys::chord(crate::keys::Action::Cancel),
-        ));
+            state.status.note(edges_read(&words, count, changed, same));
         }
         return;
     }
@@ -2703,7 +2777,7 @@ fn lattice_keys(
         (Action::RotateMeshZ, RotateAxis::Z),
     ] {
         if pressed(action) {
-            rotate_mesh(axis, 1, held_shift(&keyboard), &mut project, &mut state);
+            rotate_mesh(axis, 1, held_shift(&keyboard), &mut project, &mut state, &words);
             return;
         }
     }
@@ -2714,7 +2788,7 @@ fn lattice_keys(
         (Action::CellClear, CellVerb::Clear),
     ] {
         if pressed(action) {
-            apply_verb(verb, &mut edit, &mut project, &mut state);
+            apply_verb(verb, &mut edit, &mut project, &mut state, &words);
             return;
         }
     }
@@ -2771,6 +2845,7 @@ fn cell_keys(
     mut edit: ResMut<CellEdit>,
     mut project: ResMut<Project>,
     mut state: ResMut<ImportState>,
+    words: Res<Words>,
 ) {
     for event in events.read() {
         // Drained even while shut, so the cursor never lags: the key that OPENS this field is read
@@ -2858,7 +2933,7 @@ fn cell_keys(
             Key::Escape => {
                 edit.active = None;
                 edit.pending = None;
-                state.status.note("cell unchanged".to_owned());
+                state.status.note(words.text(NOTE_CELL_UNCHANGED));
             }
             Key::Backspace => {
                 if let Some(raw) = edit.active.as_mut() {
@@ -3674,13 +3749,30 @@ pub enum Persist {
 }
 
 /// The `EXCLUDED` group's heading — clicking it opens or closes the group.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub(crate) struct ExcludedHeader;
 
 /// One tab in the strip, carrying the mode it selects. `pub(crate)` so the anim bench's stale
 /// badge can find its own tab and repaint the label in place.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, serde::Deserialize)]
+#[component(on_add = dress_the_tab)]
 pub struct Tab(pub Mode);
+
+/// **What a tab says of itself, put on it the frame the view builds it**: the label a screen reader hears, and the marker on the words `edge_tab` made, which a panel
+/// repaints in place. `mode.label()` rather than a second string, so a panel renamed once is renamed everywhere — the same rule `keys::BINDINGS` keeps for a chord:
+/// one entry per verb, spelled once.
+///
+/// **The editor's first accessibility, and the strip is the right place to start.** There was none at all — `AccessibilityNode` appeared zero times in `src/`. A
+/// screen reader met this application as an unlabelled tree of boxes, and the one thing it most needs to describe is which panel you are in and what the alternatives
+/// are. AccessKit has exactly that shape: a `TabList` of `Tab`s.
+fn dress_the_tab(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    let Some(&Tab(mode)) = world.get::<Tab>(entity) else { return };
+    let mut commands = world.commands();
+    let mut tab = commands.entity(entity);
+    tab.insert(bevy::prelude::AccessibleLabel::new(mode.label()));
+    // Before the badge is added: the first text among the tab's children is the label `edge_tab` made.
+    tag_the_words(&mut tab, TabLabel);
+}
 
 /// The tab's name: the text gooey's `edge_tab` made for its label, found by this marker so a panel can repaint it in place.
 #[derive(Component)]
@@ -3697,8 +3789,13 @@ pub struct TabLabel;
 /// maximum (Lewandowska, Dziśko & Jankowski 2022, `10.1038/s41598-022-16284-2` — high contrast is
 /// burst-only, and habituation appears at low contrast only), and the word and the count are the
 /// non-colour channels accessibility requires; the hue is the redundant one.
-#[derive(Component)]
+#[derive(Component, Default)]
+#[component(on_add = keep_the_badge_on_a_line)]
 pub struct TabBadge;
+
+fn keep_the_badge_on_a_line(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(TextLayout::new(Justify::Left, LineBreak::NoWrap));
+}
 
 /// Root of the tiles panel, shown and hidden with the mode.
 #[derive(Component, Default)]
@@ -3787,14 +3884,14 @@ impl Axis {
 
 /// One candidate row, carrying its index. `pub` so `tests/headless.rs` can pin that a keystroke
 /// repaints the row rather than respawning it.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, serde::Deserialize)]
 pub struct CandidateRow(pub usize);
 
 /// **The pack a heading band in the candidate list stands for**, by its folder. Clicking it folds the pack away.
 ///
 /// Public so a test can trigger the heading's own `Activate`: the click is a front end of `pack_fold` and has to be
 /// exercised as one (E-002, #129 review). The field stays closed, so nothing outside can rename a heading.
-#[derive(Component, Clone)]
+#[derive(Component, Clone, serde::Deserialize)]
 pub struct PackHeader(String);
 
 impl PackHeader {
@@ -3806,7 +3903,7 @@ impl PackHeader {
 }
 
 /// One row for a tile already in the library, carrying its id.
-#[derive(Component, Clone)]
+#[derive(Component, Clone, serde::Deserialize)]
 pub struct LibraryRow(pub String);
 
 /// The node the candidate list is rebuilt into. `pub` so `tests/headless.rs` can read its scroll
@@ -3991,9 +4088,6 @@ impl Plugin for TilesPlugin {
                         paint_label_progress.before(bevy_gooey::GooeySystems::Style),
                         apply_what_arrives,
                         hide_filter_on_the_tiles_page.run_if(in_tiles_panel),
-                        // **The cue that names the other door.** It is written every frame it
-                        // changes, and the door is what changes it.
-                        name_the_other_door,
                     ),
                     (
                         rebuild_candidates
@@ -4009,16 +4103,15 @@ impl Plugin for TilesPlugin {
                                     // notice.
                                     .or_else(resource_exists_and_changed::<
                                         crate::thumbs::Thumbnails,
-                                    >)
-                                    // **A respawned list is empty** (HC-21, #788): a saved view file builds the list's node again.
-                                    .or_else(any_match_filter::<Added<CandidateList>>),
+                                    >),
                             )
-                            .after(keep_selection_on_screen)
-                            // **After the views are bound** (HC-21, #788): a saved view file respawns the list inside the bind, and its rows must be back
-                            // before layout, which clamps the scroll the person left to the empty list's.
-                            .after(bevy_gooey::ViewSet::Bind),
-                        // A row spawned this frame is armed this frame.
-                        arm_list_rows.after(rebuild_candidates),
+                            // **Before the views are bound** (HC-21, #788): the rows are the view's now, read from `DrawnRows` by the source `tiles_list_rows`
+                            // in the bind, so the ink this writes is the rows the same frame. **Not after `keep_selection_on_screen`**: that ordering was for a
+                            // rebuild that replaced the rows the follower had just read, and the view's keyed diff keeps them; it would also close a cycle through
+                            // `Bind` and the navigation sets, which run before the keys that move the cursor.
+                            .before(bevy_gooey::ViewSet::Bind),
+                        // A row the bind spawned this frame is armed this frame.
+                        arm_list_rows.after(bevy_gooey::ViewSet::Bind),
                     ),
                     // **Structure only.** The selection and the carets are repainted in place by
                     // `refresh_cells`; rebuilding the pane for them is the bounce.
@@ -4103,10 +4196,19 @@ impl Plugin for TilesPlugin {
             .add_observer(on_tag_chip)
             .add_observer(on_mount_chip)
             .add_observer(on_kit_row)
+            .add_observer(on_new_tile_click)
             .add_observer(on_new_token_chip)
             // **The shelf strip's chips are a view's nodes now**, so a click on one reaches the observer by the node's mark and not by a local `observe`.
             .add_observer(on_shelf_click)
-            .add_systems(Update, mount_the_tiles.after(crate::view_host::sync_views).before(bevy_gooey::ViewSet::Bind).run_if(in_state(crate::screen::Screen::Editor)));
+            .add_observer(click_tab)
+            .add_observer(cross_on_click)
+            .add_systems(
+                Update,
+                (mount_the_tiles, mount_the_tabs)
+                    .after(crate::view_host::sync_views)
+                    .before(bevy_gooey::ViewSet::Bind)
+                    .run_if(in_state(crate::screen::Screen::Editor)),
+            );
         // **The inspector panel is a view** (HC-21, #788): `src/views/tiles_inspector.yaml`, its words in `src/words/tiles.yaml`, its two
         // readouts the source `tiles_inspector_lines`. The marks name the nodes the Rust that fills the pane finds it by.
         {
@@ -4123,14 +4225,30 @@ impl Plugin for TilesPlugin {
                 .view_mark::<ListHeader>("tiles_list_header")
                 .view_mark::<CandidateList>("tiles_candidate_list")
                 .view_mark::<ShelfHint>("tiles_shelf_hint")
-                .view_data_mark::<ShelfChip>("tiles_shelf_chip");
+                .view_data_mark::<ShelfChip>("tiles_shelf_chip")
+                // **The rows' own marks**: the components the observers, the arming and the follower find a row by.
+                .view_data_mark::<CandidateRow>("tiles_candidate_row")
+                .view_data_mark::<PackHeader>("tiles_pack_header")
+                .view_data_mark::<LibraryRow>("tiles_library_row")
+                .view_data_mark::<KitRow>("tiles_kit_row")
+                .view_data_mark::<PortraitOf>("tiles_portrait_of")
+                .view_mark::<ExcludedHeader>("tiles_excluded_header")
+                .view_mark::<NewTileRow>("tiles_new_tile_row")
+                .view_mark::<crate::add_meshes::AddMeshesButton>("tiles_add_meshes_button");
+            // **The workspace strip** (`src/views/tiles_workspace_strip.yaml`): its tabs, their badges, and the cue that names the other door.
+            app.view_data_mark::<Tab>("tiles_tab")
+                .view_mark::<TabBadge>("tiles_tab_badge")
+                .view_mark::<OtherWorkspaceMark>("tiles_other_workspace_mark")
+                .view_mark::<OtherWorkspaceLabel>("tiles_other_workspace_label");
+            app.add_view_source("tiles_workspace_strip_state", tiles_workspace_strip_state);
+            app.add_systems(Update, paint_portraits.after(bevy_gooey::ViewSet::Bind).run_if(in_state(crate::screen::Screen::Editor)));
             // **The tile in hand** (`src/views/tiles_tile_detail.yaml`), drawn on the Tiles tab where the Meshes tab draws a mesh.
             app.view_mark::<TileSection>("tiles_section_tile")
                 .view_mark::<GridSection>("tiles_section_grid")
                 .view_mark::<MembersSection>("tiles_section_members")
                 .view_data_mark::<MemberRow>("tiles_member_row");
             app.add_view_source("tiles_tile_detail_state", tiles_tile_detail);
-            app.add_view_source("tiles_list_lines", tiles_list_lines).add_view_source("tiles_list_shelf", tiles_shelf);
+            app.add_view_source("tiles_list_lines", tiles_list_lines).add_view_source("tiles_list_shelf", tiles_shelf).add_view_source("tiles_list_rows", tiles_list_rows);
             app.require_words(&[LABEL_HELD, LABEL_RUNNING, SHELF_CANDIDATES, SHELF_LIBRARY, SHELF_TILES, SHELF_COUNT_OF, MEMBER_AT, MEMBER_AT_YAW])
                 // The tile detail view's `!Format` words: a view's own words are named by the view, but `every_word_is_drawn_somewhere` reads `!Word` only.
                 .require_words(&[
@@ -4139,7 +4257,11 @@ impl Plugin for TilesPlugin {
                     crate::words::Word("tiles.tile_big(nx,nz)"),
                     crate::words::Word("tiles.grid_steps(n)"),
                     crate::words::Word("tiles.focus_at(x,y,lift)"),
-                ]);
+                ])
+                // The status notes (`NOTE_WORDS`): said through `Words::format` in the systems that raise them.
+                .require_words(NOTE_WORDS)
+                // The rows' words (`ROW_WORDS`): said through `Words::format` by `tiles_list_rows`.
+                .require_words(ROW_WORDS);
         }
     }
 }
@@ -4165,135 +4287,76 @@ pub const TAB_STRIP_H: f32 = 35.0;
 /// (`anim_cache::load_bench_cache`, `thumbs::setup`): the workspace is a workspace's resource, so a
 /// screen entered without one draws no strip rather than aborting the process.
 /// `screen::open_the_door` already says so on the log in the one case that reaches it.
-fn spawn_tab_strip(
-    mut commands: Commands,
-    workspace: Option<Res<crate::workspace::Workspace>>,
-    frame: Res<crate::chrome::Frame>,
-) {
+fn spawn_tab_strip(mut commands: Commands) {
     let _timed = crate::profile::door_span("tiles::spawn_tab_strip");
-    let Some(workspace) = workspace else { return };
-    // **Into the frame's own band, not floating over the window.** It was absolute at
-    // `left: MARGIN, top: MARGIN` with `GlobalZIndex(101)` to sit above the panels it overlapped —
-    // a strip that had to out-rank the thing beneath it because both were competing for the same
-    // ground. In the frame nothing overlaps, so neither number is needed.
-    let strip = commands
-        // **A gooey row** (UI-59, #245). `AlignItems::Stretch` was the default it names; the strip's
-        // half-step gap is the tight gap's class (3 px, not 2.5).
-        .spawn((
-            (bevy_gooey::row(0.0), crate::chrome::Gap::Tight.class()),
-            // **The editor's first accessibility, and the strip is the right place to start.**
-            //
-            // There was none at all — `AccessibilityNode` appeared zero times in `src/`. A screen
-            // reader met this application as an unlabelled tree of boxes, and the one thing it most
-            // needs to describe is which panel you are in and what the alternatives are. AccessKit
-            // has exactly that shape: a `TabList` of `Tab`s.
-            //
-            // Stated on the strip rather than derived, because nothing derives it — Bevy populates
-            // roles for its own widgets and these are not its widgets.
-            bevy::a11y::AccessibilityNode::from(accesskit::Node::new(accesskit::Role::TabList)),
-            // **The strip, not the three chips.** Each chip already prints its own chord beside
-            // itself, permanently, so a badge per chip would state the same fact twice — and the
-            // digits are one idea in the census (`panel: first / second / third of this door`), so
-            // they are one badge here.
-            crate::chrome::Control(crate::keys::ControlId::WorkspaceStrip),
-        ))
-        .id();
+    // **Where the strip is to be mounted, once the views are read** (HC-21, #788): this runs in `OnEnter`, which in a stepped editor is before the first `Startup`
+    // and so before any view is read, and gooey refuses a `ViewRoot` spawned while `ViewDefs` is empty. So the spawn only says so, and [`mount_the_tabs`] spawns
+    // the root in `Update` after the views are read.
+    commands.insert_resource(MountTabs);
+}
+
+/// **The strip is to be mounted** (said by [`spawn_tab_strip`], acted on by [`mount_the_tabs`]).
+#[derive(Resource)]
+struct MountTabs;
+
+/// **Mount the strip's view** (`src/views/tiles_workspace_strip.yaml`) where the workspace's strip stands, the frame after it is said.
+///
+/// **The mount is the strip** ([`crate::view_widgets::tiles::strip_mount`]): a row that carries what a view cannot say, the accessibility role of a tab list and the
+/// census control the shortcuts' badge homes on. The view's row is inside it, and so are the tabs.
+///
+/// **Into the frame's own band, not floating over the window.** It was absolute at `left: MARGIN, top: MARGIN` with `GlobalZIndex(101)` to sit above the panels it
+/// overlapped — a strip that had to out-rank the thing beneath it because both were competing for the same ground. In the frame nothing overlaps, so neither
+/// number is needed.
+fn mount_the_tabs(
+    mut commands: Commands,
+    pending: Option<Res<MountTabs>>,
+    workspace: Option<Res<crate::workspace::Workspace>>,
+    frame: Option<Res<crate::chrome::Frame>>,
+) {
+    if pending.is_none() {
+        return;
+    }
+    commands.remove_resource::<MountTabs>();
+    let (Some(workspace), Some(frame)) = (workspace, frame) else { return };
+    let strip = commands.spawn((bevy_gooey::ViewRoot { view: TABS_VIEW.to_owned() }, crate::view_widgets::tiles::strip_mount())).id();
     // **Where the strip stands** (#670, the owner's "fold", 2026-11-27). A workspace with one panel folds its tab into
     // the chrome bar, straight after the way out (index 1: `insert_children` clamps it to the end of an empty bar, and
     // the bar puts its way out first whichever came first), so its 35 px row lays out to nothing and the body has it.
     // A workspace with more panels keeps a row of its own, at the height the hand-built tab gave it ([`TAB_STRIP_H`]):
     // gooey's `edge_tab` brings a smaller inset of its own, and everything under the strip (the inspector, the badges'
     // free ground, the history list) is laid out from where it ends.
-    let folded = workspace.folds_its_tabs_into_the_chrome_bar();
-    if folded {
+    if workspace.folds_its_tabs_into_the_chrome_bar() {
         commands.entity(frame.chrome_bar).insert_children(1, &[strip]);
     } else {
         commands.entity(frame.door_strip).add_child(strip);
         commands.entity(strip).insert(bevy_gooey::Sizing { min_height: Some(bevy_gooey::Extent::Px(TAB_STRIP_H)), ..default() });
     }
-    // **The strip's words, at the band's own size.** In a row of its own the cue is `BODY` (below) and a tab's name is gooey's;
-    // folded into the chrome bar both are that bar's readouts, which are all `chrome::BAR_READOUT` (#480), so neither reads as
-    // the menu row ([`read_as_the_bars_readout`]).
-    let cue_role = if folded { crate::chrome::BAR_READOUT } else { crate::chrome::text::BODY };
-    commands
-        .entity(strip)
-        .with_children(|p| {
-            for &mode in workspace.panels() {
-                // **Gooey's `edge_tab`** (UI-59, #245): the tab's own inset and an edge along its bottom that is always there and lit
-                // while the tab is `Selected`, so changing panel changes a colour and moves no neighbour. **Deliberately not a button** —
-                // see [`click_tab`]: an `edge_tab` takes no focus and answers no `Enter`, which is the whole reason it is used.
-                let mut tab = p.spawn((
-                    bevy_gooey::edge_tab(mode.label()),
-                    Tab(mode),
-                    // The label the reader hears. `mode.label()` rather than a second string, so a
-                    // panel renamed once is renamed everywhere — the same rule `keys::BINDINGS`
-                    // keeps for a chord: one entry per verb, spelled once.
-                    bevy::prelude::AccessibleLabel::new(mode.label()),
-                ));
-                // Before the badge is added: the first text among the tab's children is the label `edge_tab` made.
-                tag_the_words(&mut tab, TabLabel);
-                if folded {
-                    read_as_the_bars_readout(&mut tab);
-                }
-                tab.with_children(|tab| {
-                    // Empty until the anim bench has something stale to say — see [`TabBadge`].
-                    tab.spawn((
-                        Text::new(String::new()),
-                        TextColor(crate::chrome::ink().danger),
-                        crate::chrome::typed(crate::chrome::text::LABEL),
-                        TextLayout::new(Justify::Left, LineBreak::NoWrap),
-                        crate::chrome::spaced(crate::chrome::margin_left(crate::chrome::STEP_ROW)),
-                        TabBadge,
-                    ));
-                })
-                .observe(click_tab);
-            }
-            // **The other door, and the key that reaches it.**
-            //
-            // **The cue is a place, and the place is here.** Braem & Egner, *Getting a grip on
-            // cognitive flexibility* (2018, `10.1177/0963721418787475`), on Crump & Logan (2010):
-            // *"switch costs can be reduced for stimuli that are presented at a screen location
-            // associated with a higher likelihood of task switches."* The strip is where the editor
-            // already says which door is open, so it is where the author looks — and a cue that is
-            // always on screen costs nothing to read.
-            //
-            // **It says "the other door", and names it.** The key is a *readiness* to switch rather
-            // than a direction — the same finding's *"a general readiness to switch between tasks
-            // rather than to switch to one particular alternative task"* — so the same words and the
-            // same key mean the same thing on both doors. The strip says which way is other.
-            //
-            // **The name is here; the keys are the workspace chords'.** `=` was this cue's key
-            // until #379 replaced it with `Cmd`/`Ctrl`+`1`…`9`, which are on the strip's badge
-            // already, so this prints the *name* of where a click goes and the badge prints the keys.
-            crate::chrome::gapped_row(p, Some(crate::chrome::Gap::Row), crate::chrome::margin_left(crate::chrome::STEP_GROUP), AlignItems::Center)
-                .insert(OtherWorkspaceMark)
-            // **A click on the name crosses.** The mark says where it goes, and a name that names
-            // a place is a name that gets clicked (#288). The Rigs door hides the mark, so a click
-            // is never aimed at it there.
-            .observe(cross_on_click)
-            .with_children(|m| {
-                // **The verb, so the word after it is a destination and not a fourth tab**
-                // (`feedback-1793928006124`: a bare `Map` on the tab row's baseline read as a tab).
-                m.spawn((
-                    Text::new(SWITCH_TO),
-                    TextColor(crate::chrome::ink().muted),
-                    crate::chrome::typed(cue_role),
-                ));
-                m.spawn((
-                    // Written every frame by [`name_the_other_door`], which says the other workspace's name.
-                    Text::new(String::new()),
-                    TextColor(crate::chrome::ink().muted),
-                    // **`BODY`, not `LABEL`, in a row of its own.** `LABEL` is 10 px and the strip's own labels are
-                    // `TAB`'s 13 — so at `LABEL` the phrase is a whisper beside a shout. `BODY` is
-                    // 11 px, the readable default, and it is still a step below the panels: **the
-                    // panels are the strip's subject, and the cue is a sentence beside them.** Folded into
-                    // the chrome bar it is that bar's readout instead (`cue_role`).
-                    crate::chrome::typed(cue_role),
-                    crate::chrome::spaced(crate::chrome::margin_right(crate::chrome::STEP_ROW)),
-                    OtherWorkspaceLabel,
-                ));
-            });
-        });
+}
+
+/// **What the strip says, for its view** (`src/views/tiles_workspace_strip.yaml`, source `tiles_workspace_strip_state`): the panels this workspace holds, the name of
+/// the other workspace the cue leads to, and whether the tab is folded into the chrome bar, which changes the size its words are drawn at.
+///
+/// **The strip's words, at the band's own size.** In a row of its own the cue is `BODY` and a tab's name is gooey's; folded into the chrome bar both are that bar's
+/// readouts, which are all `chrome::BAR_READOUT` (#480), so neither reads as the menu row ([`crate::view_widgets::tiles::TabInTheBar`]).
+fn tiles_workspace_strip_state(workspace: Option<Res<crate::workspace::Workspace>>) -> serde_json::Value {
+    let Some(workspace) = workspace else {
+        return serde_json::json!({ "folded": false, "flat": false, "has_other": false, "other": "", "tabs": [] });
+    };
+    let folded = workspace.folds_its_tabs_into_the_chrome_bar();
+    // **The workspace's own name** (#302): the tab says `Map` or `Kit`, as the title of the workspace it leads to, and not what the code calls one.
+    let other = the_other_workspace(*workspace).map(|other| {
+        let word = other.label().to_lowercase();
+        let mut letters = word.chars();
+        letters.next().map(|first| first.to_uppercase().chain(letters).collect::<String>()).unwrap_or(word)
+    });
+    serde_json::json!({
+        "folded": folded,
+        "flat": !folded,
+        "has_other": other.is_some(),
+        "other": other.unwrap_or_default(),
+        // The badge is empty until the anim bench has something stale to say — see [`TabBadge`], which that bench writes.
+        "tabs": workspace.panels().iter().map(|mode| serde_json::json!({ "mode": mode, "label": mode.label(), "badge": "" })).collect::<Vec<_>>(),
+    })
 }
 
 /// **While the shortcuts key is held, a folded strip stands in its own row again** (#670 with the badges; owner's call "A",
@@ -4339,7 +4402,10 @@ fn unfold_under_the_badges(
 /// **A click on the other workspace's name switches to it**, by the one path the workspace chords take. Deferred,
 /// because the switch takes the whole `World`; the `EditorState` check is for the same reason
 /// `click_tab` has it: a global pointer observer fires on every screen.
-fn cross_on_click(_click: On<PointerClick>, mut commands: Commands) {
+fn cross_on_click(click: On<PointerClick>, marks: Query<(), With<OtherWorkspaceMark>>, mut commands: Commands) {
+    if marks.get(click.entity).is_err() {
+        return;
+    }
     commands.queue(|world: &mut World| {
         if world.contains_resource::<crate::editor::EditorState>() {
             crate::editor::cross_to_the_other_door(world);
@@ -4352,15 +4418,12 @@ fn cross_on_click(_click: On<PointerClick>, mut commands: Commands) {
 /// A component rather than plain text, because the *name* of the other door changes with the door
 /// that is open, and a text node that is written once cannot be written again without being
 /// rebuilt.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct OtherWorkspaceMark;
 
 /// The name, inside [`OtherWorkspaceMark`].
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct OtherWorkspaceLabel;
-
-/// The verb the door cue opens with, in a node of its own so the destination keeps its exact name.
-const SWITCH_TO: &str = "Switch to";
 
 /// **The workspace the cue leads to**: Map and Kit lead to each other, and every other one goes to
 /// Map — the level is the one place everything else is about.
@@ -4375,45 +4438,6 @@ pub fn the_other_workspace(workspace: crate::workspace::Workspace) -> Option<cra
         Workspace::Map => Some(Workspace::Kit),
         Workspace::Kit => Some(Workspace::Map),
         _ => Some(Workspace::Map),
-    }
-}
-
-/// **Name the other door**, so the cue says which way is other.
-///
-/// **The mark names a workspace and its key crosses to it** — see [`the_other_workspace`] for which.
-fn name_the_other_door(
-    workspace: Option<Res<crate::workspace::Workspace>>,
-    mut labels: Query<&mut Text, With<OtherWorkspaceLabel>>,
-    mut marks: Query<&mut Node, With<OtherWorkspaceMark>>,
-) {
-    let Some(workspace) = workspace else { return };
-    let other = the_other_workspace(*workspace);
-    for mut label in &mut labels {
-        let text = match other {
-            // **The workspace's own name** (#302): the tab says `Map` or `Kit`, as the title of the
-            // workspace it leads to, and not what the code calls one.
-            Some(d) => {
-                let word = d.label().to_lowercase();
-                let mut letters = word.chars();
-                letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or(word)
-            }
-            None => String::new(),
-        };
-        if label.0 != text {
-            label.0 = text;
-        }
-    }
-    // **And the whole mark goes when there is no other workspace**, rather than showing an empty
-    // name beside a key that does nothing.
-    for mut node in &mut marks {
-        let want = if other.is_some() {
-            Display::Flex
-        } else {
-            Display::None
-        };
-        if node.display != want {
-            node.display = want;
-        }
     }
 }
 
@@ -4627,6 +4651,7 @@ fn take_the_one_match(
     mut filters: ResMut<crate::filter::Filters>,
     project: Option<ResMut<Project>>,
     mut state: ResMut<ImportState>,
+    words: Res<Words>,
 ) {
     if filters.focus_pane() != Some(crate::filter::Pane::Tags) {
         return;
@@ -4654,19 +4679,14 @@ fn take_the_one_match(
         }
     }
     match matches.as_slice() {
-        [] => state
-            .status
-            .note(format!("no token matches `{needle}` - Esc gives them all back")),
+        [] => state.status.note(words.format(NOTE_NO_TOKEN, &[("needle", needle.as_str())])),
         [(axis, ix)] => {
             toggle_tag(*axis, *ix, &mut project, &mut state);
             // Cleared rather than blurred: two tags in a row is `/ t a b Enter w o o d Enter`, and
             // an author who is done presses `Esc` — the one key that leaves every box in this editor.
             filters.clear(crate::filter::Pane::Tags);
         }
-        many => state.status.note(format!(
-            "{} tokens match `{needle}` - keep typing, or click the one you mean",
-            many.len()
-        )),
+        many => state.status.note(words.format(NOTE_MANY_TOKENS, &[("n", many.len().to_string().as_str()), ("needle", needle.as_str())])),
     }
 }
 
@@ -4726,8 +4746,7 @@ fn mount_the_tiles(mut commands: Commands, pending: Option<Res<MountTiles>>) {
         // leaves and may narrow to nothing, which is what the panel's own `full_height` asked of it.
         commands.spawn((
             bevy_gooey::ViewRoot { view: view.to_owned() },
-            bevy_gooey::fill_region(),
-            Pickable::IGNORE,
+            crate::view_widgets::project_page::dock_mount(),
             crate::chrome::Ground(Color::NONE),
             TilesRoot,
             bevy_gooey::ShownFollow::closed(),
@@ -5587,6 +5606,7 @@ fn rename_candidate(
     live: Res<crate::keys::Live>,
     project: Res<Project>,
     mut state: ResMut<ImportState>,
+    words: Res<Words>,
 ) {
     if state.renaming.is_none() {
         if keys::just_pressed(&keyboard, *live, Action::TypeId) {
@@ -5600,9 +5620,7 @@ fn rename_candidate(
                     mesh,
                     raw: String::new(),
                 });
-                state
-                    .status
-                    .note("type an id — Enter to keep it, Esc to leave it alone".to_owned());
+                state.status.note(words.text(NOTE_ID_OPEN));
             }
         }
         // **Drain before leaving**, so the `I` that opened the field is not still waiting to be read
@@ -5635,7 +5653,7 @@ fn rename_candidate(
                         Some(c) => {
                             c.proposed.id = id.clone();
                             state.record(history_before);
-                            state.status.note(format!("id is `{id}`"));
+                            state.status.note(words.format(NOTE_ID_IS, &[("id", id.as_str())]));
                         }
                         // Only reachable if a rescan dropped the mesh mid-rename, which is a real
                         // thing `R` can do. Saying so beats renaming whatever is selected now.
@@ -5648,7 +5666,7 @@ fn rename_candidate(
             }
             Key::Escape => {
                 state.renaming = None;
-                state.status.note("id unchanged".to_owned());
+                state.status.note(words.text(NOTE_ID_UNCHANGED));
             }
             Key::Backspace => {
                 if let Some(r) = state.renaming.as_mut() {
@@ -5679,11 +5697,12 @@ fn cycle_mount(
     live: Res<crate::keys::Live>,
     mut project: ResMut<Project>,
     mut state: ResMut<ImportState>,
+    words: Res<Words>,
 ) {
     if !keys::just_pressed(&keyboard, *live, Action::CycleMount) {
         return;
     }
-    step_mount(&mut project, &mut state);
+    step_mount(&mut project, &mut state, &words);
 }
 
 /// The mount value, which is a button. Marked so one observer can hang on it wherever the pane put it.
@@ -5698,14 +5717,15 @@ fn on_mount_chip(
     chips: Query<&MountChip>,
     project: Option<ResMut<Project>>,
     state: Option<ResMut<ImportState>>,
+    words: Option<Res<Words>>,
 ) {
     if chips.get(activate.entity).is_err() {
         return;
     }
-    let (Some(mut project), Some(mut state)) = (project, state) else {
+    let (Some(mut project), Some(mut state), Some(words)) = (project, state, words) else {
         return;
     };
-    step_mount(&mut project, &mut state);
+    step_mount(&mut project, &mut state, &words);
 }
 
 /// **The step itself, so the key and the click cannot come to mean different things.**
@@ -5715,7 +5735,7 @@ fn on_mount_chip(
 /// at all."* `docs/ui/vision.md` P11's rule runs the other way — everything reachable by mouse is reachable
 /// by keyboard — and it is just as true inverted here, because the value *looked* like a control. The
 /// same shape `enter_tab` has, for the same reason.
-fn step_mount(project: &mut Project, state: &mut ImportState) {
+fn step_mount(project: &mut Project, state: &mut ImportState, words: &Words) {
     let surfaces: Vec<String> = project.vocab.surfaces.names().map(str::to_owned).collect();
     let options = mount_options(&surfaces);
     // **Worked out first, from the piece as it stands**, so a library piece can hand the answer to
@@ -5782,7 +5802,7 @@ fn step_mount(project: &mut Project, state: &mut ImportState) {
         };
         if crate::editor::set_mount(state, project, &id, &want) {
             state.record(history_before);
-            state.status.note(format!("mount: {}", mount_label(Some(&want))));
+            state.status.note(words.format(NOTE_MOUNT, &[("mount", mount_label(Some(&want)).as_str())]));
         }
         return;
     }
@@ -5849,6 +5869,7 @@ fn apply_what_arrives(
     mut generation: ResMut<crate::labels::LabelGeneration>,
     label_tasks: Res<crate::labels::LabelTasks>,
     mut rig: ResMut<crate::label_booth::ShotRig>,
+    words: Res<Words>,
 ) {
     // **A held walk stops applying too.** Pausing exists so an author can look at something without
     // the pane changing under them; applying what is already staged would be the walk carrying on in
@@ -5869,6 +5890,7 @@ fn apply_what_arrives(
         &mut generation,
         &label_tasks,
         &mut rig,
+        &words,
     );
 }
 
@@ -5896,9 +5918,10 @@ pub(crate) fn apply_suggestion(
     generation: &mut crate::labels::LabelGeneration,
     label_tasks: &crate::labels::LabelTasks,
     rig: &mut crate::label_booth::ShotRig,
+    words: &Words,
 ) {
     let Some(entry) = suggestions.get(&target).cloned() else {
-        state.status.note("no proposed labels here".to_owned());
+        state.status.note(words.text(NOTE_NO_PROPOSAL));
         return;
     };
     // **A lying-down piece is righted FIRST, and the labels are re-asked** — the model judged a
@@ -5938,13 +5961,13 @@ pub(crate) fn apply_suggestion(
         // turn either way.
         let derived_lattice = matches!(target, EditTarget::Candidate(_));
         let turned = attempt <= MAX_RIGHTINGS
-            && rotate_mesh(axis, turn.turns, derived_lattice, project, state);
+            && rotate_mesh(axis, turn.turns, derived_lattice, project, state, words);
         if turned {
             if derived_lattice {
                 // **Re-derived in the frame the piece is now in.** The turn cleared the lattice, and
                 // leaving it cleared would be a silent state change a moment after the scan that
                 // filled it — the same argument that makes turning and re-measuring one action.
-                let _ = scan_mesh(project, state, ScanKind::Asked);
+                let _ = scan_mesh(project, state, ScanKind::Asked, words);
             }
             suggestions.remove(&target);
             generation.0 = generation.0.wrapping_add(1);
@@ -5955,10 +5978,9 @@ pub(crate) fn apply_suggestion(
             // **The righting itself happened, so the receipt is a receipt** — but the photo
             // request inside it may have been refused, and a refusal does not ride in a note.
             match said {
-                crate::labels::Asked::Said(said) => state.status.note(format!(
-                    "righted `{name}` {} quarter turn(s) about {} — {said}",
-                    turn.turns,
-                    turn.axis.to_uppercase()
+                crate::labels::Asked::Said(said) => state.status.note(words.format(
+                    NOTE_RIGHTED,
+                    &[("name", name), ("turns", turn.turns.to_string().as_str()), ("axis", turn.axis.to_uppercase().as_str()), ("said", said.as_str())],
                 )),
                 crate::labels::Asked::Refused(why) => state.status.problem(format!(
                     "righted `{name}` {} quarter turn(s) about {} — {why}",
@@ -6102,6 +6124,7 @@ fn commit_candidate(
     queue: Res<crate::labels::LabelQueue>,
     // **So the verb can tell whether the row it would act on is on screen.** See the refusal below.
     filters: Res<crate::filter::Filters>,
+    words: Res<Words>,
 ) {
     let accept = keys::just_pressed(&keyboard, *live, Action::Accept);
     // **Space is the heading key, and only the heading key.** It was unbound on this tab, so
@@ -6173,9 +6196,7 @@ fn commit_candidate(
     if let Some(id) = state.selected_library_id.clone() {
         match write_library(&mut project) {
             Ok(path) => {
-                state.status.note(format!(
-                    "`{id}` is up to date — every edit on this tab is written as you make it"
-                ));
+                state.status.note(words.format(NOTE_UP_TO_DATE, &[("id", id.as_str())]));
                 info!("re-wrote `{id}` to {}", path.display());
             }
             Err(e) => {
@@ -6428,6 +6449,7 @@ fn remove_tile(
     // See the refusal below — the same rule `commit_candidate` now holds.
     filters: Res<crate::filter::Filters>,
     mode: Res<Mode>,
+    words: Res<Words>,
 ) {
     if !keys::just_pressed(&keyboard, *live, Action::RemoveTile) {
         return;
@@ -6437,9 +6459,7 @@ fn remove_tile(
         mut generation,
     } = stale;
     let Some(id) = state.selected_library_id.clone() else {
-        state
-            .status
-            .note("select a library mesh to send it back".to_owned());
+        state.status.note(words.text(NOTE_SELECT_LIBRARY));
         return;
     };
     // **And `Del` does not remove a row nobody can see either.** The audit's M7, the destructive
@@ -6455,7 +6475,7 @@ fn remove_tile(
         ));
         return;
     }
-    send_back_out_of_library(&mut project, &mut state, &mut suggestions, &mut generation, &id);
+    send_back_out_of_library(&mut project, &mut state, &mut suggestions, &mut generation, &words, &id);
 }
 
 /// **Take `id` out of the library and put the shelf where the removal leaves it** — the whole of what
@@ -6468,6 +6488,7 @@ pub(crate) fn send_back_out_of_library(
     state: &mut ImportState,
     suggestions: &mut crate::labels::Suggestions,
     generation: &mut crate::labels::LabelGeneration,
+    words: &Words,
     id: &str,
 ) -> bool {
     // The mesh path is the reborn candidate's name — captured before the entry is gone, through the
@@ -6513,9 +6534,7 @@ pub(crate) fn send_back_out_of_library(
     // part of it" is the crate's own definition of a problem. A note is one dim row that the next
     // receipt erases; this one has to survive.
     match &mesh {
-        Some(_) => state.status.note(format!(
-            "sent `{id}` back to NOT IMPORTED — measured fresh, stripped"
-        )),
+        Some(_) => state.status.note(words.format(NOTE_SENT_BACK, &[("id", id)])),
         None => state.status.problem(format!(
             "removed `{id}` — it named no mesh, so nothing came back"
         )),
@@ -7892,6 +7911,7 @@ fn drive_preview(
     // respawns it has spent, and whether the materialized instance has been settled. See the
     // HEAL block below.
     mut heal: Local<Option<(String, u32, u8, bool)>>,
+    words: Res<Words>,
 ) {
     let PreviewStage {
         assets,
@@ -7977,7 +7997,7 @@ fn drive_preview(
     // replaces this system's OWN loading line, so nobody else's status is stomped.
     let scene: Handle<WorldAsset> = assets.load(GltfAssetLabel::Scene(0).from_asset(mesh.clone()));
     use bevy::asset::{LoadState, RecursiveDependencyLoadState as Deps};
-    let loading_line = format!("loading {} …", leaf(&mesh));
+    let loading_line = words.format(NOTE_LOADING, &[("mesh", leaf(&mesh).as_str())]);
     let phase = match (
         assets.get_load_state(scene.id()),
         assets.get_recursive_dependency_load_state(scene.id()),
@@ -8009,7 +8029,7 @@ fn drive_preview(
                 let was_loading = said.as_ref() == Some(&(mesh.clone(), "loading"));
                 *said = Some((mesh.clone(), "ready"));
                 if was_loading && state.status.note_text() == loading_line {
-                    state.status.note(format!("{} staged", leaf(&mesh)));
+                    state.status.note(words.format(NOTE_STAGED, &[("mesh", leaf(&mesh).as_str())]));
                 }
             }
         }
@@ -8302,6 +8322,9 @@ pub const INSPECTOR_VIEW: &str = "tiles_inspector";
 /// **The view of the Tiles and Meshes tabs' right dock** (HC-21, #788): `src/views/tiles_list.yaml`, the list of pieces.
 pub const LIST_VIEW: &str = "tiles_list";
 
+/// **The view of the workspace's strip** (HC-21, #788): `src/views/tiles_workspace_strip.yaml`, the panel tabs and the cue that names the other door.
+pub const TABS_VIEW: &str = "tiles_workspace_strip";
+
 /// **The two one-line readouts of the left panel**, the source `tiles_inspector_lines`: `{ "summary": .., "action": .. }`. The view
 /// patches each into its text node in place, so a line is written only when it changes.
 ///
@@ -8320,7 +8343,9 @@ fn tiles_inspector_lines(state: Option<Res<ImportState>>, mode: Option<Res<Mode>
         return serde_json::json!({ "summary": "", "action": "" });
     };
     let summary = if *mode == Mode::Meshes { state.summary.as_str() } else { "" };
-    serde_json::json!({ "summary": summary, "action": state.status.note_text() })
+    // Read before the object is built: `tests/every_refusal_is_in_a_problem.rs` reads a `status.` call by the parentheses it stands in.
+    let action = state.status.note_text();
+    serde_json::json!({ "summary": summary, "action": action })
 }
 
 // Rebuild the candidate list.
@@ -8467,6 +8492,7 @@ fn on_shelf_click(
     // is `init_resource`d by the tiles plugin, but a click on a `Button` outside the editor still
     // reaches here, and in 0.20 a missing `Res<T>` takes the application down rather than skipping.
     cursor: Option<Res<LibraryCursor>>,
+    words: Option<Res<Words>>,
 ) {
     let (
         Ok(chip),
@@ -8477,6 +8503,7 @@ fn on_shelf_click(
         Some(state),
         Some(build),
         Some(cursor),
+        Some(words),
     ) = (
         chips.get(click.entity),
         project,
@@ -8486,6 +8513,7 @@ fn on_shelf_click(
         state.as_mut(),
         build.as_mut(),
         cursor,
+        words,
     )
     else {
         return;
@@ -8517,17 +8545,14 @@ fn on_shelf_click(
         Shelf::Tiles => {
             build.browsing = Some(crate::build::landing_row(&project, build));
             if kit_len == 0 {
-                state.status.note(format!(
-                    "no tiles in the kit yet — {} on + New Tile names one",
-                    keys::chord(Action::TileOpen)
-                ));
+                state.status.note(words.format(NOTE_NO_TILES_YET, &[("chord", keys::chord(Action::TileOpen).as_str())]));
             }
         }
     }
 }
 
 /// The clickable `New Tile +` row. `pub` so `tests/headless.rs` can pin that an empty kit draws it.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct NewTileRow;
 
 /// Clicking `+ New Tile` opens the naming prompt — the exact `NamePrompt` `BuildNew` builds, so
@@ -8550,24 +8575,6 @@ fn on_new_tile_click(
     // **Through `tile_new`** (E-002, #129 slice 36), the operation `N` and an agent's call dispatch: with no name it raises the
     // prompt, so the pointer and the key ask the same question.
     crate::build::page_through_operation(&project, &mut build, &mut state, "tile_new", serde_json::json!({}));
-}
-
-/// **A trailing number, in a column of its own.**
-///
-/// The right dock's rows put their count *inside* the wrapping text flow, so a folder whose name
-/// wrapped rendered as `kenney_prototype-kit/Models/GLB 145 format` and
-/// `low_poly_furniture/glb/ 8 Electronics` — the 2026-09-03 audit's F6. The count is a second
-/// column, not the last word of a sentence: it never wraps and never shrinks, and the name beside
-/// it wraps *within* its own column instead of pushing the number out of the row.
-///
-/// **Gooey's `count_text`** (UI-59, #245), a text that is a flex item of its own and keeps its words whole. Its ink is the skin's
-/// (the skin writes a `CountText`'s colour, so a colour put over the bundle would be undone), and a row that needs a count in
-/// its own ink (`editor::rebuild_palette`'s triangle cost) spawns its own.
-pub(crate) fn count_cell(row: &mut ChildSpawnerCommands, text: String) {
-    row.spawn((
-        bevy_gooey::count_text(text),
-        crate::chrome::spacing(crate::chrome::margin_left(crate::chrome::STEP_ROW)),
-    ));
 }
 
 /// **A click on a kit row moves the cursor to it**, which is exactly what the keyboard's
@@ -8657,7 +8664,7 @@ fn tiles_list_lines(queue: Option<Res<crate::labels::LabelQueue>>, words: Option
 
 /// One row of the Tiles page, by index into `project.compositions.compositions` — the same list
 /// `Build::browsing` indexes, which is what makes the scroll-follow able to find the cursor.
-#[derive(Component)]
+#[derive(Component, serde::Deserialize)]
 struct KitRow(usize);
 
 /// **The frozen strip above the scrolling list** — `MESHES | TILES (n)` must stay put while the
@@ -8746,9 +8753,49 @@ enum RowInk {
     /// `+ New Tile`, page row zero.
     NewTile,
     /// A sentence where rows would be.
-    Say(String),
+    Say(Say),
     /// **Add meshes…**, under the sentence that says the project has no meshes.
     AddMeshes,
+}
+
+/// **A sentence where the rows would be**, by what it says: [`tiles_list_rows`] draws it through `src/words/tiles.yaml`, so the ink compares what a row means
+/// and the words and the chords it names are read the frame they are drawn.
+#[derive(Clone, PartialEq)]
+enum Say {
+    /// The Tiles page with no tile authored.
+    NothingAuthored,
+    /// The project has no mesh at all ([`crate::add_meshes::NO_MESHES`], with its button under it).
+    NoMeshes,
+    /// The scan could not read `assets/`.
+    ScanFailed,
+    /// Every mesh found is in the library already.
+    AllImported,
+    /// The shelf has not been scanned.
+    PressToScan,
+    /// The filter matches nothing; the needle is said back.
+    NothingMatches(String),
+    /// The scan found nothing to import.
+    NothingToImport,
+    /// Every pack is folded.
+    PacksClosed,
+    /// The Tiles tab's library holds no mesh that has been judged.
+    NoMeshJudged,
+    /// The Meshes tab's library is empty.
+    NothingImported,
+}
+
+impl Say {
+    /// **What to say when the candidate shelf has no rows to walk**, the drawn half of [`nothing_to_walk`].
+    fn nothing_to_walk(state: &ImportState, filters: &crate::filter::Filters) -> Say {
+        let needle = filters.text(crate::filter::Pane::Candidates);
+        if !needle.is_empty() {
+            Say::NothingMatches(needle.to_owned())
+        } else if state.candidates.is_empty() {
+            Say::NothingToImport
+        } else {
+            Say::PacksClosed
+        }
+    }
 }
 
 /// **The ink the list is currently drawn from.** A resource rather than a `Local` because a
@@ -8812,9 +8859,7 @@ fn list_ink(
                 });
             }
             if ink.len() == 1 {
-                ink.push(RowInk::Say(
-                    "nothing authored yet — build a tile and press Cmd+S".to_owned(),
-                ));
+                ink.push(RowInk::Say(Say::NothingAuthored));
             }
         }
         // **The un-imported shelf: what has been measured and not brought in.**
@@ -8825,16 +8870,16 @@ fn list_ink(
                 // editor keeps finding. Read from the census, so renaming the chord renames the
                 // sentence.
                 let say = if state.scan_failed {
-                    "the scan could not read assets/ — see the problem line".to_owned()
+                    Say::ScanFailed
                 } else if state.scanned && project.library.descriptors.is_empty() {
                     // No mesh to import and none imported: the project has none, and the button is the way to add some (#301).
-                    ink.push(RowInk::Say(crate::add_meshes::NO_MESHES.to_owned()));
+                    ink.push(RowInk::Say(Say::NoMeshes));
                     ink.push(RowInk::AddMeshes);
                     return ink;
                 } else if state.scanned {
-                    "every mesh under assets/ is already in the library".to_owned()
+                    Say::AllImported
                 } else {
-                    format!("press {} to scan", crate::keys::chord(Action::Rescan))
+                    Say::PressToScan
                 };
                 ink.push(RowInk::Say(say));
                 return ink;
@@ -8892,7 +8937,7 @@ fn list_ink(
             // not about what is visible, so a non-matching needle drew zero rows and zero words
             // (N12). One wording for the refusal and the empty list.
             if ink.is_empty() {
-                ink.push(RowInk::Say(nothing_to_walk(state, filters)));
+                ink.push(RowInk::Say(Say::nothing_to_walk(state, filters)));
             }
         }
         // **Through `library_rows`, which is also what the arrows walk.** One function answers
@@ -8915,17 +8960,11 @@ fn list_ink(
             if ink.is_empty() {
                 let needle = filters.text(crate::filter::Pane::Candidates);
                 let say = if !needle.is_empty() {
-                    format!("nothing matches `{needle}`")
+                    Say::NothingMatches(needle.to_owned())
                 } else if on_tiles {
-                    format!(
-                        "no mesh is judged yet — label one on MESHES, {} does the batch",
-                        keys::chord(Action::SuggestAll)
-                    )
+                    Say::NoMeshJudged
                 } else {
-                    format!(
-                        "nothing imported yet — {} adds the selected mesh",
-                        keys::chord(Action::Accept)
-                    )
+                    Say::NothingImported
                 };
                 ink.push(RowInk::Say(say));
             }
@@ -8934,244 +8973,217 @@ fn list_ink(
     ink
 }
 
-/// **Render the ink**, one arm per variant. Every row is spawned UNSELECTED: the cursor is a
-/// paint pass ([`arm_list_rows`]) on the same frame, not a value baked in here, because baking it
-/// in is what made every keystroke a respawn.
-fn draw_ink(
-    p: &mut ChildSpawnerCommands,
-    ink: &[RowInk],
-    thumbs: Option<&crate::thumbs::Thumbnails>,
-    // **The list's words come from the running skin** (UI-02, #210), on `RowFills`' shape.
-    words: ListInk,
-) {
-    for row in ink {
-        match row {
-            RowInk::Pack {
-                name,
-                members,
-                folded,
-                excluded,
-            } => draw_pack_band(p, name, *members, *folded, *excluded),
-            RowInk::Band {
-                packs,
-                meshes,
-                open,
-            } => draw_excluded_band(p, *packs, *meshes, *open),
-            RowInk::Mesh { ix, leaf, mark } => {
-                crate::chrome::list_row(p, false, CandidateRow(*ix)).with_children(|row| {
-                    // The severity mark first, so a list of 300 can be skimmed for the ones that
-                    // need attention rather than read. The tint comes from the one severity map,
-                    // so the mark here and the rail in the detail pane cannot disagree.
-                    crate::chrome::text_cell(
-                        row,
-                        crate::chrome::MARK_LANE_PX,
-                        match mark {
-                            Some(Severity::Blocking) => "x",
-                            Some(Severity::Warn) => "!",
-                            _ => "",
-                        },
-                        match mark {
-                            Some(s) => crate::chrome::severity_style(*s).0,
-                            None => crate::chrome::ink().label,
-                        },
-                        crate::chrome::text::BODY,
-                    );
-                    // The file's own name, not the full path — the pack heading already said where it came from, and
-                    // repeating it on 145 rows is the same word 145 times. A long mesh name wraps inside its own column
-                    // rather than widening the row (see [`count_cell`]).
-                    crate::chrome::fill_text(row, leaf.clone(), words.read, crate::chrome::text::LABEL);
-                });
+/// The words the list's rows say through Rust, because a row is data: each is a key of `src/words/tiles.yaml`, filled by [`tiles_list_rows`].
+const ROW_MEMBERS: Word = Word("tiles.row_members(count)");
+const ROW_PACK_EXCLUDED: Word = Word("tiles.row_pack_excluded(pack,chord)");
+const ROW_BAND_EXCLUDED: Word = Word("tiles.row_band_excluded(chord)");
+const ROW_BAND_COUNT: Word = Word("tiles.row_band_count(packs,meshes)");
+const SAY_NOTHING_AUTHORED: Word = Word("tiles.say_nothing_authored");
+const SAY_SCAN_FAILED: Word = Word("tiles.say_scan_failed");
+const SAY_ALL_IMPORTED: Word = Word("tiles.say_all_imported");
+const SAY_PRESS_TO_SCAN: Word = Word("tiles.say_press_to_scan(chord)");
+const SAY_NOTHING_MATCHES: Word = Word("tiles.say_nothing_matches(needle)");
+const SAY_NOTHING_TO_IMPORT: Word = Word("tiles.say_nothing_to_import(chord)");
+const SAY_PACKS_CLOSED: Word = Word("tiles.say_packs_closed(chord)");
+const SAY_NO_MESH_JUDGED: Word = Word("tiles.say_no_mesh_judged(chord)");
+const SAY_NOTHING_IMPORTED: Word = Word("tiles.say_nothing_imported(chord)");
+
+/// Every word [`tiles_list_rows`] says, for the plugin's `require_words`.
+const ROW_WORDS: &[Word] = &[
+    ROW_MEMBERS,
+    ROW_PACK_EXCLUDED,
+    ROW_BAND_EXCLUDED,
+    ROW_BAND_COUNT,
+    SAY_NOTHING_AUTHORED,
+    SAY_SCAN_FAILED,
+    SAY_ALL_IMPORTED,
+    SAY_PRESS_TO_SCAN,
+    SAY_NOTHING_MATCHES,
+    SAY_NOTHING_TO_IMPORT,
+    SAY_PACKS_CLOSED,
+    SAY_NO_MESH_JUDGED,
+    SAY_NOTHING_IMPORTED,
+];
+
+/// The mark a blocking finding puts in the list row's mark lane, and the one a warning does (a note puts none).
+const MARK_BLOCKING: &str = "x";
+const MARK_WARN: &str = "!";
+
+/// **One row of the candidate list, as the view reads it** (`src/views/tiles_list.yaml`, `for: tiles_list_rows.rows`).
+///
+/// Every field is there on every row, so every path the view reads answers whatever the row is: a flag says which of the view's variants the row is
+/// (`pack`, `band`, `mesh`, `library`, `tile_*`, `new_tile`, `say`, `add_meshes`), and the rest are the words and the data that variant draws. The `key`
+/// is the row's identity, so the view keeps the row's nodes while the rows around it change.
+#[derive(serde::Serialize, Default)]
+struct ListRowJson {
+    key: String,
+    // A pack heading, or the excluded group's.
+    pack: bool,
+    pack_name: String,
+    pack_label: String,
+    pack_count: String,
+    band: bool,
+    band_label: String,
+    band_count: String,
+    chevron: String,
+    // A mesh not yet imported.
+    mesh: bool,
+    ix: usize,
+    leaf: String,
+    mark: String,
+    mark_none: bool,
+    mark_blocking: bool,
+    mark_warn: bool,
+    // A mesh in the library.
+    library: bool,
+    id: String,
+    judged: bool,
+    plain: bool,
+    // A tile of the Tiles page: its page index, its id, the ink the id is drawn in, and what its right edge says (a count, or why it cannot be opened).
+    tile: bool,
+    row: usize,
+    tile_id: String,
+    tile_count: String,
+    tile_accent: bool,
+    tile_text: bool,
+    tile_muted: bool,
+    tile_counted: bool,
+    tile_refused: bool,
+    new_tile: bool,
+    // A sentence where the rows would be, and the button under the one that says the project has no meshes.
+    say: bool,
+    say_text: String,
+    add_meshes: bool,
+    add_text: String,
+}
+
+/// **What a [`Say`] says**, through the words file, with the chord it names read now.
+fn say_text(say: &Say, words: &Words) -> String {
+    use keys::chord;
+    match say {
+        Say::NothingAuthored => words.text(SAY_NOTHING_AUTHORED).to_owned(),
+        Say::NoMeshes => crate::add_meshes::NO_MESHES.to_owned(),
+        Say::ScanFailed => words.text(SAY_SCAN_FAILED).to_owned(),
+        Say::AllImported => words.text(SAY_ALL_IMPORTED).to_owned(),
+        Say::PressToScan => words.format(SAY_PRESS_TO_SCAN, &[("chord", chord(Action::Rescan).as_str())]),
+        Say::NothingMatches(needle) => words.format(SAY_NOTHING_MATCHES, &[("needle", needle.as_str())]),
+        Say::NothingToImport => words.format(SAY_NOTHING_TO_IMPORT, &[("chord", chord(Action::Rescan).as_str())]),
+        Say::PacksClosed => words.format(SAY_PACKS_CLOSED, &[("chord", chord(Action::FoldPack).as_str())]),
+        Say::NoMeshJudged => words.format(SAY_NO_MESH_JUDGED, &[("chord", chord(Action::SuggestAll).as_str())]),
+        Say::NothingImported => words.format(SAY_NOTHING_IMPORTED, &[("chord", chord(Action::Accept).as_str())]),
+    }
+}
+
+/// **One ink as the row the view draws**: see [`ListRowJson`].
+fn list_row_json(row: &RowInk, words: &Words) -> ListRowJson {
+    match row {
+        RowInk::Pack { name, members, folded, excluded } => ListRowJson {
+            key: format!("pack:{name}"),
+            pack: true,
+            pack_name: name.clone(),
+            // **The pack's name, and, when it is excluded, the way back.** An excluded pack keeps its words because it names a state the chevron does
+            // not show, and the way out of it. They live in the growing column beside the name, because a sentence wraps and a tally must not.
+            pack_label: if *excluded { words.format(ROW_PACK_EXCLUDED, &[("pack", name.as_str()), ("chord", keys::chord(Action::ExcludePack).as_str())]) } else { name.clone() },
+            // **The count, and nothing else.** A folded pack used to say "{n} hidden — click to open"; removed at the keyboard, 2026-08-18: that is a whole
+            // sentence on every folded row of a list an author is scrolling, and the chevron already carries both the state and the affordance.
+            pack_count: members.to_string(),
+            chevron: crate::marks::fold_glyph(*folded).to_string(),
+            ..ListRowJson::default()
+        },
+        RowInk::Band { packs, meshes, open } => ListRowJson {
+            key: "excluded".to_owned(),
+            band: true,
+            band_label: words.format(ROW_BAND_EXCLUDED, &[("chord", keys::chord(Action::ExcludePack).as_str())]),
+            band_count: words.format(ROW_BAND_COUNT, &[("packs", packs.to_string().as_str()), ("meshes", meshes.to_string().as_str())]),
+            chevron: crate::marks::fold_glyph(!open).to_string(),
+            ..ListRowJson::default()
+        },
+        RowInk::Mesh { ix, leaf, mark } => ListRowJson {
+            key: format!("mesh:{ix}"),
+            mesh: true,
+            ix: *ix,
+            leaf: leaf.clone(),
+            // The severity mark first, so a list of 300 can be skimmed for the ones that need attention rather than read. Its tint is the one severity map's
+            // (`chrome::severity_style`), so the mark here and the rail in the detail pane cannot disagree.
+            mark: match mark {
+                Some(Severity::Blocking) => MARK_BLOCKING,
+                Some(Severity::Warn) => MARK_WARN,
+                _ => "",
             }
-            RowInk::Library {
-                id,
-                judged,
-                portrait,
-            } => {
-                // **The palette's own row shape**, portrait first. The kit door bakes a thumbnail
-                // for every merged-library GLB and, until 2026-09-04, displayed none of them —
-                // the only reader was `editor::rebuild_palette`, gated to the map door (N10).
-                //
-                // A `ListRow` already centres its cells (gooey's `quiet_list_row`), which is what this
-                // row wants beside its fixed-height portrait.
-                let mut library_row = crate::chrome::list_row(p, false, LibraryRow(id.clone()));
-                library_row.with_children(|row| {
-                    // **A gooey `image_box` of the slot's size**, holding its room while the thumbnail is baked. The ink carries only
-                    // `portrait: bool` — a `Handle<Image>` in a compared value would make the comparison about handle identity — so
-                    // the handle is looked up here, by id, never by index. **Until a portrait exists the slot holds Bevy's
-                    // transparent image**, which the UI renderer skips: the default handle is a real white pixel and would paint
-                    // white over the slot's fill.
-                    let image = if *portrait { thumbs.and_then(|t| t.image(id)) } else { None };
-                    row.spawn((
-                        bevy_gooey::image_box(image.unwrap_or(bevy::image::TRANSPARENT_IMAGE_HANDLE), Vec2::splat(crate::style::metrics().layout.thumb_slot)),
-                        crate::chrome::spacing(crate::chrome::margin_right(crate::chrome::STEP_ROW)),
-                        BackgroundColor(crate::chrome::ink().slot_bg),
-                    ));
-                    crate::chrome::fill_text(
-                        row,
-                        id.clone(),
-                        if *judged { crate::chrome::ink().labeled } else { crate::chrome::ink().text },
-                        crate::chrome::text::LABEL,
-                    );
-                });
-            }
-            // **One row of the Tiles page, in the shape every other list in this editor uses.**
-            //
-            // It was a bare `Text` — no `Node`, no `Button`, no `Hovered` — and no observer existed
-            // for it anywhere, so the Tiles page of the right panel could not be clicked while the
-            // Meshes page of the same panel could (the 2026-09-03 audit's F11). `chrome::list_row`
-            // puts it on the `Activate` bus, where [`on_kit_row`] answers. Marked by row index so
-            // `keep_selection_on_screen` can follow the tile walk the way it follows the library's.
-            //
-            // **Amber means a live edit and nothing else** — so the open tile's id is the one row
-            // drawn in `ACCENT` (N20). Selection is the row's fill and its accent rail, never the
-            // text.
-            RowInk::Tile {
-                row: i,
-                id,
-                members,
-                openable,
-                open,
-            } => {
-                crate::chrome::list_row(p, false, KitRow(*i)).with_children(|row| {
-                    // `MUTED` for a composition this page cannot open — present on purpose and deliberately not
-                    // participating, which is exactly what that ink is for.
-                    crate::chrome::fill_text(
-                        row,
-                        id.clone(),
-                        if *open {
-                            crate::chrome::ink().accent
-                        } else if *openable {
-                            crate::chrome::ink().text
-                        } else {
-                            crate::chrome::ink().muted
-                        },
-                        crate::chrome::text::BODY,
-                    );
-                    if *openable {
-                        count_cell(row, format!("{members} member(s)"));
-                    } else {
-                        // The reason, at the row's right edge like the count, in the skin's own text ink and size, because that is
-                        // where the eye already is and because a row that refuses should say so before it is pressed.
-                        //
-                        // **It wraps in its own column** (#494). It was `count_cell`, which never wraps and never shrinks, so
-                        // this sentence kept its whole width: 21 characters were 53 px past the TILES panel's content edge at
-                        // the capture's window and the skin's own text size, 215 px at the capture's 150%. gooey's `fill_text`
-                        // carries the same ink and size as its `count_text` (`skin.text`, `skin.text_size`) and shares the row
-                        // with the id; it is **right-justified**, so on one line its right edge is the row's right edge exactly as the
-                        // count's is, and wrapped lines end there too. (A text that does not grow measured zero wide here, so the
-                        // reason cannot simply be a shrinking `count_text`.)
-                        row.spawn((
-                            bevy_gooey::fill_text("no tile — see COMPOSE".to_owned()),
-                            crate::chrome::spacing(crate::chrome::margin_left(crate::chrome::STEP_ROW)),
-                        ))
-                        .insert(TextLayout::new(Justify::Right, LineBreak::WordOrCharacter));
-                    }
-                });
-            }
-            // **The `New Tile +` row at the top of the Tiles page** — the chooser's `+ new (N)`
-            // shape, one panel over. Clicking it opens the same naming prompt `N` opens, through
-            // the same field, so the pointer and the keyboard cannot come to disagree about what a
-            // click on this row does.
-            RowInk::NewTile => {
-                crate::chrome::quiet_row(p, false, NewTileRow)
-                    .with_children(|row| {
-                        row.spawn((
-                            Text::new("+ New Tile"),
-                            TextColor(words.accent),
-                            crate::chrome::typed(crate::chrome::text::BODY),
-                        ));
-                    })
-                    .observe(on_new_tile_click);
-            }
-            RowInk::Say(say) => {
-                p.spawn((
-                    Text::new(say.clone()),
-                    TextColor(words.quiet),
-                    crate::chrome::typed(crate::chrome::text::BODY),
-                ));
-            }
-            RowInk::AddMeshes => {
-                p.spawn((bevy_gooey::button(crate::add_meshes::ACTION), crate::add_meshes::AddMeshesButton));
-            }
+            .to_owned(),
+            mark_blocking: matches!(mark, Some(Severity::Blocking)),
+            mark_warn: matches!(mark, Some(Severity::Warn)),
+            mark_none: !matches!(mark, Some(Severity::Blocking | Severity::Warn)),
+            ..ListRowJson::default()
+        },
+        RowInk::Library { id, judged, .. } => ListRowJson { key: format!("lib:{id}"), library: true, id: id.clone(), judged: *judged, plain: !judged, ..ListRowJson::default() },
+        RowInk::Tile { row, id, members, openable, open } => ListRowJson {
+            key: format!("tile:{row}"),
+            tile: true,
+            row: *row,
+            tile_id: id.clone(),
+            tile_count: words.format(ROW_MEMBERS, &[("count", members.to_string().as_str())]),
+            // **Amber means a live edit and nothing else**, so the open tile's id is the one drawn in the accent; a composition this page cannot open is muted,
+            // present on purpose and deliberately not participating, and it says why where a count would stand.
+            tile_accent: *open,
+            tile_text: !open && *openable,
+            tile_muted: !open && !openable,
+            tile_counted: *openable,
+            tile_refused: !openable,
+            ..ListRowJson::default()
+        },
+        RowInk::NewTile => ListRowJson { key: "new_tile".to_owned(), new_tile: true, ..ListRowJson::default() },
+        RowInk::Say(say) => ListRowJson { key: "say".to_owned(), say: true, say_text: say_text(say, words), ..ListRowJson::default() },
+        RowInk::AddMeshes => ListRowJson { key: "add_meshes".to_owned(), add_meshes: true, add_text: crate::add_meshes::ACTION.to_owned(), ..ListRowJson::default() },
+    }
+}
+
+/// **The list's rows, for the view** (`src/views/tiles_list.yaml`, source `tiles_list_rows`): [`DrawnRows`], as [`ListRowJson`]s.
+///
+/// The ink is computed by [`rebuild_candidates`] only when it changes, and the view's keyed diff keeps the nodes of a row whose key is still there, so a rescan,
+/// a fold, a filter, a tab flip or a portrait landing patch the rows that are the same and spawn and despawn the others. A cursor move is not a change to the
+/// ink ([`RowInk`]): [`arm_list_rows`] paints it in place.
+fn tiles_list_rows(drawn: Option<Res<DrawnRows>>, words: Option<Res<Words>>) -> serde_json::Value {
+    let (Some(drawn), Some(words)) = (drawn, words) else { return serde_json::json!({ "rows": [] }) };
+    let rows: Vec<ListRowJson> = drawn.0.iter().map(|row| list_row_json(row, &words)).collect();
+    serde_json::json!({ "rows": rows })
+}
+
+/// **Which library piece's portrait a row's slot holds**, put on the slot by the view (`mark_bind: tiles_portrait_of`): [`paint_portraits`] holds its image.
+#[derive(Component, Clone, serde::Deserialize)]
+pub struct PortraitOf(String);
+
+/// **Hold each portrait slot's image at what the thumbnails hold for its piece.**
+///
+/// The ink carries no handle: a `Handle<Image>` in a compared value would make the comparison about handle identity. So the slot is looked up here, by id and
+/// never by index, and **until a portrait exists it holds Bevy's transparent image**, which the UI renderer skips: the default handle is a real white pixel
+/// and would paint white over the slot's fill. Compared before it is written, so a settled list changes nothing.
+fn paint_portraits(thumbs: Option<Res<crate::thumbs::Thumbnails>>, mut slots: Query<(&PortraitOf, &mut ImageNode)>) {
+    for (of, mut image) in &mut slots {
+        let want = thumbs.as_deref().and_then(|thumbs| thumbs.image(&of.0)).unwrap_or(bevy::image::TRANSPARENT_IMAGE_HANDLE);
+        if image.image != want {
+            image.image = want;
         }
     }
 }
 
-/// **One pack heading.** The ordinary list and the collapsed `EXCLUDED` group below it draw a pack
-/// exactly the same way — two copies of this would be two ideas of what a pack row looks like, and
-/// the excluded one is the copy nobody would look at.
-fn draw_pack_band(
-    p: &mut ChildSpawnerCommands,
-    pack: &str,
-    members: usize,
-    folded: bool,
-    excluded: bool,
-) {
-    // **Gooey's `band`** (UI-59, #245): a full-width button with a button's fill, frame, focus ring and states, so it shades under the
-    // pointer as a list's row does. The heading the cursor stands on is lit as gooey lights a primary button, by `PrimaryButton`
-    // (see `arm_list_rows`). The words in it are gooey's too: their ink follows the band's state, so a lit band keeps them legible.
-    p.spawn((bevy_gooey::band(), PackHeader(pack.to_owned()))).with_children(|row| {
-        // **A chevron, not the letters `v` and `>`** (#493, `docs/design/icon-vocabulary.md`): the shipped face maps
-        // U+25BC and U+25BA and not the half-quadrants, and the mark carries no `Pickable` so a press on it propagates
-        // to this band, which is the `Button` that folds. The visible affordance is the hit target.
-        row.spawn((crate::marks::fold_mark(folded), bevy_gooey::Role::ButtonText));
-        // **The pack's name, and — when it is excluded — the way back.**
-        //
-        // An excluded pack keeps its words because it names a state the chevron does NOT show,
-        // and the way out of it. They live in the growing column beside the
-        // name rather than in the count's column, because a sentence wraps and a tally must not.
-        row.spawn(bevy_gooey::fill_text(if excluded {
-            format!("{pack}  -  {} restores", keys::chord(Action::ExcludePack))
-        } else {
-            pack.to_owned()
-        }));
-        // **The count, and nothing else.** A folded pack used to say "{n} hidden — click to
-        // open"; removed at the keyboard, 2026-08-18: that is a whole sentence on every folded
-        // row of a list an author is scrolling, and the chevron to the left of the name (`>`
-        // folded, `v` open) already carries both the state and the affordance.
-        row.spawn(bevy_gooey::count_text(format!("{members}")));
-    });
-}
-
-/// **The `EXCLUDED` band.** A gooey `band`, a signpost over rows rather than one of them; `arm_list_rows` can put the cursor on it,
-/// now that the arrows reach it (M8).
-fn draw_excluded_band(p: &mut ChildSpawnerCommands, packs: usize, meshes: usize, open: bool) {
-    p.spawn((bevy_gooey::band(), ExcludedHeader)).with_children(|row| {
-        row.spawn((crate::marks::fold_mark(!open), bevy_gooey::Role::ButtonText));
-        // **The name column wraps within itself; the tally does not.** The state and the way
-        // out of it both stay on the band — what changed is that they now
-        // share the *growing* column, so the count can hold a column of its own rather than
-        // being the last words of a sentence that wraps around it (F6).
-        row.spawn(bevy_gooey::fill_text(format!("EXCLUDED  -  {} restores one", keys::chord(Action::ExcludePack))));
-        row.spawn(bevy_gooey::count_text(format!("{packs} pack(s), {meshes} mesh(es)")));
-    });
-}
-
-/// **The shared list, rebuilt only when its ink changes.**
+/// **The shared list's ink, computed and kept only when it changes.**
 ///
-/// Wholesale rather than diffed when it does: a rescan, a fold, a filter, a tab flip or a portrait
-/// landing each change what the rows *say*, and a diffing rebuild of a list this long would be
-/// more code than the thing it saves. What is NOT a rebuild is a cursor move — see [`RowInk`] —
-/// which is why this compares before it despawns.
+/// The rows are the view's (`src/views/tiles_list.yaml`, the source [`tiles_list_rows`] over [`DrawnRows`]): a rescan, a fold, a filter, a tab flip or a
+/// portrait landing each change what the rows say, and the view's keyed diff patches the rows that are the same and spawns and despawns the others.
+/// A cursor move is not a change to the ink (see [`RowInk`]), so this compares before it writes.
 #[allow(clippy::too_many_arguments)]
 fn rebuild_candidates(
-    mut commands: Commands,
     state: Res<ImportState>,
     project: Res<Project>,
     filters: Res<crate::filter::Filters>,
     build: Res<crate::build::Build>,
-    lists: Query<Entity, With<CandidateList>>,
-    // **A list a view built again is empty** (HC-21, #788): a saved view file respawns the panel, and the rows drawn into the old node went with it.
-    fresh: Query<(), Added<CandidateList>>,
     // The panel serves two tabs and they ask different questions of the same list.
     mode: Res<Mode>,
     // A proposal waiting on a human keeps its mesh out of the composing palette — see `composable`.
     suggestions: Res<crate::labels::Suggestions>,
     // `Option`: the map door has no thumbnails and this system is not gated on the door.
     thumbs: Option<Res<crate::thumbs::Thumbnails>>,
-    // **The list's words come from the running skin** (UI-02, #210). `Option` for the harness that
-    // never added `EditorUiPlugin`; `ListInk::of` falls back to the shipped constants there.
-    skin: Option<Res<bevy_gooey::GooeySkin>>,
     mut drawn: ResMut<DrawnRows>,
     mut strip: ResMut<ShelfStrip>,
 ) {
@@ -9219,7 +9231,7 @@ fn rebuild_candidates(
     // **The strip is rebuilt with the rows, and only with them.** Its counts come out of the same
     // two builders the ink does, so a strip that says `12 of 90` cannot disagree with the rows
     // under it — and a keystroke that changes nothing the rows say changes nothing on screen.
-    if drawn.0 == ink && fresh.is_empty() {
+    if drawn.0 == ink {
         return;
     }
 
@@ -9266,12 +9278,6 @@ fn rebuild_candidates(
     let said = ShelfStrip { at: Some(at), on_tiles, library: in_library, candidates: not_imported, kit };
     if *strip != said {
         *strip = said;
-    }
-    for list in &lists {
-        commands.entity(list).despawn_related::<Children>();
-        commands.entity(list).with_children(|p| {
-            draw_ink(p, &ink, thumbs.as_deref(), ListInk::of(skin.as_deref()));
-        });
     }
     drawn.0 = ink;
 }
@@ -9711,7 +9717,7 @@ fn rebuild_detail(detail: DetailInputs<'_, '_>) {
             // keep in step. Which subject is the tab's to say.
             if *mode == Mode::Tiles {
                 // **The tile in hand is a view** (HC-21, #788): `src/views/tiles_tile_detail.yaml`, from the source `tiles_tile_detail_state`.
-                p.spawn((bevy_gooey::ViewRoot { view: TILE_DETAIL_VIEW.to_owned() }, Node { flex_direction: FlexDirection::Column, ..default() }));
+                p.spawn((bevy_gooey::ViewRoot { view: TILE_DETAIL_VIEW.to_owned() }, crate::view_widgets::tiles::detail_mount()));
                 return;
             }
             // **The pane follows the focus, not the candidate list.** It used to return here unless a

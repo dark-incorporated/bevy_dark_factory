@@ -154,6 +154,8 @@ enum InkName {
     Label,
     Danger,
     Muted,
+    /// The ink of a piece that has been judged (`Ink::labeled`): a library row's id once a person or a model has answered for it.
+    Labeled,
     RowBg,
     /// The fill of a chip or a row that is the one chosen (`Ink::row_selected`).
     RowSelected,
@@ -173,6 +175,7 @@ impl InkName {
             InkName::Label => ink.label,
             InkName::Danger => ink.danger,
             InkName::Muted => ink.muted,
+            InkName::Labeled => ink.labeled,
             InkName::RowBg => ink.row_bg,
             InkName::RowSelected => ink.row_selected,
             InkName::PanelBg => ink.panel_bg,

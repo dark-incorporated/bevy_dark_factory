@@ -118,8 +118,9 @@ fn on_item(
     Option<ResMut<crate::labels::Suggestions>>,
     Option<ResMut<crate::labels::LabelGeneration>>,
     Option<Res<OpenMap>>,
+    Option<Res<crate::words::Words>>,
 ) {
-    move |activate, parents, targets, rows, project, import, state, suggestions, generation, open| {
+    move |activate, parents, targets, rows, project, import, state, suggestions, generation, open, words| {
         let (Some(mut project), Some(mut import), Some(mut state)) = (project, import, state) else {
             return;
         };
@@ -165,10 +166,10 @@ fn on_item(
                 landed
             }
             Verb::SendBack => {
-                let (Some(mut suggestions), Some(mut generation)) = (suggestions, generation) else {
+                let (Some(mut suggestions), Some(mut generation), Some(words)) = (suggestions, generation, words) else {
                     return;
                 };
-                send_back_out_of_library(&mut project, &mut import, &mut state, &mut suggestions, &mut generation, &id);
+                send_back_out_of_library(&mut project, &mut import, &mut state, &mut suggestions, &mut generation, &words, &id);
                 return;
             }
         };
@@ -195,9 +196,10 @@ pub(crate) fn send_back_out_of_library(
     state: &mut EditorState,
     suggestions: &mut crate::labels::Suggestions,
     generation: &mut crate::labels::LabelGeneration,
+    words: &crate::words::Words,
     id: &str,
 ) {
     let raised = import.status.raised();
-    let done = crate::tiles::send_back_out_of_library(project, import, suggestions, generation, id);
+    let done = crate::tiles::send_back_out_of_library(project, import, suggestions, generation, words, id);
     hand_across(import, state, raised, done);
 }
