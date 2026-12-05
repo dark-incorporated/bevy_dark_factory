@@ -832,7 +832,6 @@ pub mod issue {
 ///
 /// The file's extension is `jsonl`, so [`read_reports`], which reads only `.json`, never mistakes it for a report.
 pub mod clock {
-    use std::io::Write;
     use std::path::Path;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -849,15 +848,56 @@ pub mod clock {
         Reported,
         /// The open editor development agent was handed it and said so (`editor/report_ack`).
         Delivered,
+        /// The agent's own patch changed the first chrome file after delivery.
+        FirstWrite,
+        /// The editor read that write's revision and used it (an `Applied` verdict); the line carries `apply_ms`.
+        Applied,
+        /// The agent asked for a relaunch on the build it made.
+        Relaunched,
+        /// The tools server took a still or a snip on the editor development surface.
+        Proof,
+        /// The agent closed the report with the person's answer.
+        Verdict,
     }
 
-    /// **One line of a clock file.**
+    impl Mark {
+        /// **Whether a report's clock may hold this mark more than once**: an agent relaunches and looks again until it is right, and the
+        /// last `proof` is the one the person was shown. Every other step happens once.
+        pub fn repeats(self) -> bool {
+            matches!(self, Mark::Relaunched | Mark::Proof)
+        }
+    }
+
+    /// **The person's answer to a report.**
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum Verdict {
+        /// The person looked and the report is mended.
+        Fixed,
+        /// The person looked and it is not.
+        NotFixed,
+    }
+
+    /// **One line of a clock file**: `{"mark": "...", "at_ms": ...}`, and for two marks one more field.
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct MarkLine {
         pub mark: Mark,
         /// When, in milliseconds since the Unix epoch.
         pub at_ms: u64,
+        /// On [`Mark::Applied`]: milliseconds from the write to the verdict that applied it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub apply_ms: Option<u64>,
+        /// On [`Mark::Verdict`]: the person's answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub verdict: Option<Verdict>,
+    }
+
+    impl MarkLine {
+        /// A line for `mark` at `at_ms`, with no detail.
+        pub fn new(mark: Mark, at_ms: u64) -> MarkLine {
+            MarkLine { mark, at_ms, apply_ms: None, verdict: None }
+        }
     }
 
     /// The clock file's name for the report `stem`.
@@ -886,25 +926,35 @@ pub mod clock {
             .collect()
     }
 
-    /// **Add a line for `mark` at `at_ms` to the report `stem`'s clock.** A step happens once and its first time is the time, so a mark
-    /// that is already there is left as it is, and the answer says so (`false`).
+    /// **Add a line for `mark` at `at_ms` to the report `stem`'s clock** ([`append_line`] for a line with detail).
     pub fn append(dir: &Path, stem: &str, mark: Mark, at_ms: u64) -> Result<bool, String> {
-        if read(dir, stem)?.iter().any(|line| line.mark == mark) {
+        append_line(dir, stem, MarkLine::new(mark, at_ms))
+    }
+
+    /// **Add `line` to the report `stem`'s clock.** A step happens once and its first time is the time, so a mark that is already there is
+    /// left as it is and the answer says so (`false`); [`Mark::repeats`] marks are added each time.
+    pub fn append_line(dir: &Path, stem: &str, line: MarkLine) -> Result<bool, String> {
+        if !line.mark.repeats() && read(dir, stem)?.iter().any(|held| held.mark == line.mark) {
             return Ok(false);
         }
         let path = dir.join(file(stem));
-        let mut line = serde_json::to_string(&MarkLine { mark, at_ms }).map_err(|e| format!("{}: {e}", path.display()))?;
-        line.push('\n');
-        let mut out = std::fs::OpenOptions::new().create(true).append(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        out.write_all(line.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+        // **The whole file is written whole** ([`crate::atomic_file`]), so a reader of the clock never sees half a line; the editor is
+        // the only writer, so there is no second append to lose.
+        let mut text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        text.push_str(&serde_json::to_string(&line).map_err(|e| format!("{}: {e}", path.display()))?);
+        text.push('\n');
+        crate::atomic_file::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(true)
     }
 
-    /// **The stem of the newest report that was saved and not yet handed to an agent**, or `None`.
-    ///
-    /// Read from the clock files alone, so asking is cheap and a report from before the clock (no file) is never found. A stem sorts
-    /// as its millisecond does (`feedback-<13 digits>`), so the newest is the greatest.
-    pub fn undelivered(dir: &Path) -> Result<Option<String>, String> {
+    /// **The newest report whose clock says `wanted`**, or `None`. Read from the clock files alone, so asking is cheap and a report from
+    /// before the clock (no file) is never found. A stem sorts as its millisecond does (`feedback-<13 digits>`), so the newest is the
+    /// greatest.
+    fn newest_where(dir: &Path, wanted: impl Fn(&[MarkLine]) -> bool) -> Result<Option<String>, String> {
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -916,13 +966,59 @@ pub mod clock {
             .collect();
         stems.sort_unstable_by(|a, b| b.cmp(a));
         for stem in stems {
-            let lines = read(dir, &stem)?;
-            let has = |mark| lines.iter().any(|line| line.mark == mark);
-            if has(Mark::Reported) && !has(Mark::Delivered) {
+            if wanted(&read(dir, &stem)?) {
                 return Ok(Some(stem));
             }
         }
         Ok(None)
+    }
+
+    fn has(lines: &[MarkLine], mark: Mark) -> bool {
+        lines.iter().any(|line| line.mark == mark)
+    }
+
+    /// **The stem of the newest report that was saved and not yet handed to an agent**, or `None`.
+    pub fn undelivered(dir: &Path) -> Result<Option<String>, String> {
+        newest_where(dir, |lines| has(lines, Mark::Reported) && !has(lines, Mark::Delivered))
+    }
+
+    /// **The stem of the newest open report**, or `None`: one that was handed to an agent and has no verdict yet. A newer report
+    /// handed over while an older one is open takes the clock's marks, so a report left open never holds the loop.
+    pub fn open(dir: &Path) -> Result<Option<String>, String> {
+        newest_where(dir, |lines| has(lines, Mark::Delivered) && !has(lines, Mark::Verdict))
+    }
+
+    /// How many milliseconds make a second, for the clock's three figures.
+    const MS_PER_S: f64 = 1000.0;
+
+    /// **A report's clock, read back**: its marks and the three figures of the loop.
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    pub struct Clock {
+        /// Every line, in the order written.
+        pub marks: Vec<MarkLine>,
+        /// Seconds from `reported` to `delivered`: how long the report waited for the agent.
+        pub wait_s: Option<f64>,
+        /// Seconds from `delivered` to the last `proof`: the agent's work.
+        pub work_s: Option<f64>,
+        /// Seconds from the last `proof` to the `verdict`: the person's look.
+        pub look_s: Option<f64>,
+        /// Milliseconds from the agent's first applied write to its `Applied` verdict: the one-second promise, measured.
+        pub apply_ms: Option<u64>,
+    }
+
+    /// **The three figures of the loop, from a report's marks.** A figure is `None` until both of its marks are there. `proof` repeats,
+    /// and the last is the one the person looked at.
+    pub fn summarise(marks: Vec<MarkLine>) -> Clock {
+        let last = |mark: Mark| marks.iter().rev().find(|line| line.mark == mark);
+        let between = |from: Mark, to: Mark| match (last(from), last(to)) {
+            (Some(from), Some(to)) => Some(to.at_ms.saturating_sub(from.at_ms) as f64 / MS_PER_S),
+            _ => None,
+        };
+        let wait_s = between(Mark::Reported, Mark::Delivered);
+        let work_s = between(Mark::Delivered, Mark::Proof);
+        let look_s = between(Mark::Proof, Mark::Verdict);
+        let apply_ms = last(Mark::Applied).and_then(|line| line.apply_ms);
+        Clock { marks, wait_s, work_s, look_s, apply_ms }
     }
 }
 

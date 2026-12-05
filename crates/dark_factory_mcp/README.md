@@ -65,7 +65,7 @@ There are 32 tools — the table below names every one, and a test (`the_readme_
 | See | `blueprint_capture_still`, `blueprint_capture_sequence`, `blueprint_frame_view`, `blueprint_snip` |
 | Style and checks | `blueprint_style`, `blueprint_style_propose`, `blueprint_decide`, `blueprint_volume_report` |
 | Hand back | `blueprint_present`, `blueprint_wish`, `blueprint_lesson` |
-| Reports | `blueprint_project_feedback_list`; on the `editor_dev` surface also `editor_reports`, `editor_report_file_issue` |
+| Reports | `blueprint_project_feedback_list`; on the `editor_dev` surface also `editor_reports`, `editor_report_file_issue`, `editor_report_close` |
 | The editor itself (the `editor_dev` surface only) | `editor_inspect`, `editor_tree`, `editor_relaunch` |
 
 `blueprint_guide` is the one prose tool: the shipped guide, [`src/guide.md`](https://github.com/dark-incorporated/bevy_dark_factory/blob/main/crates/dark_factory_mcp/src/guide.md), compiled in. It is the same text [`docs/mcp-tools.md`](https://github.com/dark-incorporated/bevy_dark_factory/blob/main/docs/mcp-tools.md) is rendered from, so an agent and a person read one guide. That reference is generated, and a test fails when it does not match the server:
