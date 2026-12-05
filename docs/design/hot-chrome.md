@@ -207,3 +207,10 @@ Filled by HC-09 (#776) after leg one; leg two is not drawn yet, and why is recor
 - **Two places a host widget may be needed** [INFERENCE]: a slider writes only at the end of a move (`ValueChange::is_final`) and a click on its rail is final on release, and a view's `on_change` passes every change with only `value`; and the Terminal agent row's command field takes the focus once laid out.
 - **The verdict against the stop rule** is therefore open: 0 host widgets are measured, up to 2 are predicted, and neither is panel-sized.
 - **Open, for the director and the Settings lane**: whether `bevy_gooey` gives `on_change` an `is_final` argument, and whether `ViewRoot` may carry a context (a source argument) so that a row, a chip or a card can be a view of its own.
+
+### The director's verdict (2026-12-05, assumed decision; the owner was asleep)
+
+- **The stop rule does not fire.** Leg one measured 0 host widgets, leg two predicts at most 2 and neither is panel-sized, so the migration lanes launch.
+- **A `ViewRoot` takes no per-instance context.** A collection is a `for` over a source inside the view of the page that holds it, and a node that rides a world point binds its `anchor` per item. A migration row that cannot be drawn that way reports `FLEET-ISSUE <N> BLOCKED needs-owner:` with the case, and the director revisits this.
+- **`on_change` passes `is_final`**: a `bevy_gooey` row of its own (HC-38, bevy_gooey#138) adds it to the verb's arguments beside `value`; HC-29 waits for it.
+- **HC-29 settles leg two.** It draws the Settings rows as one `for` over `settings_rows` and counts its host widgets here. A second host widget in that screen, or one the size of a panel, stops the series for the owner, as C4 says.
