@@ -1,0 +1,9 @@
+version: 1
+# The left rail: what a folded left dock leaves at the window's edge (UX-42, #764; HC-27, #794).
+# The rail's column, its edge and its ground are its mount (`view_widgets::shell::rail_mount`); the view is the icon button on it, with the words of its tooltip.
+root:
+  widget: shell_icon_button
+  id: button
+  class: chrome-rail-button
+  props: {icon: panel.library}
+  mark_bind: {shell_rails_button: shell_rails_left_state.side, shell_tip: shell_rails_left_state.tip}

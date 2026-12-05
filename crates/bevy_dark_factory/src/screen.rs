@@ -716,6 +716,12 @@ pub enum Ownership {
 pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // ── What was opened, and what was read off disk for it ──────────────────────────────────────
     ("bevy_dark_factory::project::Project", Ownership::Project),
+    // **What the PROBLEMS list says for the open map** (HC-27, #794): said again whenever the open map or the words change, which a door change does, so it is kept.
+    ("bevy_dark_factory::problems_view::ProblemsSaid", Ownership::Session),
+    // **What the activity bar was last spawned with** (HC-27, #794): written the frame the bar is spawned and read by its strip in the same frame, so it is the session's.
+    ("bevy_dark_factory::activity_bar::ActivityTabs", Ownership::Session),
+    // **Whether the rig bench is open** (HC-26, #793, the anim lane): the person's own toggle, kept across doors like the bench's chord state.
+    ("bevy_dark_factory::anim_tab::RigBenchOpen", Ownership::Session),
     // **`Session`: it is the one thing that says which project the asset server reads**, moved by
     // `project_assets::open_project` and by nothing a door change does.
     // **The wish queue is the editor session's, not a door's** (#353, review M4). A wish is what the

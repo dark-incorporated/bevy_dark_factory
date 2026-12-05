@@ -1,0 +1,4 @@
+version: 1
+words:
+  # What the status line says when a tab's document is gone from the project.
+  closed_gone: "closed the tab for {name}: it is gone from the project"

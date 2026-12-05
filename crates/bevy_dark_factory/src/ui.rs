@@ -242,12 +242,8 @@ fn follow_the_toast_timings(mut seen: Local<crate::style::TimingsSeen>, mut sett
     settings.merge_seconds = merge;
 }
 
-/// A [`bevy_gooey::button`] that is the screen's primary action: gooey's [`bevy_gooey::ButtonVariant::Submit`] (the accent fill,
-/// lifting under the pointer; UI-R03, #333). A screen has at most one. This replaced the editor's own marker and repaint
-/// system, which existed only because gooey had one kind of button (dark-incorporated/bevy_gooey#40).
-pub fn submit_button(text: impl Into<String>) -> impl Bundle {
-    (bevy_gooey::button(text), bevy_gooey::ButtonVariant::Submit)
-}
+// The screen's primary action is chrome's vocabulary (`chrome::submit_button`); callers keep naming it here.
+pub use crate::chrome::submit_button;
 
 /// Repaints a [`bevy::ui::Selected`] button (a card or a navigation row that is the chosen one: the skin's hovered fill, plus a
 /// [`SelectedRail`]). It runs after gooey's restyle, which does not restyle on a colour change, so the two never fight; a pressed
@@ -324,15 +320,8 @@ fn paint_marked_buttons(
             (true, false) => {
                 commands.entity(entity).with_child((
                     SelectedRail,
-                    // A rail pinned to its own button's leading edge, the way a kit's row draws it: placed at the corner, the rail the sheet's `layout.select_rail_w` wide and the
-                    // button tall. It has a `Role` like every gooey node, and its colour is `paint_marked_buttons`', not the skin's (`InkFollow`).
-                    bevy_gooey::placed_at(0.0, 0.0),
-                    bevy_gooey::Sizing {
-                        width: Some(bevy_gooey::Extent::Px(crate::style::metrics().layout.select_rail_w)),
-                        height: Some(bevy_gooey::Extent::Percent(100.0)),
-                        ..default()
-                    },
-                    bevy_gooey::InkFollow,
+                    // A rail pinned to its own button's leading edge (`chrome::selected_rail`); its colour is `paint_marked_buttons`', not the skin's.
+                    crate::chrome::selected_rail(),
                     BackgroundColor(with_opacity(skin.accent)),
                 ));
             }

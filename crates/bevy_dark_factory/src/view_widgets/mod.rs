@@ -29,6 +29,7 @@ use crate::keys::Live;
 pub mod anim;
 pub mod home;
 pub mod project_page;
+pub mod shell;
 pub mod tiles;
 
 /// **Why a widget is written in Rust and not as a view** (C5): one of these closed reasons, or it is a view.
@@ -61,6 +62,8 @@ pub fn register(app: &mut App) {
         home::register(&mut registry);
         // The rig bench's host widget and marks (HC-26, #793).
         anim::register(&mut registry);
+        // The shell's mounts, marks and icon button (HC-27, #794).
+        shell::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);

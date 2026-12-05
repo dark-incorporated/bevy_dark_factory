@@ -311,6 +311,19 @@ impl Words {
         Ok(words)
     }
 
+    /// **The compiled words**, read once from the files this binary was built with: what a caller with no world reads (a pure function that
+    /// says a sentence, pinned by tests that hold no `App`). A compiled file that does not read is a build that cannot be made.
+    pub fn compiled() -> &'static Words {
+        use std::sync::LazyLock;
+        static COMPILED: LazyLock<Words> = LazyLock::new(|| {
+            Words::load(&ChromeFiles::default(), &[]).unwrap_or_else(|refusals| {
+                let said: Vec<String> = refusals.iter().map(WordsRefusal::sentence).collect();
+                panic!("the compiled words are refused:\n{}", said.join("\n"))
+            })
+        });
+        &COMPILED
+    }
+
     /// **Read `text` as the words file `path` would be, and check every required word against the files as they would stand**, or
     /// say why not: the check `editor/patch` makes before it writes a byte. Answers the file's words by full name with their texts, which a
     /// view that is checked beside it reads. The words in use are not touched.

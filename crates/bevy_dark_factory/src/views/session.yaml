@@ -1,0 +1,23 @@
+version: 1
+# The document strip: a tab for each document the workspace has open, once it has two (NV-02, #379; HC-27, #794).
+# The strip's row and its tab list are its mount (`view_widgets::shell::session_strip_mount`); the tabs are the view.
+# **Gooey's `edge_tab`** (#645): the tab's own inset and a bottom edge that is always laid out and lit only while the tab is `Selected`, so changing document changes a colour and moves no neighbour.
+# **It takes no focus and answers no `Enter`**, which is why the click is an observer on the tab (`session::click_tab`) and not an `Activate`: a document tab is reached with the pointer.
+root:
+  widget: row
+  id: strip
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  for: session_state.tabs
+  key: item.key
+  children:
+    - widget: edge_tab
+      id: tab
+      mark: [session_tab_name]
+      mark_bind: {session_tab: item.doc}
+      text: !Bind item.name
+      children:
+        # The dot a tab with unsaved edits wears.
+        - {widget: chrome_typed, id: dirty, when: item.dirty, mark: [session_dirty_dot], props: {role: label, ink: accent}, text: !Glyph "●"}
+        # The tab's close button: the click is `session::click_close`, which keeps the tab from being chosen by the same click.
+        - {widget: chrome_typed, id: close, mark_bind: {session_close: item.doc}, props: {role: tab, ink: muted}, text: !Glyph "×"}

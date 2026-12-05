@@ -1,0 +1,33 @@
+version: 1
+words:
+  # What the PROBLEMS list says when nothing is broken, and when the relations file cannot be read.
+  none: "no problems"
+  unreadable: "{name} does not read"
+  go_to: "Go to"
+  # A relation in words: what it says and which way it fails. A piece the map does not have is `missing`.
+  missing: "{id} is not on the map"
+  faces: "{of} faces {to}"
+  near: "{of} near {to}"
+  apart: "{of} apart from {from}"
+  in_front_of: "{of} in front of {other}"
+  behind: "{of} behind {other}"
+  left_of: "{of} left of {other}"
+  right_of: "{of} right of {other}"
+  clear_in_front: "{of} clear in front"
+  seen_from: "{of} seen from {from}"
+  along: "{of} along {path}"
+  reachable_from: "{of} reachable from {from}"
+  aligned_with: "{of} aligned with {to}"
+  between: "{of} between {a} and {b}"
+  mirror_of: "{of} mirror of {other} about {about}"
+  backs_onto: "{of} backs onto {other}"
+  inside: "{of} inside {other}"
+  balances: "{of} balances {with} about {about}"
+  # A relation that must hold, and the piece the check says is in the way.
+  hard: "{what} (hard)"
+  in_the_way: "{what} ({by} in the way)"
+  # What the status line says after a Go to: the pieces it selected, and whether the camera moved to them.
+  selected: "selected {pieces}"
+  selected_no_view: "selected {pieces}; the Map camera has no viewport yet, so the view did not move"
+  went_to: "went to {pieces}"
+  none_on_the_map: "none of the pieces this relation names is on the map"

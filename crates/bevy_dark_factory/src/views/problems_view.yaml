@@ -1,0 +1,29 @@
+version: 1
+# The Map inspector's PROBLEMS list: one line (`no problems`, or the relations file's name when it does not read) or a row per broken relation (HC-27, #794).
+# Mounted on the `ProblemsList` column the inspector spawns; `problems_view_state.items` is that one line or those rows, so `for` is the whole list.
+root:
+  widget: column
+  id: list
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  for: problems_view_state.items
+  key: item.n
+  children:
+    - {widget: chrome_typed, id: quiet, when: item.quiet, props: {role: label, ink: dim}, text: !Bind item.words}
+    - {widget: chrome_typed, id: danger, when: item.danger, props: {role: label, ink: danger}, text: !Bind item.words}
+    - widget: chrome_rigid_row
+      id: row
+      when: item.is_row
+      props: {gap: tight, align: center}
+      children:
+        - widget: fill_column
+          id: words
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_typed, id: soft, when: item.soft, props: {role: body, ink: text}, text: !Bind item.words}
+            - {widget: chrome_typed, id: hard, when: item.hard, props: {role: body, ink: danger}, text: !Bind item.words}
+        - widget: button
+          id: go_to
+          when: item.has_pieces
+          mark_bind: {problems_view_go_to: item.pieces}
+          text: !Word go_to

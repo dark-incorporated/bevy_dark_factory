@@ -50,20 +50,14 @@
 
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiGlobalTransform};
-use bevy_gooey::{Activate, Role, SplitPeek, Tooltip};
+use bevy_gooey::{Activate, Role, SplitPeek, ViewApp as _, ViewRoot};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::chrome::{Floats, Frame, ShellSplit, Side};
 use crate::shell_rails::RightPeeking;
 use crate::shell_view::{DockState, ShellView};
-
-/// How far a dock's two buttons stand in from its top and right edges, design px.
-const PINS_INSET_PX: f32 = 4.0;
-
-/// The gap between a dock's two buttons, design px.
-const PINS_GAP_PX: f32 = 4.0;
-
-/// **The stack order of a dock's buttons among the dock's own children**: above every panel, which is spawned later.
-const PINS_Z: i32 = 10;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **The least share of the viewport's width a framing request keeps**: two docks that cover nearly everything leave a
 /// sliver, and a box fitted to a sliver would zoom to nothing. The covers are scaled down together until this much is left.
@@ -148,64 +142,84 @@ pub struct DockPins(pub Side);
 pub struct DockPinsOf(pub Entity);
 
 /// **The pin button**: `Unpin` on a Docked dock floats it, `Pin` on a Floating (or peeking) one docks it.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
 pub struct PinButton(pub Side);
 
 /// **The fold button**: the dock goes to its rail.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
 pub struct FoldButton(pub Side);
 
-/// What the pin button says and does for a dock in this state: unpinning a Docked dock, pinning anything else.
-fn pin_words(state: DockState) -> (&'static str, &'static str) {
-    match state {
-        DockState::Docked => ("Unpin", "Unpin: float this panel over the room, and give the room its width"),
-        DockState::Floating | DockState::Folded => ("Pin", "Pin: dock this panel and take its width from the room"),
+/// The pin button's words for a Docked dock, and the sentence of its tooltip.
+const UNPIN: Word = Word("dock_float.unpin");
+const UNPIN_TIP: Word = Word("dock_float.unpin_tip");
+/// The pin button's words for a Floating or a Folded dock.
+const PIN: Word = Word("dock_float.pin");
+const PIN_TIP: Word = Word("dock_float.pin_tip");
+/// The fold button's tooltip (its label is the view's own word).
+const FOLD_TIP: Word = Word("dock_float.fold_tip");
+
+/// Every word Rust says here, for the plugin's `require_words`. (`fold`, the fold button's label, is the view's own.)
+const REQUIRED_WORDS: &[Word] = &[UNPIN, UNPIN_TIP, PIN, PIN_TIP, FOLD_TIP];
+
+/// The views of the two docks' buttons: `src/views/dock_float_left.yaml` and `dock_float_right.yaml`.
+const LEFT_VIEW: &str = "dock_float_left";
+const RIGHT_VIEW: &str = "dock_float_right";
+
+pub struct DockFloatPlugin;
+
+impl Plugin for DockFloatPlugin {
+    fn build(&self, app: &mut App) {
+        crate::words::ensure(app);
+        app.add_view_source("dock_float_left_state", dock_float_left_state)
+            .add_view_source("dock_float_right_state", dock_float_right_state)
+            .require_words(REQUIRED_WORDS);
     }
 }
 
-/// The fold button's words.
-const FOLD_WORDS: (&str, &str) = ("Fold", "Fold this panel to the rail at the window's edge");
+/// What the pin button says and does for a dock in this state: unpinning a Docked dock, pinning anything else.
+fn pin_words(state: DockState) -> (Word, Word) {
+    match state {
+        DockState::Docked => (UNPIN, UNPIN_TIP),
+        DockState::Floating | DockState::Folded => (PIN, PIN_TIP),
+    }
+}
+
+/// **What a dock's two buttons say** (`src/views/dock_float_*.yaml`): the pin button's label and tooltip for the dock's state, the fold
+/// button's tooltip, and whether the fold button is offered at all (**a Folded dock has nothing to fold**: only the peek's pin is).
+fn buttons_say(view: &ShellView, words: &Words, side: Side) -> Value {
+    let state = view.dock_state(side);
+    let (pin, pin_tip) = pin_words(state);
+    json!({
+        "side": format!("{side:?}"),
+        "pin": words.text(pin),
+        "pin_tip": words.text(pin_tip),
+        "fold": state != DockState::Folded,
+        "fold_tip": words.text(FOLD_TIP),
+    })
+}
+
+/// The left dock's buttons (`dock_float_left.yaml`).
+fn dock_float_left_state(view: Res<ShellView>, words: Res<Words>) -> Value {
+    buttons_say(&view, &words, Side::Left)
+}
+
+/// The right dock's buttons (`dock_float_right.yaml`).
+fn dock_float_right_state(view: Res<ShellView>, words: Res<Words>) -> Value {
+    buttons_say(&view, &words, Side::Right)
+}
 
 /// **Spawn each dock's two buttons, once per frame**, hidden: [`show_the_dock_pins`] decides in the same frame whether they
-/// are drawn, so nothing is on screen that the view did not ask for.
+/// are drawn, so nothing is on screen that the view did not ask for. Each pair is a mount with its view on it
+/// (`view_widgets::shell::pins_mount`), spawned after the views are read.
 pub fn keep_the_dock_pins(frame: Option<Res<Frame>>, pins: Query<&DockPinsOf>, mut commands: Commands) {
     let Some(frame) = frame else { return };
     if pins.iter().any(|pair| pair.0 == frame.root) {
         return;
     }
-    for (side, dock, name) in [(Side::Left, frame.left, "Left dock buttons"), (Side::Right, frame.right, "Right dock buttons")] {
-        let pair = commands
-            .spawn((
-                Name::new(name),
-                DockPins(side),
-                DockPinsOf(frame.root),
-                // PLACES-ITSELF-OK: not a panel; a dock's two buttons stand at its corner over the panel's own margin, so they take no room from the dock and Classic's layout is the one it was.
-                // gooey's `placed` pins the pair PINS_INSET_PX in from the dock's top right corner (absolute, so it takes no room and the
-                // pointer goes through it to what is under it); `RowLayout` turns it into a line of buttons PINS_GAP_PX apart. The
-                // pair starts closed (`ShownFollow::closed`): `show_the_dock_pins` owns its `display` and opens it when the view asks.
-                bevy_gooey::placed(UiRect { top: Val::Px(PINS_INSET_PX), right: Val::Px(PINS_INSET_PX), ..UiRect::all(Val::Auto) }),
-                bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), ..default() },
-                bevy_gooey::GapPx(PINS_GAP_PX),
-                bevy_gooey::ShownFollow::closed(),
-                ZIndex(PINS_Z),
-            ))
-            .id();
-        let (pin_label, pin_tip) = pin_words(DockState::Docked);
-        commands.spawn((
-            Name::new(format!("{name} pin")),
-            PinButton(side),
-            bevy_gooey::button(pin_label),
-            Tooltip::new(pin_tip),
-            ChildOf(pair),
-        ));
-        commands.spawn((
-            Name::new(format!("{name} fold")),
-            FoldButton(side),
-            bevy_gooey::button(FOLD_WORDS.0),
-            Tooltip::new(FOLD_WORDS.1),
-            ChildOf(pair),
-        ));
-        commands.entity(dock).add_child(pair);
+    for (side, dock, view) in [(Side::Left, frame.left, LEFT_VIEW), (Side::Right, frame.right, RIGHT_VIEW)] {
+        commands.spawn((ViewRoot { view: view.to_owned() }, crate::view_widgets::shell::pins_mount(side, frame.root), ChildOf(dock)));
     }
 }
 
@@ -323,24 +337,13 @@ fn unplace(nodes: &mut Query<&mut Node>, dock: Entity) {
     }
 }
 
-/// **Show each dock's buttons when the dock has a gesture to offer, and say what each does.**
+/// **Show each dock's buttons when the dock has a gesture to offer.** (What each says is [`dock_float_state`]'s.)
 ///
 /// - A **Floating** dock shows `Pin` and `Fold`; a **Docked** one shows `Unpin` and `Fold` where the layout floats (Compact:
 ///   Classic is the full layout and shows none); a **peeking** one shows `Pin`, since it is already as folded as it can get.
-/// - Written only on a change: a settled shell costs a comparison per button.
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
-pub fn show_the_dock_pins(
-    view: Res<ShellView>,
-    floating: Res<FloatingDocks>,
-    mut pairs: Query<(&DockPins, &mut Node, &Children)>,
-    pins: Query<(&PinButton, &Children)>,
-    folds: Query<(&FoldButton, Entity)>,
-    mut texts: Query<&mut Text>,
-    mut tips: Query<&mut Tooltip>,
-    mut nodes: Query<&mut Node, Without<DockPins>>,
-    mut commands: Commands,
-) {
-    for (DockPins(side), mut pair, kids) in &mut pairs {
+/// - Written only on a change: a settled shell costs a comparison per pair.
+pub fn show_the_dock_pins(view: Res<ShellView>, floating: Res<FloatingDocks>, mut pairs: Query<(&DockPins, &mut Node)>) {
+    for (DockPins(side), mut pair) in &mut pairs {
         let state = view.dock_state(*side);
         let peeking = floating.of(*side) == Over::Peeking;
         let shown = match state {
@@ -352,45 +355,6 @@ pub fn show_the_dock_pins(
         if pair.display != display {
             pair.display = display;
         }
-        let words = pin_words(state);
-        for kid in kids.iter() {
-            if let Ok((_, pin_kids)) = pins.get(kid) {
-                set_words(pin_kids, words, &mut texts, &mut tips, kid, &mut commands);
-            }
-            // **A Folded dock has nothing to fold**: only the peek's pin is offered.
-            if folds.get(kid).is_ok()
-                && let Ok(mut node) = nodes.get_mut(kid)
-            {
-                let display = if state == DockState::Folded { Display::None } else { Display::Flex };
-                if node.display != display {
-                    node.display = display;
-                }
-            }
-        }
-    }
-}
-
-/// Writes a button's label and tooltip when they differ.
-fn set_words(
-    kids: &Children,
-    (label, tip): (&str, &str),
-    texts: &mut Query<&mut Text>,
-    tips: &mut Query<&mut Tooltip>,
-    button: Entity,
-    commands: &mut Commands,
-) {
-    for kid in kids.iter() {
-        if let Ok(mut text) = texts.get_mut(kid)
-            && text.0 != label
-        {
-            label.clone_into(&mut text.0);
-            commands.entity(button).insert(AccessibleLabel::new(label));
-        }
-    }
-    if let Ok(mut tooltip) = tips.get_mut(button)
-        && tooltip.text != tip
-    {
-        tip.clone_into(&mut tooltip.text);
     }
 }
 

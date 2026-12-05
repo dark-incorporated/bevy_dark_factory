@@ -1,0 +1,7 @@
+version: 1
+words:
+  # A tab's tooltip while its chord cannot fire: who has the keys (#483).
+  typing: "the terminal or a text field has the keys"
+  other_screen: "this screen does not take it"
+  # The tooltip of a tab whose chord cannot fire: the workspace, why, and the way in.
+  refused: "{title} — {who}: click instead"
