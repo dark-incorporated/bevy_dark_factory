@@ -10,7 +10,7 @@ The server speaks the Model Context Protocol over **stdio**, and reaches the run
 
 **Start with the state, not with a change.** `blueprint_state` is the whole picture: the open map and its bounds, how many pieces it has, what is armed, what is selected, which workspace and panel are open, the undo and redo stacks, and what has gone wrong. Read it first and often; it is cheap and it never changes anything.
 
-**Then read what the person already told you about this project.** `blueprint_project_feedback_list` returns the reports they filed about this project from the editor itself (Cmd+Shift+D): each one's note, the interface nodes and map points they pointed at, and a picture of the screen at that moment. If they filed a report saying the wall tool draws over the road, that is the ground truth of what bothers them — read `blueprint_feedback_list` for the reports about Dark Factory itself. A rectangle the person snipped is a note on the map with a Region anchor and a `picture` path: read it with `blueprint_state note=<id>`.
+**Then read what the person already told you about this project.** `blueprint_project_feedback_list` returns the reports they filed about this project from the editor itself (Cmd+Shift+D): each one's note, the interface nodes and map points they pointed at, and a picture of the screen at that moment. If they filed a report saying the wall tool draws over the road, that is the ground truth of what bothers them. The reports about Dark Factory itself are `editor_reports`, served only on the editor_dev surface. A rectangle the person snipped is a note on the map with a Region anchor and a `picture` path: read it with `blueprint_state note=<id>`.
 
 **Before you change a map, learn what it is made of.** `blueprint_list_pieces` is the library, a page at a time with each piece's labels; `blueprint_list_rules` is the grammar a generated layout comes from. `blueprint_read_oplog` says what has already been done to this project, by anyone, and whether it was taken back. **Pass `object`** — a placement id, a project file path, a cell `[x, z]` or a region `[x0, z0, x1, z1]` in map metres — for **one thing's own history**: the lines whose footprint touched it, oldest first, each with its source (`human` or `agent`), the note it was written under and that note's text. The footprint is what the line recorded — the pieces it placed, removed or moved, the ground a terrain stroke took, the world box of every carve and the files it wrote — so a question about a thing no line touched answers with no lines, which is an answer and not an error. Ask it before you change a wall that has a history: a piece a person moved twice and an agent moved once is a different thing from a piece nothing has touched.
 
@@ -93,9 +93,9 @@ The server speaks the Model Context Protocol over **stdio**, and reaches the run
 
 **Three tools that are not part of a task.** `blueprint_open_project` opens a project folder in the running editor, from any screen including the Projects home, and is the first call when they name a project rather than a map. `blueprint_jobs_stop` asks a background job such as the palette's thumbnail bake to stop, and `blueprint_self_test` is Dark Factory's power-on self test, run once when its own terminal starts you: it reads the state, counts the operations, takes one picture and returns them.
 
-**Two tools for the editor's own interface, not the project.** `blueprint_ui_style_inspect` names, for a point of `blueprint_capture_still`'s picture, the style sheet rules that made the editor's interface look the way it does there, each with its file and line: the editor reads that sheet live, so an edit to the named line is drawn at once. `blueprint_relaunch_editor` is only the editor development agent's: after `cargo build -p bevy_dark_factory` it relaunches the editor on the new build and restores your session there; any other agent is refused.
+**Tools for the editor's own interface, not the project, present only on the `editor_dev` surface.** `editor_inspect` names, for a point of `blueprint_capture_still`'s picture, the style sheet rules that made the editor's interface look the way it does there, each with its file and line: the editor reads that sheet live in a development build, so an edit to the named line is drawn at once. `editor_relaunch` is only the editor development agent's: after `cargo build -p bevy_dark_factory --features bevy_dark_factory/editor_dev` it relaunches the editor on the new build and restores your session there; any other agent is refused. An editor built without development mode answers neither.
 
-**A bug you cannot fix is filed, not described.** `blueprint_feedback_file_issue` takes the capture you already made and files it as a GitHub issue on the project's repository, with the still, the operations and the facts attached: say the title and what you saw, and it returns the issue's URL. Use it when a defect is in the editor rather than in what you were asked to build — a hand-back sentence about a bug nobody files is a bug nobody fixes.
+**A bug you cannot fix is filed, not described.** `editor_report_file_issue` (the `editor_dev` surface) takes the capture you already made and files it as a GitHub issue on the project's repository, with the still, the operations and the facts attached: say the title and what you saw, and it returns the issue's URL. Use it when a defect is in the editor rather than in what you were asked to build — a hand-back sentence about a bug nobody files is a bug nobody fixes.
 
 ## After a task: reflect
 
@@ -248,7 +248,7 @@ Ask a background job to stop, the same request the status band's popover makes: 
 | `destructiveHint` | false |
 | `idempotentHint` | true |
 
-### `blueprint_ui_style_inspect`
+### `editor_inspect`
 
 Why the editor's own interface looks the way it does at a point: the topmost node with a style class there, its classes and laid-out size, each style sheet rule that matches it in cascade order (selector, layer, file, line, specificity, what it sets; the last rule that sets a property wins it) and what they add up to. x and y are surface pixels, the coordinates of blueprint_capture_still's picture; omit both for the editor's pointer. Edit the named file at the named line to change the look: the editor applies the edit about a second after the save. Refused, saying why, where no classed node is. The answer also carries `art`, the art under the node's words: the picture behind the text block (grown by one character height), read with the node hidden for a few frames, as relative luminance at the 1st and 99th percentile (p1, p99), the mean and a texture figure, and a verdict (legible at 4.5:1, strained at 3:1, otherwise lost) for the node's plate and ink laid over the worse of p1 and p99. The node blinks while it is read and is not a press target then; art: false answers the style alone and hides nothing. `art.state` is unavailable when the editor draws no frames or the node draws no words.
 
@@ -258,9 +258,9 @@ Why the editor's own interface looks the way it does at a point: the topmost nod
 | `destructiveHint` | false |
 | `idempotentHint` | true |
 
-### `blueprint_relaunch_editor`
+### `editor_relaunch`
 
-Relaunch the editor on the build you just made. Call only after `cargo build -p bevy_dark_factory` succeeded. Your process is killed and this session is restored in the new editor, where you continue by verifying with blueprint_capture_still. Refused, saying why, when there is no new build (`no new build: ...`), when this session has not been recorded yet, or from any agent but the editor's own development agent.
+Relaunch the editor on the build you just made. Call only after `cargo build -p bevy_dark_factory --features bevy_dark_factory/editor_dev` succeeded. Your process is killed and this session is restored in the new editor, where you continue by verifying with blueprint_capture_still. Refused, saying why, when there is no new build (`no new build: ...`), when this session has not been recorded yet, or from any agent but the editor's own development agent.
 
 | annotation | value |
 |---|---|
@@ -328,7 +328,7 @@ The fastest way to check how your work looks: one still and up to eight question
 | `destructiveHint` | false |
 | `idempotentHint` | false |
 
-### `blueprint_feedback_list`
+### `editor_reports`
 
 The reports the person filed about Dark Factory itself, newest first: each one's name, when it was taken, which screen and which project were up, the window's shape, each thing that was pointed at (a node of the interface with its chain of roles and text, a dragged area, the whole screen, or a point in the map with its cell and the piece there), the relation between every two of them worked out from their rectangles (contains, overlaps, touches or apart, the overlap in square pixels, and which is drawn in front), the note the person typed, and the editor's log tail. Each entry names its whole picture and the same picture with every pick outlined and every overlap washed, and the newest picture comes back as an image. It reads files the editor wrote, so it needs no editor running and changes nothing. Returns how many reports there are, how many are shown, and each .json file in the folder that is not a report or has no picture, with the reason.
 
@@ -338,7 +338,7 @@ The reports the person filed about Dark Factory itself, newest first: each one's
 | `destructiveHint` | false |
 | `idempotentHint` | true |
 
-### `blueprint_feedback_file_issue`
+### `editor_report_file_issue`
 
 Turn one report a person filed about the editor into the GitHub issue the loop reads: the seven sections in the order docs/loop/captures/ISSUE-FORMAT.md states them — the provenance read from the record, both pictures embedded on the repository's raw URLs, the note verbatim in a blockquote, the measured facts of every pick, then Current behaviour, Wanted and Acceptance — and the title. Give the report's stem (its folder name). Writes nothing and opens no issue: it answers the title and the body, so an agent can read it before anything is filed. A stem the folder does not hold is refused, naming it.
 
