@@ -179,7 +179,6 @@ enum InkName {
     /// The fill of a chip or a row that is the one chosen (`Ink::row_selected`).
     RowSelected,
     PanelBg,
-    Suggest,
     EdgeStrong,
     /// No colour at all: a transparent border or fill.
     Clear,
@@ -202,7 +201,6 @@ impl InkName {
             InkName::RowBg => ink.row_bg,
             InkName::RowSelected => ink.row_selected,
             InkName::PanelBg => ink.panel_bg,
-            InkName::Suggest => ink.suggest,
             InkName::EdgeStrong => ink.edge_strong,
             InkName::Clear => Color::NONE,
         }
