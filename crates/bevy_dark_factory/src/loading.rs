@@ -52,6 +52,7 @@ use blueprint_model::reload_check::{self, Check};
 use crate::args::Opened;
 use crate::project::Stage;
 use crate::screen::Screen;
+use crate::style::{Timing, TimingAppExt, TimingsSeen, timing_duration};
 
 /// What to open: the argv [`crate::args::open`] reads. Inserted by `main` for a command line that names a door.
 #[derive(Resource, Clone, Debug)]
@@ -62,7 +63,18 @@ pub struct LoadRequest(pub Vec<String>);
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct StageDelay(pub Duration);
 
-/// When the screen shows what: nothing, a spinner, a bar.
+/// **How long a project may take to open before the screen shows a spinner** (HC-08, #775; `metrics.timing`).
+pub const SPINNER_AFTER: Timing = Timing("loading.spinner_after_s");
+/// **How long before the spinner becomes a percent-done bar** (`metrics.timing`).
+pub const PROGRESS_AFTER: Timing = Timing("loading.progress_after_s");
+/// **The most the "Preparing the view" band stays** after the editor is entered (`metrics.timing`): a window that has not settled by then
+/// is not going to, and a band that stays is worse.
+pub const SETTLE_CAP: Timing = Timing("loading.settle_cap_s");
+/// Every perceptible delay of the loading screen, in the order [`follow_the_loading_timings`] writes them.
+const LOADING_TIMINGS: [Timing; 3] = [SPINNER_AFTER, PROGRESS_AFTER, SETTLE_CAP];
+
+/// When the screen shows what: nothing, a spinner, a bar. Its `Default` is the style sheet's (`loading.spinner_after_s`,
+/// `loading.progress_after_s`), and `follow_the_loading_timings` moves it when the sheet does.
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct LoadTiming {
     pub spinner_after: Duration,
@@ -71,7 +83,7 @@ pub struct LoadTiming {
 
 impl Default for LoadTiming {
     fn default() -> Self {
-        LoadTiming { spinner_after: Duration::from_secs(1), progress_after: Duration::from_secs(10) }
+        LoadTiming { spinner_after: timing_duration(SPINNER_AFTER), progress_after: timing_duration(PROGRESS_AFTER) }
     }
 }
 
@@ -154,7 +166,8 @@ pub struct LoadingPlugin;
 
 impl Plugin for LoadingPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<LoadTiming>()
+        app.require_timings(&LOADING_TIMINGS)
+            .init_resource::<LoadTiming>()
             .init_resource::<LoadPhase>()
             .init_resource::<SettleBudget>()
             .add_systems(OnEnter(Screen::Loading), (start_the_load, build_the_screen).chain())
@@ -166,6 +179,7 @@ impl Plugin for LoadingPlugin {
                 commands.insert_resource(LoadPhase::Quiet);
             })
             .add_systems(OnExit(Screen::Editor), |mut commands: Commands| commands.remove_resource::<Settling>())
+            .add_systems(Update, follow_the_loading_timings.after(crate::style::apply_style))
             .add_systems(Update, settle_the_view.run_if(in_state(Screen::Editor)).run_if(resource_exists::<Settling>))
             .add_systems(
                 Update,
@@ -176,6 +190,17 @@ impl Plugin for LoadingPlugin {
                 (poll_the_load, show_the_report, show_the_phase, enter_the_editor).chain().before(bevy_gooey::GooeySystems::Style).run_if(in_state(Screen::Loading)),
             );
     }
+}
+
+/// **The loading screen's delays follow the sheet** (HC-08, #775): when a timing differs from the one last written, [`LoadTiming`] and
+/// [`SettleBudget::cap`] are written from it, so a delay edited in `editor.yaml` is the next screen's.
+fn follow_the_loading_timings(mut seen: Local<TimingsSeen>, mut load: ResMut<LoadTiming>, mut budget: ResMut<SettleBudget>) {
+    if seen.moved(&LOADING_TIMINGS).is_none() {
+        return;
+    }
+    load.spinner_after = timing_duration(SPINNER_AFTER);
+    load.progress_after = timing_duration(PROGRESS_AFTER);
+    budget.cap = timing_duration(SETTLE_CAP);
 }
 
 /// Starts the open on a thread. Without a [`LoadRequest`] there is nothing to open, and the screen says so.
@@ -303,7 +328,7 @@ pub struct SettleBudget {
 
 impl Default for SettleBudget {
     fn default() -> Self {
-        SettleBudget { frame: Duration::from_millis(SETTLE_FRAME_MS), quiet_frames: SETTLE_QUIET_FRAMES, cap: Duration::from_secs(SETTLE_CAP_S) }
+        SettleBudget { frame: Duration::from_millis(SETTLE_FRAME_MS), quiet_frames: SETTLE_QUIET_FRAMES, cap: timing_duration(SETTLE_CAP) }
     }
 }
 
@@ -312,9 +337,6 @@ pub const SETTLE_FRAME_MS: u64 = 50;
 
 /// How many quiet frames in a row the editor needs before the band goes: half a second at 20 fps or better.
 pub const SETTLE_QUIET_FRAMES: u32 = 10;
-
-/// The most seconds the band stays: a window that has not settled by then is not going to, and a band that stays is worse.
-pub const SETTLE_CAP_S: u64 = 10;
 
 /// How far the band is from the window's left and bottom edges, in logical px.
 const BAND_INSET_PX: f32 = 16.0;
@@ -363,7 +385,7 @@ fn enter_the_editor(
                 Name::new("preparing the view"),
             ))
             .with_children(|band| {
-                // **Nothing of the band takes a click** (#430): it stands for up to SETTLE_CAP_S over the editor's corner, and a panel that
+                // **Nothing of the band takes a click** (#430): it stands for up to [`SETTLE_CAP`] over the editor's corner, and a panel that
                 // blocks the pointer would hold the person's clicks for that long.
                 band.spawn((panel(), Pickable::IGNORE)).with_children(|card| {
                     card.spawn((spinner(), Pickable::IGNORE));

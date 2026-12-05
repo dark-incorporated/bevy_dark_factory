@@ -168,7 +168,24 @@ impl Plugin for EditorUiPlugin {
             delay_seconds: 0.0,
         });
         // **Refusals stand at the top of the viewport** (UI-39, #233), where the card they replace stood.
-        app.insert_resource(bevy_gooey::ToastSettings { anchor: bevy_gooey::ToastAnchor::TopCenter, ..default() });
+        //
+        // **Its delays are the sheet's** (HC-08, #775): one `metrics.timing` key for each of gooey's `ToastSettings` fields that is a
+        // number of seconds (`toast.base_s`, `toast.action_s`, `toast.fade_s`, `toast.merge_s`), read here and again by
+        // [`follow_the_toast_timings`] when the sheet moves. `chars_per_second` is a reading speed, `duration_scale` the person's
+        // multiplier and `max_visible` a count: none is a delay.
+        {
+            use crate::style::{TimingAppExt as _, timing};
+            app.require_timings(&TOAST_TIMINGS);
+            app.insert_resource(bevy_gooey::ToastSettings {
+                anchor: bevy_gooey::ToastAnchor::TopCenter,
+                base_seconds: timing(TOAST_BASE),
+                action_seconds: timing(TOAST_ACTION),
+                fade_seconds: timing(TOAST_FADE),
+                merge_seconds: timing(TOAST_MERGE),
+                ..default()
+            });
+            app.add_systems(Update, follow_the_toast_timings.after(crate::style::apply_style).before(bevy_gooey::GooeySystems::Style));
+        }
         // **The project's game skin, and the preview's scope on it** (UI-03, #211). Its own plugin,
         // because the file is a game's palette: it reaches the window only through the Game UI preview
         // panel, never the editor's chrome.
@@ -202,6 +219,29 @@ impl Plugin for EditorUiPlugin {
             (paint_marked_buttons, clear_stale_rails).chain().after(bevy_gooey::GooeySystems::Style).before(bevy_gooey::update_color_motion),
         );
     }
+}
+
+/// **Seconds to notice a toast and look at it**, before any reading (`ToastSettings::base_seconds`).
+pub const TOAST_BASE: crate::style::Timing = crate::style::Timing("toast.base_s");
+/// **The least a toast with an action stands fully shown** (`ToastSettings::action_seconds`; WCAG 2.2.1).
+pub const TOAST_ACTION: crate::style::Timing = crate::style::Timing("toast.action_s");
+/// **Seconds a toast takes to fade in and to fade out** (`ToastSettings::fade_seconds`).
+pub const TOAST_FADE: crate::style::Timing = crate::style::Timing("toast.fade_s");
+/// **Seconds within which an identical toast is merged into the one standing** (`ToastSettings::merge_seconds`).
+pub const TOAST_MERGE: crate::style::Timing = crate::style::Timing("toast.merge_s");
+/// Every toast timing, in the order [`follow_the_toast_timings`] writes them.
+const TOAST_TIMINGS: [crate::style::Timing; 4] = [TOAST_BASE, TOAST_ACTION, TOAST_FADE, TOAST_MERGE];
+
+/// **A toast's delays follow the sheet** (HC-08, #775): when a timing differs from the one last written, the four seconds fields of
+/// gooey's `ToastSettings` are written from the sheet. A toast already standing keeps the linger it was raised with; the next takes
+/// the new one.
+fn follow_the_toast_timings(mut seen: Local<crate::style::TimingsSeen>, mut settings: ResMut<bevy_gooey::ToastSettings>) {
+    let Some(now) = seen.moved(&TOAST_TIMINGS) else { return };
+    let [base, action, fade, merge] = now[..] else { return };
+    settings.base_seconds = base;
+    settings.action_seconds = action;
+    settings.fade_seconds = fade;
+    settings.merge_seconds = merge;
 }
 
 /// A [`bevy_gooey::button`] that is the screen's primary action: gooey's [`bevy_gooey::ButtonVariant::Submit`] (the accent fill,

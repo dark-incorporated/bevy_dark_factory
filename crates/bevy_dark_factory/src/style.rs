@@ -39,9 +39,10 @@
 //! gooey's `StyleSheet`, whose cascade styles every node carrying a `StyleClass`. A layer that does not read keeps the last good
 //! one and is refused in [`crate::chrome_files::ChromeVerdicts`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, PoisonError, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
+use std::time::Duration;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -325,29 +326,155 @@ impl Default for InkMetrics {
 
 /// **The editor's own measures**, as the style sheet's `metrics` section: a layer may set any field and
 /// leave the rest to the layers below.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EditorMetrics {
     pub r#type: TypeMetrics,
     pub layout: LayoutMetrics,
     pub z: ZMetrics,
     pub ink: InkMetrics,
+    /// **Every delay, linger, fade or debounce a person perceives**, by key (HC-08, #775; `docs/design/hot-chrome.md` C6): the key is
+    /// `<area>.<name>_<unit>`, where the unit (`s` or `ms`) is in the name, and the value is a number of that unit. Layers merge key by
+    /// key. A module reads one through [`timing`] and names it with [`TimingAppExt::require_timings`], so a key missing from the
+    /// sheet refuses the sheet; [`unread_timings`] names a key nothing reads.
+    pub timing: BTreeMap<String, f32>,
 }
 
 /// **The metrics the editor is measuring with right now**, by the same rule as [`crate::chrome::ink`]: a
 /// process-wide value because the code that measures (a dock's arithmetic, a text's width) holds no system
-/// parameter, and a process has one editor. Only [`StylePlugin`] writes it.
-static LIVE_METRICS: LazyLock<RwLock<EditorMetrics>> = LazyLock::new(|| RwLock::new(compiled_default().metrics));
+/// parameter, and a process has one editor. Only [`StylePlugin`] writes it. Shared, so a read is a count and not a copy of
+/// [`EditorMetrics::timing`].
+static LIVE_METRICS: LazyLock<RwLock<Arc<EditorMetrics>>> = LazyLock::new(|| RwLock::new(Arc::new(compiled_default().metrics)));
 
-/// **The editor's metrics now**, by value.
-pub fn metrics() -> EditorMetrics {
+/// **The editor's metrics now**, shared.
+pub fn metrics() -> Arc<EditorMetrics> {
     // A poisoned lock still holds a whole value: it is only ever replaced, never edited in place.
-    *LIVE_METRICS.read().unwrap_or_else(PoisonError::into_inner)
+    Arc::clone(&LIVE_METRICS.read().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// Replaces the running metrics and returns the ones it replaced. Only [`StylePlugin`] calls it.
-pub(crate) fn swap_metrics(next: EditorMetrics) -> EditorMetrics {
-    std::mem::replace(&mut *LIVE_METRICS.write().unwrap_or_else(PoisonError::into_inner), next)
+pub(crate) fn swap_metrics(next: EditorMetrics) -> Arc<EditorMetrics> {
+    std::mem::replace(&mut *LIVE_METRICS.write().unwrap_or_else(PoisonError::into_inner), Arc::new(next))
+}
+
+// ── timings ──────────────────────────────────────────────────────────────────────────────────────
+
+/// The suffix that makes a timing key's value seconds.
+const SECONDS_SUFFIX: &str = "_s";
+/// The suffix that makes a timing key's value milliseconds.
+const MILLISECONDS_SUFFIX: &str = "_ms";
+/// Milliseconds in a second.
+const MS_PER_S: f32 = 1000.0;
+
+/// **One perceptible delay of the interface, by its key in `metrics.timing`** (`toast.base_s`). The unit is the key's suffix, so a
+/// reader cannot take a number of milliseconds for seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Timing(pub &'static str);
+
+impl Timing {
+    /// The key.
+    pub fn name(self) -> &'static str {
+        self.0
+    }
+
+    /// The factor from the key's unit to seconds.
+    fn to_seconds(self) -> f32 {
+        if self.0.ends_with(MILLISECONDS_SUFFIX) { 1.0 / MS_PER_S } else { 1.0 }
+    }
+}
+
+/// **Why `key` is not a timing key, or `None` when it is**: `^[a-z_]+\.[a-z0-9_]+_(s|ms)$`, written out because the shape is the
+/// whole contract and no pattern engine is worth a dependency for it.
+pub fn timing_key_problem(key: &str) -> Option<String> {
+    let shape = || format!("`{key}` is not `<area>.<name>_s` or `<area>.<name>_ms`: the area is lower-case letters and `_`, the name lower-case letters, digits and `_`, and the unit is in the name");
+    let Some((area, name)) = key.split_once('.') else { return Some(shape()) };
+    let area_ok = !area.is_empty() && area.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    let name_ok = name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    let stem = name.strip_suffix(MILLISECONDS_SUFFIX).or_else(|| name.strip_suffix(SECONDS_SUFFIX));
+    (!(area_ok && name_ok && stem.is_some_and(|stem| !stem.is_empty()))).then(shape)
+}
+
+/// **Why `timing` does not hold timings, or `None` when it does**: every key is shaped ([`timing_key_problem`]) and every value is a
+/// finite number of at least zero. The first fault, with the key it is at.
+fn timing_problem(timing: &BTreeMap<String, f32>) -> Option<(String, String)> {
+    timing.iter().find_map(|(key, value)| {
+        timing_key_problem(key)
+            .or_else(|| (!value.is_finite() || *value < 0.0).then(|| format!("`{key}` is {value}: a delay is a finite number of at least 0")))
+            .map(|reason| (key.clone(), reason))
+    })
+}
+
+/// **The timing now**, in its key's unit. A key the live sheet does not hold is a site that did not
+/// [`TimingAppExt::require_timings`] it (the sheet is refused for a required one it lacks, so a required key is always here): it
+/// reads 0 and says so once.
+pub fn timing(t: Timing) -> f32 {
+    match metrics().timing.get(t.0) {
+        Some(value) => *value,
+        None => {
+            static SAID: LazyLock<Mutex<BTreeSet<&'static str>>> = LazyLock::new(|| Mutex::new(BTreeSet::new()));
+            if SAID.lock().unwrap_or_else(PoisonError::into_inner).insert(t.0) {
+                warn!("the timing `{}` is not in the style sheet and its site did not require it: it reads 0", t.0);
+            }
+            0.0
+        }
+    }
+}
+
+/// **The timing now, as a duration**, whichever unit its key names.
+pub fn timing_duration(t: Timing) -> Duration {
+    Duration::from_secs_f32(timing(t) * t.to_seconds())
+}
+
+/// **The timings every site names**: [`TimingAppExt::require_timings`] fills it, and a sheet that lacks one is refused.
+#[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
+pub struct RequiredTimings(pub BTreeSet<Timing>);
+
+/// **Name the timings a module reads.**
+pub trait TimingAppExt {
+    /// Require `timings`: a sheet that does not hold one is refused naming it, and a build whose compiled sheets lack one cannot
+    /// start.
+    fn require_timings(&mut self, t: &[Timing]) -> &mut Self;
+}
+
+impl TimingAppExt for App {
+    fn require_timings(&mut self, t: &[Timing]) -> &mut Self {
+        self.world_mut().get_resource_or_insert_with(RequiredTimings::default).0.extend(t.iter().copied());
+        self
+    }
+}
+
+/// **The required timings `metrics` lacks**, or `Ok`: the refusal names each key.
+pub fn check_timings(metrics: &EditorMetrics, required: &RequiredTimings) -> Result<(), String> {
+    let missing: Vec<&str> = required.0.iter().map(|t| t.0).filter(|key| !metrics.timing.contains_key(*key)).collect();
+    if missing.is_empty() { Ok(()) } else { Err(format!("the sheet lacks the required timing{} {}", if missing.len() == 1 { "" } else { "s" }, missing.join(", "))) }
+}
+
+/// **The keys of `metrics.timing` that no site requires**: the full-app ratchet's check (`tests/every_timing_in_the_sheet_is_read.rs`).
+/// A number nothing reads would be edited by an agent and change nothing.
+pub fn unread_timings(metrics: &EditorMetrics, required: &RequiredTimings) -> Vec<String> {
+    let read: BTreeSet<&str> = required.0.iter().map(|t| t.0).collect();
+    metrics.timing.keys().filter(|key| !read.contains(key.as_str())).cloned().collect()
+}
+
+/// **What a system that follows some timings last read**, kept in its `Local`. The first look compares with the compiled sheet, which
+/// is what a resource's `Default` was built from, so a value a test or a caller set stays until the sheet moves from the compiled one.
+#[derive(Default)]
+pub struct TimingsSeen(Option<Vec<f32>>);
+
+impl TimingsSeen {
+    /// The values of `keys` now, when they are not what the last look saw; `None` when nothing moved.
+    pub fn moved(&mut self, keys: &[Timing]) -> Option<Vec<f32>> {
+        let now: Vec<f32> = keys.iter().map(|t| timing(*t)).collect();
+        let before = self.0.get_or_insert_with(|| {
+            let compiled = compiled_default().metrics;
+            keys.iter().map(|t| compiled.timing.get(t.0).copied().unwrap_or_default()).collect()
+        });
+        if *before == now {
+            return None;
+        }
+        before.clone_from(&now);
+        Some(now)
+    }
 }
 
 /// **The sheet's spacing scale now** (`skin.spacing`, logical px, smallest first), for code that measures
@@ -621,6 +748,11 @@ pub fn read_layer(name: &str, text: &str) -> Result<StyleLayer, Refusal> {
             format!("float_alpha {alpha} is outside {FLOAT_ALPHA_FLOOR} to 1: a floating dock is never under half opaque"),
         ));
     }
+    // **A timing is a keyed number with its unit in the key** (HC-08, #775): a key of another shape, or a value that is not a delay,
+    // is refused by the field's name before anything merges.
+    if let Some((key, reason)) = timing_problem(&check.metrics.timing) {
+        return Err(refuse(Some(&format!("metrics.timing.{key}")), reason));
+    }
     Ok(StyleLayer { name: name.to_owned(), skin, metrics, seed, rules, lines })
 }
 
@@ -878,9 +1010,19 @@ struct Look {
     revision: u64,
     /// The SHA-256 of the text that `good` was read from: the content in use.
     live_sha: String,
+    /// The layer, and the SHA-256 of its text, that was last part of a sum that applied: what a refused sum goes back to.
+    summed: Option<(StyleLayer, String)>,
 }
 
 impl Look {
+    /// **Go back to the layer a sum last took**, or to no layer when none has: a sum that did not add up refuses this one.
+    fn revert_to_the_summed(&mut self) {
+        (self.good, self.live_sha) = match self.summed.clone() {
+            Some((layer, sha)) => (Some(layer), sha),
+            None => (None, String::new()),
+        };
+    }
+
     /// **Read this chrome layer from `files` when its revision moved** (or when it was never read), and say what became of it.
     /// A refused revision leaves the last good layer in use. `None` when the revision is the one already decided.
     fn chrome(&mut self, key: &str, files: &ChromeFiles) -> Option<ChromeOutcome> {
@@ -1000,6 +1142,8 @@ pub struct StyleTargets<'w> {
     /// [`StylePlugin`] still answers.
     seed: Option<ResMut<'w, SeedState>>,
     rebuild: MessageWriter<'w, RebuildPanels>,
+    /// **The timings the sum must hold** (HC-08, #775): the one thing here that is read, not written.
+    required: Res<'w, RequiredTimings>,
 }
 
 /// **A `layout` or `z` metric moved**, and those are read where a panel is spawned (a dock's width, an
@@ -1084,7 +1228,8 @@ pub fn apply_style(
         return;
     }
     let layers: Vec<&StyleLayer> = [&watch.base, &watch.theme].into_iter().filter_map(|look| look.good.as_ref()).collect();
-    let style = match merge(&layers) {
+    // **A sum that lacks a timing a site requires is refused like one that does not merge** (HC-08, #775): no default stands in for it.
+    let style = match merge(&layers).and_then(|style| check_timings(&style.metrics, &targets.required).map(|()| style)) {
         Ok(style) => style,
         Err(reason) => {
             // **A seed's failure is named by the pairs it failed on** (UX-33, #754), in
@@ -1096,10 +1241,14 @@ pub fn apply_style(
                 seed.refused = pairs;
             }
             let refused = format!("{reason}; the last good style stays");
-            // **The layers that read but did not add up are refused**, each at the revision it was decided at.
-            for (key, revision, live_sha) in applied_now {
+            // **The layers that read but did not add up are refused**, each at the revision it was decided at, and each goes back to the
+            // layer that was last part of a sum, so the verdict's `live_sha` is the content in use and a layer no sum has taken is not
+            // read again every frame.
+            for (key, revision, _) in applied_now {
+                let look = if key == BASE_FILE { &mut watch.base } else { &mut watch.theme };
+                look.revert_to_the_summed();
                 let outcome = ChromeOutcome::Refused { reason: refused.clone(), line: None, waiting_on: None };
-                chrome_verdicts.record(&key, ChromeVerdict::new(revision, outcome, live_sha));
+                chrome_verdicts.record(&key, ChromeVerdict::new(revision, outcome, look.live_sha.clone()));
             }
             if let Some(state) = state.as_deref_mut() {
                 state.status.problem(format!("the style sheet is refused: {refused}"));
@@ -1107,6 +1256,9 @@ pub fn apply_style(
             return;
         }
     };
+    for look in [&mut watch.base, &mut watch.theme] {
+        look.summed = look.good.clone().map(|layer| (layer, look.live_sha.clone()));
+    }
     // **Only what moved since the sheet last applied is written**, and before the first application that is the
     // compiled sheet `StylePlugin` put in. So a sheet that says what the binary says writes nothing, and a skin
     // something else installed (a test's, a preview's) stands until a layer changes — the rule the theme
@@ -1127,8 +1279,8 @@ pub fn apply_style(
             *targets.skin = skin;
         }
     }
-    if previous.metrics != style.metrics && metrics() != style.metrics {
-        let was = swap_metrics(style.metrics);
+    if previous.metrics != style.metrics && *metrics() != style.metrics {
+        let was = swap_metrics(style.metrics.clone());
         targets.revision.metrics_revision += 1;
         // **The two measures a file edit shows in place are not a reason to rebuild** (UX-35, #756): the bands
         // rewrite their own `Sizing.height` from `bar_h` and the shell split rewrites its `SplitThickness` from
@@ -1323,6 +1475,7 @@ impl Plugin for StylePlugin {
         app.add_message::<RebuildPanels>()
             .init_resource::<StyleWatch>()
             .init_resource::<StyleRevision>()
+            .init_resource::<RequiredTimings>()
             .init_resource::<SeedState>()
             .init_resource::<StyleLines>()
             .init_resource::<bevy_gooey::HostPaints>()
@@ -1350,6 +1503,18 @@ impl Plugin for StylePlugin {
                 PostUpdate,
                 floor_every_control.before(bevy::ui::UiSystems::Layout),
             );
+    }
+
+    /// **The compiled sheets, with every required timing in them, or no editor** (HC-08, #775): a build whose sheets do not hold
+    /// what its code reads cannot be made, as for the words (`words::WordsPlugin::finish`). A saved sheet that lacks one is refused by
+    /// [`apply_style`] instead.
+    fn finish(&self, app: &mut App) {
+        let required = app.world().resource::<RequiredTimings>();
+        for theme in [Theme::ToolDark, Theme::Parchment, Theme::HighContrast] {
+            if let Err(reason) = check_timings(&compiled_for(theme).metrics, required) {
+                panic!("the compiled style for {theme:?}: {reason}");
+            }
+        }
     }
 }
 
