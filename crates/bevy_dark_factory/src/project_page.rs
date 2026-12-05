@@ -61,7 +61,7 @@ use serde_json::{Value, json};
 
 use crate::catalog::{self, Catalog, Kit, MapSummary, Pending, PolicyEntry};
 use crate::confirm::{Asked, Confirm};
-use crate::launcher::{self, HomeContent, Launcher, ProjectPictures, SidebarRoot, SplashArt};
+use crate::launcher::{self, HomeContent, Launcher, ProjectPictures, SplashArt};
 use crate::project_assets::{self, ProjectRoot};
 use crate::project_index::{FileStamp, OutsideFiles, ProjectIndex, Snapshot as Listing};
 use crate::screen::Screen;
@@ -464,7 +464,7 @@ impl Plugin for ProjectPagePlugin {
         app.init_resource::<crate::map_thumbs::MapPictures>();
         app.add_systems(OnEnter(Screen::Project), (launcher::follow_the_splash, build_page, fill_page).chain()).add_systems(
             Update,
-            (back_on_escape.before(bevy_gooey::GooeySystems::Navigate), launcher::hide_the_divider).chain().before(act).run_if(in_state(Screen::Project)),
+            back_on_escape.before(bevy_gooey::GooeySystems::Navigate).before(act).run_if(in_state(Screen::Project)),
         );
     }
 }
@@ -501,7 +501,7 @@ impl Plugin for PageSystemsPlugin {
                     .run_if(page_is_showing)
                     .before(ViewSet::Bind),
             )
-            .add_systems(Update, (mount_the_page.after(crate::view_host::sync_views), mount_the_workspace_body).chain().before(ViewSet::Bind))
+            .add_systems(Update, (mount_the_page.after(crate::view_host::sync_views), mount_the_workspace_body, remount_the_page_after_a_reload).chain().before(ViewSet::Bind))
             .add_systems(Update, (give_the_menus, attach_the_pictures, hint_the_fields).after(ViewSet::Bind));
     }
 }
@@ -708,12 +708,12 @@ fn no_form() -> String {
 }
 
 /// A verb's text argument, which its node's `bind` or `with` gave.
-fn text_arg(call: &ViewCall, key: &str) -> Result<String, String> {
+pub(crate) fn text_arg(call: &ViewCall, key: &str) -> Result<String, String> {
     call.args.get(key).and_then(Value::as_str).map(str::to_owned).ok_or_else(|| format!("the call carried no `{key}`"))
 }
 
 /// The text a change carried.
-fn value_text(call: &ViewCall) -> Result<String, String> {
+pub(crate) fn value_text(call: &ViewCall) -> Result<String, String> {
     call.args.get("value").and_then(Value::as_str).map(str::to_owned).ok_or_else(|| "the change carried no text".to_owned())
 }
 
@@ -1155,18 +1155,28 @@ fn spawn_the_workspace_page(
 /// [`mount_the_page`] spawns the root in `Update` after the views are read.
 #[derive(Resource)]
 enum MountPage {
-    /// Under the home's content column.
-    Home(Entity),
+    /// Under the home's content column, once the shell's view has built it.
+    Home,
     /// The Project workspace's panel, in the left dock.
     Workspace,
 }
 
 /// **Mount the page's view where [`MountPage`] says**, the frame after it is said: the home's body under its content, or the Project workspace's
 /// panel in the left dock, which takes the room the hand-built panel did (`full_height`: it grows into what the dock leaves).
-fn mount_the_page(mut commands: Commands, pending: Option<Res<MountPage>>, frame: Option<Res<crate::chrome::Frame>>) {
+fn mount_the_page(
+    mut commands: Commands,
+    pending: Option<Res<MountPage>>,
+    frame: Option<Res<crate::chrome::Frame>>,
+    shells: Query<Entity, With<launcher::LauncherRoot>>,
+) {
     let Some(pending) = pending else { return };
     match *pending {
-        MountPage::Home(content) => mount_the_body(&mut commands, content),
+        // The page is built the frame it is mounted, so it is mounted under the shell's root at once and moved into the content column the shell's view makes
+        // ([`launcher::move_into_the_content`]): waiting for that column would put the page a frame behind the window.
+        MountPage::Home => {
+            let Ok(shell) = shells.single() else { return };
+            mount_the_body(&mut commands, shell, true);
+        }
         MountPage::Workspace => {
             let Some(frame) = frame else { return };
             // The mount is the panel's dock entry, so it is a ground of its own kind (`headless::every_panel_and_band_is_ground` reads a dock's
@@ -1177,22 +1187,43 @@ fn mount_the_page(mut commands: Commands, pending: Option<Res<MountPage>>, frame
     commands.remove_resource::<MountPage>();
 }
 
-/// **The page's own view and its two context-menu overlays, under `parent`** (the home's content column, or the workspace panel's scroll list). A
+/// **Draw the page again when the shell's file is saved**: the shell's content column is rebuilt and the page that stood in it with it, so the page is mounted
+/// once more into the new column. A first mount is not a reload: the page is up by the frame after the column first appears.
+fn remount_the_page_after_a_reload(
+    mut commands: Commands,
+    content: Query<(), Added<HomeContent>>,
+    bodies: Query<(), With<PageBody>>,
+    pending: Option<Res<MountPage>>,
+    screen: Res<State<Screen>>,
+) {
+    if *screen.get() == Screen::Project && !content.is_empty() && bodies.is_empty() && pending.is_none() {
+        commands.insert_resource(MountPage::Home);
+    }
+}
+
+/// **The page's own view and its two context-menu overlays, under `parent`** (the shell's root, for the home, or the workspace panel's scroll list). A
 /// menu is a view of its own, mounted where the hand-built menus stood and taking no room (its panel is absolute and hidden until it is opened).
-fn mount_the_body(commands: &mut Commands, parent: Entity) {
+/// `in_content` is the home's: the roots wait under the shell for [`launcher::InTheContent`] to take them to the content column.
+fn mount_the_body(commands: &mut Commands, parent: Entity, in_content: bool) {
     let Ok(mut parent) = commands.get_entity(parent) else { return };
     parent.with_children(|parent| {
         for view in [MAP_MENU_VIEW, KIT_MENU_VIEW] {
-            parent.spawn((ViewRoot { view: view.to_owned() }, crate::view_widgets::project_page::menu_mount()));
+            let mut menu = parent.spawn((ViewRoot { view: view.to_owned() }, crate::view_widgets::project_page::menu_mount()));
+            if in_content {
+                menu.insert(launcher::InTheContent);
+            }
         }
-        parent.spawn(ViewRoot { view: PAGE_VIEW.to_owned() });
+        let mut body = parent.spawn(ViewRoot { view: PAGE_VIEW.to_owned() });
+        if in_content {
+            body.insert(launcher::InTheContent);
+        }
     });
 }
 
 /// **The page's own view, in the workspace panel's scroll list**, mounted when the list appears.
 fn mount_the_workspace_body(mut commands: Commands, scrolls: Query<Entity, Added<WorkspaceScroll>>) {
     for scroll in &scrolls {
-        mount_the_body(&mut commands, scroll);
+        mount_the_body(&mut commands, scroll, false);
     }
 }
 
@@ -1221,24 +1252,18 @@ fn build_page(
     launcher::spawn_shell(&mut commands, Screen::Project);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn fill_page(
     mut commands: Commands,
     page: Option<Res<ProjectPage>>,
-    launcher: Res<Launcher>,
     splash: Res<SplashArt>,
-    updater: Option<Res<crate::update::Updater>>,
-    sidebar: Query<Entity, With<SidebarRoot>>,
-    content: Query<Entity, With<HomeContent>>,
     mut images: ResMut<Assets<Image>>,
     mut pictures: ResMut<ProjectPictures>,
     mut map_pictures: ResMut<crate::map_thumbs::MapPictures>,
 ) {
-    let (Some(page), Ok(sidebar), Ok(content)) = (page, sidebar.single(), content.single()) else { return };
-    launcher::fill_sidebar(&mut commands, sidebar, &launcher, &splash, updater.as_deref());
+    let Some(page) = page else { return };
     commands.insert_resource(draw_pictures(&page, &mut images, splash.0.clone(), &mut pictures, &mut map_pictures));
     say_the_guide_problem(&mut commands, &page);
-    commands.insert_resource(MountPage::Home(content));
+    commands.insert_resource(MountPage::Home);
 }
 
 /// **What the Agent guide section draws**, read from the file and the store on the frame the page redraws.

@@ -26,6 +26,7 @@ use crate::chrome::{self, FieldWidth, Gap, text};
 use crate::command_run::Chords;
 use crate::keys::Live;
 
+pub mod home;
 pub mod project_page;
 pub mod tiles;
 
@@ -55,6 +56,8 @@ pub fn register(app: &mut App) {
         project_page::register(&mut registry);
         // The Tiles and Meshes tabs' own host widget (HC-21, #788).
         tiles::register(&mut registry);
+        // The Projects home's host widgets and marks (HC-23, #790).
+        home::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);

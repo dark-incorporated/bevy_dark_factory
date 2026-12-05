@@ -21,15 +21,18 @@
 
 use std::path::{Path, PathBuf};
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
+use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::input_focus::AutoFocus;
-use bevy_gooey::{Cancel, FieldProblem, TextHint, TextInputValue, ValueChange, button, choice, dialog, heading, label, observe, text_input};
+use bevy_gooey::{Cancel, FieldProblem, TextInputValue, ViewApp as _, ViewCall, ViewRoot};
+use serde_json::{Value, json};
 
 use crate::launcher::{Launcher, OpenMapRequest};
 use crate::picker::{PickFor, PickRequest, Picked};
 use crate::screen::Screen;
-use crate::ui::submit_button;
+use crate::words::{Word, Words};
 
 /// The vocabulary every new project starts from, byte for byte as the example project keeps it.
 pub(crate) const VOCAB: &[u8] = include_bytes!("../../../assets/blueprint/vocab.yaml");
@@ -58,23 +61,14 @@ const PROTOTYPE_ROWS: &str = "assets/blueprint/library_kenney_from_manifests.yam
 /// What a Starter kit's library says about itself, in place of the example's "generated" note.
 const PROTOTYPE_NOTE: &str = "Kenney's Prototype Kit (CC0, its licence is beside the meshes). Add your own meshes from the library; they land in this kit.";
 
-/// What the folder line says before a name is typed, so the form does not jump when the first letter makes it appear.
-const FOLDER_UNNAMED: &str = "Folder: named after the project";
-
 /// The folder, inside the person's documents, that new projects go in by default.
 const DEFAULT_PLACE: &str = "Dark Factory Projects";
 
 impl Template {
     pub const ALL: [Template; 2] = [Template::Starter, Template::Empty];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Template::Starter => "Starter",
-            Template::Empty => "Empty",
-        }
-    }
-
-    /// The line under the choice, for the selected template.
+    /// The line under the choice, for the selected template: what `src/words/new_project.yaml` says as `note_starter` and `note_empty`, which the
+    /// form draws; kept here because `tests/a_new_project_opens_something_to_edit.rs` reads the line it expects from the template.
     pub fn describe(self) -> &'static str {
         match self {
             Template::Starter => "Prototype pieces you can place right away",
@@ -246,53 +240,125 @@ pub const SCHEMA_IGNORE: &str = "# Generated from the Rust types and the game's 
 #[derive(Resource, Debug, Default)]
 pub struct NewProjectForm(pub NewProject);
 
-/// The card the form is drawn on.
-#[derive(Component)]
+/// The dialog the form is drawn in: the `dialog` node of `src/views/new_project.yaml`.
+#[derive(Component, Default)]
 pub struct FormCard;
 
-/// The Name field.
+/// The mount the form's view is built on, which is what closing the form takes down.
 #[derive(Component)]
+struct FormMount;
+
+/// The Name field.
+#[derive(Component, Default)]
 pub struct NameField;
 
 /// The Location field.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct LocationField;
 
 /// The Template choice.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct TemplateChoice;
 
 /// The Create button.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct CreateButton;
 
 /// The line that says which folder Create will make.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct FolderLine;
 
 /// The line under the Template choice that says what the selected template holds.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct TemplateNote;
 
 /// The Choose… button beside Location.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct ChooseButton;
 
 /// The line that says why Create is disabled.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct ReasonLine;
+
+/// **Ready to type in the moment the form opens.** The hint in the field while it is empty is the view's (`props.hint`).
+#[derive(Component, Default)]
+#[component(on_add = focus_the_name)]
+pub struct NameFieldStart;
+
+fn focus_the_name(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(AutoFocus);
+}
+
+/// **Return presses Create** from the name field (UI-R03, #333): a dialog with a text field names its main action.
+#[derive(Component, Default)]
+#[component(on_add = answer_return)]
+pub struct CreateIsDefault;
+
+fn answer_return(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(bevy_gooey::DefaultButton);
+}
+
+/// The view the form is drawn from, `src/views/new_project.yaml`.
+const FORM_VIEW: &str = "new_project";
+
+const NAME_HINT: Word = Word("new_project.name_hint");
+/// What the folder line says before a name is typed, so the form does not jump when the first letter makes it appear.
+const FOLDER_UNNAMED: Word = Word("new_project.folder_unnamed");
+const FOLDER_NAMED: Word = Word("new_project.folder_named(folder)");
+const TEMPLATE_STARTER: Word = Word("new_project.template_starter");
+const TEMPLATE_EMPTY: Word = Word("new_project.template_empty");
+const NOTE_STARTER: Word = Word("new_project.note_starter");
+const NOTE_EMPTY: Word = Word("new_project.note_empty");
+
+/// **Every word this module draws through Rust**: the folder line, the hint and what the Template choice's options and note read. The refusals [`check`] says are its own sentences,
+/// returned by a function the tests and the agent bridge call without the words.
+const REQUIRED_WORDS: &[Word] = &[
+    NAME_HINT,
+    FOLDER_UNNAMED,
+    FOLDER_NAMED,
+    TEMPLATE_STARTER,
+    TEMPLATE_EMPTY,
+    NOTE_STARTER,
+    NOTE_EMPTY,
+];
+
+impl Template {
+    pub(crate) fn label_word(self) -> Word {
+        match self {
+            Template::Starter => TEMPLATE_STARTER,
+            Template::Empty => TEMPLATE_EMPTY,
+        }
+    }
+
+    pub(crate) fn note_word(self) -> Word {
+        match self {
+            Template::Starter => NOTE_STARTER,
+            Template::Empty => NOTE_EMPTY,
+        }
+    }
+}
 
 pub struct NewProjectPlugin;
 
 impl Plugin for NewProjectPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            (open_the_form, spawn_the_card, show_the_form, take_the_location, close_the_form).chain().run_if(in_state(Screen::Launcher)),
-        )
-        .add_systems(OnExit(Screen::Launcher), |mut commands: Commands| commands.remove_resource::<NewProjectForm>());
+        ensure_the_view(app);
+        app.add_observer(close_on_cancel)
+            .add_systems(
+                Update,
+                (open_the_form, mount_the_form.in_set(MountTheForm), show_the_form, take_the_location, close_the_form)
+                    .chain()
+                    .run_if(in_state(Screen::Launcher)),
+            )
+            // The mount waits for the views to be read, and is built the frame it is spawned.
+            .configure_sets(Update, MountTheForm.after(crate::view_host::sync_views).before(bevy_gooey::ViewSet::Bind))
+            .add_systems(OnExit(Screen::Launcher), |mut commands: Commands| commands.remove_resource::<NewProjectForm>());
     }
 }
+
+/// The set the form's mount runs in, so it follows the views' reading and precedes their binding.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+struct MountTheForm;
 
 /// The launcher's "New project…" button asks for the form by setting [`Launcher::new_project_asked`]; the form is a
 /// resource so that the screen's own state (`Launcher`) stays about the list. **Opening it forgets what the home last
@@ -315,116 +381,52 @@ fn open_the_form(
     launcher.new_project_asked = false;
 }
 
-fn spawn_the_card(
-    mut commands: Commands,
-    form: Option<Res<NewProjectForm>>,
-    cards: Query<(), With<FormCard>>,
-) {
-    let Some(form) = form else { return };
-    if !cards.is_empty() {
+/// **The dialog, mounted once while the form is open**: a modal over the home, as the project page's New map is. gooey centres the card and
+/// holds the keyboard inside it; Esc is its `Cancel`, which closes the form as the Cancel button does ([`close_on_cancel`]).
+fn mount_the_form(mut commands: Commands, form: Option<Res<NewProjectForm>>, cards: Query<(), With<FormMount>>) {
+    if form.is_none() || !cards.is_empty() {
         return;
     }
-    let start = form.0.clone();
-    // A modal dialog over the home, as the project page's New map is: gooey centres the card and holds the keyboard inside it.
-    // Esc is its Cancel, which closes the form as the Cancel button does.
-    commands
-        .spawn((
-            dialog(),
-            FormCard,
-            DespawnOnExit(Screen::Launcher),
-            Name::new("new project"),
-            observe(|_: On<Cancel>, mut launcher: ResMut<Launcher>| launcher.new_project_done = true),
-        ))
-        .with_children(|scrim| {
-        scrim.spawn(bevy_gooey::sized_panel(bevy_gooey::CardWidth::Text(crate::launcher::DIALOG_CARD_TEXT_SIZES)))
-            .with_children(|card| {
-                card.spawn(heading("New project"));
-                card.spawn((
-                    text_input("Name", start.name.clone()),
-                    NameField,
-                    // Ready to type in the moment the form opens.
-                    AutoFocus,
-                    TextHint("project name".into()),
-                    observe(|change: On<ValueChange<String>>, mut form: ResMut<NewProjectForm>| form.0.name = change.value.clone()),
-                ));
-                card.spawn((crate::launcher::quiet(FOLDER_UNNAMED), FolderLine));
-                crate::chrome::gapped_row(card, Some(crate::chrome::Gap::Group), crate::chrome::NO_MARGIN, AlignItems::End).with_children(|row| {
-                    row.spawn((
-                        text_input("Location", start.location.clone()),
-                        LocationField,
-                        observe(|change: On<ValueChange<String>>, mut form: ResMut<NewProjectForm>| form.0.location = change.value.clone()),
-                    ));
-                    row.spawn((
-                        button("Choose…"),
-                        ChooseButton,
-                        observe(|_: On<bevy_gooey::Activate>, mut out: MessageWriter<PickRequest>| {
-                            out.write(PickRequest(PickFor::Location));
-                        }),
-                    ));
-                });
-                card.spawn((
-                    choice("Template", Template::ALL.map(Template::label), Template::ALL.iter().position(|t| *t == start.template).unwrap_or_default()),
-                    TemplateChoice,
-                    observe(|change: On<ValueChange<usize>>, mut form: ResMut<NewProjectForm>| {
-                        form.0.template = Template::ALL.get(change.value).copied().unwrap_or_default();
-                    }),
-                ));
-                card.spawn((crate::launcher::quiet(start.template.describe()), TemplateNote));
-                card.spawn((label(""), ReasonLine));
-                crate::chrome::end_row(card, Some(crate::chrome::Gap::Group)).with_children(|row| {
-                    row.spawn((
-                        button("Cancel"),
-                        observe(|_: On<bevy_gooey::Activate>, mut launcher: ResMut<Launcher>| launcher.new_project_done = true),
-                    ));
-                    row.spawn((
-                        submit_button("Create"),
-                        // **Return presses it** from the name field (UI-R03, #333): a dialog with a text field names its main action.
-                        bevy_gooey::DefaultButton,
-                        CreateButton,
-                        observe(|_: On<bevy_gooey::Activate>, form: Res<NewProjectForm>, mut launcher: ResMut<Launcher>, state: Option<ResMut<crate::editor::EditorState>>, store_root: Option<Res<crate::trusted::StoreRoot>>, mut out: MessageWriter<OpenMapRequest>| {
-                            // Checked again here: a dimmed button can still be activated by a script.
-                            match create(&form.0) {
-                                Ok(dir) => {
-                                    // **The person who made the project wrote the guide**, so this is
-                                    // where its grant is written (AG-04, #349): the store is the person's,
-                                    // and the form's Create is the call that holds the editor's own. A
-                                    // store that will not take it is a problem the person is shown, and
-                                    // the project still opens — the guide is simply withheld until the
-                                    // project page can allow it.
-                                    // **The grant is part of making the project**, and its store is
-                                    // resolved here: `None` is the person's own `trusted.yaml`
-                                    // (`crate::trusted::store_path`), so a real editor always writes one.
-                                    // There is no silent "no store, no grant" arm: a guide nobody allowed
-                                    // is the state this whole slice exists to prevent.
-                                    // **The style is granted in the same step** (SG-08, #407), for the same reason: the person who
-                                    // made the project wrote `design/style.md`, so `blueprint_style` serves it with no question.
-                                    let trust_file = state.as_deref().and_then(|s| s.trust.file.as_deref());
-                                    match crate::guide_template::grant(&dir, store_root.as_deref(), trust_file)
-                                        .and_then(|()| crate::design_templates::grant_style(&dir, store_root.as_deref(), trust_file))
-                                    {
-                                        Ok(()) => launcher.problem = None,
-                                        Err(e) => launcher.problem = Some(e),
-                                    }
-                                    launcher.new_project_done = true;
-                                    out.write(OpenMapRequest(dir, FIRST_MAP.to_owned()));
-                                }
-                                Err(e) => launcher.problem = Some(e),
-                            }
-                        }),
-                    ));
-                });
-            });
-        });
+    commands.spawn((ViewRoot { view: FORM_VIEW.to_owned() }, FormMount, DespawnOnExit(Screen::Launcher), Name::new("new project"), crate::project_page::dialog_mount()));
 }
 
-/// Puts [`check`]'s words on the fields and on Create, every time the form changes.
+/// Esc closes the form, as Cancel does.
+fn close_on_cancel(cancel: On<Cancel>, parents: Query<&ChildOf>, forms: Query<(), With<FormCard>>, mut launcher: ResMut<Launcher>) {
+    if std::iter::once(cancel.entity).chain(parents.iter_ancestors(cancel.entity)).any(|entity| forms.contains(entity)) {
+        launcher.new_project_done = true;
+    }
+}
+
+/// **`new_project_state`**: what the form's fields start from and the lines under them. A field's shown value is what the form holds; the view
+/// writes it only when it changes, never while a person types.
+fn form_state(form: Option<Res<NewProjectForm>>, words: Res<Words>) -> Value {
+    let Some(form) = form else {
+        return json!({"name": "", "location": "", "folder": "", "note": "", "reason": "", "templates": [], "template": 0});
+    };
+    let problems = check(&form.0);
+    let folder = if form.0.name.trim().is_empty() {
+        words.text(FOLDER_UNNAMED).to_owned()
+    } else {
+        words.format(FOLDER_NAMED, &[("folder", folder_name(&form.0.name).as_str())])
+    };
+    json!({
+        "name": form.0.name,
+        "location": form.0.location,
+        "folder": folder,
+        "note": words.text(form.0.template.note_word()),
+        "reason": problems.reason().unwrap_or_default(),
+        "templates": Template::ALL.iter().map(|template| words.text(template.label_word())).collect::<Vec<_>>(),
+        "template": Template::ALL.iter().position(|template| *template == form.0.template).unwrap_or_default(),
+    })
+}
+
+/// Puts [`check`]'s verdict on the fields and on Create, every time the form changes: the red under a field and the dimmed button.
 fn show_the_form(
     mut commands: Commands,
     form: Option<Res<NewProjectForm>>,
     name: Query<Entity, With<NameField>>,
     location: Query<Entity, With<LocationField>>,
     create: Query<Entity, With<CreateButton>>,
-    mut texts: ParamSet<(Lines<ReasonLine>, Lines<FolderLine>, Lines<TemplateNote>)>,
 ) {
     let Some(form) = form.filter(|f| f.is_changed()) else { return };
     let problems = check(&form.0);
@@ -449,23 +451,6 @@ fn show_the_form(
             commands.entity(e).insert(InteractionDisabled);
         }
     }
-    let said = problems.reason().unwrap_or_default().to_owned();
-    let folder = if form.0.name.trim().is_empty() { FOLDER_UNNAMED.to_owned() } else { format!("Folder: {}", folder_name(&form.0.name)) };
-    let note = form.0.template.describe();
-    set_text(&mut texts.p0(), &said);
-    set_text(&mut texts.p1(), &folder);
-    set_text(&mut texts.p2(), note);
-}
-
-/// The words of the one line marked `M`.
-type Lines<'w, 's, M> = Query<'w, 's, &'static mut Text, With<M>>;
-
-fn set_text<M: Component>(lines: &mut Lines<M>, said: &str) {
-    for mut text in lines {
-        if text.0 != said {
-            text.0 = said.to_owned();
-        }
-    }
 }
 
 /// The folder the chooser picked is the Location, in the form and in the field a person sees.
@@ -482,7 +467,7 @@ fn take_the_location(mut picked: MessageReader<Picked>, form: Option<ResMut<NewP
 }
 
 /// Takes the card down when Create or Cancel was pressed.
-fn close_the_form(mut commands: Commands, mut launcher: ResMut<Launcher>, cards: Query<Entity, With<FormCard>>) {
+fn close_the_form(mut commands: Commands, mut launcher: ResMut<Launcher>, cards: Query<Entity, With<FormMount>>) {
     if !launcher.new_project_done {
         return;
     }
@@ -491,4 +476,96 @@ fn close_the_form(mut commands: Commands, mut launcher: ResMut<Launcher>, cards:
         commands.entity(card).despawn();
     }
     commands.remove_resource::<NewProjectForm>();
+}
+
+/// **What Create does**: makes the project, writes its guide's and style's grants, and asks for its map to be opened; a refusal is said on the home.
+fn press_create(
+    _: In<ViewCall>,
+    form: Option<Res<NewProjectForm>>,
+    mut launcher: ResMut<Launcher>,
+    state: Option<ResMut<crate::editor::EditorState>>,
+    store_root: Option<Res<crate::trusted::StoreRoot>>,
+    mut out: MessageWriter<OpenMapRequest>,
+) -> Result<(), String> {
+    let form = form.ok_or("no form is open to create from")?;
+    // Checked again here: a dimmed button can still be activated by a script.
+    match create(&form.0) {
+        Ok(dir) => {
+            // **The person who made the project wrote the guide**, so this is where its grant is written (AG-04, #349): the store is the
+            // person's, and the form's Create is the call that holds the editor's own. A store that will not take it is a problem the person is
+            // shown, and the project still opens — the guide is simply withheld until the project page can allow it.
+            // **The grant is part of making the project**, and its store is resolved here: `None` is the person's own `trusted.yaml`
+            // (`crate::trusted::store_path`), so a real editor always writes one. There is no silent "no store, no grant" arm: a guide nobody
+            // allowed is the state this whole slice exists to prevent.
+            // **The style is granted in the same step** (SG-08, #407), for the same reason: the person who made the project wrote
+            // `design/style.md`, so `blueprint_style` serves it with no question.
+            let trust_file = state.as_deref().and_then(|s| s.trust.file.as_deref());
+            match crate::guide_template::grant(&dir, store_root.as_deref(), trust_file).and_then(|()| crate::design_templates::grant_style(&dir, store_root.as_deref(), trust_file)) {
+                Ok(()) => launcher.problem = None,
+                Err(e) => launcher.problem = Some(e),
+            }
+            launcher.new_project_done = true;
+            out.write(OpenMapRequest(dir, FIRST_MAP.to_owned()));
+        }
+        Err(e) => launcher.problem = Some(e),
+    }
+    Ok(())
+}
+
+/// **Register the form's marks, its source, its verbs and its words.** Added by the editor whether or not the home is, because the view is compiled
+/// with the rest and every compiled view must find its marks, sources and verbs.
+fn register_the_view(app: &mut App) {
+    use crate::view_host::ViewHostAppExt as _;
+    use crate::words::WordsAppExt as _;
+    app.view_mark::<FormCard>("new_project_card")
+        .view_mark::<NameField>("new_project_name_field")
+        .view_mark::<NameFieldStart>("new_project_name_start")
+        .view_mark::<LocationField>("new_project_location_field")
+        .view_mark::<TemplateChoice>("new_project_template_choice")
+        .view_mark::<CreateButton>("new_project_create")
+        .view_mark::<CreateIsDefault>("new_project_create_is_default")
+        .view_mark::<FolderLine>("new_project_folder_line")
+        .view_mark::<TemplateNote>("new_project_template_note")
+        .view_mark::<ChooseButton>("new_project_choose")
+        .view_mark::<ReasonLine>("new_project_reason_line");
+    app.add_view_source("new_project_state", form_state);
+    app.add_view_verb("new_project_set_name", |call: In<ViewCall>, form: Option<ResMut<NewProjectForm>>| {
+        form.ok_or("no form is open to take that")?.0.name = crate::project_page::value_text(&call)?;
+        Ok(())
+    });
+    app.add_view_verb("new_project_set_location", |call: In<ViewCall>, form: Option<ResMut<NewProjectForm>>| {
+        form.ok_or("no form is open to take that")?.0.location = crate::project_page::value_text(&call)?;
+        Ok(())
+    });
+    app.add_view_verb("new_project_set_template", |call: In<ViewCall>, form: Option<ResMut<NewProjectForm>>| {
+        let index = call.args.get("value").and_then(Value::as_u64).ok_or("the choice carried no option")?;
+        form.ok_or("no form is open to take that")?.0.template = Template::ALL.get(index as usize).copied().unwrap_or_default();
+        Ok(())
+    });
+    app.add_view_verb("new_project_choose", |_: In<ViewCall>, mut out: MessageWriter<PickRequest>| {
+        out.write(PickRequest(PickFor::Location));
+        Ok(())
+    });
+    app.add_view_verb("new_project_cancel", |_: In<ViewCall>, mut launcher: ResMut<Launcher>| {
+        launcher.new_project_done = true;
+        Ok(())
+    });
+    app.add_view_verb("new_project_create", press_create);
+    app.require_words(REQUIRED_WORDS);
+}
+
+/// The registration of [`register_the_view`], once, from whichever plugin comes first.
+pub struct NewProjectViewPlugin;
+
+impl Plugin for NewProjectViewPlugin {
+    fn build(&self, app: &mut App) {
+        register_the_view(app);
+    }
+}
+
+/// **Add [`NewProjectViewPlugin`] once.**
+pub fn ensure_the_view(app: &mut App) {
+    if !app.is_plugin_added::<NewProjectViewPlugin>() {
+        app.add_plugins(NewProjectViewPlugin);
+    }
 }

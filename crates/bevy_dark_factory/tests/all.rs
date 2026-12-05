@@ -980,6 +980,7 @@ mod the_chrome_is_built_from_views;
 mod the_compiled_table_is_the_checkout;
 mod the_editor_dev_feature_is_named_on_one_line;
 mod the_editor_dev_tools_exist_only_in_development_mode;
+mod the_home_view_reloads_live;
 mod the_host_widgets_stay_small;
 mod the_project_view_reloads_live;
 mod the_settings_defaults_are_a_chrome_file;

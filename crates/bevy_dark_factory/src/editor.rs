@@ -3293,6 +3293,12 @@ impl Plugin for EditorPlugin {
         if !app.is_plugin_added::<crate::project_page::PageSystemsPlugin>() {
             app.add_plugins(crate::project_page::PageSystemsPlugin);
         }
+        // **The Projects home, the loading screen, the update bar and the vocabulary prompt are views** (HC-23, #790; HC-24, #791): every compiled view must find its marks, sources
+        // and verbs, so the plugins that register them are added here whether or not the screens' own plugins are, and by those plugins when this has not.
+        crate::token_prompt::ensure_the_view(app);
+        crate::new_project::ensure_the_view(app);
+        crate::launcher::ensure_the_view(app);
+        crate::update::ensure_the_view(app);
         // **What the map and the project hold, as lists** (NV-11, #392-#395): cues, water, forest and lights, read from their files.
         app.add_plugins(crate::world_lists::WorldListsPlugin);
         // **The Game workspace** (NV-09, #386): the running game's panel, its log and its state, and the watching of it.

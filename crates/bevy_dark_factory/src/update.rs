@@ -617,8 +617,14 @@ fn swap(_new: &Path, _running: &Path) -> Result<(), String> {
 }
 
 /// The update button, wherever it is shown.
-#[derive(Component)]
+#[derive(Component, Default)]
+#[component(on_add = be_pickable_in_the_bar)]
 pub struct UpdateButton;
+
+/// `Pickable` narrows the chrome bar's `Pickable::IGNORE` for the one node on it that is a button.
+fn be_pickable_in_the_bar(mut world: bevy::ecs::world::DeferredWorld, bevy::ecs::lifecycle::HookContext { entity, .. }: bevy::ecs::lifecycle::HookContext) {
+    world.commands().entity(entity).insert(bevy::picking::Pickable::default());
+}
 
 /// A button reading `label` that checks, offers or installs an update.
 pub fn update_button(label: String) -> impl bevy::prelude::Bundle {
@@ -633,8 +639,14 @@ pub fn update_button(label: String) -> impl bevy::prelude::Bundle {
 /// open: the home shows [`UpdateButton`] only once there is something to take, and `UpToDate` is a quiet line. This is the
 /// way to look again, in the quietest button the skin has, and it does only that: `on_check` begins a check and never a
 /// download, so it cannot be mistaken for the button that installs.
-#[derive(Component)]
+#[derive(Component, Default)]
+#[component(on_add = be_the_quiet_button)]
 pub struct CheckButton;
+
+/// The quietest button the skin has, and pickable for the reason [`UpdateButton`]'s hook is.
+fn be_the_quiet_button(mut world: bevy::ecs::world::DeferredWorld, bevy::ecs::lifecycle::HookContext { entity, .. }: bevy::ecs::lifecycle::HookContext) {
+    world.commands().entity(entity).insert((bevy_gooey::ButtonVariant::GhostMuted, bevy::picking::Pickable::default()));
+}
 
 /// A quiet button that looks for an update. `Pickable` for the same reason [`update_button`]'s is.
 pub fn check_button(label: String) -> impl bevy::prelude::Bundle {
@@ -649,8 +661,14 @@ pub fn check_button(label: String) -> impl bevy::prelude::Bundle {
 /// fraction is clamped and never NaN, so a server that states no length leaves it empty rather than
 /// filling it wrongly. Its width is a share of the sidebar's content width, because the bar stands
 /// under the version line.
-#[derive(Component)]
+#[derive(Component, Default)]
+#[component(on_add = size_the_new_bar)]
 pub struct UpdateBar;
+
+/// A bar a view drew is given its size once, as one `bar_for` spawns does.
+fn size_the_new_bar(mut world: bevy::ecs::world::DeferredWorld, bevy::ecs::lifecycle::HookContext { entity, .. }: bevy::ecs::lifecycle::HookContext) {
+    world.commands().entity(entity).insert(UpdateBarSize);
+}
 
 /// How wide the download bar is, in logical pixels: the sidebar's content width.
 pub const UPDATE_BAR_W: f32 = 216.0;
@@ -691,9 +709,12 @@ struct UpdateBarSize;
 fn show_the_bar(
     mut commands: Commands,
     updater: Option<Res<Updater>>,
+    frame: Option<Res<crate::chrome::Frame>>,
     bars: Query<(Entity, &bevy_gooey::Meter, &ChildOf), With<UpdateBar>>,
     buttons: Query<&ChildOf, With<UpdateButton>>,
 ) {
+    // The chrome bar's own bar only: the home's sidebar draws its bar from its view (`launcher.yaml`), which `follow_the_bar` keeps.
+    let Some(frame) = frame else { return };
     let want = match updater.as_deref().map(|u| &u.state) {
         Some(UpdateState::Downloading { received, total, .. }) => Some((*received, *total)),
         _ => None,
@@ -703,6 +724,7 @@ fn show_the_bar(
     // does not measure. `size_the_bar` does it once, when the bar is spawned.
     let placed: Vec<(Entity, f32, f32, Entity)> = bars
         .iter()
+        .filter(|(_, _, parent)| parent.parent() == frame.chrome_bar)
         .map(|(entity, meter, parent)| (entity, meter.value, meter.max, parent.parent()))
         .collect();
     match want {
@@ -712,7 +734,7 @@ fn show_the_bar(
             let (value, max) = bar_reading(received, total);
             if placed.is_empty() {
                 // **Under the button**, in the same column, so the bar is where the person is looking.
-                let Some(parent) = buttons.iter().next().map(|p| p.parent()) else { return };
+                let Some(parent) = buttons.iter().map(|p| p.parent()).find(|parent| *parent == frame.chrome_bar) else { return };
                 commands.entity(parent).with_children(|column| {
                     column.spawn(bar_for(received, total));
                 });
@@ -750,6 +772,17 @@ fn on_activate(
     _: On<bevy_gooey::Activate>,
     updater: Option<ResMut<Updater>>,
     open_map: Option<Res<crate::project::OpenMap>>,
+    editor: Option<ResMut<crate::editor::EditorState>>,
+    launcher: Option<ResMut<crate::launcher::Launcher>>,
+) {
+    press_the_update(updater, open_map, editor, launcher);
+}
+
+/// **A press on the update control**: check, or take the offer. The button of the editor's chrome bar presses it through [`on_activate`], the home's through the
+/// verb `common_update_activate`.
+fn press_the_update(
+    updater: Option<ResMut<Updater>>,
+    open_map: Option<Res<crate::project::OpenMap>>,
     mut editor: Option<ResMut<crate::editor::EditorState>>,
     mut launcher: Option<ResMut<crate::launcher::Launcher>>,
 ) {
@@ -777,9 +810,14 @@ fn on_activate(
 fn on_check(
     _: On<bevy_gooey::Activate>,
     updater: Option<ResMut<Updater>>,
-    mut editor: Option<ResMut<crate::editor::EditorState>>,
-    mut launcher: Option<ResMut<crate::launcher::Launcher>>,
+    editor: Option<ResMut<crate::editor::EditorState>>,
+    launcher: Option<ResMut<crate::launcher::Launcher>>,
 ) {
+    press_the_check(updater, editor, launcher);
+}
+
+/// The press of [`on_check`], shared with the verb `common_update_check`.
+fn press_the_check(updater: Option<ResMut<Updater>>, mut editor: Option<ResMut<crate::editor::EditorState>>, mut launcher: Option<ResMut<crate::launcher::Launcher>>) {
     let Some(mut updater) = updater else { return };
     if let Some(reason) = updater.blocked.clone() {
         tell(&reason, editor.as_deref_mut(), launcher.as_deref_mut());
@@ -820,6 +858,7 @@ pub struct UpdatePlugin;
 
 impl Plugin for UpdatePlugin {
     fn build(&self, app: &mut App) {
+        ensure_the_view(app);
         app.add_systems(
             Update,
             (
@@ -831,10 +870,81 @@ impl Plugin for UpdatePlugin {
                 place_in_the_chrome_bar.run_if(resource_exists::<crate::chrome::Frame>),
                 relabel,
                 show_the_bar,
+                follow_the_bar,
                 size_the_bar,
             )
                 .chain(),
         );
+    }
+}
+
+/// **`common_updater`**: what the updater offers, for any view that draws its controls (the home's sidebar, the editor's chrome bar).
+///
+/// ```text
+/// { offer, label, check, check_label, downloading }
+/// ```
+///
+/// `offer` is [`Updater::actionable`] and `check` is [`Updater::offers_a_check`]; the labels are the updater's own, kept in Rust because they are
+/// pinned by a test of the updater, not drawn from a words file. No updater (a bare binary) offers nothing.
+fn updater_state(updater: Option<Res<Updater>>) -> serde_json::Value {
+    let Some(updater) = updater.as_deref() else {
+        return serde_json::json!({ "offer": false, "label": "", "check": false, "check_label": "", "downloading": false });
+    };
+    serde_json::json!({
+        "offer": updater.actionable(),
+        "label": updater.label(),
+        "check": updater.offers_a_check(),
+        "check_label": updater.check_label(),
+        "downloading": matches!(updater.state, UpdateState::Downloading { .. }),
+    })
+}
+
+/// **Keep every download bar a view drew reading the bytes that have arrived**: the same arithmetic as the bar [`show_the_bar`] spawns.
+fn follow_the_bar(updater: Option<Res<Updater>>, mut bars: Query<&mut bevy_gooey::Meter, With<UpdateBar>>) {
+    let Some(UpdateState::Downloading { received, total, .. }) = updater.as_deref().map(|u| &u.state) else { return };
+    let (value, max) = bar_reading(*received, *total);
+    for mut meter in &mut bars {
+        if meter.value != value || meter.max != max {
+            *meter = bevy_gooey::Meter { value, max };
+        }
+    }
+}
+
+/// **Register the updater's marks, source and verbs**, so a view can draw its controls. Added by [`UpdatePlugin`] and by the editor's own plugin, once, whether or not the
+/// updater is: a compiled view must find every name it uses.
+pub struct UpdateViewPlugin;
+
+impl Plugin for UpdateViewPlugin {
+    fn build(&self, app: &mut App) {
+        use crate::view_host::ViewHostAppExt as _;
+        use bevy_gooey::ViewApp as _;
+        app.view_mark::<UpdateButton>("update_button").view_mark::<CheckButton>("update_check_button").view_mark::<UpdateBar>("update_bar");
+        app.add_view_source("common_updater", updater_state);
+        app.add_view_verb(
+            "common_update_activate",
+            |_: In<bevy_gooey::ViewCall>,
+             updater: Option<ResMut<Updater>>,
+             open_map: Option<Res<crate::project::OpenMap>>,
+             editor: Option<ResMut<crate::editor::EditorState>>,
+             launcher: Option<ResMut<crate::launcher::Launcher>>| {
+                press_the_update(updater, open_map, editor, launcher);
+                Ok(())
+            },
+        );
+        app.add_view_verb(
+            "common_update_check",
+            |_: In<bevy_gooey::ViewCall>, updater: Option<ResMut<Updater>>, editor: Option<ResMut<crate::editor::EditorState>>, launcher: Option<ResMut<crate::launcher::Launcher>>| {
+                press_the_check(updater, editor, launcher);
+                Ok(())
+            },
+        );
+    }
+}
+
+/// **Add [`UpdateViewPlugin`] once.**
+pub fn ensure_the_view(app: &mut App) {
+    if !app.is_plugin_added::<UpdateViewPlugin>() {
+        app.add_plugins(UpdateViewPlugin);
     }
 }
 
