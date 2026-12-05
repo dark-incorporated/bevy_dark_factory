@@ -22,56 +22,86 @@
 //! **The editor's key dispatcher follows the table** (UI-72b, #265): `keys::Live` carries the rebound
 //! chords, so a rebound command answers to its new chord at once and no longer to the old one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use bevy::ecs::relationship::RelatedSpawner;
-use bevy::ecs::spawn::{SpawnIter, SpawnWith};
+use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::system::SystemParam;
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
-use bevy_gooey::{
-    Activate, Binding, BindingValue, Cancel, Shortcut, TextHint, ValueChange, binding, button, dialog, heading, label, list, menu, observe,
-    text_input,
-};
+use bevy_gooey::{Binding, BindingValue, Cancel, Shortcut, ValueChange, ViewApp as _, ViewCall, ViewRoot, ViewSet};
+use serde::Deserialize;
+use serde_json::{Value as Json, json};
 
 use crate::commands::{self, Command};
 use crate::keys::Context;
 use crate::settings::{FileNews, Heard};
 use crate::settings_screen::{Files, Layer, Scope, scopes};
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
-/// How many button-heights of commands the list shows before it scrolls.
-const LIST_ROWS: f32 = 9.5;
+/// The view this screen is drawn from, by its file's stem.
+const VIEW: &str = "keymap";
+
+/// **The words the view draws through a `!Format`**, each with the arguments it is filled with (`tests/every_word_is_drawn_somewhere.rs` reads `!Word` in a
+/// view and no other form).
+const FORMAT_WORDS: &[Word] = &[Word("keymap.no_match(query)"), Word("keymap.modified(below)"), Word("keymap.reset(title)")];
+
+/// **The words this module reads by name**: the options of the *Edit* choice, and the search field's hint, which a view names by a prop.
+const PLAIN_WORDS: &[Word] = &[Word("keymap.scope_user"), Word("keymap.scope_project"), Word("keymap.search_hint")];
+
+const SCOPE_USER: Word = Word("keymap.scope_user");
+const SCOPE_PROJECT: Word = Word("keymap.scope_project");
 
 /// Ask for the keymap screen.
 #[derive(Message, Clone, Copy, Debug, Default)]
 pub struct OpenKeymap;
 
-/// The open screen's choices.
+/// The open screen's choices. It is on the mount of the screen's view.
 #[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct KeymapDialog {
     pub scope: Scope,
     pub query: String,
     /// A rebinding the screen refused, said at the top until the next one works.
     pub problem: Option<String>,
-    /// Writes and refusals so far, so the rows are built again at once (a refused row goes back to its chord).
+    /// Writes and refusals so far, so the rows are made again at once (a refused row goes back to its chord).
     pub touched: u32,
 }
-
-#[derive(Component, Default)]
-struct Built(Option<Snapshot>);
 
 #[derive(Clone, Debug, PartialEq)]
 struct Snapshot {
     dialog: KeymapDialog,
     user: Layer,
     project: Layer,
+    /// The words the rows were said in.
+    words: u64,
+    /// Development mode: a release lists no row for a chord nothing reads.
+    dev: bool,
 }
 
-/// The column the rows are built into.
-#[derive(Component)]
-struct Rows;
+/// **What the view reads, and what a refused rebinding puts back**: the answer of `keymap_state`, and the chord each row shows now, by id.
+#[derive(Resource, Default)]
+struct Shown {
+    snapshot: Option<Snapshot>,
+    state: Json,
+    chords: HashMap<String, Shortcut>,
+}
 
-#[derive(Component)]
-struct ProblemLine;
+/// **The chord a chord row shows**, which the source says: put on the row's `BindingValue` whenever it is inserted, so a refused rebinding, a hand edit of
+/// the file and a Reset move the row where it stands.
+#[derive(Component, Deserialize)]
+#[component(on_insert = show_the_chord)]
+#[serde(transparent)]
+struct KeymapChord(Binding);
+
+fn show_the_chord(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    let Some(&KeymapChord(chord)) = world.get::<KeymapChord>(entity) else { return };
+    world.commands().entity(entity).insert(BindingValue(chord));
+}
+
+/// **The id of the command or fixed chord a chord row sets**, kept on the row so the change of its chord names what it rebinds.
+#[derive(Component, Default, Deserialize)]
+#[serde(transparent)]
+struct KeymapCommand(String);
 
 /// **Whether two commands can both fire on one chord**: they live in the same context, or either one is
 /// live everywhere. (`Typing` is a suppressor, not a place a command lives.)
@@ -181,18 +211,21 @@ pub fn rebind(
     })
 }
 
+
 #[derive(SystemParam)]
 struct Writer<'w, 's> {
     dialog: Query<'w, 's, &'static mut KeymapDialog>,
     files: Files<'w>,
+    words: Res<'w, Words>,
     /// How a refused chord is spelled (#553): the host's setting, as gooey's own keycaps read it. Optional
     /// because a headless harness with no `EditorUiPlugin` has no gooey plugin to insert it.
     settings: Option<Res<'w, bevy_gooey::BindingSettings>>,
 }
 
 impl Writer<'_, '_> {
-    fn set(&mut self, id: &'static str, chord: Option<Shortcut>) {
-        let Ok(mut dialog) = self.dialog.single_mut() else { return };
+    /// **Rebinds `id`, or takes its rebinding out**; whether the file took it. A refusal is said at the top and writes nothing.
+    fn set(&mut self, id: &str, chord: Option<Shortcut>) -> bool {
+        let Ok(mut dialog) = self.dialog.single_mut() else { return false };
         let (user, project) = (Layer::of(self.files.user().as_ref()), Layer::of(self.files.project().as_ref()));
         // What every other command answers to: both layers, with the one being edited minus this command.
         let mut others = resolved(&user, &project);
@@ -205,10 +238,12 @@ impl Writer<'_, '_> {
         let spelling = self.settings.as_deref().cloned().unwrap_or_else(crate::ui::editor_binding_settings);
         let outcome = match self.files.path(dialog.scope) {
             Some(path) => rebind(&path, id, chord, &others, below, &spelling),
-            None => Err("there is no file to write this to".to_owned()),
+            None => Err(self.words.text(crate::settings_screen::PROBLEM_NO_FILE).to_owned()),
         };
+        let landed = outcome.is_ok();
         dialog.problem = outcome.err();
         dialog.touched += 1;
+        landed
     }
 }
 
@@ -218,7 +253,16 @@ impl Plugin for KeymapScreenPlugin {
     fn build(&self, app: &mut App) {
         crate::project_index::ensure(app);
         crate::project_index::ensure_outside(app);
-        app.add_message::<OpenKeymap>().add_systems(Update, (open, refresh).chain());
+        crate::view_host::ensure(app);
+        app.require_words(FORMAT_WORDS).require_words(PLAIN_WORDS);
+        app.init_resource::<Shown>();
+        app.add_message::<OpenKeymap>()
+            .add_observer(close_on_cancel)
+            .add_observer(rebind_on_chord)
+            .add_systems(Update, (open, refresh).chain().before(ViewSet::Bind));
+        app.view_data_mark::<KeymapCommand>("keymap_command").view_data_mark::<KeymapChord>("keymap_chord");
+        app.add_view_source("keymap_state", state_source);
+        add_verbs(app);
     }
 }
 
@@ -226,201 +270,182 @@ fn open(mut asks: MessageReader<OpenKeymap>, existing: Query<(), With<KeymapDial
     if asks.read().count() == 0 || !existing.is_empty() {
         return;
     }
-    let available = scopes(&files);
-    let state = KeymapDialog { scope: available.first().copied().unwrap_or_default(), ..default() };
-    commands
-        .spawn((dialog(), Name::new("keymap"), state, Built::default()))
-        .observe(|cancel: On<Cancel>, mut keyboard: ResMut<ButtonInput<KeyCode>>, mut commands: Commands| {
-            // **The `Esc` that closes this is this dialog's alone** (#286): taken, so the editor's
-            // own `Esc` (back out, ask to leave) does not also read it in the same frame.
-            crate::confirm::take(&mut keyboard, KeyCode::Escape);
-            commands.entity(cancel.entity).insert(bevy_gooey::Leave);
-        })
-        .with_children(|dialog| {
-            dialog
-                .spawn(bevy_gooey::sized_panel(bevy_gooey::CardWidth::Text(crate::launcher::DIALOG_CARD_TEXT_SIZES)))
-                .with_children(|card| {
-                    card.spawn(heading("Keymap"));
-                    card.spawn(label(
-                        "Press a row, then the chord. A clash is refused and nothing is saved. The rebound chord works at once.",
-                    ));
-                    if available.len() > 1 {
-                        card.spawn((
-                            bevy_gooey::choice("Edit", ["Your keymap", "This project's keymap"], 0),
-                            observe(|c: On<ValueChange<usize>>, mut dialogs: Query<&mut KeymapDialog>| {
-                                if let Ok(mut d) = dialogs.single_mut() {
-                                    d.scope = if c.value == 0 { Scope::User } else { Scope::Project };
-                                    d.problem = None;
-                                }
-                            }),
-                        ));
-                    }
-                    card.spawn((
-                        text_input("Search commands", ""),
-                        TextHint("a command or a chord".into()),
-                        observe(|c: On<ValueChange<String>>, mut dialogs: Query<&mut KeymapDialog>| {
-                            if let Ok(mut d) = dialogs.single_mut()
-                                && d.query != c.value
-                            {
-                                d.query = c.value.clone();
-                            }
-                        }),
-                    ));
-                    card.spawn((label(""), ProblemLine));
-                    card.spawn((bevy_gooey::column(0.0), Rows));
-                    card.spawn(menu()).with_children(|actions| {
-                        actions.spawn((
-                            button("Close"),
-                            observe(|_: On<Activate>, dialogs: Query<Entity, With<KeymapDialog>>, mut commands: Commands| {
-                                for dialog in &dialogs {
-                                    commands.entity(dialog).insert(bevy_gooey::Leave);
-                                }
-                            }),
-                        ));
-                    });
-                });
-        });
+    let state = KeymapDialog { scope: scopes(&files).first().copied().unwrap_or_default(), ..default() };
+    commands.spawn((ViewRoot { view: VIEW.to_owned() }, Name::new("keymap"), state, crate::project_page::dialog_mount()));
 }
 
-/// **The two queries `refresh` reads but never writes** (#553): the rows it rebuilds under the dialog and the line that says
-/// what is wrong. Grouped so `refresh` stays inside clippy's seven-argument limit without an `#[allow]`; they are one thing —
-/// what the screen has drawn — beside `dialogs`, which it does write.
-#[derive(bevy::ecs::system::SystemParam)]
-struct Drawn<'w, 's> {
-    rows: Query<'w, 's, Entity, With<Rows>>,
-    problem_line: Query<'w, 's, &'static mut Text, With<ProblemLine>>,
-    /// **Development mode** (HC-06, #773): a release lists no row for a chord nothing reads.
-    dev: Option<Res<'w, crate::dev_mode::DevMode>>,
+/// **Esc, or the pad's B, closes the screen**: the mount of the view the cancelled dialog is in leaves, as the dialog itself did.
+fn close_on_cancel(cancel: On<Cancel>, parents: Query<&ChildOf>, dialogs: Query<(), With<KeymapDialog>>, mut keyboard: ResMut<ButtonInput<KeyCode>>, mut commands: Commands) {
+    let Some(dialog) = std::iter::once(cancel.entity).chain(parents.iter_ancestors(cancel.entity)).find(|entity| dialogs.contains(*entity)) else { return };
+    // **The `Esc` that closes this is this dialog's alone** (#286): taken, so the editor's
+    // own `Esc` (back out, ask to leave) does not also read it in the same frame.
+    crate::confirm::take(&mut keyboard, KeyCode::Escape);
+    commands.entity(dialog).insert(bevy_gooey::Leave);
 }
 
-fn refresh(
-    mut news: FileNews,
-    files: Files,
-    mut dialogs: Query<(Ref<KeymapDialog>, &mut Built)>,
-    mut drawn: Drawn,
-    mut heard: Local<Heard>,
-    settings: Option<Res<bevy_gooey::BindingSettings>>,
-    mut commands: Commands,
-) {
-    let rows = &drawn.rows;
-    let problem_line = &mut drawn.problem_line;
-    let development = drawn.dev.is_some();
-    let moved = news.moved(&mut heard, files.user().as_deref(), files.project().as_deref());
-    let Ok((dialog, mut built)) = dialogs.single_mut() else { return };
-    if !moved.any() && !dialog.is_changed() && built.0.is_some() {
-        return;
+/// **A chord row took a chord**: rebind the command it names. A refusal puts the chord the row had back, because the source's answer does not change
+/// and so would not move the row.
+fn rebind_on_chord(change: On<ValueChange<Binding>>, commands_of_rows: Query<&KeymapCommand>, shown: Res<Shown>, mut writer: Writer, mut commands: Commands) {
+    let Ok(KeymapCommand(id)) = commands_of_rows.get(change.source) else { return };
+    let Binding::Chord(chosen) = change.value else { return };
+    if !writer.set(id, Some(chosen))
+        && let Some(had) = shown.chords.get(id)
+    {
+        commands.entity(change.source).insert(BindingValue(Binding::Chord(*had)));
     }
-    let previous = built.0.as_ref().filter(|_| !dialog.is_changed());
-    let user = Layer::follow(files.user().as_ref(), previous.map(|s| &s.user), moved.user);
-    let project = Layer::follow(files.project().as_ref(), previous.map(|s| &s.project), moved.project);
-    let snapshot = Snapshot { dialog: (*dialog).clone(), user, project };
-    if built.0.as_ref() == Some(&snapshot) {
-        return;
-    }
-    let edited = match dialog.scope {
-        Scope::User => &snapshot.user,
-        Scope::Project => &snapshot.project,
-    };
-    let said = dialog
-        .problem
-        .clone()
-        .or_else(|| match edited {
-            Layer::Unreadable(why) => Some(format!("{why}; nothing is written until it reads")),
-            Layer::Unavailable => Some("there is no file to edit here: no project is open".to_owned()),
-            _ => None,
-        })
-        .unwrap_or_default();
-    for mut text in problem_line.iter_mut() {
-        if text.0 != said {
-            text.0 = said.clone();
-        }
-    }
-
-    let now = resolved(&snapshot.user, &snapshot.project);
-    let own = own_keymap(edited);
-    let users = own_keymap(&snapshot.user);
-    let query = dialog.query.to_lowercase();
-    // **How this screen spells a chord** (#553): the host's setting, as gooey's own keycaps and its binding
-    // rows read it, so a row and the words beside it cannot disagree about a key.
-    let spelling = settings.as_deref().cloned().unwrap_or_else(crate::ui::editor_binding_settings);
-    // **Every command, then every fixed chord** (`crate::chords`): one kind of row, found by the same words.
-    let listed: Vec<Row> = effective(&now)
-        .into_iter()
-        .map(|(c, chord)| Row { id: c.id, title: c.title, chord, default: c.shortcut })
-        .chain(crate::chords::CHORDS.iter().map(|named| Row {
-            id: named.id,
-            title: named.title,
-            chord: now.get(named.id).copied().unwrap_or_else(named.default),
-            default: (named.default)(),
-        }))
-        .filter(|row| development || !commands::is_dev_only(row.id))
-        .filter(|row| {
-            // **Both spellings find the row.** A search is a person typing what they read; the row draws
-            // the host's words (`Cmd+S`) and gooey's own glyph spelling still has to find it for someone
-            // who met this key in another app's docs (`⌘S`).
-            let words = spelling.chord(row.chord);
-            let glyphs = row.chord.label();
-            let hay = format!("{} {} {words} {glyphs}", row.title, row.id).to_lowercase();
-            query.split_whitespace().all(|w| hay.contains(w))
-        })
-        .collect();
-    let Ok(column) = rows.single() else { return };
-    commands.entity(column).despawn_children();
-    if listed.is_empty() {
-        commands.entity(column).with_children(|c| {
-            c.spawn(label(format!("No command matches \"{}\".", dialog.query.trim())));
-        });
-    } else {
-        let below = |row: &Row| match dialog.scope {
-            Scope::User => row.default,
-            Scope::Project => users.get(row.id).copied().unwrap_or(row.default),
-        };
-        let items: Vec<_> = listed
-            .into_iter()
-            .map(|row| rebind_row(own.contains_key(row.id), below(&row), row, spelling.clone()))
-            .collect();
-        commands.entity(column).with_children(|c| {
-            c.spawn(list(LIST_ROWS, Children::spawn(SpawnIter(items.into_iter()))));
-        });
-    }
-    built.0 = Some(snapshot);
 }
 
 /// One row of the screen: a command, or a fixed chord, with the chord it answers to now and its default.
 struct Row {
     id: &'static str,
-    title: &'static str,
+    title: String,
     chord: Shortcut,
     default: Shortcut,
 }
 
-/// One row: the rebinding, and while the file being edited rebinds it, the chord without it and a Reset.
-///
-/// `spelling` is the host's [`bevy_gooey::BindingSettings`]: the row's keycap is gooey's own and spells itself,
-/// and this is for the sentence below it, so a reset that names a chord says it in the row's own words (#553).
-fn rebind_row(modified: bool, below: Shortcut, row: Row, spelling: bevy_gooey::BindingSettings) -> impl Bundle {
-    let Row { id, title, chord, .. } = row;
-    (
-        bevy_gooey::column(0.0),
-        Children::spawn(SpawnWith(move |line: &mut RelatedSpawner<ChildOf>| {
-            line.spawn((
-                binding(title, Binding::Chord(chord)),
-                observe(move |c: On<ValueChange<Binding>>, mut w: Writer| {
-                    if let Binding::Chord(chosen) = c.value {
-                        w.set(id, Some(chosen));
-                    }
-                }),
-            ));
-            if modified {
-                let below = spelling.chord(below);
-                line.spawn((bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Center), ..default() }), crate::chrome::Gap::Group.class()))
-                    .with_children(|reset| {
-                        reset.spawn(label(format!("Modified; without it the chord is {below}")));
-                        reset.spawn((button(format!("Reset {title}")), observe(move |_: On<Activate>, mut w: Writer| w.set(id, None))));
-                    });
+/// **What the rows are said in**: the words, development mode, and how the host spells a chord. One thing beside the files and the dialog `refresh` follows.
+#[derive(SystemParam)]
+struct Around<'w> {
+    words: Res<'w, Words>,
+    dev: Option<Res<'w, crate::dev_mode::DevMode>>,
+    settings: Option<Res<'w, bevy_gooey::BindingSettings>>,
+}
+
+/// **Follow what the rows are made of**: the dialog, either file, the words, development mode.
+fn refresh(mut news: FileNews, files: Files, around: Around, dialogs: Query<Ref<KeymapDialog>>, mut shown: ResMut<Shown>, mut heard: Local<Heard>) {
+    let Around { words, dev, settings } = around;
+    // **Read before the dialog is looked for**, so the cursor over the messages moves on while the screen is closed.
+    let moved = news.moved(&mut heard, files.user().as_deref(), files.project().as_deref());
+    let Ok(dialog) = dialogs.single() else {
+        shown.snapshot = None;
+        return;
+    };
+    if !moved.any() && !dialog.is_changed() && !words.is_changed() && shown.snapshot.is_some() {
+        return;
+    }
+    let previous = shown.snapshot.as_ref().filter(|_| !dialog.is_changed());
+    let snapshot = Snapshot {
+        dialog: (*dialog).clone(),
+        user: Layer::follow(files.user().as_ref(), previous.map(|s| &s.user), moved.user),
+        project: Layer::follow(files.project().as_ref(), previous.map(|s| &s.project), moved.project),
+        words: words.revision(),
+        dev: dev.is_some(),
+    };
+    if shown.snapshot.as_ref() == Some(&snapshot) {
+        return;
+    }
+    // **How this screen spells a chord** (#553): the host's setting, as gooey's own keycaps and its binding rows read it, so a row and the words
+    // beside it cannot disagree about a key.
+    let spelling = settings.as_deref().cloned().unwrap_or_else(crate::ui::editor_binding_settings);
+    let (state, chords) = state_of(&words, &snapshot, &spelling, scopes(&files).len() > 1);
+    shown.state = state;
+    shown.chords = chords;
+    shown.snapshot = Some(snapshot);
+}
+
+/// The answer of `keymap_state`.
+fn state_source(shown: Res<Shown>) -> Json {
+    shown.state.clone()
+}
+
+/// **The screen as data**: what `keymap_state` answers, and the chord each row shows, by id.
+fn state_of(words: &Words, snapshot: &Snapshot, spelling: &bevy_gooey::BindingSettings, has_scopes: bool) -> (Json, HashMap<String, Shortcut>) {
+    let dialog = &snapshot.dialog;
+    let edited = match dialog.scope {
+        Scope::User => &snapshot.user,
+        Scope::Project => &snapshot.project,
+    };
+    let said = crate::settings_screen::problem_sentence(words, dialog.problem.as_deref(), edited);
+    let now = resolved(&snapshot.user, &snapshot.project);
+    let own = own_keymap(edited);
+    let users = own_keymap(&snapshot.user);
+    let query = dialog.query.to_lowercase();
+    // **Every command, then every fixed chord** (`crate::chords`): one kind of row, found by the same words.
+    let listed: Vec<Row> = effective(&now)
+        .into_iter()
+        .map(|(c, chord)| Row { id: c.id, title: commands::title_in(words, &c).to_owned(), chord, default: c.shortcut })
+        .chain(crate::chords::CHORDS.iter().map(|named| Row {
+            id: named.id,
+            title: named.title.to_owned(),
+            chord: now.get(named.id).copied().unwrap_or_else(named.default),
+            default: (named.default)(),
+        }))
+        .filter(|row| snapshot.dev || !commands::is_dev_only(row.id))
+        .filter(|row| {
+            // **Both spellings find the row.** A search is a person typing what they read; the row draws the host's words (`Cmd+S`) and gooey's own
+            // glyph spelling still has to find it for someone who met this key in another app's docs (`⌘S`).
+            let spelled = spelling.chord(row.chord);
+            let glyphs = row.chord.label();
+            let hay = format!("{} {} {spelled} {glyphs}", row.title, row.id).to_lowercase();
+            query.split_whitespace().all(|w| hay.contains(w))
+        })
+        .collect();
+    let below = |row: &Row| match dialog.scope {
+        Scope::User => row.default,
+        Scope::Project => users.get(row.id).copied().unwrap_or(row.default),
+    };
+    let mut chords = HashMap::new();
+    let mut rows = Vec::with_capacity(listed.len());
+    for (slot, row) in listed.iter().enumerate() {
+        let chord = match serde_json::to_value(Binding::Chord(row.chord)) {
+            Ok(chord) => chord,
+            Err(error) => {
+                warn!("the keymap screen cannot say the chord of `{}`: {error}", row.id);
+                continue;
             }
-        })),
-    )
+        };
+        chords.insert(row.id.to_owned(), row.chord);
+        rows.push(json!({
+            "slot": slot.to_string(),
+            "id": row.id,
+            "title": row.title,
+            "chord": chord,
+            "is_modified": own.contains_key(row.id),
+            "below": spelling.chord(below(row)),
+        }));
+    }
+    let state = json!({
+        "has_scopes": has_scopes,
+        "scope_options": [words.text(SCOPE_USER), words.text(SCOPE_PROJECT)],
+        "scope": dialog.scope.index(),
+        "query": dialog.query.trim(),
+        "problem": said,
+        "has_rows": !rows.is_empty(),
+        "is_empty": rows.is_empty(),
+        "rows": rows,
+    });
+    (state, chords)
+}
+
+fn add_verbs(app: &mut App) {
+    app.add_view_verb("keymap_scope", |call: In<ViewCall>, mut dialogs: Query<&mut KeymapDialog>| {
+        let at = call.args.get("value").and_then(Json::as_u64).ok_or("the choice carried no place")?;
+        if let Ok(mut dialog) = dialogs.single_mut() {
+            dialog.scope = Scope::at(at);
+            dialog.problem = None;
+        }
+        Ok(())
+    });
+    app.add_view_verb("keymap_search", |call: In<ViewCall>, mut dialogs: Query<&mut KeymapDialog>| {
+        let query = call.args.get("value").and_then(Json::as_str).ok_or("the search carried no text")?;
+        if let Ok(mut dialog) = dialogs.single_mut()
+            && dialog.query != query
+        {
+            dialog.query = query.to_owned();
+        }
+        Ok(())
+    });
+    app.add_view_verb("keymap_reset", |call: In<ViewCall>, mut writer: Writer| {
+        let id = call.args.get("id").and_then(Json::as_str).ok_or("the reset carried no command")?;
+        writer.set(id, None);
+        Ok(())
+    });
+    app.add_view_verb("keymap_close", |_: In<ViewCall>, dialogs: Query<Entity, With<KeymapDialog>>, mut commands: Commands| {
+        for dialog in &dialogs {
+            commands.entity(dialog).insert(bevy_gooey::Leave);
+        }
+        Ok(())
+    });
 }
 
 /// Marker so a test can read the chord a row shows: the row's own state.

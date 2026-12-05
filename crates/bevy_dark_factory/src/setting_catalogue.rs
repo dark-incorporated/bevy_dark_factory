@@ -15,8 +15,10 @@
 //! refuses to touch a file that does not read, as every writer in this crate does.
 
 use std::path::Path;
+use std::sync::LazyLock;
 
 use crate::settings::{EditorSettings, ExternalEdits, GRID_STRENGTH_RANGE, KIND, SettingsLayer, SyntaxTheme, TerminalAgent, TerminalCursor, Theme};
+use crate::words::{Word, Words};
 use bevy_oracle::DecisionModel;
 
 /// One key's value: what a control shows and what a write carries.
@@ -297,21 +299,114 @@ pub fn find(key: &str) -> Option<&'static Setting> {
     CATALOGUE.iter().find(|s| s.key == key)
 }
 
-/// **Does `query` find this setting?** Every word of the query is somewhere in the setting's label,
-/// key, category or description, whatever the case.
-pub fn matches(setting: &Setting, query: &str) -> bool {
-    let hay = format!("{} {} {} {}", setting.label, setting.key, setting.category, setting.description).to_lowercase();
+/// **The area of the words file that holds the catalogue's words**: `src/words/settings.yaml`, which has each setting's label and description
+/// (`label.<key>`, `description.<key>`), each category's name (`category.<n>`) and each choice's option names (`option.<key>.<n>`).
+///
+/// [`CATALOGUE`] keeps a compiled copy of those words, which a test reads (`tests/the_settings_words_are_the_catalogue.rs` holds the two equal) and
+/// the screen does not: the screen draws the words the editor has loaded, so an edit to the file reaches an open screen.
+pub const WORDS_AREA: &str = "settings";
+
+/// The words of one setting, named once and kept: a [`Word`] holds a `&'static str`.
+struct SettingWords {
+    label: Word,
+    description: Word,
+    options: Vec<Word>,
+}
+
+/// **A name kept for the life of the process**: a [`Word`] holds a `&'static str`, and the names are the catalogue's, a closed set built once in
+/// the `LazyLock`s below (the precedent of `commands::TITLE_WORDS`), so nothing grows.
+fn leaked(name: String) -> Word {
+    Word(Box::leak(name.into_boxed_str()))
+}
+
+/// **Every setting's words**, in catalogue order.
+static SETTING_WORDS: LazyLock<Vec<SettingWords>> = LazyLock::new(|| {
+    CATALOGUE
+        .iter()
+        .map(|setting| SettingWords {
+            label: leaked(format!("{WORDS_AREA}.label.{}", setting.key)),
+            description: leaked(format!("{WORDS_AREA}.description.{}", setting.key)),
+            options: match setting.kind {
+                Kind::Options(names) => (0..names.len()).map(|at| leaked(format!("{WORDS_AREA}.option.{}.{at}", setting.key))).collect(),
+                Kind::Switch | Kind::Scale { .. } => Vec::new(),
+            },
+        })
+        .collect()
+});
+
+/// **Each category's name word**, in [`CATEGORIES`] order.
+static CATEGORY_WORDS: LazyLock<Vec<Word>> = LazyLock::new(|| (0..CATEGORIES.len()).map(|at| leaked(format!("{WORDS_AREA}.category.{at}"))).collect());
+
+/// The word that says a switch is on.
+pub const ON_WORD: Word = Word("settings.on");
+/// The word that says a switch is off.
+pub const OFF_WORD: Word = Word("settings.off");
+/// The word for a value the row cannot name: an option past the last.
+pub const UNKNOWN_OPTION_WORD: Word = Word("settings.unknown_option");
+
+/// **Every word the catalogue draws**, for [`crate::words::WordsAppExt::require_words`]: one missing from the file refuses the load, naming it.
+pub fn words() -> Vec<Word> {
+    let mut out = vec![ON_WORD, OFF_WORD, UNKNOWN_OPTION_WORD];
+    out.extend(CATEGORY_WORDS.iter().copied());
+    for words in SETTING_WORDS.iter() {
+        out.push(words.label);
+        out.push(words.description);
+        out.extend(words.options.iter().copied());
+    }
+    out
+}
+
+fn words_of(setting: &Setting) -> Option<&'static SettingWords> {
+    CATALOGUE.iter().position(|s| s.key == setting.key).and_then(|at| SETTING_WORDS.get(at))
+}
+
+/// **The label of `setting` as `words` says it now.**
+pub fn label_in<'a>(words: &'a Words, setting: &Setting) -> &'a str {
+    words_of(setting).map_or(setting.key, |w| words.text(w.label))
+}
+
+/// **What `setting` does, as `words` says it now.**
+pub fn description_in<'a>(words: &'a Words, setting: &Setting) -> &'a str {
+    words_of(setting).map_or("", |w| words.text(w.description))
+}
+
+/// **The name of the category at `at` in [`CATEGORIES`], as `words` says it now.**
+pub fn category_name_in(words: &Words, at: usize) -> &str {
+    CATEGORY_WORDS.get(at).map_or("", |word| words.text(*word))
+}
+
+/// **The position of `setting`'s category in [`CATEGORIES`]**: the tab after *All* it is listed under.
+pub fn category_of(setting: &Setting) -> Option<usize> {
+    CATEGORIES.iter().position(|c| *c == setting.category)
+}
+
+/// **The option names of `setting` as `words` says them now**, in the order the row offers them; none for a switch or a scale.
+pub fn option_names_in<'a>(words: &'a Words, setting: &Setting) -> Vec<&'a str> {
+    words_of(setting).map_or_else(Vec::new, |w| w.options.iter().map(|word| words.text(*word)).collect())
+}
+
+/// **A value as the screen says it**, in `words` as they stand now: [`say`], read from the loaded words.
+pub fn say_in(words: &Words, setting: &Setting, value: Value) -> String {
+    match (setting.kind, value) {
+        (Kind::Switch, Value::On(on)) => words.text(if on { ON_WORD } else { OFF_WORD }).to_owned(),
+        (Kind::Scale { .. }, Value::Number(n)) => format!("{}", (n * 100.0).round() / 100.0),
+        (Kind::Options(_), Value::Option(i)) => words_of(setting).and_then(|w| w.options.get(i)).map_or_else(|| words.text(UNKNOWN_OPTION_WORD).to_owned(), |word| words.text(*word).to_owned()),
+        _ => words.text(UNKNOWN_OPTION_WORD).to_owned(),
+    }
+}
+
+/// **Does `query` find this setting?** Every word of the query is somewhere in the setting's label, key, category or description, whatever the
+/// case, in `words` as they stand now.
+pub fn matches_in(words: &Words, setting: &Setting, query: &str) -> bool {
+    let category = category_of(setting).map_or("", |at| category_name_in(words, at));
+    let hay = format!("{} {} {} {}", label_in(words, setting), setting.key, category, description_in(words, setting)).to_lowercase();
     query.split_whitespace().all(|word| hay.contains(&word.to_lowercase()))
 }
 
-/// The settings `query` finds, in catalogue order; all of them when the query is empty. With a
-/// `category`, only that tab's.
-pub fn search(query: &str, category: Option<&str>) -> Vec<&'static Setting> {
-    CATALOGUE
-        .iter()
-        .filter(|s| category.is_none_or(|c| s.category == c))
-        .filter(|s| matches(s, query))
-        .collect()
+/// The settings `query` finds, in catalogue order; all of them when the query is empty. With a `category` (a position in [`CATEGORIES`]), only
+/// that tab's.
+pub fn search_in(words: &Words, query: &str, category: Option<usize>) -> Vec<&'static Setting> {
+    CATALOGUE.iter().filter(|s| category.is_none_or(|c| category_of(s) == Some(c))).filter(|s| matches_in(words, s, query)).collect()
 }
 
 /// Where `theme` sits in [`THEMES`], the order the Settings row offers.

@@ -100,7 +100,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("issue_compose_panel.rs", 19),
     // HC-25
     // HC-29
-    ("keymap_screen.rs", 18),
     // HC-32
     ("labels.rs", 6),
     // HC-36
@@ -161,7 +160,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("session.rs", 7),
     // HC-29
     // HC-29: 35 since HC-06 added the development-only editor_source row (#773); that row converts with the screen.
-    ("settings_screen.rs", 35),
     // HC-27
     ("shell_rails.rs", 2),
     // HC-27

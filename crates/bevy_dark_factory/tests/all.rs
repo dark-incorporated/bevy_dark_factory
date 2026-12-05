@@ -986,6 +986,8 @@ mod the_home_view_reloads_live;
 mod the_host_widgets_stay_small;
 mod the_project_view_reloads_live;
 mod the_settings_defaults_are_a_chrome_file;
+mod the_settings_view_reloads_live;
+mod the_settings_words_are_the_catalogue;
 mod the_tiles_strip_and_rows_reload_live;
 mod the_tiles_view_reloads_live;
 mod without_development_mode_the_editor_reads_only_compiled_chrome;
