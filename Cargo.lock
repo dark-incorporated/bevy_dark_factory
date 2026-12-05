@@ -1264,12 +1264,13 @@ dependencies = [
 [[package]]
 name = "bevy_gooey"
 version = "0.66.0"
-source = "git+https://github.com/dark-incorporated/bevy_gooey?rev=d4891b9794235c9160e600d812060efd0d8f72e4#d4891b9794235c9160e600d812060efd0d8f72e4"
+source = "git+https://github.com/dark-incorporated/bevy_gooey?rev=cf09c4f6d963c1ef0ab77e497b7c936862ce7d2d#cf09c4f6d963c1ef0ab77e497b7c936862ce7d2d"
 dependencies = [
  "accesskit",
  "bevy",
  "pulldown-cmark",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

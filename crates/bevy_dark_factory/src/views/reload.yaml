@@ -1,0 +1,15 @@
+version: 1
+root:
+  widget: column
+  id: list
+  mark: [reload_list]
+  props: {gap: 0.5}
+  for: reload_rows.lines
+  key: item.n
+  children:
+    - widget: label
+      id: line
+      text: !Bind item.text
+      class_by:
+        path: item.tone
+        cases: {dim: reload-dim, text: reload-text, accent: reload-accent, danger: reload-danger}
