@@ -61,6 +61,17 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 use bevy_gooey::{button, dialog, heading, label, menu, panel};
 
+use crate::words::{Word, WordText, Words, WordsAppExt};
+
+/// **The key line of a hand-back**: `Y` answers nothing on it, and the answer that throws a turn away says where it is.
+pub const KEYS_PRESENTATION: Word = Word("confirm.keys_presentation");
+/// **The key line of a question with a middle answer**: `Y` the affirmative, the middle answer's key, `N` the refusal.
+pub const KEYS_WITH_ALT: Word = Word("confirm.keys_with_alt(yes,key,alt,no)");
+/// **The key line of a question with two answers.**
+pub const KEYS_YES_OR_NO: Word = Word("confirm.keys_yes_or_no");
+/// **The key line of a note**, whose one answer is `N`.
+pub const KEYS_NO_ONLY: Word = Word("confirm.keys_no_only");
+
 /// **Every question this application can raise.**
 ///
 /// A census rather than a free-form string, so "which prompts exist" is answerable by reading one
@@ -367,6 +378,9 @@ pub struct ConfirmPlugin;
 
 impl Plugin for ConfirmPlugin {
     fn build(&self, app: &mut App) {
+        // **The key line is four words** (HC-07, #774): `src/words/confirm.yaml`, redrawn when the file is saved.
+        crate::words::ensure(app);
+        app.require_words(&[KEYS_PRESENTATION, KEYS_WITH_ALT, KEYS_YES_OR_NO, KEYS_NO_ONLY]);
         app.init_resource::<Confirm>()
             .init_resource::<PictureWithoutTheQuestion>()
             // **Before every phase of the keys** (`Sense`, `Text`, `Act`), so the frame a question is
@@ -498,6 +512,7 @@ fn answer_by_activate(
 fn sync_dialog(
     mut commands: Commands,
     confirm: Res<Confirm>,
+    words: Res<Words>,
     kept_off: ResMut<PictureWithoutTheQuestion>,
     mut standing: Query<(Entity, &QuestionDialog, &mut bevy::camera::visibility::InheritedVisibility)>,
 ) {
@@ -564,17 +579,20 @@ fn sync_dialog(
                             no.insert(AutoFocus);
                         }
                     });
-                    card.spawn(label(match (&q.yes, &q.alt) {
-                        // **A hand-back says what `N` does and where the undo is** (NS-07, #719): `Y` answers nothing on this
-                        // one, so a line offering it would be a key that does not work, and the answer that throws a turn
-                        // away must name where it is.
-                        (Some(_), None) if q.of == Asked::Presentation => {
-                            "N or Esc keeps  ·  click Undo to take it back".to_owned()
-                        }
-                        (Some(yes), Some(alt)) => format!("Y {yes}  ·  {} {}  ·  N {}", key_letter(alt.key), alt.label, q.no),
-                        (Some(_), None) => "Y proceeds  ·  N stops".to_owned(),
-                        (None, _) => "N stops".to_owned(),
-                    }));
+                    // **A hand-back says what `N` does and where the undo is** (NS-07, #719): `Y` answers nothing on this
+                    // one, so a line offering it would be a key that does not work, and the answer that throws a turn
+                    // away must name where it is.
+                    let keys = match (&q.yes, &q.alt) {
+                        (Some(_), None) if q.of == Asked::Presentation => WordText::new(KEYS_PRESENTATION),
+                        (Some(yes), Some(alt)) => WordText::new(KEYS_WITH_ALT)
+                            .with("yes", yes.clone())
+                            .with("key", key_letter(alt.key))
+                            .with("alt", alt.label.clone())
+                            .with("no", q.no.clone()),
+                        (Some(_), None) => WordText::new(KEYS_YES_OR_NO),
+                        (None, _) => WordText::new(KEYS_NO_ONLY),
+                    };
+                    card.spawn((label(words.draw(&keys)), keys));
                 });
         });
 }

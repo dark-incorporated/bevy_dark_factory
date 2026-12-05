@@ -1,0 +1,6 @@
+version: 1
+words:
+  keys_presentation: "N or Esc keeps  ·  click Undo to take it back"
+  keys_with_alt: "Y {yes}  ·  {key} {alt}  ·  N {no}"
+  keys_yes_or_no: "Y proceeds  ·  N stops"
+  keys_no_only: "N stops"
