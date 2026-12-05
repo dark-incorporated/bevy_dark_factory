@@ -98,7 +98,7 @@ pub struct HelpPlugin;
 
 impl Plugin for HelpPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(on_panel_help_activate).add_systems(Update, mark_the_panel_headings);
+        app.add_observer(on_panel_help_activate).add_systems(Update, (mark_the_panel_headings, give_the_view_headings_their_help));
     }
 }
 
@@ -178,6 +178,33 @@ fn mark_the_panel_headings(
             icon_button(
                 IconSource::Atlas { image: atlas.image.clone(), layout: atlas.layout.clone(), index },
                 Tooltip::new(format!("Open the {} guide", page.title)),
+            ),
+        ));
+    }
+}
+
+/// **A heading row a view drew (`chrome_panel_heading`) gets its "?" the frame the editor's atlas is there.** The row holds the heading's words, and its page is the one
+/// those words name (`page_for_panel`), as for a heading [`mark_the_panel_headings`] wraps. The button is the row's child and the view does not own it: a view
+/// that held the heading and the button as its own children would put the button first, since gooey keeps a holder's other children before its own.
+fn give_the_view_headings_their_help(
+    mut commands: Commands,
+    atlas: Option<Res<crate::toolbar::ToolbarAtlas>>,
+    rows: Query<(Entity, &Children), With<PanelHeading>>,
+    texts: Query<&Text>,
+    helps: Query<(), With<PanelHelp>>,
+) {
+    let Some(atlas) = atlas else { return };
+    let Some(index) = crate::icons::index(HELP_ICON) else { return };
+    for (row, kids) in &rows {
+        if kids.iter().any(|kid| helps.contains(kid)) {
+            continue;
+        }
+        let Some(page) = kids.iter().find_map(|kid| texts.get(kid).ok()).and_then(|text| page_for_panel(&text.0)) else { continue };
+        commands.entity(row).with_child((
+            PanelHelp { page: page.id },
+            icon_button(
+                IconSource::Atlas { image: atlas.image.clone(), layout: atlas.layout.clone(), index },
+                Tooltip { text: format!("Open the {} guide", page.title), shortcut: None },
             ),
         ));
     }

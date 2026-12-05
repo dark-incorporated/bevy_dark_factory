@@ -25,9 +25,15 @@ use super::HostReason;
 /// would rebuild, and the filter box owns the keyboard.
 pub const HOST_REASON: HostReason = HostReason::State;
 
-/// **The room a dock leaves, for a panel's view to be mounted in.** The panel inside takes the dock's height itself (`full_height`).
-pub fn panel_mount() -> impl Bundle {
-    (bevy_gooey::fill_region(), Pickable::IGNORE)
+/// **A panel's own box, which a view is mounted in**: the dock's child, opaque and as tall as the dock lets it be, with its width the sheet's (`controls_w` for a left
+/// dock and `list_w` for a right one), named for what a reader of the screen hears (`label`), and shown. The view draws what is inside it. The box is the panel,
+/// and not a wrapper around one, so the frame still has a `chrome::panel_root`'s shape for every direct child of a dock.
+pub fn panel_mount(side: crate::chrome::Side, label: &str) -> impl Bundle {
+    let width = match side {
+        crate::chrome::Side::Left => crate::style::metrics().layout.controls_w,
+        crate::chrome::Side::Right => crate::style::metrics().layout.list_w,
+    };
+    (crate::chrome::panel_bundle(side, width, true, label), bevy_gooey::ShownFollow)
 }
 
 /// **The cell of the chrome bar a readout's view is mounted in**: as wide and as tall as what the view draws.

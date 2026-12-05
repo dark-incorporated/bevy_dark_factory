@@ -1,21 +1,17 @@
 version: 1
-# The Map's INSPECTOR (HC-19, #786): the panel in the left dock, drawn from its words (`src/words/map.yaml`) and its sources.
+# The Map's INSPECTOR (HC-19, #786): the body of the panel in the left dock (the panel's own box is the mount, `map_view::spawn_the_map_views`), drawn from its words (`src/words/map.yaml`) and its sources.
 #
 # The readout block is thirteen `LABEL  value` rows; the history list stands under REDO (the one host widget of this panel, `map_history`);
 # then the sections: map size, family settings, crowd (only where the crowd crates are built), data, scripts, notes, plan, problems and the
 # composition picker. A section whose rows come and go is a column a source fills: `map_scripts`, `map_data`, `map_notes`, `map_plan`, `map_chips`.
 # What the panel's systems look for is a mark (`src/editor/map_marks.rs`), so the nodes keep the components the systems query.
 root:
-  widget: chrome_panel_root
+  widget: fill_region_with
   id: panel
-  props: {side: left, width_metric: controls, full_height: true}
-  text: !Word panel_title
+  props: {gap: 1.0}
   children:
-    - widget: chrome_spaced
-      id: title
-      mark: [map_wraps_at_a_letter]
-      props: {role: title, ink: text, margin: {bottom: {Step: 1}}}
-      text: !Word panel_title
+    # The panel's heading and the "?" that opens its guide page.
+    - {widget: chrome_panel_heading, id: title, props: {role: title, ink: text}, text: !Word panel_title}
     # FOLLOW-OK: a readout and a field block, not a list. Nothing in here is walked by the arrows, so there is no selection to keep on screen: the scroll exists for HEIGHT.
     - widget: chrome_scroll_list
       id: scroll
@@ -34,7 +30,7 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_name
-                  class: chrome-row-label chrome-readout-label
+                  class: chrome-row-label
                   mark: [map_no_wrap]
                   props: {role: label, ink: label}
                   text: !Word field_name
@@ -50,7 +46,7 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_rule
-                  class: chrome-row-label chrome-readout-label
+                  class: chrome-row-label
                   mark: [map_no_wrap]
                   props: {role: label, ink: label}
                   text: !Word field_rule
@@ -66,7 +62,7 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_brush
-                  class: chrome-row-label chrome-readout-label
+                  class: chrome-row-label
                   mark: [map_no_wrap]
                   props: {role: label, ink: label}
                   text: !Word field_brush
@@ -82,7 +78,7 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_yaw
-                  class: chrome-row-label chrome-readout-label
+                  class: chrome-row-label
                   mark: [map_no_wrap]
                   props: {role: label, ink: label}
                   text: !Word field_yaw
@@ -98,7 +94,7 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_map
-                  class: chrome-row-label chrome-readout-label
+                  class: chrome-row-label
                   mark: [map_no_wrap]
                   props: {role: label, ink: label}
                   text: !Word field_map
@@ -114,7 +110,7 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_under
-                  class: chrome-row-label chrome-col-wrapping chrome-readout-label
+                  class: chrome-row-label chrome-col-wrapping
                   mark: [map_wraps_at_a_word]
                   props: {role: label, ink: label}
                   text: !Word field_under
@@ -130,7 +126,7 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_last
-                  class: chrome-row-label chrome-readout-label
+                  class: chrome-row-label
                   mark: [map_no_wrap, map_receipt_label]
                   props: {role: label, ink: label}
                   text: !Word field_last
@@ -150,7 +146,7 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_undo
-                  class: chrome-row-label chrome-readout-label
+                  class: chrome-row-label
                   mark: [map_no_wrap]
                   props: {role: label, ink: label}
                   text: !Word field_undo
@@ -166,7 +162,7 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_redo
-                  class: chrome-row-label chrome-readout-label
+                  class: chrome-row-label
                   mark: [map_no_wrap]
                   props: {role: label, ink: label}
                   text: !Word field_redo
@@ -183,7 +179,7 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_edges
-                  class: chrome-row-label chrome-readout-label
+                  class: chrome-row-label
                   mark: [map_no_wrap]
                   props: {role: label, ink: label}
                   text: !Word field_edges
@@ -199,7 +195,7 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_repeats
-                  class: chrome-row-label chrome-readout-label
+                  class: chrome-row-label
                   mark: [map_no_wrap]
                   props: {role: label, ink: label}
                   text: !Word field_repeats
@@ -215,7 +211,7 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_relations
-                  class: chrome-row-label chrome-readout-label
+                  class: chrome-row-label
                   mark: [map_no_wrap]
                   props: {role: label, ink: label}
                   text: !Word field_relations
@@ -231,7 +227,7 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_auto_save
-                  class: chrome-row-label chrome-readout-label
+                  class: chrome-row-label
                   mark: [map_no_wrap]
                   props: {role: label, ink: label}
                   text: !Word field_auto_save

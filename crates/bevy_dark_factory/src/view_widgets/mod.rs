@@ -479,4 +479,24 @@ fn furniture(r: &mut ViewRegistry) {
             e.insert(bevy_gooey::ShownFollow);
         }
     });
+    // **A panel's heading and its "?"** (`help::give_the_view_headings_their_help`): the row the two share, with the heading's words in the node's `text`. A title
+    // (the left docks') is `chrome::title`'s text with the gap under it moved to the row, which is what `help::mark_the_panel_headings` did to a hand-built one;
+    // any other role (a right dock's `list_heading_in`) is a bare text.
+    r.text_widget("chrome_panel_heading", |e, p: &TextProps, ctx| {
+        e.insert((
+            crate::help::PanelHeading,
+            bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Center), ..default() }),
+            Gap::Tight.class(),
+            Pickable::IGNORE,
+            bevy_gooey::Spacing { margin: chrome::margin_bottom(chrome::STEP_ROW), padding: default() },
+        ));
+        let (words, ink, role, title) = (ctx.text().to_owned(), p.ink.color(), text::Role::from(p.role), matches!(p.role, RoleName::Title));
+        e.with_children(|row| {
+            if title {
+                row.spawn((Text::new(words), TextLayout::new(Justify::Left, LineBreak::WordOrCharacter), TextColor(ink), chrome::typed(role), chrome::spaced(chrome::NO_MARGIN)));
+            } else {
+                row.spawn((Text::new(words), TextColor(ink), chrome::typed(role)));
+            }
+        });
+    });
 }

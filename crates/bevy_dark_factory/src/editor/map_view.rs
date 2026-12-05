@@ -30,6 +30,8 @@ const LIST_LOOK_S: f32 = 0.5;
 
 // ── the words the Rust side draws ───────────────────────────────────────────────────────────────────────────────────────────────────
 
+pub(super) const MAP_TITLE: Word = Word("map.panel_title");
+pub(super) const PALETTE_TITLE: Word = Word("map_palette.panel_title");
 pub(super) const FIELD_LAST: Word = Word("map.field_last");
 pub(super) const FIELD_HINT: Word = Word("map.field_hint");
 pub(super) const FAMILY_IDLE: Word = Word("map.family_idle");
@@ -74,6 +76,8 @@ const DRAWN: Word = Word("map_cost.drawn(count)");
 
 /// **Every word the Rust side of the Map's views draws**: a word missing from the files refuses the load, naming it.
 const REQUIRED: &[Word] = &[
+    MAP_TITLE,
+    PALETTE_TITLE,
     FIELD_LAST,
     FIELD_HINT,
     FAMILY_IDLE,
@@ -133,10 +137,10 @@ fn mount_the_views(mut commands: Commands, added: Query<(Entity, &MountView), Ad
 /// **The Map door's furniture, as the boxes its views are mounted in**: the INSPECTOR in the left dock, the PLACE palette in the right and the triangle count in the
 /// chrome bar, spawned where the hand-built panels were, on the same entry to the door. The panels and the readout carry `MapRoot` so `tiles::apply_mode` hides them
 /// with the rest of the Map tab: a triangle count is a fact about the map, not about the application.
-pub(super) fn spawn_the_map_views(mut commands: Commands, frame: Res<crate::chrome::Frame>) {
+pub(super) fn spawn_the_map_views(mut commands: Commands, frame: Res<crate::chrome::Frame>, words: Res<Words>) {
     let _timed = crate::profile::door_span("editor::spawn_the_map_views");
-    commands.spawn((MountView(MAP_VIEW), crate::tiles::MapRoot, crate::view_widgets::map::panel_mount(), ChildOf(frame.left)));
-    commands.spawn((MountView(PALETTE_VIEW), crate::tiles::MapRoot, crate::view_widgets::map::panel_mount(), ChildOf(frame.right)));
+    commands.spawn((MountView(MAP_VIEW), crate::tiles::MapRoot, crate::view_widgets::map::panel_mount(crate::chrome::Side::Left, words.text(MAP_TITLE)), ChildOf(frame.left)));
+    commands.spawn((MountView(PALETTE_VIEW), crate::tiles::MapRoot, crate::view_widgets::map::panel_mount(crate::chrome::Side::Right, words.text(PALETTE_TITLE)), ChildOf(frame.right)));
     commands.spawn((MountView(COST_VIEW), crate::view_widgets::map::bar_mount(), ChildOf(frame.chrome_bar)));
 }
 
@@ -661,6 +665,18 @@ fn tag_the_readouts(
     }
 }
 
+/// How far above its viewport a scroll rail and an edge fade stand among the viewport's siblings: one step.
+const SCROLL_OVERLAY_Z: i32 = 1;
+
+/// **A rail and an edge fade gooey spawned are drawn above the viewport they belong to.** gooey spawns them as children of the viewport's parent, after the viewport,
+/// so they are painted over it. A parent a view draws keeps the children the view does not own *before* the ones it does (`put_in_order`), which would put them under
+/// the viewport and hide them; their `ZIndex` keeps them on top wherever the order puts them.
+fn lift_the_scroll_overlays(mut commands: Commands, rails: Query<Entity, Added<bevy_gooey::ScrollRailOf>>, fades: Query<Entity, Added<bevy_gooey::ScrollFade>>) {
+    for overlay in rails.iter().chain(fades.iter()) {
+        commands.entity(overlay).insert(ZIndex(SCROLL_OVERLAY_Z));
+    }
+}
+
 /// **Register the Map's views**: their marks, sources, verbs and systems, and the words the Rust side draws.
 pub(super) fn register(app: &mut App) {
     crate::view_host::ensure(app);
@@ -677,5 +693,6 @@ pub(super) fn register(app: &mut App) {
         .add_view_source("map_palette_state", map_palette_state)
         .add_view_verb("map_anchor_chip", anchor_chip_pressed)
         .add_systems(Update, mount_the_views.after(crate::view_host::sync_views).before(ViewSet::Bind))
+        .add_systems(Update, lift_the_scroll_overlays)
         .add_systems(Update, (read_the_data_listing.before(ViewSet::Bind).run_if(crate::workspace::Workspace::map_is_open), (fill_the_data_table, give_the_review_pictures, give_the_portraits, select_the_revealed_note, tag_the_readouts).after(ViewSet::Bind)));
 }

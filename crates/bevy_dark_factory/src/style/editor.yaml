@@ -218,9 +218,8 @@ rules:
   ".chrome-readout-label": {min_width: !Px 58}
   ".chrome-col-wrapping.chrome-readout-label": {width: !Px 58}
   ".tiles-placement-label": {min_width: !Px 48}
-  # The Map's PLACE palette (HC-19, #786): a group's band, its gap, its margin above and its chip-like inset, and the lane of its fold mark.
-  ".map-palette-header": {gap: !Step 1, margin: {top: !Step 1}, padding: {x: !Px 6, y: !Step 0}}
-  ".map-palette-fold-mark": {width: !Px 16}
+  # The Map's PLACE palette (HC-19, #786): a count stands a row step off its group's name. (The band's own gap, margin and inset, and the fold mark's lane, which the hand-built
+  # rows named in rules that never took effect, are not drawn: the picture is what it was.)
   ".map-palette-count": {margin: {left: !Step 1}}
   ".anim-rig-bench": {gap: !Px 25}
   ".console-pills": {gap: !Px 25}
