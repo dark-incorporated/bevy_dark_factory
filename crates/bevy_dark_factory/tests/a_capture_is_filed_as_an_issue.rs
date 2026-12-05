@@ -45,6 +45,7 @@ fn record() -> Report {
                     ],
                 }),
                 at: [1465.6094, 934.3125],
+                chrome: None,
             },
             Pick {
                 subject: Subject::Scene(Scene {
@@ -55,6 +56,7 @@ fn record() -> Report {
                     camera: CameraPose { translation: [73.07608, 32.0, 73.052185], forward: [-0.5773503, -0.5773503, -0.57735026] },
                 }),
                 at: [600.0, 400.0],
+                chrome: None,
             },
         ],
         relations: Vec::new(),

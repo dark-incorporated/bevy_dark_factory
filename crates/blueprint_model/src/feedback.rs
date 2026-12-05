@@ -143,6 +143,66 @@ pub struct Pick {
     /// Where the pointer was, in surface pixels. A [`Subject::Scene`] pick is drawn as a cross here,
     /// and an element or area pick keeps it so a reader can say which pixel was meant.
     pub at: [f32; 2],
+    /// **What drew the node that was picked**, when a view file did (HC-12, #779). **No key at all for any other pick**:
+    /// [`Pick`] and [`Report`] refuse a key they do not know, and the feedback folder is shared by every build on the machine, so a
+    /// build that does not know `chrome` can still read every report that has none. A record from before this field has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chrome: Option<ChromeOrigin>,
+}
+
+/// **What drew a picked node, so an agent starts at the edit and not at a search** (HC-12, #779; `docs/design/hot-chrome.md` C7).
+///
+/// Every `file` is relative to `crates/bevy_dark_factory/`. The lines are those of the file as the editor had it **in use** when the
+/// pick was made ([`Self::live_sha`], [`Self::revision`]), never of a newer text that was refused.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChromeOrigin {
+    /// The view that spawned the node (or that the node lies inside, for a node a host widget drew): `reload`.
+    pub view: String,
+    /// The node's place in the view: `root.children[2]`.
+    pub path: String,
+    /// The view file, `src/views/reload.yaml`.
+    pub file: String,
+    /// The line the node is written on, from 1.
+    pub line: Option<usize>,
+    /// The style classes of the nearest classed node, the picked one first.
+    pub classes: Vec<String>,
+    /// The style sheet rules that apply to that node, lowest specificity first.
+    pub rules: Vec<ChromeRule>,
+    /// The word the node draws, when it draws one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<ChromeWord>,
+    /// How an edit reaches it: `<file>:<line>, about 1 s in development mode`. A pick of a node no view is at or above has no `chrome`
+    /// at all, so the route `Rust: build and relaunch` is `editor/inspect`'s and never a report's.
+    pub route: String,
+    /// The SHA-256 of the view file in use when the pick was made.
+    pub live_sha: String,
+    /// The revision of that file the editor had applied then.
+    pub revision: u64,
+}
+
+/// **A style sheet rule that applies to a picked node.**
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChromeRule {
+    /// The selector as written, `.chrome-panel`.
+    pub selector: String,
+    /// The style file it was written in, `src/style/editor.yaml`.
+    pub file: String,
+    /// The line its selector stands on, from 1.
+    pub line: Option<usize>,
+}
+
+/// **A word a picked node draws, and where its words file writes it.**
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChromeWord {
+    /// The word's full name, `reload.title`.
+    pub key: String,
+    /// The words file, `src/words/reload.yaml`.
+    pub file: String,
+    /// The line the word is written on, from 1.
+    pub line: usize,
 }
 
 /// **How two picks sit against each other**, worked out from their rectangles.
@@ -774,7 +834,7 @@ mod tests {
 
     /// A pick of `subject`, with the pointer at `at`.
     fn pick(subject: Subject, at: [f32; 2]) -> Pick {
-        Pick { subject, at }
+        Pick { subject, at, chrome: None }
     }
 
     fn report(taken_at_ms: u64, picks: Vec<Pick>) -> Report {

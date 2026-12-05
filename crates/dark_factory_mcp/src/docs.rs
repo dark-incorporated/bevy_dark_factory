@@ -539,7 +539,10 @@ pub const TOOLS: &[ToolDoc] = &[
         description: "The reports the person filed about Dark Factory itself, newest first: each \
                       one's name, when it was taken, which screen and which project were up, \
                       the window's shape, each thing that was pointed at (a node of the \
-                      interface with its chain of roles and text, a dragged area, the whole \
+                      interface with its chain of roles and text, and, in `chrome`, what drew it \
+                      when a view did: the view, path, file and line, the classes and style sheet \
+                      rules with their lines, the word and the route an edit takes, with the SHA-256 \
+                      and revision of the view file in use; a dragged area, the whole \
                       screen, or a point in the map with its cell and the piece there), the \
                       relation between every two of them worked out from their rectangles \
                       (contains, overlaps, touches or apart, the overlap in square pixels, and \
