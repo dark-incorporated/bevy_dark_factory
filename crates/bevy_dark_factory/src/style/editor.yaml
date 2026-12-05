@@ -221,6 +221,8 @@ rules:
   ".editor-category-header": {gap: !Step 1, margin: {top: !Step 1}, padding: {x: !Px 6, y: !Step 0}}
   ".editor-fold-mark": {width: !Px 16}
   ".anim-rig-bench": {gap: !Px 25}
+  # **The animation bench's inspector** (HC-26, #793), drawn from `src/views/anim_detail.yaml`: the panel's title stands a row step above what follows it, as `chrome::title` did.
+  ".anim-detail-title": {margin: {bottom: !Step 1}}
   ".console-pills": {gap: !Px 25}
   ".badge-cluster": {gap: !Step 0}
   ".badge-cluster-labelled": {padding: {x: !Px 6, y: !Step 0}}

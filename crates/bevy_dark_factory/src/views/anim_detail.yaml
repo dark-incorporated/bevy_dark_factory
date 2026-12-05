@@ -1,0 +1,255 @@
+version: 1
+# The rig bench's inspector: the ANIMATION panel in the Animation workspace's left dock (HC-26, #793).
+# What a slot says is the manifest's and the measurement's, drawn from `anim_detail_state`; the plots are the one host widget (`anim_detail_plot`), because their pixels are images the editor repaints.
+root:
+  widget: chrome_panel_root
+  id: panel
+  props: {side: left, width_px: 380.0, full_height: true, hidden: true}
+  mark: [anim_root]
+  text: !Word panel_label
+  children:
+    # `INSPECTOR`, like every other left dock: left is the thing being inspected, right is the list.
+    - widget: chrome_typed
+      id: title
+      class: anim-detail-title
+      mark: [anim_sized, anim_wraps]
+      props: {role: title, ink: text}
+      text: !Word title
+    - {widget: chrome_typed, id: status, props: {role: label, ink: dim}, text: !Bind anim_detail_state.status}
+    # Where the bench's chord is stated (#522): the bench is put away by default, so the sentence a person needs stands here, which is drawn whenever the bench is.
+    - {widget: chrome_typed, id: toggle, mark: [anim_no_pick, anim_detail_toggle], props: {role: label, ink: dim}, text: !Bind anim_detail_state.toggle}
+    # FOLLOW-OK: a table, not a list. The slots are read and copied, not walked, so the scroll exists for HEIGHT alone.
+    - widget: chrome_scroll_list
+      id: pane
+      mark: [anim_detail_pane]
+      children:
+        # The project-wide summary: every rig's verdict at a glance; only the offenders get a rail.
+        - {widget: chrome_typed, id: summary_bad, when: anim_detail_state.summary_bad, props: {role: body, ink: danger}, text: !Bind anim_detail_state.summary}
+        - {widget: chrome_typed, id: summary_ok, when: anim_detail_state.summary_ok, props: {role: body, ink: text}, text: !Bind anim_detail_state.summary}
+        - widget: column
+          id: jumps
+          class: chrome-gap-tight
+          when: anim_detail_state.has_jumps
+          props: {gap: 0.0}
+          for: anim_detail_state.jumps
+          key: item.index
+          children:
+            # A clickable rail whose shape is the finding's weight; the one severity map (`chrome::severity_style`) names its tint and word.
+            - widget: chrome_severity_rail
+              id: jump_bad
+              when: item.is_bad
+              mark_bind: {anim_detail_jump_row: item.index}
+              props: {tint: danger}
+              on_press: {verb: anim_detail_jump, bind: {to: item.index}}
+              children:
+                - widget: row
+                  id: jump_bad_head
+                  class: chrome-gap-row
+                  props: {gap: 0.0}
+                  children:
+                    - {widget: chrome_typed, id: jump_bad_name, props: {role: body, ink: text}, text: !Bind item.name}
+                    - {widget: chrome_typed, id: jump_bad_word, props: {role: hint, ink: danger}, text: !Bind item.word}
+                - {widget: chrome_typed, id: jump_bad_first, props: {role: hint, ink: dim}, text: !Bind item.first}
+            - widget: chrome_severity_rail
+              id: jump_warn
+              when: item.is_warn
+              mark_bind: {anim_detail_jump_row: item.index}
+              props: {tint: accent}
+              on_press: {verb: anim_detail_jump, bind: {to: item.index}}
+              children:
+                - widget: row
+                  id: jump_warn_head
+                  class: chrome-gap-row
+                  props: {gap: 0.0}
+                  children:
+                    - {widget: chrome_typed, id: jump_warn_name, props: {role: body, ink: text}, text: !Bind item.name}
+                    - {widget: chrome_typed, id: jump_warn_word, props: {role: hint, ink: accent}, text: !Bind item.word}
+                - {widget: chrome_typed, id: jump_warn_first, props: {role: hint, ink: dim}, text: !Bind item.first}
+        - {widget: chrome_typed, id: no_rig, when: anim_detail_state.is_none, props: {role: body, ink: dim}, text: !Word no_rig}
+
+        # The selected rig: its mesh, the stage's controls, the provenance, the slot table, the findings and the plots.
+        # The path breaks at a letter (#733): `characters/0.glb` is one token to a word-boundary break.
+        - {widget: chrome_typed, id: mesh, when: anim_detail_state.is_rig, mark: [anim_wraps], props: {role: body, ink: accent}, text: !Bind anim_detail_state.mesh}
+        # The staged figure's controls sit directly under the rig they belong to: the one part of this pane an author drives rather than reads.
+        - {widget: chrome_section, id: stage, when: anim_detail_state.is_rig, text: !Word stage}
+        # A wrapping row of chips narrows with its pane, so its last member is never clipped by the pane's right edge.
+        - widget: chrome_wrapping_row
+          id: chips
+          when: anim_detail_state.is_rig
+          props: {gap: tight, align: stretch}
+          for: anim_detail_state.chips
+          key: item.slot
+          children:
+            - widget: chrome_chip
+              id: chip
+              mark_bind: {anim_detail_slot_chip: item.slot}
+              props: {role: control, ink: text, border: clear}
+              text: !Bind item.label
+              on_press: {verb: anim_detail_solo, bind: {slot: item.slot}}
+        # The ghost toggle, only where there is something to A/B: a gait-less rig has no measured numbers to stage.
+        - widget: chrome_spaced_row
+          id: ghost_row
+          when: anim_detail_state.has_gaits
+          props: {margin: {top: {Step: 0}}, align: stretch}
+          children:
+            - {widget: chrome_chip, id: ghost, mark: [anim_detail_ghost_chip], props: {role: control, ink: text, border: clear}, text: !Word ghost, on_press: {verb: anim_detail_ghost}}
+        - {widget: chrome_typed, id: stage_hint, when: anim_detail_state.is_rig, props: {role: hint, ink: label}, text: !Word stage_hint}
+        - {widget: chrome_typed, id: scrub, when: anim_detail_state.is_rig, props: {role: hint, ink: dim}, text: !Bind anim_detail_scrub.line}
+        # The provenance: is the recorded measurement about the file on disk? STALE is the one word here allowed to shout.
+        - {widget: chrome_typed, id: measuring, when: anim_detail_state.measuring, props: {role: hint, ink: dim}, text: !Word measuring}
+        - {widget: chrome_typed, id: provenance, when: anim_detail_state.provenance_quiet, props: {role: hint, ink: dim}, text: !Bind anim_detail_state.provenance}
+        - {widget: chrome_typed, id: provenance_stale, when: anim_detail_state.provenance_stale, props: {role: hint, ink: danger}, text: !Bind anim_detail_state.provenance}
+        - widget: column
+          id: diff
+          class: chrome-gap-tight
+          when: anim_detail_state.has_diff
+          props: {gap: 0.0}
+          for: anim_detail_state.diff
+          key: item.n
+          children:
+            - widget: row
+              id: diff_line
+              class: chrome-gap-row
+              props: {gap: 0.0}
+              children:
+                # One panel inset of indent, as an empty cell: the way a row begins with a gap.
+                - {widget: cell, id: diff_indent, props: {width: 1.5454545}}
+                - {widget: chrome_typed, id: diff_text, props: {role: hint, ink: danger}, text: !Bind item.text}
+        # The slot table: what the manifest declares, slot by slot, each with its measured half under it.
+        - widget: column
+          id: slots
+          class: chrome-gap-tight
+          when: anim_detail_state.has_slots
+          props: {gap: 0.0}
+          for: anim_detail_state.slots
+          key: item.slot
+          children:
+            # The legend wraps (#596): four gait chips on one non-wrapping row ran past the panel's edge.
+            - widget: row_with
+              id: slot
+              class: chrome-gap-row
+              props: {gap: 0.0, wrap: Wrap}
+              children:
+                # The two fixed columns are cells, in body text sizes, so a column keeps its share of the row as the type grows (#244).
+                - widget: cell
+                  id: slot_cell
+                  props: {width: 6.6}
+                  children:
+                    - {widget: chrome_typed, id: slot_name, props: {role: label, ink: label}, text: !Format {word: slot_name, args: {index: item.slot, clip: item.clip}}}
+                - widget: cell
+                  id: kind_cell
+                  props: {width: 2.4}
+                  children:
+                    # A gait is the only kind carrying measured numbers, so it is the only one worth picking out of the column.
+                    - {widget: chrome_typed, id: kind_gait, when: item.is_gait, props: {role: label, ink: accent}, text: !Word kind_gait}
+                    - {widget: chrome_typed, id: kind_free, when: item.is_free, props: {role: label, ink: dim}, text: !Word kind_free}
+                    - {widget: chrome_typed, id: kind_once, when: item.is_once, props: {role: label, ink: dim}, text: !Word kind_once}
+                # The value, not the label: the number the author came to the bench to check.
+                - {widget: chrome_typed, id: detail, props: {role: body, ink: text}, text: !Bind item.detail}
+                # The transient adopt-exclude chip, gaits only: "not this once". The durable form is `keep:` in the manifest.
+                - {widget: chrome_chip, id: skip_off, when: item.skip_off, props: {role: hint, ink: dim, border: clear}, text: !Word skip, on_press: {verb: anim_detail_skip, bind: {slot: item.slot}}}
+                - {widget: chrome_chip, id: skip_on, when: item.skip_on, props: {role: hint, ink: text, fill: row_selected, border: clear}, text: !Word skip, on_press: {verb: anim_detail_skip, bind: {slot: item.slot}}}
+            # One sub-line per slot, not three: the note, the asset's own clip name and a kept-reason.
+            - widget: row
+              id: sub
+              when: item.has_sub
+              class: chrome-gap-row
+              props: {gap: 0.0}
+              children:
+                - {widget: cell, id: sub_indent, props: {width: 6.6}}
+                - {widget: chrome_fill_text, id: sub_text, props: {role: hint, ink: dim}, text: !Bind item.sub}
+            # A slot the asset cannot supply is drawn and says why (#679).
+            - widget: row
+              id: why
+              when: item.has_why
+              class: chrome-gap-row
+              props: {gap: 0.0}
+              children:
+                - {widget: cell, id: why_indent, props: {width: 6.6}}
+                - {widget: chrome_fill_text, id: why_text, props: {role: hint, ink: danger}, text: !Bind item.why}
+            # Declared above, measured below. Only gaits carry measured numbers.
+            - widget: row
+              id: measured
+              when: item.has_measured
+              class: chrome-gap-row
+              props: {gap: 0.0}
+              children:
+                - {widget: cell, id: measured_indent, props: {width: 6.6}}
+                - {widget: chrome_fill_text, id: measured_text, props: {role: hint, ink: dim}, text: !Bind item.measured}
+        # Measured against the asset, under the table it is measuring. A finding that says "fine" earns one line for all of them.
+        - {widget: chrome_section, id: measured_heading, when: anim_detail_state.has_findings, text: !Word measured_heading}
+        - widget: column
+          id: findings
+          class: chrome-gap-tight
+          when: anim_detail_state.has_findings
+          props: {gap: 0.0}
+          for: anim_detail_state.findings
+          key: item.n
+          children:
+            - widget: row
+              id: agree
+              when: item.is_agree
+              class: chrome-gap-row
+              props: {gap: 0.0}
+              children:
+                - {widget: chrome_fill_text, id: agree_text, props: {role: hint, ink: dim}, text: !Format {word: agree, args: {count: item.count}}}
+            - widget: row
+              id: note
+              when: item.is_note
+              class: chrome-gap-row
+              props: {gap: 0.0}
+              children:
+                - {widget: chrome_fill_text, id: note_text, props: {role: hint, ink: label}, text: !Bind item.text}
+            - widget: row
+              id: bad
+              when: item.is_bad
+              class: chrome-gap-row
+              props: {gap: 0.0}
+              children:
+                - {widget: chrome_fill_text, id: bad_text, props: {role: hint, ink: danger}, text: !Bind item.text}
+        # The plots, under the findings they explain: the curves say where in the cycle a problem lives.
+        - {widget: chrome_section, id: plots_heading, when: anim_detail_state.has_plots, text: !Word plots}
+        # The legend: which colour is which gait slot, in the same rank walk `render_plots` colours by.
+        - widget: row
+          id: legend
+          class: chrome-gap-row
+          when: anim_detail_state.has_plots
+          props: {gap: 0.0}
+          for: anim_detail_state.legend
+          key: item.rank
+          children:
+            - {widget: chrome_typed, id: entry, mark_bind: {anim_detail_legend_rank: item.rank}, props: {role: hint}, text: !Bind item.text}
+        - widget: column
+          id: chart_height
+          class: chrome-gap-row
+          when: anim_detail_state.has_plots
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_typed, id: chart_height_caption, props: {role: hint, ink: label}, text: !Word height_caption}
+            - {widget: anim_detail_plot, id: chart_height_plot, props: {kind: height}}
+        - widget: column
+          id: chart_speed
+          class: chrome-gap-row
+          when: anim_detail_state.has_plots
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_typed, id: chart_speed_caption, props: {role: hint, ink: label}, text: !Word speed_caption}
+            - {widget: anim_detail_plot, id: chart_speed_plot, props: {kind: speed}}
+        - widget: column
+          id: chart_drift
+          class: chrome-gap-row
+          when: anim_detail_state.has_plots
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_typed, id: chart_drift_caption, props: {role: hint, ink: label}, text: !Word drift_caption}
+            - {widget: anim_detail_plot, id: chart_drift_plot, props: {kind: drift}}
+        # The hover readout: per-slot values at the cursor's phase, written by `drive_plot_hover`.
+        - {widget: chrome_typed, id: readout, when: anim_detail_state.has_plots, mark: [anim_detail_readout], props: {role: hint, ink: dim}, text: !Glyph ""}
+        - widget: column
+          id: trace
+          class: chrome-gap-row
+          when: anim_detail_state.has_plots
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_typed, id: trace_caption, props: {role: hint, ink: label}, text: !Word trace_caption}
+            - {widget: anim_detail_plot, id: trace_plot, props: {kind: trace}}

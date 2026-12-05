@@ -146,7 +146,7 @@ pub(crate) fn create_plot_images(mut commands: Commands, mut images: ResMut<Asse
 pub struct PhasePlotNode;
 
 /// Marker on the readout `Text` under the plots. Public for the headless wiring test.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct PlotReadout;
 
 /// The centered cursor x ([`bevy::ui::RelativeCursorPosition`]'s convention: 0 at the node's

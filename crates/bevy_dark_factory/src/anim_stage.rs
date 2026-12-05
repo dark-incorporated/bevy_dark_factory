@@ -16,7 +16,6 @@
 //! breaks every `Single<_, With<Camera3d>>` in the crate).
 
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
 
 use blueprint_model::rigs::Playback;
 
@@ -82,13 +81,9 @@ impl Default for BenchScrub {
     }
 }
 
-/// One weight chip in the pane, carrying its slot index.
-#[derive(Component, Clone, Copy)]
+/// One weight chip in the pane, carrying its slot index: the inspector view's data mark (`anim_detail_slot_chip`).
+#[derive(Component, Clone, Copy, serde::Deserialize)]
 pub(crate) struct BenchSlotChip(pub usize);
-
-/// The `phase 0.372  playing` line under the chips.
-#[derive(Component)]
-pub(crate) struct ScrubLine;
 
 /// **The stage camera preset** — judging foot contact requires seeing feet, and the default
 /// framing is a three-quarter view of a whole figure. Cycled with `V`; applied by
@@ -712,8 +707,8 @@ pub(crate) fn drive_bench_scrub(
     }
 }
 
-/// The ghost toggle chip in the pane.
-#[derive(Component)]
+/// The ghost toggle chip in the pane: the inspector view's mark `anim_detail_ghost_chip`.
+#[derive(Component, Default)]
 pub(crate) struct GhostChip;
 
 /// **Toggle the bench's ghost through the operation** (E-002, #129), the one body the chip, `G` and an agent
@@ -721,7 +716,7 @@ pub(crate) struct GhostChip;
 ///
 /// **The project's root travels with it**, because the operation is logged and a log with no place to be
 /// written is a refusal that takes the change back (#224).
-fn toggle_ghost(ab: &mut BenchAb, project: Option<&crate::project::Project>, state: Option<&mut crate::editor::EditorState>) {
+pub(crate) fn toggle_ghost(ab: &mut BenchAb, project: Option<&crate::project::Project>, state: Option<&mut crate::editor::EditorState>) {
     let mut ctx = crate::ops::Ctx {
         root: project.map(|p| p.root.clone()),
         source: crate::ops::Source::Human,
@@ -747,19 +742,6 @@ fn toggle_ghost(ab: &mut BenchAb, project: Option<&crate::project::Project>, sta
     }
 }
 
-/// The ghost chip: toggle the A/B overlay.
-pub(crate) fn on_ghost_chip_click(
-    activate: On<Activate>,
-    chips: Query<(), With<GhostChip>>,
-    mut ab: ResMut<BenchAb>,
-    project: Option<Res<crate::project::Project>>,
-    mut state: Option<ResMut<crate::editor::EditorState>>,
-) {
-    if chips.get(activate.entity).is_ok() {
-        toggle_ghost(&mut ab, project.as_deref(), state.as_deref_mut());
-    }
-}
-
 /// `G`: the same toggle, from the keyboard.
 pub(crate) fn toggle_ghost_key(
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -773,33 +755,25 @@ pub(crate) fn toggle_ghost_key(
     }
 }
 
-/// A chip click: solo the slot; a mod-click toggles it in or out of the equal mix instead.
-pub(crate) fn on_chip_click(
-    activate: On<Activate>,
-    keyboard: Res<ButtonInput<KeyCode>>,
-    chips: Query<&BenchSlotChip>,
-    mut scrub: ResMut<BenchScrub>,
-) {
-    let Ok(chip) = chips.get(activate.entity) else {
-        return;
-    };
-    if crate::keys::mod_held(&keyboard) {
+/// A chip click: solo the slot; a mod-click (`mixed_held`) toggles it in or out of the equal mix instead.
+pub(crate) fn solo_slot(scrub: &mut BenchScrub, mixed_held: bool, slot: usize) {
+    if mixed_held {
         scrub.solo = None;
-        if let Some(at) = scrub.mixed.iter().position(|i| *i == chip.0) {
+        if let Some(at) = scrub.mixed.iter().position(|i| *i == slot) {
             scrub.mixed.remove(at);
         } else {
-            scrub.mixed.push(chip.0);
+            scrub.mixed.push(slot);
             scrub.mixed.sort_unstable();
         }
-    } else if scrub.solo == Some(chip.0) {
+    } else if scrub.solo == Some(slot) {
         // Clicking the soloed chip un-solos back to the mix.
         scrub.solo = None;
     } else {
-        scrub.solo = Some(chip.0);
+        scrub.solo = Some(slot);
     }
 }
 
-/// **Which stage chips are lit, and what the scrub line says.**
+/// **Which stage chips are lit.**
 ///
 /// The two chip loops used to write `BackgroundColor` directly, each restating
 /// `chrome::style_list_rows`'s lit / hover / rest priority privately. Since 2026-09-03 that is a
@@ -810,17 +784,16 @@ pub(crate) fn on_chip_click(
 /// What only this module knows is which chip is *on* — soloed, mixed in, or ghosting — so that is
 /// all it writes. `style_list_rows` derives hover, press, disabled and the lit fill from it, and
 /// lit still beats hover there for the same reason it did here: hover says *this is a click
-/// target*, not *this is playing*.
+/// target*, not *this is playing*. The scrub line under the chips is a source of the inspector's view
+/// (`anim_view::scrub_line`).
 pub(crate) fn refresh_scrub_ui(
     scrub: Option<Res<BenchScrub>>,
     ab: Option<Res<BenchAb>>,
-    cam: Option<Res<BenchCamera>>,
     mut chips: Query<(&BenchSlotChip, &mut crate::chrome::RowRest)>,
     mut ghost_chips: Query<
         &mut crate::chrome::RowRest,
         (With<GhostChip>, Without<BenchSlotChip>),
     >,
-    mut lines: Query<&mut Text, With<ScrubLine>>,
 ) {
     let Some(scrub) = scrub else { return };
     for (chip, mut rest) in &mut chips {
@@ -840,73 +813,4 @@ pub(crate) fn refresh_scrub_ui(
             rest.0 = want;
         }
     }
-    let want = format!(
-        "phase {:.3}  {}  ·  view: {} (V)",
-        scrub.phase,
-        if scrub.playing { "playing" } else { "scrub (left/right, Shift: fine)" },
-        cam.map(|c| c.0.label()).unwrap_or("figure"),
-    );
-    for mut text in &mut lines {
-        if text.0 != want {
-            text.0 = want.clone();
-        }
-    }
-}
-
-/// The chip row and scrub line, spawned into the pane by `rebuild_slots`.
-pub(crate) fn spawn_chips(
-    p: &mut ChildSpawnerCommands,
-    rig: &blueprint_model::rigs::Rig,
-    // The bench's ink from the editor's skin (UI-02, #210): `read` for a chip's words and `label`
-    // for the quiet line under them.
-    ink: crate::anim_tab::BenchInk,
-) {
-    crate::chrome::section(p, "STAGE");
-    // A wrapping row of chips narrows with its pane (gooey's row may), so its last member is never clipped by the pane's right edge (the audit's F7).
-    crate::chrome::wrapping_row(p, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Stretch)
-    .with_children(|row| {
-        for (i, slot) in rig.slots.iter().enumerate() {
-            let label = slot
-                .note
-                .as_deref()
-                .map(|n| n.split([' ', '—']).next().unwrap_or(n).to_owned())
-                .unwrap_or_else(|| format!("slot {i}"));
-            crate::chrome::chip(
-                row,
-                BenchSlotChip(i),
-                &format!("{i} {label}"),
-                crate::chrome::text::CONTROL,
-                ink.read,
-                crate::chrome::ink().row_bg,
-                Color::NONE,
-            );
-        }
-    });
-    // The ghost toggle, only where there is something to A/B — a gait-less rig has no measured
-    // numbers to stage.
-    if rig.has_gaits() {
-        crate::chrome::spaced_row(p, crate::chrome::margin_top(crate::chrome::STEP_TIGHT), AlignItems::Stretch)
-        .with_children(|row| {
-            crate::chrome::chip(
-                row,
-                GhostChip,
-                "ghost (G): play the measured values over the declared",
-                crate::chrome::text::CONTROL,
-                ink.read,
-                crate::chrome::ink().row_bg,
-                Color::NONE,
-            );
-        });
-    }
-    p.spawn((
-        Text::new("click: solo · mod-click: mix in/out"),
-        TextColor(ink.label),
-        crate::chrome::typed(crate::chrome::text::HINT),
-    ));
-    p.spawn((
-        Text::new(String::new()),
-        TextColor(crate::chrome::ink().dim),
-        crate::chrome::typed(crate::chrome::text::HINT),
-        ScrubLine,
-    ));
 }

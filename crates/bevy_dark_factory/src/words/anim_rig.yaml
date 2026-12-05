@@ -1,0 +1,6 @@
+version: 1
+words:
+  panel_label: "RIGS"
+  heading: "RIGS"
+  filter: "filter"
+  bench_tooltip: "{chord}: show or hide this list"
