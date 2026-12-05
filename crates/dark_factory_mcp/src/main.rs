@@ -40,7 +40,8 @@
 //! | `blueprint_list_rules` | the block rules a layout is generated from, as the project states them |
 //! | `blueprint_run_command` | run a registered editor command by its id, as its shortcut would |
 //! | `blueprint_jobs_stop` | ask a background job, such as the palette's thumbnail bake, to stop |
-//! | `editor_inspect` | why the editor's own chrome looks the way it does at a point: classes, style sheet rules and their lines (the `editor_dev` surface only) |
+//! | `editor_inspect` | every source of what the editor draws at a point or a node: classes, style sheet rules and their lines, the view, file, line, word and route that drew it, and the places an edit could go (the `editor_dev` surface only) |
+//! | `editor_tree` | the editor's interface as a bounded tree of named nodes, each with the view and line that spawned it, and what a cut left out (the `editor_dev` surface only) |
 //! | `editor_relaunch` | the editor development agent's relaunch on the build it just made; its session is restored in the new editor (the `editor_dev` surface only) |
 //! | `blueprint_read_log` | the editor's own log file, read from disk, so it answers when the editor does not |
 //! | `blueprint_open_project` | open a project folder in the running editor, from any screen including the Projects home |
@@ -77,7 +78,7 @@ use serde_json::{Value, json};
 
 use dark_factory_mcp::{Surface, brp, docs, sequence};
 
-use brp::{Brp, INSPECT_COMMAND, RELAUNCH_COMMAND};
+use brp::{Brp, INSPECT_COMMAND, RELAUNCH_COMMAND, TREE_COMMAND};
 
 /// **The parameters of `blueprint_list_operations`** (#141).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -549,9 +550,69 @@ pub struct UiStyleInspectParams {
     /// **Surface pixels from the window's top edge.**
     #[serde(default)]
     pub y: Option<f32>,
+    /// **A node's ref from `editor_tree`** (`reload/list`, `reload@root.children[1]`, `hand:12v3`), in place of a point.
+    #[serde(default, rename = "ref")]
+    pub node: Option<String>,
     /// **Read the art under the node's words** (default true): `false` answers the style alone and hides nothing.
     #[serde(default)]
     pub art: Option<bool>,
+}
+
+/// **What `editor_tree`'s `find` looks for**: every field given must match.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TreeFind {
+    /// A substring of the node's text, ignoring case.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// A word's full name (`reload.title`), or a part of it.
+    #[serde(default)]
+    pub word: Option<String>,
+    /// A style class the node has.
+    #[serde(default)]
+    pub class: Option<String>,
+    /// A registered widget's name.
+    #[serde(default)]
+    pub widget: Option<String>,
+    /// A part of the view file's path.
+    #[serde(default)]
+    pub file: Option<String>,
+}
+
+/// **The parameters of `editor_tree`.** At most one of `view`, `ref` and `at`; none is the whole interface.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TreeParams {
+    /// **A view's id** (`reload`): the nodes that view spawned.
+    #[serde(default)]
+    pub view: Option<String>,
+    /// **A node's ref** from an earlier answer: its subtree.
+    #[serde(default, rename = "ref")]
+    pub node: Option<String>,
+    /// **A point `[x, y]` in surface pixels** (blueprint_capture_still's picture): the topmost node there and its subtree.
+    #[serde(default)]
+    pub at: Option<[f32; 2]>,
+    /// **Levels below the scope root to list**, default 3.
+    #[serde(default)]
+    pub depth: Option<usize>,
+    /// **The most characters the answer holds**, default 20000, at most 45000.
+    #[serde(default)]
+    pub max_chars: Option<usize>,
+    /// **The most nodes the answer lists**, default 200, at most 1000.
+    #[serde(default)]
+    pub max_nodes: Option<usize>,
+    /// **`visible` (default) or `all`**: whether hidden nodes are listed.
+    #[serde(default)]
+    pub include: Option<String>,
+    /// **`concise` (default): one line per node; `detailed`: the full record of each node as structured content.**
+    #[serde(default)]
+    pub format: Option<String>,
+    /// **Look for nodes instead of listing a subtree**: at most 20 matches, each with its path from the root.
+    #[serde(default)]
+    pub find: Option<TreeFind>,
+    /// **The `next` of a truncated answer**: continue after that node, with the same other parameters.
+    #[serde(default)]
+    pub after: Option<String>,
 }
 
 /// **How long the server waits between asking the editor whether the art reading has landed**, milliseconds.
@@ -2567,30 +2628,38 @@ impl Blueprint {
         }
     }
 
-    /// **`editor_inspect` — the style inspector's answer, at a point** (the editor's `Cmd+Alt+I`; the `editor_dev` surface only).
+    /// **`editor_inspect` — every source of what the editor draws at a point or a node** (the editor's `Cmd+Alt+I`; the `editor_dev` surface only).
     ///
     /// **A read.** The editor's own chrome is styled by a style sheet (the checkout's `src/style/editor.yaml` and a theme's,
-    /// compiled into the binary: a person and a project never restyle the editor); this
-    /// names which rules made the node at a point look the way it does, so an agent changing the editor's look
-    /// edits the right line of the right file.
+    /// compiled into the binary: a person and a project never restyle the editor) and spawned from view files; this
+    /// names which rules made the node look the way it does and which view, file and line drew it, so an agent changing the
+    /// editor's look edits the right line of the right file.
     #[tool(
         name = "editor_inspect",
-        description = "Why the editor's own interface looks the way it does at a point: the topmost node with a \
-                       style class there, its classes and laid-out size, each style sheet rule that matches it in \
-                       cascade order (selector, layer, file, line, specificity, what it sets; the last rule that \
-                       sets a property wins it) and what they add up to. x and y are surface pixels, the \
-                       coordinates of blueprint_capture_still's picture; omit both for the editor's pointer. Edit \
-                       the named file at the named line to change the look: the editor applies the edit about a \
-                       second after the save. Refused, saying why, where no classed node is. The answer also \
-                       carries `art`, the art under the node's words: the picture behind the text block (grown by \
-                       one character height), read with the node hidden for a few frames, as relative luminance at \
-                       the 1st and 99th percentile (p1, p99), the mean and a texture figure, and a verdict \
-                       (legible at 4.5:1, strained at 3:1, otherwise lost) for the node's plate and ink laid over \
-                       the worse of p1 and p99. The node blinks while it is read and is not a press target then; \
-                       art: false answers the style alone and hides nothing. `art.state` is unavailable when the \
-                       editor draws no frames or the node draws no words.",
+        description = "Why the editor's own interface looks the way it does at a point or at a node, and every source \
+                       of what is drawn there. x and y are surface pixels, the coordinates of \
+                       blueprint_capture_still's picture; ref is a node's ref from editor_tree; omit all three for \
+                       the editor's pointer. The topmost node with a style class there: its classes and laid-out \
+                       size, each style sheet rule that matches it in cascade order (selector, layer, file, line, \
+                       specificity, what it sets; the last rule that sets a property wins it) and what they add up \
+                       to. And what drew the pixel: `ref`, `rect` [x, y, width, height], `hand_built`, and, for a \
+                       node a view spawned or lies in, `view`, `path`, `id`, `widget`, `file` and `line`, the `word` \
+                       it draws with the words file's line, the `route` an edit takes (`file:line, about 1 s in \
+                       development mode`, or `Rust: build and relaunch` for a hand-built node) and `candidates`: \
+                       each place an edit could change it, as kind (view_node, rule, word, host_widget, \
+                       hand_built), file, line, `edit` {file, at, value_now} and `shared_by`, how many other nodes \
+                       the same edit changes. Edit the named file at the named line to change the look: the editor \
+                       applies the edit about a second after the save. A node with no class answers with its \
+                       nearest classed ancestor. Refused, saying why, where no node is. The answer also carries \
+                       `art`, the art under the node's words: the picture behind the text block (grown by one \
+                       character height), read with the node hidden for a few frames, as relative luminance at the \
+                       1st and 99th percentile (p1, p99), the mean and a texture figure, and a verdict (legible at \
+                       4.5:1, strained at 3:1, otherwise lost) for the node's plate and ink laid over the worse of \
+                       p1 and p99. The node blinks while it is read and is not a press target then; art: false \
+                       answers the style alone and hides nothing. `art.state` is unavailable when the editor draws \
+                       no frames or the node draws no words.",
         annotations(
-            title = "Inspect the editor's style at a point",
+            title = "Inspect what drew the editor's interface at a point",
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
@@ -2601,7 +2670,7 @@ impl Blueprint {
         &self,
         Parameters(p): Parameters<UiStyleInspectParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let mut answer = match self.editor.call(INSPECT_COMMAND, json!({"x": p.x, "y": p.y, "art": p.art})).await {
+        let mut answer = match self.editor.call(INSPECT_COMMAND, json!({"x": p.x, "y": p.y, "ref": p.node, "art": p.art})).await {
             Ok(v) => v,
             Err(e) => return Ok(refusal(&e)),
         };
@@ -2617,6 +2686,53 @@ impl Blueprint {
             };
         }
         Ok(CallToolResult::structured(answer))
+    }
+
+    /// **`editor_tree` — the editor's interface as a bounded tree of named nodes** (the editor's `editor/tree`; the `editor_dev` surface only; HC-10, #777).
+    ///
+    /// **A read.** One line per node by default (`ref  widget .classes  "text"  [x,y,w,h]  file:line`), cut by depth first, and the
+    /// last line says what it cut. `detailed` answers the full record of each node as structured content.
+    #[tool(
+        name = "editor_tree",
+        description = "The editor's own interface as a bounded tree of named nodes. By default one line per node: \
+                       ref, widget, .classes, \"text\", [x, y, width, height] in surface pixels (the coordinates of \
+                       blueprint_capture_still's picture) and file:line of the view node that spawned it; a node no \
+                       view spawned is `hand-built`. A ref is a name that survives edits: `<view>/<id>`, \
+                       `<view>/<id>[<key>]` for a node a `for` repeats, `<view>@<path>` for a node with no id, \
+                       `hand:<index>v<generation>`; a stale ref is refused with the instruction to read the tree \
+                       again. Scope with at most one of `view` (a view's id), `ref` (a node's ref) and `at` [x, y]; \
+                       none is the whole interface. Cut by depth first (`depth`, default 3): a cut node leaves one \
+                       line with its parent ref, how many children it has and the first three; a hand-built subtree \
+                       with no view in it is one line with its node count. Then cut by `max_nodes` (default 200, at \
+                       most 1000) and `max_chars` (default 20000, at most 45000: a client saves a result over \
+                       50,000 characters to a file, so a larger value is refused). The last line says `shown N of \
+                       M`, and a truncated answer's `next` continues it: pass it as `after` with the same other \
+                       parameters. `include`: `visible` (default) or `all`. `format`: `concise` (default) or \
+                       `detailed`, the full record {ref, view, path, id, widget, classes, marks, text {kind, key, \
+                       value}, rect, visible, file, line, children} of each node as structured content, with \
+                       `hand_built: true` on a node no view spawned. `find` {text, word, class, widget, file} lists at \
+                       most 20 matching nodes, each with its path from the root. Pass a ref to editor_inspect for \
+                       every source of what a node draws.",
+        annotations(
+            title = "Read the editor's interface as a tree",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn editor_tree(&self, Parameters(p): Parameters<TreeParams>) -> Result<CallToolResult, ErrorData> {
+        let params = json!({
+            "view": p.view, "ref": p.node, "at": p.at, "depth": p.depth, "max_chars": p.max_chars, "max_nodes": p.max_nodes,
+            "include": p.include, "format": p.format, "find": p.find, "after": p.after,
+        });
+        match self.editor.call(TREE_COMMAND, params).await {
+            // **A concise answer is the text and nothing else**: its lines are the answer, and a JSON envelope around them would cost
+            // the characters the budget counts.
+            Ok(v) if v["text"].is_string() => Ok(CallToolResult::success(vec![rmcp::model::ContentBlock::text(v["text"].as_str().unwrap_or_default().to_owned())])),
+            Ok(v) => Ok(CallToolResult::structured(v)),
+            Err(e) => Ok(refusal(&e)),
+        }
     }
 
     /// **`editor_relaunch` — the editor development agent's relaunch** (the editor's `editor/relaunch`; the `editor_dev` surface only).

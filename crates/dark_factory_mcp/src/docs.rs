@@ -224,20 +224,53 @@ pub const TOOLS: &[ToolDoc] = &[
     },
     ToolDoc {
         name: "editor_inspect",
-        description: "Why the editor's own interface looks the way it does at a point: the topmost node with a \
-                      style class there, its classes and laid-out size, each style sheet rule that matches it in \
-                      cascade order (selector, layer, file, line, specificity, what it sets; the last rule that \
-                      sets a property wins it) and what they add up to. x and y are surface pixels, the \
-                      coordinates of blueprint_capture_still's picture; omit both for the editor's pointer. Edit \
-                      the named file at the named line to change the look: the editor applies the edit about a \
-                      second after the save. Refused, saying why, where no classed node is. The answer also \
-                      carries `art`, the art under the node's words: the picture behind the text block (grown by \
-                      one character height), read with the node hidden for a few frames, as relative luminance at \
-                      the 1st and 99th percentile (p1, p99), the mean and a texture figure, and a verdict \
-                      (legible at 4.5:1, strained at 3:1, otherwise lost) for the node's plate and ink laid over \
-                      the worse of p1 and p99. The node blinks while it is read and is not a press target then; \
-                      art: false answers the style alone and hides nothing. `art.state` is unavailable when the \
-                      editor draws no frames or the node draws no words.",
+        description: "Why the editor's own interface looks the way it does at a point or at a node, and every source \
+                      of what is drawn there. x and y are surface pixels, the coordinates of \
+                      blueprint_capture_still's picture; ref is a node's ref from editor_tree; omit all three for \
+                      the editor's pointer. The topmost node with a style class there: its classes and laid-out \
+                      size, each style sheet rule that matches it in cascade order (selector, layer, file, line, \
+                      specificity, what it sets; the last rule that sets a property wins it) and what they add up \
+                      to. And what drew the pixel: `ref`, `rect` [x, y, width, height], `hand_built`, and, for a \
+                      node a view spawned or lies in, `view`, `path`, `id`, `widget`, `file` and `line`, the `word` \
+                      it draws with the words file's line, the `route` an edit takes (`file:line, about 1 s in \
+                      development mode`, or `Rust: build and relaunch` for a hand-built node) and `candidates`: \
+                      each place an edit could change it, as kind (view_node, rule, word, host_widget, \
+                      hand_built), file, line, `edit` {file, at, value_now} and `shared_by`, how many other nodes \
+                      the same edit changes. Edit the named file at the named line to change the look: the editor \
+                      applies the edit about a second after the save. A node with no class answers with its \
+                      nearest classed ancestor. Refused, saying why, where no node is. The answer also carries \
+                      `art`, the art under the node's words: the picture behind the text block (grown by one \
+                      character height), read with the node hidden for a few frames, as relative luminance at the \
+                      1st and 99th percentile (p1, p99), the mean and a texture figure, and a verdict (legible at \
+                      4.5:1, strained at 3:1, otherwise lost) for the node's plate and ink laid over the worse of \
+                      p1 and p99. The node blinks while it is read and is not a press target then; art: false \
+                      answers the style alone and hides nothing. `art.state` is unavailable when the editor draws \
+                      no frames or the node draws no words.",
+        read_only: true,
+        destructive: false,
+        idempotent: true,
+    },
+    ToolDoc {
+        name: "editor_tree",
+        description: "The editor's own interface as a bounded tree of named nodes. By default one line per node: \
+                      ref, widget, .classes, \"text\", [x, y, width, height] in surface pixels (the coordinates of \
+                      blueprint_capture_still's picture) and file:line of the view node that spawned it; a node no \
+                      view spawned is `hand-built`. A ref is a name that survives edits: `<view>/<id>`, \
+                      `<view>/<id>[<key>]` for a node a `for` repeats, `<view>@<path>` for a node with no id, \
+                      `hand:<index>v<generation>`; a stale ref is refused with the instruction to read the tree \
+                      again. Scope with at most one of `view` (a view's id), `ref` (a node's ref) and `at` [x, y]; \
+                      none is the whole interface. Cut by depth first (`depth`, default 3): a cut node leaves one \
+                      line with its parent ref, how many children it has and the first three; a hand-built subtree \
+                      with no view in it is one line with its node count. Then cut by `max_nodes` (default 200, at \
+                      most 1000) and `max_chars` (default 20000, at most 45000: a client saves a result over \
+                      50,000 characters to a file, so a larger value is refused). The last line says `shown N of \
+                      M`, and a truncated answer's `next` continues it: pass it as `after` with the same other \
+                      parameters. `include`: `visible` (default) or `all`. `format`: `concise` (default) or \
+                      `detailed`, the full record {ref, view, path, id, widget, classes, marks, text {kind, key, \
+                      value}, rect, visible, file, line, children} of each node as structured content, with \
+                      `hand_built: true` on a node no view spawned. `find` {text, word, class, widget, file} lists at \
+                      most 20 matching nodes, each with its path from the root. Pass a ref to editor_inspect for \
+                      every source of what a node draws.",
         read_only: true,
         destructive: false,
         idempotent: true,
@@ -1143,16 +1176,42 @@ pub fn schemas() -> Value {
                 }
             }),
         );
-        // **The editor's own two tools** (the live style sheet), the same reason: the literal above is at the recursion limit.
+        // **The editor's own tools** (the live style sheet and the interface tree), the same reason: the literal above is at the recursion limit.
         map.insert(
             "editor_inspect".to_owned(),
             serde_json::json!({
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "x": {"type": ["number", "null"], "description": "Surface pixels from the window's left edge. Omit both x and y for the editor's pointer."},
+                    "x": {"type": ["number", "null"], "description": "Surface pixels from the window's left edge. Omit x, y and ref for the editor's pointer."},
                     "y": {"type": ["number", "null"], "description": "Surface pixels from the window's top edge."},
+                    "ref": {"type": ["string", "null"], "description": "A node's ref from editor_tree (`reload/list`, `reload@root.children[1]`, `hand:12v3`), in place of a point."},
                     "art": {"type": ["boolean", "null"], "default": true, "description": "Read the art under the node's words (the node is hidden for a few frames). false answers the style alone and hides nothing."}
+                }
+            }),
+        );
+        map.insert(
+            "editor_tree".to_owned(),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "view": {"type": ["string", "null"], "description": "A view's id (`reload`): the nodes that view spawned. At most one of view, ref and at."},
+                    "ref": {"type": ["string", "null"], "description": "A node's ref from an earlier answer: its subtree."},
+                    "at": {"type": ["array", "null"], "minItems": 2, "maxItems": 2, "items": {"type": "number"}, "description": "A point [x, y] in surface pixels (blueprint_capture_still's picture): the topmost node there and its subtree."},
+                    "depth": {"type": ["integer", "null"], "default": 3, "minimum": 0, "maximum": 64, "description": "Levels below the scope root to list."},
+                    "max_chars": {"type": ["integer", "null"], "default": 20000, "minimum": 1000, "maximum": 45000, "description": "The most characters the answer holds. Above 45000 is refused: a client saves a result over 50,000 characters to a file."},
+                    "max_nodes": {"type": ["integer", "null"], "default": 200, "minimum": 1, "maximum": 1000, "description": "The most nodes the answer lists."},
+                    "include": {"type": ["string", "null"], "enum": ["visible", "all", null], "default": "visible", "description": "Whether hidden nodes are listed."},
+                    "format": {"type": ["string", "null"], "enum": ["concise", "detailed", null], "default": "concise", "description": "concise: one line per node; detailed: the full record of each node as structured content."},
+                    "find": {"type": ["object", "null"], "additionalProperties": false, "properties": {
+                        "text": {"type": ["string", "null"], "description": "A substring of the node's text, ignoring case."},
+                        "word": {"type": ["string", "null"], "description": "A word's full name (`reload.title`), or a part of it."},
+                        "class": {"type": ["string", "null"], "description": "A style class the node has."},
+                        "widget": {"type": ["string", "null"], "description": "A registered widget's name."},
+                        "file": {"type": ["string", "null"], "description": "A part of the view file's path."}
+                    }, "description": "Look for nodes instead of listing a subtree: every field given must match; at most 20 matches, each with its path from the root."},
+                    "after": {"type": ["string", "null"], "description": "The next of a truncated answer: continue after that node, with the same other parameters."}
                 }
             }),
         );

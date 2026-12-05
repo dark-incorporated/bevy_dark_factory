@@ -585,22 +585,33 @@ pub fn ui_style_inspect(In(p): In<UiStyleInspectParams>, world: &mut World) -> R
             (entity, Some(state))
         }
         None => {
-            let at = match (p.x, p.y) {
-                (Some(x), Some(y)) => Vec2::new(x, y),
-                (None, None) => world
-                    .get_resource::<crate::view::Pointer>()
-                    .and_then(|pointer| pointer.0)
-                    .ok_or("the pointer is not over the window: pass x and y in surface pixels")?,
-                _ => return Err("pass both x and y in surface pixels, or neither for the pointer's own point".to_owned()),
-            };
+            let at = inspect_point(world, p.x, p.y)?;
             (crate::style_inspect::node_at(world, at)?, None)
         }
     };
+    inspect_answer(world, entity, art, p.art.unwrap_or(true))
+}
+
+/// **The point an inspect asks about**: `x` and `y` in surface pixels, or the pointer's own when neither is given.
+pub fn inspect_point(world: &World, x: Option<f32>, y: Option<f32>) -> Result<Vec2, String> {
+    match (x, y) {
+        (Some(x), Some(y)) => Ok(Vec2::new(x, y)),
+        (None, None) => world
+            .get_resource::<crate::view::Pointer>()
+            .and_then(|pointer| pointer.0)
+            .ok_or_else(|| "the pointer is not over the window: pass x and y in surface pixels".to_owned()),
+        _ => Err("pass both x and y in surface pixels, or neither for the pointer's own point".to_owned()),
+    }
+}
+
+/// **The style inspector's answer for one classed node**, with the art under its words: the reading `art` when one is given, else
+/// a new one when `read_art`.
+pub fn inspect_answer(world: &mut World, entity: Entity, art: Option<crate::art_under::ArtState>, read_art: bool) -> Result<Value, String> {
     // **The style is read before the node is hidden**, and a refusal to inspect never blinks it.
     let inspection = crate::style_inspect::inspect(world, entity)?;
     let art = match art {
         Some(state) => Some(state),
-        None if p.art.unwrap_or(true) => Some(crate::art_under::begin(world, entity)),
+        None if read_art => Some(crate::art_under::begin(world, entity)),
         None => None,
     };
     let mut answer = serde_json::to_value(&inspection).map_err(|e| format!("the answer did not serialise: {e}"))?;
