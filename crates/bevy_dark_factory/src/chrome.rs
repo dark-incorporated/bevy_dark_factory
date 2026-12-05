@@ -825,13 +825,18 @@ pub fn space(step: bevy_gooey::Space) -> f32 {
 /// content box at the capture's scale, where a clip hid it and nothing could be read of it. The break alone, and no zero
 /// minimum width, is [`body`]'s and [`row_value`]'s: the box keeps reserving its own line.
 pub fn section<'a>(parent: &'a mut ChildSpawnerCommands, label: &str) -> EntityCommands<'a> {
-    parent.spawn((
+    parent.spawn(section_bundle(label))
+}
+
+/// **What a [`section`] heading is made of**, for the view host's `chrome_section`.
+pub fn section_bundle(label: &str) -> impl Bundle {
+    (
         Text::new(label.to_owned()),
         TextColor(ink().label),
         TextLayout::new(Justify::Left, LineBreak::WordOrCharacter),
         typed(text::HEADING),
         spaced(bevy_gooey::Sides { top: Some(STEP_GROUP), bottom: Some(STEP_TIGHT), ..NO_MARGIN }),
-    ))
+    )
 }
 
 /// Which edge a panel is pinned to.
@@ -875,28 +880,10 @@ pub struct PanelWidth {
     pub side: Side,
 }
 
-pub fn panel_root<'a>(
-    commands: &'a mut Commands,
-    frame: &Frame,
-    side: Side,
-    width: f32,
-    full_height: bool,
-    hidden: bool,
-    // What a screen reader calls this panel. Every spawner has one — it is the heading the panel
-    // draws — so this is never a second copy of a name (see `headless::the_tab_strip_describes_itself`).
-    label: &str,
-) -> EntityCommands<'a> {
-    let dock = match side {
-        Side::Left => frame.left,
-        Side::Right => frame.right,
-    };
-    // **The panel's fill is the skin's, repainted by `dim_the_ground`** (UI-02, #210 slice 4b).
-    // `panel_root` is called from six spawn systems that hold no `Res<GooeySkin>`, so reading the skin
-    // here would mean threading it through all six and would still leave every panel built *before* a
-    // theme edit on the old colour. The marker says "this ground is a panel's"; the system that already
-    // walks every ground is what makes it the skin's, once per frame, comparing before it writes.
-    let panel = commands
-        .spawn((
+/// **What a panel is made of**, apart from where it is put: [`panel_root`] spawns it into a dock, and the view host's `chrome_panel_root`
+/// (`view_widgets`) puts it on the node a view spawned.
+pub fn panel_bundle(side: Side, width: f32, full_height: bool, label: &str) -> impl Bundle {
+    (
             // **A panel, in gooey's own sense of the word** (#650): `Role::Panel` is what makes this a box
             // in the accessibility tree a reader can enter, and what gives it the skin's fill
             // (`skin.surface`), its corner and its row gap. It is `bevy_gooey::panel()` — a column, and the
@@ -951,8 +938,30 @@ pub fn panel_root<'a>(
             // `Focused` lands, so a panel nobody has focused keeps `PANEL_EDGE`.
             PanelEdge,
             Hovered::default(),
-        ))
-        .id();
+    )
+}
+
+pub fn panel_root<'a>(
+    commands: &'a mut Commands,
+    frame: &Frame,
+    side: Side,
+    width: f32,
+    full_height: bool,
+    hidden: bool,
+    // What a screen reader calls this panel. Every spawner has one — it is the heading the panel
+    // draws — so this is never a second copy of a name (see `headless::the_tab_strip_describes_itself`).
+    label: &str,
+) -> EntityCommands<'a> {
+    let dock = match side {
+        Side::Left => frame.left,
+        Side::Right => frame.right,
+    };
+    // **The panel's fill is the skin's, repainted by `dim_the_ground`** (UI-02, #210 slice 4b).
+    // `panel_root` is called from six spawn systems that hold no `Res<GooeySkin>`, so reading the skin
+    // here would mean threading it through all six and would still leave every panel built *before* a
+    // theme edit on the old colour. The marker says "this ground is a panel's"; the system that already
+    // walks every ground is what makes it the skin's, once per frame, comparing before it writes.
+    let panel = commands.spawn(panel_bundle(side, width, full_height, label)).id();
     if hidden {
         // `Display::None`, never `Visibility` alone: a visibility-hidden UI node still occupies layout and still answers hover, which would leave a hidden tab's rows eating clicks aimed at the
         // world, and in a dock it would hold the dock open at its width. `ShownFollow` leaves `display` to the tabs that open and close it, and starts it closed.
@@ -2554,11 +2563,15 @@ pub fn scroll_list<'a>(
     // **gooey's scroll viewport** (G-90): one bundle that IS the scrolling viewport (the wheel, a drag on the rail, glide and edge fade, keyboard focus followed into view, Page/Home/End),
     // filling the room its parent leaves and able to be nothing tall. Its children's gap is the sheet's `.chrome-scroll`, and the sheet's scroll gutter on its right stays clear
     // for the rail, so nothing is drawn under it (the audit's F7). The rail is gooey's, a sibling of the viewport in its parent; [`tag_the_scroll_rails`] gives it the editor's `ScrollTrack`.
-    parent.spawn((
+    parent.spawn((scroll_list_bundle(), marker))
+}
+
+/// **What a [`scroll_list`] is made of**, for the view host's `chrome_scroll_list`.
+pub fn scroll_list_bundle() -> impl Bundle {
+    (
         bevy_gooey::scroll_viewport(0.0, Some(bevy_gooey::Space::Px(scroll_gutter()))),
         bevy_gooey::StyleClass::of("chrome-scroll"),
-        marker,
-    ))
+    )
 }
 
 /// **A rail gooey spawned is a scroll track** to the editor's tests and to `forward_a_wheel_over_a_scrollbar`: the same marker the hand-built track carried, put on the rail the frame it
@@ -3236,33 +3249,53 @@ pub fn spaced_row<'a>(parent: &'a mut ChildSpawnerCommands, margin: bevy_gooey::
 
 /// **A [`spaced_row`] whose cells stand a [`Gap`] apart** (the sheet's rule for the gap's class).
 pub fn gapped_row<'a>(parent: &'a mut ChildSpawnerCommands, gap: Option<Gap>, margin: bevy_gooey::Sides<bevy_gooey::Space>, align: AlignItems) -> EntityCommands<'a> {
-    parent.spawn((
+    parent.spawn(gapped_row_bundle(gap, margin, align))
+}
+
+/// **What a [`gapped_row`] is made of**, for the view host's `chrome_gapped_row`.
+pub fn gapped_row_bundle(gap: Option<Gap>, margin: bevy_gooey::Sides<bevy_gooey::Space>, align: AlignItems) -> impl Bundle {
+    (
         bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(align), ..default() }),
         bevy_gooey::Spacing { margin, padding: default() },
         row_classes("gapped", gap),
-    ))
+    )
 }
 
 /// **A gooey row that wraps its cells onto a second line instead of running off the panel's edge** (UI-59, #245): the cells
 /// stand a [`Gap`] apart, and so do the lines (a gap is both a row's and a column's), and the row may narrow below its widest run,
 /// which a gooey row always may, so a last chip is never clipped by the panel (the 2026-09-03 audit's F7).
 pub fn wrapping_row<'a>(parent: &'a mut ChildSpawnerCommands, gap: Option<Gap>, margin: bevy_gooey::Sides<bevy_gooey::Space>, align: AlignItems) -> EntityCommands<'a> {
-    parent.spawn((
+    parent.spawn(wrapping_row_bundle(gap, margin, align))
+}
+
+/// **What a [`wrapping_row`] is made of**, for the view host's `chrome_wrapping_row`.
+pub fn wrapping_row_bundle(gap: Option<Gap>, margin: bevy_gooey::Sides<bevy_gooey::Space>, align: AlignItems) -> impl Bundle {
+    (
         bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(align), wrap: Some(FlexWrap::Wrap), ..default() }),
         bevy_gooey::Spacing { margin, padding: default() },
         row_classes("wrapping", gap),
-    ))
+    )
 }
 
 /// **A [`gapped_row`] that is never squeezed** (#260): the cells stand a [`Gap`] apart on `align` across, and the row keeps its height when
 /// the panel is shorter than its rows (a flex item that may shrink is made shorter than its text, which draws one line over the next).
 pub fn rigid_row<'a>(parent: &'a mut ChildSpawnerCommands, gap: Option<Gap>, align: AlignItems) -> EntityCommands<'a> {
-    parent.spawn((bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(align), shrink: Some(0.0), ..default() }), row_classes("rigid", gap)))
+    parent.spawn(rigid_row_bundle(gap, align))
+}
+
+/// **What a [`rigid_row`] is made of**, for the view host's `chrome_rigid_row`.
+pub fn rigid_row_bundle(gap: Option<Gap>, align: AlignItems) -> impl Bundle {
+    (bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(align), shrink: Some(0.0), ..default() }), row_classes("rigid", gap))
 }
 
 /// **A [`gapped_row`] whose cells gather at the right edge** (#260): a dialog's answers.
 pub fn end_row<'a>(parent: &'a mut ChildSpawnerCommands, gap: Option<Gap>) -> EntityCommands<'a> {
-    parent.spawn((bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { justify: Some(JustifyContent::FlexEnd), ..default() }), row_classes("end", gap)))
+    parent.spawn(end_row_bundle(gap))
+}
+
+/// **What an [`end_row`] is made of**, for the view host's `chrome_end_row`.
+pub fn end_row_bundle(gap: Option<Gap>) -> impl Bundle {
+    (bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { justify: Some(JustifyContent::FlexEnd), ..default() }), row_classes("end", gap))
 }
 
 /// **A text that takes the rest of its row and wraps inside it** (UI-59, #245): a label column that grows with the row and
@@ -3275,13 +3308,18 @@ pub fn end_row<'a>(parent: &'a mut ChildSpawnerCommands, gap: Option<Gap>) -> En
 /// breaks only between words, so a file name such as `surveillance_console.glb` (one word) kept its whole width inside a box narrower
 /// than itself and was drawn out past the panel's border (#468).
 pub fn fill_text<'a>(row: &'a mut ChildSpawnerCommands, text: impl Into<String>, ink: Color, role: text::Role) -> EntityCommands<'a> {
-    row.spawn((
+    row.spawn(fill_text_bundle(text.into(), ink, role))
+}
+
+/// **What a [`fill_text`] is made of**, for the view host's `chrome_fill_text`.
+pub fn fill_text_bundle(text: String, ink: Color, role: text::Role) -> impl Bundle {
+    (
         text_narrows(),
-        Text::new(text.into()),
+        Text::new(text),
         TextLayout::new(Justify::Left, LineBreak::WordOrCharacter),
         TextColor(ink),
         typed(role),
-    ))
+    )
 }
 
 /// **A fixed-width column holding one text** (UI-59, #245): gooey's `cell`, whose width is in body text sizes, so the px it stands for is
@@ -3356,12 +3394,19 @@ pub fn chip<'a>(
     fill: Color,
     border: Color,
 ) -> EntityCommands<'a> {
-    let mut chip = parent.spawn((
+    let mut chip = parent.spawn((chip_bundle(label, fill, border), marker));
+    chip_words(&mut chip, role, ink);
+    chip
+}
+
+/// **What a [`chip`] is made of** besides its caller's marker: `marker` goes beside it. For the view host's `chrome_chip`; the word
+/// still becomes the editor's text through [`chip_words`].
+pub fn chip_bundle(label: &str, fill: Color, border: Color) -> impl Bundle {
+    (
         bevy_gooey::quiet_chip(label),
         // **Before `AccessibleLabel`, which matters**: both require an `AccessibilityNode`, and Bevy builds
         // the one the bundle names first — the button's.
         bevy::ui_widgets::Button,
-        marker,
         bevy_gooey::StyleClass::of("chrome-chip"),
         bevy_gooey::BorderPx(bevy_gooey::Sides::all(crate::style::metrics().layout.edge_w)),
         bevy_gooey::Sizing { min_height: Some(bevy_gooey::Extent::Px(crate::style::target_px())), ..default() },
@@ -3370,11 +3415,13 @@ pub fn chip<'a>(
         BorderColor::all(border),
         BackgroundColor(fill),
         AccessibleLabel::new(label),
-    ));
-    // **The word `quiet_chip` spawned becomes the editor's text**: no gooey role, so `apply_skin` leaves its
-    // ink and size alone, and the caller's ink at [`typed`]'s size. It keeps `quiet_chip`'s layout, which
-    // breaks at a word or a letter: a chip's least width is its longest word (#494), so it narrows rather
-    // than painting over its panel.
+    )
+}
+
+/// **The word a [`chip_bundle`] spawned becomes the editor's text**: no gooey role, so `apply_skin` leaves its ink and size alone, and
+/// the caller's ink at [`typed`]'s size. It keeps `quiet_chip`'s layout, which breaks at a word or a letter: a chip's least width is
+/// its longest word (#494), so it narrows rather than painting over its panel.
+pub fn chip_words(chip: &mut EntityCommands, role: text::Role, ink: Color) {
     let id = chip.id();
     chip.commands().queue(move |world: &mut World| {
         let kids: Vec<Entity> = world.get::<Children>(id).map(|kids| kids.iter().collect()).unwrap_or_default();
@@ -3384,7 +3431,7 @@ pub fn chip<'a>(
             words.remove::<bevy_gooey::Role>().insert((TextColor(ink), typed(role)));
         }
     });
-    chip
+
 }
 
 /// The fill a chip returns to when the pointer leaves it. Carried on every [`chip`] (and the bands
@@ -3393,6 +3440,11 @@ pub fn chip<'a>(
 /// A list row does not carry it: it is gooey's `Role::ListRow`, which the skin paints (#552).
 #[derive(Component, Clone, Copy)]
 pub struct RowRest(pub Color);
+
+/// **What a [`list_row`] is made of** besides its caller's marker, for the view host's `chrome_list_row`.
+pub fn list_row_bundle() -> impl Bundle {
+    (bevy::ui_widgets::Button, row_shape("chrome-row"))
+}
 
 /// **A selectable list row** — gooey's `Role::ListRow` on the `Activate` bus: full width, the skin's
 /// surface at rest, its hover under the pointer, and Bevy's [`Selected`](bevy::ui::Selected) when it is
@@ -3406,7 +3458,7 @@ pub fn list_row<'a>(
 ) -> EntityCommands<'a> {
     // `Button` is what puts a row on the editor's `Activate` bus — see [`quiet_row`] for who is
     // deliberately not on it.
-    let mut row = parent.spawn((bevy::ui_widgets::Button, row_shape("chrome-row"), marker));
+    let mut row = parent.spawn((list_row_bundle(), marker));
     if selected {
         row.insert(bevy::ui::Selected);
     }
@@ -3618,6 +3670,21 @@ impl FieldWidth {
     }
 }
 
+/// **A [`text_field`]'s box** besides the caller's `field` bundle, for the view host's `chrome_text_field`.
+pub fn text_field_box(width: FieldWidth) -> impl Bundle {
+    (
+        bevy::ui_widgets::Button,
+        Hovered::default(),
+        // The field's box (G-87): a gooey row that never shrinks, its width, least height and inset the sheet's
+        // `.chrome-field` (and `-fill` or `-number`). Its fill is the editor's (`InkFollow`), `Ink::row_bg`.
+        bevy_gooey::sized(bevy_gooey::Sizing::default()),
+        bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), shrink: Some(0.0), ..default() },
+        bevy_gooey::StyleClass::of(width.classes()),
+        bevy_gooey::InkFollow,
+        BackgroundColor(ink().row_bg),
+    )
+}
+
 /// **A text field's box** — the sheet's `.chrome-field` floor and inset, `Ink::row_bg` fill, with its
 /// readout text spawned inside. The audit found this shape six times with three paddings.
 pub fn text_field<'a>(
@@ -3628,18 +3695,7 @@ pub fn text_field<'a>(
     initial: (String, Color),
     readout: impl Bundle,
 ) -> EntityCommands<'a> {
-    let mut boxed = parent.spawn((
-        bevy::ui_widgets::Button,
-        Hovered::default(),
-        field,
-        // The field's box (G-87): a gooey row that never shrinks, its width, least height and inset the sheet's
-        // `.chrome-field` (and `-fill` or `-number`). Its fill is the editor's (`InkFollow`), `Ink::row_bg`.
-        bevy_gooey::sized(bevy_gooey::Sizing::default()),
-        bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), shrink: Some(0.0), ..default() },
-        bevy_gooey::StyleClass::of(width.classes()),
-        bevy_gooey::InkFollow,
-        BackgroundColor(ink().row_bg),
-    ));
+    let mut boxed = parent.spawn((text_field_box(width), field));
     boxed.with_children(|f| {
         f.spawn((
             Text::new(initial.0),
@@ -3683,7 +3739,12 @@ pub fn severity_rail<'a>(
     tint: Color,
     marker: impl Bundle,
 ) -> EntityCommands<'a> {
-    parent.spawn((
+    parent.spawn((severity_rail_bundle(tint), marker))
+}
+
+/// **What a [`severity_rail`] is made of** besides its caller's marker, for the view host's `chrome_severity_rail`.
+pub fn severity_rail_bundle(tint: Color) -> impl Bundle {
+    (
         // A column that does not give way to its neighbours, with a 2 px rail along its left, 7 px (not a step of the scale) in from it, a tight step above and below and a row step under.
         bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }),
         bevy_gooey::BorderPx(bevy_gooey::Sides { left: Some(2.0), ..default() }),
@@ -3693,8 +3754,7 @@ pub fn severity_rail<'a>(
             margin: margin_bottom(STEP_ROW),
         },
         BorderColor::all(tint),
-        marker,
-    ))
+    )
 }
 
 /// **The name box** — the centred prompt for naming a new composition.

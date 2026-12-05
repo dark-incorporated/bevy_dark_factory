@@ -332,6 +332,9 @@ pub mod issue_compose_panel;
 pub mod view;
 // **A view the Night Shift changed is a lease the person can end with one press** (UX-13, #742).
 pub mod view_lease;
+// **A panel is a view file** (HC-09, #776): `src/views/<view>.yaml` read through the chrome files, and the registry it is built from.
+pub mod view_host;
+pub mod view_widgets;
 // **Every drawn word is data** (HC-07, #774): `src/words/<area>.yaml`, read through the chrome files.
 pub mod words;
 pub mod workspace;

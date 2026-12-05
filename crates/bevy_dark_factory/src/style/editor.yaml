@@ -146,6 +146,12 @@ rules:
   # The journal, the console and the profile: overlays over the viewport.
   ".chrome-overlay": {gap: !Step 1, padding: !Step 2}
   ".chrome-scroll": {gap: !Step 0}
+  # **The Reload panel's lines** (HC-09, #776): one datum each, drawn in the ink of what became of the file. The tone is the line's own
+  # (`reload_files::Tone`), chosen by `class_by` in `src/views/reload.yaml`, and the colour is the skin's.
+  ".reload-dim": {color: !Skin TextMuted}
+  ".reload-text": {color: !Skin Text}
+  ".reload-accent": {color: !Skin Accent}
+  ".reload-danger": {color: !Skin Danger}
   # A chip's (and a compact list row's) inset: 6 across and a tight step down, so its padding and the gap to its
   # neighbour read as one rhythm. Most of a chip's click target is this padding (Fitts): do not shrink it.
   ".chrome-chip": {padding: {x: !Px 6, y: !Step 0}, radius: !Step 0}

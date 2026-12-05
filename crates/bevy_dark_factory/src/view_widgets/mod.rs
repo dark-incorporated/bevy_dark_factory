@@ -1,0 +1,409 @@
+//! **The editor's furniture, as widgets a view can name** (`docs/design/hot-chrome.md` C5, HC-09, #776).
+//!
+//! `chrome.rs` is the one place the editor's boxes, rows and texts are made, and a view is built from those same makers: each
+//! `chrome::<fn>` that returns a bundle (or the entity commands of one, which are one bundle) is registered as `chrome_<fn>`,
+//! with the arguments the function takes as the node's `props`. A function's colour arguments are `Ink` field names
+//! (`InkName`) and not RGB, so a theme still moves them (`theme_ink`).
+//!
+//! **Not registered, with the reason:**
+//!
+//! - `spacing` returns a concrete component for a node that has a `Role` already; a view states a margin as a style rule.
+//! - `held_box` has no call site outside `chrome.rs`: there is nothing to replace.
+//! - `panel_root` spawns into a dock through `Frame`; its view form is `chrome_panel_root`, a panel's own box
+//!   ([`crate::chrome::panel_bundle`]), and the dock a panel sits in is the `ViewRoot`'s parent (HC-10 moves each panel there).
+//!
+//! **Host widgets** (C5) are the other half of this module: a widget a view cannot say with the registry's catalogue, written in
+//! Rust and kept small by `tests/the_host_widgets_stay_small.rs`. Each is a leaf or a wrapper, names why it exists
+//! ([`HostReason`]) and stays under [`HOST_WIDGET_NODE_BUDGET`].
+
+use bevy::ecs::system::EntityCommands;
+use bevy::prelude::*;
+use bevy_gooey::view::NoProps;
+use bevy_gooey::{Sides, Space, ViewApp as _, ViewCall, ViewRegistry};
+use serde::Deserialize;
+
+use crate::chrome::{self, FieldWidth, Gap, text};
+use crate::command_run::Chords;
+use crate::keys::Live;
+
+/// **Why a widget is written in Rust and not as a view** (C5): one of these closed reasons, or it is a view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostReason {
+    /// It draws what a node tree cannot: a curve, a texture, a meter's needle.
+    Drawn,
+    /// It reads input a node cannot: a drag over a canvas, a text caret.
+    Input,
+    /// It keeps a state one frame to the next that a view's patch would lose.
+    State,
+    /// The data it shows has no stable key, so a `for` cannot keep a row between frames.
+    Unkeyed,
+}
+
+/// **The most nodes a host widget spawns**, counting its own: a leaf is 1 and a wrapper a few. A bigger one is a panel, and a
+/// panel is a view (C5). `tests/the_host_widgets_stay_small.rs` counts each.
+pub const HOST_WIDGET_NODE_BUDGET: usize = 12;
+
+/// **The registry the editor builds views from**: gooey's catalogue, the furniture of `chrome.rs` and a verb per command.
+pub fn register(app: &mut App) {
+    {
+        let mut registry = app.world_mut().get_resource_or_insert_with(ViewRegistry::gooey);
+        furniture(&mut registry);
+    }
+    for command in crate::commands::all() {
+        let verb = command_verb(command.id);
+        app.add_view_verb(&verb, move |_: In<ViewCall>, mut chords: ResMut<Chords>, live: Res<Live>| {
+            chords.queue(&command, *live);
+            Ok(())
+        });
+    }
+}
+
+/// **A command's verb id**: `command_<id>` with the id's dots written `_` (`edit.undo` is `command_edit_undo`).
+pub fn command_verb(id: &str) -> String {
+    format!("{}{}", crate::view_host::COMMAND_VERB_PREFIX, id.replace('.', "_"))
+}
+
+/// A `chrome::Gap`, by name.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum GapName {
+    Tight,
+    Row,
+    Group,
+}
+
+impl From<GapName> for Gap {
+    fn from(name: GapName) -> Self {
+        match name {
+            GapName::Tight => Gap::Tight,
+            GapName::Row => Gap::Row,
+            GapName::Group => Gap::Group,
+        }
+    }
+}
+
+/// An `AlignItems`, by name.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AlignName {
+    Start,
+    End,
+    #[default]
+    Center,
+    Stretch,
+    Baseline,
+}
+
+impl From<AlignName> for AlignItems {
+    fn from(name: AlignName) -> Self {
+        match name {
+            AlignName::Start => AlignItems::FlexStart,
+            AlignName::End => AlignItems::FlexEnd,
+            AlignName::Center => AlignItems::Center,
+            AlignName::Stretch => AlignItems::Stretch,
+            AlignName::Baseline => AlignItems::Baseline,
+        }
+    }
+}
+
+/// A `text::Role`, by name.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RoleName {
+    Title,
+    Tab,
+    #[default]
+    Body,
+    Heading,
+    Label,
+    Control,
+    Hint,
+}
+
+impl From<RoleName> for text::Role {
+    fn from(name: RoleName) -> Self {
+        match name {
+            RoleName::Title => text::TITLE,
+            RoleName::Tab => text::TAB,
+            RoleName::Body => text::BODY,
+            RoleName::Heading => text::HEADING,
+            RoleName::Label => text::LABEL,
+            RoleName::Control => text::CONTROL,
+            RoleName::Hint => text::HINT,
+        }
+    }
+}
+
+/// **A colour of the editor's own ink, by the name of its field** (`chrome::Ink`): read when the node is built, and moved by the
+/// theme afterwards like every other node that holds it.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum InkName {
+    #[default]
+    Text,
+    Dim,
+    Accent,
+    Key,
+    Label,
+    Danger,
+    Muted,
+    RowBg,
+    PanelBg,
+}
+
+impl InkName {
+    fn color(self) -> Color {
+        let ink = chrome::ink();
+        match self {
+            InkName::Text => ink.text,
+            InkName::Dim => ink.dim,
+            InkName::Accent => ink.accent,
+            InkName::Key => ink.key,
+            InkName::Label => ink.label,
+            InkName::Danger => ink.danger,
+            InkName::Muted => ink.muted,
+            InkName::RowBg => ink.row_bg,
+            InkName::PanelBg => ink.panel_bg,
+        }
+    }
+}
+
+/// A `chrome::FieldWidth`, by name.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum FieldWidthName {
+    #[default]
+    Hug,
+    Fill,
+    Number,
+}
+
+impl From<FieldWidthName> for FieldWidth {
+    fn from(name: FieldWidthName) -> Self {
+        match name {
+            FieldWidthName::Hug => FieldWidth::Hug,
+            FieldWidthName::Fill => FieldWidth::Fill,
+            FieldWidthName::Number => FieldWidth::Number,
+        }
+    }
+}
+
+/// A `chrome::Side`, by name.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SideName {
+    Left,
+    Right,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextProps {
+    #[serde(default)]
+    ink: InkName,
+    #[serde(default)]
+    role: RoleName,
+    #[serde(default)]
+    margin: Sides<Space>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RowProps {
+    #[serde(default)]
+    gap: Option<GapName>,
+    #[serde(default)]
+    margin: Sides<Space>,
+    #[serde(default)]
+    align: AlignName,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GapProps {
+    #[serde(default)]
+    gap: Option<GapName>,
+    #[serde(default)]
+    align: AlignName,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndRowProps {
+    #[serde(default)]
+    gap: Option<GapName>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectedProps {
+    #[serde(default)]
+    selected: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SmallBoxProps {
+    class: String,
+    #[serde(default)]
+    border: Sides<f32>,
+    #[serde(default)]
+    edge: InkName,
+    #[serde(default)]
+    shrink: Option<f32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChipProps {
+    #[serde(default)]
+    role: RoleName,
+    #[serde(default)]
+    ink: InkName,
+    #[serde(default = "chip_fill")]
+    fill: InkName,
+    #[serde(default = "chip_border")]
+    border: InkName,
+}
+
+fn chip_fill() -> InkName {
+    InkName::RowBg
+}
+
+fn chip_border() -> InkName {
+    InkName::Muted
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextFieldProps {
+    #[serde(default)]
+    width: FieldWidthName,
+    #[serde(default)]
+    role: RoleName,
+    #[serde(default)]
+    ink: InkName,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RailProps {
+    #[serde(default)]
+    tint: InkName,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PanelProps {
+    side: SideName,
+    width_px: f32,
+    #[serde(default)]
+    full_height: bool,
+    #[serde(default)]
+    hidden: bool,
+}
+
+/// **A text node**: its words in `ink` at `role`'s size, with whatever flow `flow` adds.
+fn the_text(e: &mut EntityCommands, words: &str, props: &TextProps) {
+    e.insert((Text::new(words.to_owned()), TextColor(props.ink.color()), chrome::typed(props.role.into())));
+}
+
+/// **Every `chrome_<fn>` widget.**
+fn furniture(r: &mut ViewRegistry) {
+    r.text_widget("chrome_typed", |e, p: &TextProps, ctx| the_text(e, ctx.text(), p));
+    r.text_widget("chrome_spaced", |e, p: &TextProps, ctx| {
+        the_text(e, ctx.text(), p);
+        e.insert(chrome::spaced(p.margin));
+    });
+    r.text_widget("chrome_text_narrows", |e, p: &TextProps, ctx| {
+        the_text(e, ctx.text(), p);
+        e.insert(chrome::text_narrows());
+    });
+    r.text_widget("chrome_a_name_that_never_breaks_inside_a_word", |e, p: &TextProps, ctx| {
+        the_text(e, ctx.text(), p);
+        e.insert(chrome::a_name_that_never_breaks_inside_a_word());
+    });
+    r.text_widget("chrome_a_count_that_gives_way", |e, p: &TextProps, ctx| {
+        the_text(e, ctx.text(), p);
+        e.insert(chrome::a_count_that_gives_way());
+    });
+    r.text_widget("chrome_text_at_the_rows_end", |e, p: &TextProps, ctx| {
+        the_text(e, ctx.text(), p);
+        e.insert(chrome::text_at_the_rows_end());
+    });
+    r.text_widget("chrome_text_keeps_its_width", |e, p: &TextProps, ctx| {
+        the_text(e, ctx.text(), p);
+        e.insert(chrome::text_keeps_its_width());
+    });
+    r.text_widget("chrome_section", |e, _: &NoProps, ctx| {
+        e.insert(chrome::section_bundle(ctx.text()));
+    });
+    r.text_widget("chrome_fill_text", |e, p: &TextProps, ctx| {
+        e.insert(chrome::fill_text_bundle(ctx.text().to_owned(), p.ink.color(), p.role.into()));
+    });
+    r.text_widget("chrome_chip", |e, p: &ChipProps, ctx| {
+        e.insert(chrome::chip_bundle(ctx.text(), p.fill.color(), p.border.color()));
+        chrome::chip_words(e, p.role.into(), p.ink.color());
+    });
+    r.text_widget("chrome_text_field", |e, p: &TextFieldProps, ctx| {
+        e.insert(chrome::text_field_box(p.width.into()));
+        let (words, ink, role) = (ctx.text().to_owned(), p.ink.color(), p.role);
+        e.with_children(|field| {
+            field.spawn((Text::new(words), TextColor(ink), chrome::typed(role.into())));
+        });
+    });
+    r.widget("chrome_spaced_row", |e, p: &RowProps, _| {
+        e.insert(chrome::gapped_row_bundle(None, p.margin, p.align.into()));
+    });
+    r.widget("chrome_gapped_row", |e, p: &RowProps, _| {
+        e.insert(chrome::gapped_row_bundle(p.gap.map(Gap::from), p.margin, p.align.into()));
+    });
+    r.widget("chrome_wrapping_row", |e, p: &RowProps, _| {
+        e.insert(chrome::wrapping_row_bundle(p.gap.map(Gap::from), p.margin, p.align.into()));
+    });
+    r.widget("chrome_rigid_row", |e, p: &GapProps, _| {
+        e.insert(chrome::rigid_row_bundle(p.gap.map(Gap::from), p.align.into()));
+    });
+    r.widget("chrome_end_row", |e, p: &EndRowProps, _| {
+        e.insert(chrome::end_row_bundle(p.gap.map(Gap::from)));
+    });
+    r.widget("chrome_scroll_list", |e, _: &NoProps, _| {
+        e.insert(chrome::scroll_list_bundle());
+    });
+    r.widget("chrome_small_box", |e, p: &SmallBoxProps, _| {
+        e.insert(chrome::small_box(&p.class, p.border, p.edge.color(), p.shrink));
+    });
+    r.widget("chrome_list_row", |e, p: &SelectedProps, _| {
+        e.insert(chrome::list_row_bundle());
+        if p.selected {
+            e.insert(bevy::ui::Selected);
+        }
+    });
+    r.widget("chrome_quiet_row", |e, p: &SelectedProps, _| {
+        e.insert(chrome::quiet_row_shape());
+        if p.selected {
+            e.insert(bevy::ui::Selected);
+        }
+    });
+    r.widget("chrome_quiet_row_shape", |e, _: &NoProps, _| {
+        e.insert(chrome::quiet_row_shape());
+    });
+    r.widget("chrome_clipped_one_line", |e, _: &NoProps, _| {
+        e.insert(chrome::clipped_one_line());
+    });
+    r.widget("chrome_severity_rail", |e, p: &RailProps, _| {
+        e.insert(chrome::severity_rail_bundle(p.tint.color()));
+    });
+    r.text_widget("chrome_panel_root", |e, p: &PanelProps, ctx| {
+        let side = match p.side {
+            SideName::Left => chrome::Side::Left,
+            SideName::Right => chrome::Side::Right,
+        };
+        e.insert(chrome::panel_bundle(side, p.width_px, p.full_height, ctx.text()));
+        if p.hidden {
+            e.insert(bevy_gooey::ShownFollow::closed());
+        } else {
+            e.insert(bevy_gooey::ShownFollow);
+        }
+    });
+}

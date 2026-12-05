@@ -1813,7 +1813,7 @@ struct NotesList;
 ///
 /// `pub` since UI-61 (#247): the panel is a `bevy_gooey` dock panel now, so the column the lines go in
 /// is spawned by `ui::register_the_shell_panels` — a different module, on a different path.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct ReloadList;
 
 /// **The Reload panel itself** (UI-61, #247): the page gooey's bottom dock builds, so a test can say
@@ -3406,6 +3406,14 @@ impl Plugin for EditorPlugin {
             // Shared by both tabs' lists, so it is registered once here rather than by whichever
             // plugin happens to build first.
             .init_resource::<crate::filter::Filters>();
+        // **The Reload panel is a view** (HC-09, #776): `src/views/reload.yaml` draws the lines `refresh_reload_list` decides, read through the `reload_rows` source.
+        {
+            use crate::view_host::ViewHostAppExt as _;
+            use bevy_gooey::ViewApp as _;
+            crate::view_host::ensure(app);
+            app.init_resource::<ReloadLines>().view_mark::<ReloadList>("reload_list");
+            app.add_view_source("reload_rows", reload_rows);
+        }
         app.add_plugins(crate::snip::SnipPlugin);
 
         // **The filter box works on every door**, so it is registered above the gate below.
@@ -7721,6 +7729,31 @@ struct ReloadShown {
     drawn: bool,
 }
 
+/// **The lines the Reload panel's view draws** (HC-09, #776): what `refresh_reload_list` decided, one `(text, tone)` per line.
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct ReloadLines(pub Vec<(String, crate::reload_files::Tone)>);
+
+/// **The `reload_rows` source**: `{ "lines": [{ "n": 0, "text": "...", "tone": "dim" }] }`. `n` is the line's place, the `for`'s key: a line
+/// that moves is patched in place, one that is new is spawned.
+fn reload_rows(lines: Res<ReloadLines>) -> serde_json::Value {
+    use crate::reload_files::Tone;
+    let rows: Vec<serde_json::Value> = lines
+        .0
+        .iter()
+        .enumerate()
+        .map(|(n, (text, tone))| {
+            let tone = match tone {
+                Tone::Dim => "dim",
+                Tone::Text => "text",
+                Tone::Accent => "accent",
+                Tone::Danger => "danger",
+            };
+            serde_json::json!({ "n": n, "text": text, "tone": tone })
+        })
+        .collect();
+    serde_json::json!({ "lines": rows })
+}
+
 /// **Whether the Reload panel has anything to report** (#662), for
 /// `shell_view::give_the_bottom_dock_its_room` (a private system) to fold the strip when it does not.
 ///
@@ -7747,13 +7780,13 @@ impl ReloadNews {
 /// second.
 #[allow(clippy::too_many_arguments)]
 fn refresh_reload_list(
-    mut commands: Commands,
+    mut lines: ResMut<ReloadLines>,
     time: Res<Time>,
     project: Option<Res<Project>>,
     game: Option<Res<crate::live::LiveGame>>,
     reloads: Option<Res<crate::live::EditorReloads>>,
     live: Option<Res<crate::live::LiveWrite>>,
-    lists: Query<Entity, With<ReloadList>>,
+    lists: Query<(), With<ReloadList>>,
     mut news: Option<ResMut<ReloadNews>>,
     mut outside: Option<ResMut<crate::project_index::OutsideFiles>>,
     mut local: Local<ReloadShown>,
@@ -7816,21 +7849,7 @@ fn refresh_reload_list(
     if *drawn && *shown == now {
         return;
     }
-    for list in &lists {
-        commands.entity(list).despawn_related::<Children>();
-        commands.entity(list).with_children(|p| {
-            for (line, tone) in &now {
-                let colour = match tone {
-                    Tone::Dim => crate::chrome::ink().dim,
-                    Tone::Text => crate::chrome::ink().text,
-                    Tone::Accent => crate::chrome::ink().accent,
-                    Tone::Danger => crate::chrome::ink().danger,
-                };
-                let size = if *tone == Tone::Dim { crate::chrome::text::LABEL } else { crate::chrome::text::BODY };
-                p.spawn((Text::new(line.clone()), TextColor(colour), crate::chrome::typed(size)));
-            }
-        });
-    }
+    lines.0.clone_from(&now);
     *shown = now;
     *drawn = true;
 }

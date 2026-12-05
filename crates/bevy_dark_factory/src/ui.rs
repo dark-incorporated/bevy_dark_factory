@@ -115,6 +115,12 @@ impl Plugin for EditorUiPlugin {
         if !app.is_plugin_added::<GooeyNavPlugin>() {
             app.add_plugins(GooeyNavPlugin);
         }
+        // **The panels that are views** (HC-09, #776): `src/views/<view>.yaml` through the chrome files, with the reload panel's tab a word.
+        {
+            use crate::words::WordsAppExt as _;
+            crate::view_host::ensure(app);
+            app.require_words(&[RELOAD_TITLE]);
+        }
         // **The settings screen** (UI-71, #249): Cmd/Ctrl+, over any screen.
         app.add_plugins((crate::settings_screen::SettingsScreenPlugin, crate::project_config::ProjectConfigPlugin, crate::keymap_screen::KeymapScreenPlugin));
         // **The editor's own style sheet, live** (`crate::style`): the compiled sheet is the running skin until the
@@ -327,7 +333,10 @@ fn clear_stale_rails(rails: Query<(Entity, &ChildOf), With<SelectedRail>>, selec
 /// are one datum each and a full step reads as separate paragraphs (UI-61, #247).
 pub const RELOAD_ROW_GAP: f32 = 0.5;
 
-fn register_the_shell_panels(mut registry: ResMut<bevy_gooey::PanelRegistry>) {
+/// **The reload panel's tab**: a word (`src/words/reload.yaml`), because the panel is a view and its title is the one string it draws outside it.
+pub const RELOAD_TITLE: crate::words::Word = crate::words::Word("reload.title");
+
+fn register_the_shell_panels(mut registry: ResMut<bevy_gooey::PanelRegistry>, words: Res<crate::words::Words>) {
     for (id, title) in [
         ("inspector", "INSPECTOR"),
         ("viewport", "VIEWPORT"),
@@ -342,15 +351,14 @@ fn register_the_shell_panels(mut registry: ResMut<bevy_gooey::PanelRegistry>) {
     //
     // The four above are placeholders: the editor draws those regions itself, so their pages are empty
     // by design. This one is a real panel — gooey's dock builds it, gooey's tab names it and gooey's
-    // body sizes it — and `editor::refresh_reload_list` fills the column it spawns with what became of
-    // each file's latest edit. The lines keep the editor's ink because gooey has no per-severity text
-    // role (its `Role::Tone` is a fill): the *panel* is the crate's, and that is what this issue asks.
-    registry.register("reload", "RELOAD", |c| {
+    // body sizes it — and `src/views/reload.yaml` is the column it mounts (HC-09, #776): a line for each file with news, drawn from what
+    // `editor::refresh_reload_list` decided. Each line's ink is the skin's, chosen by its tone through the sheet's `.reload-*` rules.
+    registry.register("reload", words.text(RELOAD_TITLE), |c| {
         c.insert((
             bevy_gooey::DockPanel("reload".to_owned()),
             crate::editor::ReloadPanel,
-        ))
-        .with_child((bevy_gooey::column(RELOAD_ROW_GAP), crate::editor::ReloadList));
+            bevy_gooey::ViewRoot { view: "reload".to_owned() },
+        ));
     });
 }
 
