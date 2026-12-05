@@ -1016,7 +1016,7 @@ fn register_the_view(app: &mut App) {
     crate::update::ensure_the_view(app);
 }
 
-/// The registration of [`register_the_view`], once, from whichever plugin comes first.
+/// The registration of `register_the_view`, once, from whichever plugin comes first.
 pub struct LauncherViewPlugin;
 
 impl Plugin for LauncherViewPlugin {
