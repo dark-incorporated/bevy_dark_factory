@@ -798,6 +798,12 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // open; a door change redraws from the same words.
     ("bevy_dark_factory::words::Words", Ownership::Session),
     ("bevy_dark_factory::words::RequiredWords", Ownership::Session),
+    // **`Session`: what the view host decided about each view file** (`crate::view_host`, HC-09, #776): the revision each verdict was
+    // made on and the file in use, the same kind of fact as the chrome verdicts, so the process's whichever door is open.
+    ("bevy_dark_factory::view_host::ViewHost", Ownership::Session),
+    // **`Session`: the lines the Reload panel's view draws** (`crate::editor`, HC-09, #776): decided from `EditorReloads`, which is
+    // `Session`, and redecided every frame the panel is open.
+    ("bevy_dark_factory::editor::ReloadLines", Ownership::Session),
     // **`Session`**: which seed the running skin derives from, and the pairs the last refused one named (#754). The
     // sheet is the process's look, whichever door is open, and a door change rebuilds panels under the same skin.
     ("bevy_dark_factory::style::SeedState", Ownership::Session),
