@@ -1,0 +1,61 @@
+version: 1
+# The Sound workspace's panel (NV-08, #385; HC-31, #798): the audio table, or the sentence that says this build has none.
+# With `bevy_siren` the AUDIO section is a view of its own (`audio_panel.yaml`) and the SEMANTIC section is the semantic panel's, each in a slot a mark
+# names and filled the frame the slot is built; without it the heading, the sentence and the cue list stand here. One cue list, not two (2026-11-23
+# review, finding 2): with the crate the audio panel draws the cues and marks the one Audition plays, and a second list would be the same names with a
+# second selection.
+root:
+  widget: chrome_panel_root
+  id: panel
+  mark: [sound_panel_root]
+  props: {side: left, width_px: 380.0, full_height: true}
+  text: !Word workspace_panels.inspector
+  children:
+    # The title row: the heading and the "?" that opens the guide page the heading points at (`help.rs`). A row of the view's own, so nothing moves the
+    # heading out of it afterwards (`view_widgets/world.rs`).
+    - widget: chrome_gapped_row
+      id: title_row
+      props: {gap: tight, align: center, margin: {bottom: {Step: 1}}}
+      children:
+        - {widget: chrome_typed, id: title, mark: [agent_wraps_anywhere], props: {ink: text, role: title}, text: !Word workspace_panels.inspector}
+        - {widget: world_help, id: help, text: !Word workspace_panels.inspector}
+    # FOLLOW-OK: a stack of sections, not a list the arrows walk; the scroll exists for HEIGHT, as the World panel's does. The semantic panel's three lists
+    # (bevy_siren#32) are taller than the window at 1280x720, so without it their last rows would be unreachable.
+    - widget: chrome_scroll_list
+      id: scroll
+      mark: [sound_panel_pane]
+      children:
+        - widget: column
+          id: block
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: column, id: audio, class: chrome-gap-tight, when: sound_panel_state.audio, mark: [sound_panel_audio_slot], props: {gap: 0.0}}
+            - {widget: column, id: semantic, class: chrome-gap-tight, when: sound_panel_state.audio, mark: [sound_panel_semantic_slot], props: {gap: 0.0}}
+            - widget: column
+              id: no_audio
+              class: chrome-gap-tight
+              when: sound_panel_state.no_audio
+              props: {gap: 0.0}
+              children:
+                - {widget: chrome_section, id: heading, text: !Word workspace_panels.audio}
+                - {widget: label, id: sentence, text: !Bind sound_panel_state.no_audio_text}
+                - {widget: chrome_typed, id: hint, mark: [agent_wraps_anywhere], props: {ink: dim, role: body}, text: !Bind sound_panel_state.cues_hint}
+                - widget: column
+                  id: cue_list
+                  class: chrome-gap-tight
+                  mark: [world_lists_cues]
+                  props: {gap: 0.0}
+                  for: common_cues.rows
+                  key: item.n
+                  children:
+                    - {widget: chrome_typed, id: cue_row, mark: [agent_wraps_anywhere], props: {ink: text, role: body}, text: !Bind item.text}
+                - widget: column
+                  id: cue_uses
+                  class: chrome-gap-tight
+                  mark: [world_lists_cue_uses]
+                  props: {gap: 0.0}
+                  for: common_cue_uses.rows
+                  key: item.n
+                  children:
+                    - {widget: chrome_typed, id: use_row, mark: [agent_wraps_anywhere], props: {ink: text, role: body}, text: !Bind item.text}

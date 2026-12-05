@@ -141,6 +141,7 @@ metrics:
     loading.spinner_after_s: 1.0    # a project that opens within this shows nothing: it is never flashed
     loading.progress_after_s: 10.0  # from here the loading screen shows a percent-done bar
     loading.settle_cap_s: 10.0      # the most the "Preparing the view" band stays after the editor is entered, whatever the frames do
+    environment.clock_walk_s: 1.0   # seconds an edit of the clock's hour alone takes to walk there (the sky's exposure adapts over 1.5 s, so a step would flash it)
 
 # Class rules, like CSS: `".selector": {property: value}`. A step (`!Step n`) is the skin's `spacing` scale
 # (`[3, 5, 12, 16, 20, 24]`), so a theme or an interface size moves it; `!Px` is a literal off the scale.

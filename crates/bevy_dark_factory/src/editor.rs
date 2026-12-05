@@ -3215,15 +3215,13 @@ impl Plugin for EditorPlugin {
         #[cfg(feature = "bevy_lights")]
         app.add_plugins(crate::light_view::LightViewPlugin).add_observer(crate::ops_pool::on_pool_click);
         // **The audio panel (S-01):** `bevy_siren`'s own plugins, never `AudioPlugin` (the editor's
-        // `DefaultPlugins` has it and a second add panics), plus this crate's panel state and its observers.
+        // `DefaultPlugins` has it and a second add panics), plus this crate's panel state and its file reader. Its Audition button is a verb of
+        // `AudioPanelPlugin`, and the ENVIRONMENT buttons are a verb of `EnvironmentViewPlugin` (`WorkspacePanelsPlugin` adds it): a view's button runs a verb, not a global observer.
         #[cfg(feature = "bevy_siren")]
         app.add_plugins(bevy_siren::SirenPlugins)
             .init_resource::<crate::audio_panel::AudioPanel>()
             .init_resource::<crate::semantic_panel::SemanticPanel>()
-            .add_observer(crate::audio_panel::on_audition)
             .add_systems(Update, crate::audio_panel::read_audio);
-        #[cfg(feature = "bevy_elements")]
-        app.add_observer(on_environment_click);
         // **A family crate's own settings, as a panel** (UI-57, #243): gooey's reflect inspector over a
         // view of `family/bevy_elements.yaml`, an edit dispatched as `family_set`.
         #[cfg(feature = "bevy_elements")]
@@ -6024,46 +6022,6 @@ fn on_family_field_click(
     state.status.note(
         "family setting: `<crate> <field> <value>`, Enter to write it, Esc to leave it alone".to_owned(),
     );
-}
-
-#[cfg(feature = "bevy_elements")]
-/// **Environment buttons** (#98): the clock buttons set [`crate::environment::ClockScrub`] (no file, no
-/// undo); the weather buttons dispatch `family_set`, so each is one undo step.
-fn on_environment_click(
-    activate: On<Activate>,
-    actions: Query<&crate::environment::EnvAction>,
-    project: Option<Res<Project>>,
-    scrub: Option<ResMut<crate::environment::ClockScrub>>,
-    state: Option<ResMut<EditorState>>,
-) {
-    // `Option`, because this is a GLOBAL observer: see [`on_size_field_click`].
-    let (Some(mut scrub), Some(mut state)) = (scrub, state) else {
-        return;
-    };
-    let Ok(action) = actions.get(activate.entity) else {
-        return;
-    };
-    use crate::environment::EnvAction;
-    match *action {
-        EnvAction::Scrub(hour) => scrub.set(hour),
-        EnvAction::ReleaseClock => scrub.release(),
-        other => {
-            let params = other.family_params().expect("weather actions write the file");
-            let mut ctx = crate::ops::Ctx {
-                project: project.as_deref().cloned(),
-                source: crate::ops::Source::Human,
-                session: crate::ops::session_id(),
-                ..crate::ops::Ctx::default()
-            };
-            match crate::ops::dispatch(&mut ctx, "family_set", &params) {
-                Ok(crate::ops::Applied::Done { outcome, operation_id, .. }) => {
-                    state.status.note(outcome.summary.clone());
-                    state.record(Undo::Logged { line: operation_id, phrase: outcome.summary, agent: false });
-                }
-                Ok(crate::ops::Applied::Refused(e)) | Err(e) => state.status.problem(e.0),
-            }
-        }
-    }
 }
 
 /// **Play and Stop** (#97): dispatch `play` at the editor camera's position, or `play_stop`.

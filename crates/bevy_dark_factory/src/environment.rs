@@ -21,7 +21,12 @@ use bevy_elements::{
 };
 use serde::{Deserialize, Serialize};
 
+use bevy_gooey::{ViewApp as _, ViewCall};
+
+use crate::editor::EditorState;
 use crate::family_host::FamilySettings;
+use crate::project::Project;
+use crate::style::timing;
 use crate::terrain_view::TerrainView;
 
 /// The crate this settings file belongs to, as `family.yaml` names it.
@@ -339,7 +344,7 @@ pub struct ClockRamp {
 }
 
 impl ClockRamp {
-    /// **Hours a settings edit walks over.** A quarter of the crate's exposure time constant would
+    /// **Hours a settings edit walks in [`CLOCK_WALK`](crate::workspace_panels::CLOCK_WALK) seconds.** A quarter of the crate's exposure time constant would
     /// overshoot; twice it is long enough that the adaptation never sees a step, and short enough that
     /// a person does not wait for their own edit.
     pub const WALK: f64 = 3.0;
@@ -366,7 +371,7 @@ impl ClockRamp {
         if self.left == 0.0 {
             return (clock, true);
         }
-        let per_second = Self::WALK / 1.0; // the walk takes a second
+        let per_second = Self::WALK / f64::from(timing(crate::workspace_panels::CLOCK_WALK));
         let want = (per_second * f64::from(dt.max(0.0))).min(self.left.abs()) * self.left.signum();
         self.left -= want;
         let hour = (clock + want).rem_euclid(24.0);
@@ -418,9 +423,9 @@ pub fn scrub_clock(scrub: Res<ClockScrub>, clock: Option<ResMut<WorldClock>>) {
     }
 }
 
-/// **One button of the Environment panel** (#98). The clock buttons are camera-style state
+/// **One button of the Environment panel** (#98), by the name the view says it in (`src/views/environment.yaml`). The clock buttons are camera-style state
 /// ([`ClockScrub`]); the weather buttons are `family_set` operations, one undo step each.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 pub enum EnvAction {
     /// Hold the preview's clock at this hour of day.
     Scrub(f64),
@@ -437,7 +442,7 @@ pub enum EnvAction {
 }
 
 /// The crate's climate constructors the panel offers.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 pub enum ClimatePreset {
     Temperate,
     Alpine,
@@ -447,12 +452,13 @@ pub enum ClimatePreset {
 }
 
 impl ClimatePreset {
+    /// The presets the climate row offers, each with the word that labels its button (`words/environment.yaml`).
     pub const ALL: [(ClimatePreset, &'static str); 5] = [
-        (ClimatePreset::Temperate, "Temperate"),
-        (ClimatePreset::Alpine, "Alpine"),
-        (ClimatePreset::Desert, "Desert"),
-        (ClimatePreset::Tropical, "Tropical"),
-        (ClimatePreset::Tundra, "Tundra"),
+        (ClimatePreset::Temperate, "environment.climate_temperate"),
+        (ClimatePreset::Alpine, "environment.climate_alpine"),
+        (ClimatePreset::Desert, "environment.climate_desert"),
+        (ClimatePreset::Tropical, "environment.climate_tropical"),
+        (ClimatePreset::Tundra, "environment.climate_tundra"),
     ];
 
     pub fn climate(self) -> Climate {
@@ -467,11 +473,13 @@ impl ClimatePreset {
 }
 
 impl EnvAction {
-    /// Hours the scrubber offers: dawn, noon, dusk and night.
-    pub const HOURS: [(f64, &'static str); 4] = [(6.0, "6:00"), (12.0, "12:00"), (18.5, "18:30"), (23.0, "23:00")];
-
-    /// Months the season row offers: the four solstice/equinox months.
-    pub const SEASONS: [(u8, &'static str); 4] = [(3, "Spring"), (6, "Summer"), (9, "Autumn"), (12, "Winter")];
+    /// Months the season row offers: the four solstice/equinox months, each with the word that labels its button (`words/environment.yaml`).
+    pub const SEASONS: [(u8, &'static str); 4] = [
+        (3, "environment.season_spring"),
+        (6, "environment.season_summer"),
+        (9, "environment.season_autumn"),
+        (12, "environment.season_winter"),
+    ];
 
     /// The `family_set` params this action writes, or `None` for the camera-style clock buttons.
     pub fn family_params(self) -> Option<serde_json::Value> {
@@ -489,35 +497,44 @@ impl EnvAction {
     }
 }
 
-/// The ENVIRONMENT section of the controls panel.
-pub fn spawn_section(s: &mut ChildSpawnerCommands) {
-    use crate::chrome::{Gap, section};
-    section(s, "ENVIRONMENT");
-    let row = |s: &mut ChildSpawnerCommands, items: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
-        crate::chrome::wrapping_row(s, Some(Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Stretch).with_children(|r| items(r));
-    };
-    row(s, &mut |r| {
-        for (hour, label) in EnvAction::HOURS {
-            r.spawn((bevy_gooey::button(label), EnvAction::Scrub(hour)));
+/// **The view of the ENVIRONMENT section** (`src/views/environment.yaml`): the verb a button of it runs.
+pub struct EnvironmentViewPlugin;
+
+impl Plugin for EnvironmentViewPlugin {
+    fn build(&self, app: &mut App) {
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        // The delay the walk reads, `workspace_panels::CLOCK_WALK`, is required by the panels' plugin, which every build has.
+        app.add_view_verb("environment_act", act);
+    }
+}
+
+/// **A button of the ENVIRONMENT section was pressed** (#98): the clock buttons set [`ClockScrub`] (no file, no undo); the weather, season and climate
+/// buttons dispatch `family_set`, so each is one undo step. The button's action is its `with.action`, [`EnvAction`] by its serde name.
+fn act(call: In<ViewCall>, project: Option<Res<Project>>, mut scrub: ResMut<ClockScrub>, mut state: ResMut<EditorState>) -> Result<(), String> {
+    let action = call.0.args.get("action").cloned().ok_or("the button carried no action")?;
+    let action: EnvAction = serde_json::from_value(action).map_err(|e| format!("the button's action is not one of the environment's: {e}"))?;
+    match action {
+        EnvAction::Scrub(hour) => scrub.set(hour),
+        EnvAction::ReleaseClock => scrub.release(),
+        other => {
+            let params = other.family_params().ok_or("the action writes no file and holds no clock")?;
+            let mut ctx = crate::ops::Ctx {
+                project: project.as_deref().cloned(),
+                source: crate::ops::Source::Human,
+                session: crate::ops::session_id(),
+                ..crate::ops::Ctx::default()
+            };
+            match crate::ops::dispatch(&mut ctx, "family_set", &params) {
+                Ok(crate::ops::Applied::Done { outcome, operation_id, .. }) => {
+                    state.status.note(outcome.summary.clone());
+                    state.record_logged(operation_id, outcome.summary, false);
+                }
+                Ok(crate::ops::Applied::Refused(e)) | Err(e) => state.status.problem(e.0),
+            }
         }
-        r.spawn((bevy_gooey::button("Run"), EnvAction::ReleaseClock));
-    });
-    row(s, &mut |r| {
-        for (preset, label) in [(WeatherPreset::Clear, "Clear"), (WeatherPreset::Fog, "Fog"), (WeatherPreset::Rain, "Rain")] {
-            r.spawn((bevy_gooey::button(label), EnvAction::Force(preset)));
-        }
-        r.spawn((bevy_gooey::button("Release"), EnvAction::ReleaseWeather));
-    });
-    row(s, &mut |r| {
-        for (month, label) in EnvAction::SEASONS {
-            r.spawn((bevy_gooey::button(label), EnvAction::Month(month)));
-        }
-    });
-    row(s, &mut |r| {
-        for (preset, label) in ClimatePreset::ALL {
-            r.spawn((bevy_gooey::button(label), EnvAction::Climate(preset)));
-        }
-    });
+    }
+    Ok(())
 }
 
 type WorldCamera = (Entity, Has<bevy_elements::ElementsCamera>, &'static mut Camera);

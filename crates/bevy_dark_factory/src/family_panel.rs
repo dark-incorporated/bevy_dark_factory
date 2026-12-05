@@ -91,16 +91,22 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::reflect::ReflectComponent;
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 use bevy::reflect::{GetPath, PartialReflect, ReflectRef};
 use bevy_elements::{EnvironmentSetup, SurfaceSetup, TerrainSetup};
-use bevy_gooey::{InspectTarget, Inspector, InspectorChange};
+use bevy_gooey::{InspectTarget, Inspector, InspectorChange, ViewApp as _, ViewRoot, ViewSet};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::editor::{EditorState, MapControlsPane};
 use crate::environment::{ClockScrub, ElementsSettings};
 use crate::family_host::FamilySettings;
 use crate::project::Project;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words};
 
 /// The crate whose settings this panel can build fields from: the one settings type this build holds.
 pub const CRATE: &str = crate::environment::CRATE;
@@ -224,8 +230,9 @@ impl FamilyPanel {
     }
 }
 
-/// **The block in the INSPECTOR panel**: a heading and, under it, the crate's fields or its file's YAML text.
-#[derive(Component)]
+/// **The block in the INSPECTOR panel**: a heading and, under it, the crate's fields or its file's YAML text. The mark of the block's node
+/// (`src/views/family_panel.yaml`), set from the block the source says.
+#[derive(Component, Debug, Clone, Deserialize)]
 pub struct FamilyBlock {
     /// The crate the block draws.
     pub krate: String,
@@ -236,21 +243,51 @@ pub struct FamilyBlock {
 
 /// **gooey's reflect inspector over one of a crate's settings resources.** An edit made in it arrives as
 /// an `InspectorChange` on this entity.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct FamilyWidget;
 
-/// **The settings file of a crate this build has no fields for, as it is shown**: one `Text` under that
-/// crate's heading, carrying the crate whose text it is so `mirror_the_blocks` can keep it current.
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+/// **The node that becomes gooey's inspector over the `root`th of a crate's settings resources** (`FamilyRoots::of(krate)`, in the order they were added).
+/// A view cannot name a resource, so the leaf is a node the view marks with the crate and the place, and the inspector is put on it the frame the mark lands:
+/// the one host-side half of the panel, a single leaf, which draws what reflection finds and holds no words of its own.
+#[derive(Component, Debug, Clone, Deserialize)]
+#[component(on_add = become_the_inspector)]
+pub struct FamilyInspector {
+    /// The crate whose resource it draws.
+    pub krate: String,
+    /// The resource's place among the crate's.
+    pub root: usize,
+}
+
+fn become_the_inspector(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    let Some(FamilyInspector { krate, root }) = world.get::<FamilyInspector>(entity).cloned() else { return };
+    let Some(target) = world.get_resource::<FamilyRoots>().and_then(|roots| roots.of(&krate).nth(root).map(|r| r.target)) else {
+        warn!("the panel has no resource number {root} for {krate}'s block");
+        return;
+    };
+    world.commands().entity(entity).insert((FamilyWidget, Name::new(format!("family inspector {krate}")), bevy_gooey::inspector(target)));
+}
+
+/// **The settings file of a crate this build has no fields for, as it is shown**: one text under that
+/// crate's heading, carrying the crate whose text it is.
+#[derive(Component, Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct FamilyFile {
     /// The crate the text is read from.
     pub krate: String,
 }
 
+/// The view the blocks are drawn from (`src/views/family_panel.yaml`).
+const VIEW: &str = "family_panel";
+
+/// What the panel says in Rust: the note an edit of the hour makes, and the one a field with no value makes.
+const PREVIEW_AT: Word = Word("family_panel.preview_at(hour)");
+const NO_VALUE: Word = Word("family_panel.no_value(path)");
+
 pub struct FamilyPanelPlugin;
 
 impl Plugin for FamilyPanelPlugin {
     fn build(&self, app: &mut App) {
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
         // **Registered here too**, not only by `bevy_elements`' own plugin: gooey draws a resource it can
         // find in the type registry, and the panel must not depend on which plugin was added first.
         app.register_type::<EnvironmentSetup>()
@@ -258,7 +295,11 @@ impl Plugin for FamilyPanelPlugin {
             .register_type::<TerrainSetup>()
             .init_resource::<FamilyPanel>()
             .init_resource::<FamilyRoots>()
-            .add_systems(Update, (read_the_files, mirror_the_blocks).chain())
+            .view_data_mark::<FamilyBlock>("family_panel_block")
+            .view_data_mark::<FamilyInspector>("family_panel_inspector")
+            .view_data_mark::<FamilyFile>("family_panel_file")
+            .add_view_source("family_panel_state", blocks_source)
+            .add_systems(Update, (read_the_files, mount_the_blocks).chain().after(crate::view_host::sync_views).before(ViewSet::Bind))
             .add_observer(an_edit_is_the_operation);
         let mut roots = app.world_mut().resource_mut::<FamilyRoots>();
         roots.add(
@@ -455,81 +496,67 @@ fn read_the_files(
     panel.text = text;
 }
 
-/// **A block per crate, in the Map door's INSPECTOR panel**, and out again when the crate goes.
+/// **What the view draws: a block per crate**, in the order the project lists them, each with its heading and either the crate's inspectors or its file.
 ///
-/// Spawned on demand and never kept hidden: a gooey inspector is a set of entities, and its number rows
-/// carry `TextHint`, which is how this editor's screens find "the one search box" (`outliner.rs` says the
-/// same of its tree and its search field).
+/// A gooey inspector is a set of entities, and its number rows carry `TextHint`, which is how this editor's screens find "the one search box"
+/// (`outliner.rs` says the same of its tree and its search field): a block is spawned only for a crate the project lists, and goes when the crate does.
 ///
-/// **A block whose crate has no fields shows the settings text, and is rewritten when that text moves.**
-/// It is one `Text` ([`FamilyFile`]) rather than a spawn-and-despawn, because the text under a heading
-/// that stays put is what a person is watching: the first cut wrote it once at spawn, so a `family_set`
-/// line left the block showing the settings from before the edit. The write is compared first, which is
-/// `no_system_writes_every_frame.rs`'s rule and the reason a settled panel costs nothing.
-fn mirror_the_blocks(
-    panel: Res<FamilyPanel>,
-    roots: Res<FamilyRoots>,
-    panes: Query<Entity, With<MapControlsPane>>,
-    blocks: Query<(Entity, &FamilyBlock)>,
-    files: Query<(Entity, &FamilyFile)>,
-    mut texts: Query<&mut Text>,
+/// **A block whose crate has no fields shows the settings text, and it follows its file.** It is one text ([`FamilyFile`]) under a heading that stays
+/// put, because that is what a person is watching: the first cut wrote it once at spawn, so a `family_set` line left the block showing the settings from
+/// before the edit. The view patches the text in place when it changes, and a settled panel writes nothing (`no_system_writes_every_frame.rs`).
+///
+/// **A block is kept by its crate and how it is drawn** (`key`): a crate whose file stops reading is drawn the other way, as its own block.
+fn blocks_source(panel: Res<FamilyPanel>, roots: Res<FamilyRoots>) -> Value {
+    let blocks: Vec<Value> = panel
+        .crates()
+        .map(|krate| {
+            let fields = panel.has_fields(krate);
+            let inspectors: Vec<Value> = if fields {
+                roots.of(krate).enumerate().map(|(root, _)| json!({ "key": root, "inspector": { "krate": krate, "root": root } })).collect()
+            } else {
+                Vec::new()
+            };
+            json!({
+                "key": format!("{krate}:{}", if fields { "fields" } else { "file" }),
+                "heading": krate.to_uppercase(),
+                "block": { "krate": krate, "fields": fields },
+                "fields": fields,
+                "inspectors": inspectors,
+                "plain": !fields,
+                "file": { "krate": krate },
+                "text": panel.text_of(krate).unwrap_or_default(),
+            })
+        })
+        .collect();
+    json!({ "blocks": blocks })
+}
+
+/// **The mount of the blocks' view**, at the foot of the Map door's INSPECTOR.
+#[derive(Component, Default)]
+struct FamilyMount;
+
+/// **The blocks' view is mounted at the end of the Map door's pane while the project lists a crate**, and goes when none is listed. At the end of the
+/// panel, not above what is selected: the pose inspector and the outliner are about the piece in hand, which is what a person looked at first. A pane
+/// that is spawned again takes its mount with it and is given another here.
+fn mount_the_blocks(
     mut commands: Commands,
+    panel: Res<FamilyPanel>,
+    panes: Query<Entity, With<MapControlsPane>>,
+    mounts: Query<(Entity, &ChildOf), With<FamilyMount>>,
 ) {
     let Ok(pane) = panes.single() else { return };
-    // The crates the panel draws, in its own order, and whether each is drawn as fields or as its file.
-    let wanted: Vec<(&str, bool)> = panel.crates().map(|k| (k, panel.has_fields(k))).collect();
-    for (block, drawn) in &blocks {
-        if !wanted.iter().any(|(krate, fields)| *krate == drawn.krate && *fields == drawn.fields) {
-            commands.entity(block).despawn();
+    let wanted = panel.crates().next().is_some();
+    let mounted = mounts.iter().any(|(_, parent)| parent.parent() == pane);
+    match (wanted, mounted) {
+        (true, false) => {
+            commands.spawn((ViewRoot { view: VIEW.to_owned() }, FamilyMount, Name::new("family blocks"), crate::view_widgets::block_mount(), ChildOf(pane)));
         }
-    }
-    // **The text of a crate with no fields follows its file.** Its block stays where it is; only the
-    // settings under the heading change. Compared before written, so a settled panel writes nothing.
-    for (entity, file) in &files {
-        let Some(want) = panel.text_of(&file.krate) else { continue };
-        if let Ok(mut text) = texts.get_mut(entity)
-            && text.0 != want
-        {
-            text.0 = want.to_owned();
+        (false, true) => {
+            for (mount, _) in &mounts {
+                commands.entity(mount).despawn();
+            }
         }
-    }
-    for (krate, fields) in &wanted {
-        let name = (*krate).to_owned();
-        if blocks.iter().any(|(_, b)| b.krate == *krate && b.fields == *fields) {
-            continue;
-        }
-        let targets: Vec<InspectTarget> = if *fields { roots.of(krate).map(|r| r.target).collect() } else { Vec::new() };
-        let file_text = if *fields { None } else { panel.text_of(krate).map(str::to_owned) };
-        let block = commands
-            .spawn((
-                FamilyBlock { krate: name.clone(), fields: *fields },
-                Name::new(format!("family block {name}")),
-                (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-            ))
-            .with_children(|block| {
-                crate::chrome::list_heading(block, &name.to_uppercase());
-                if *fields {
-                    for target in targets {
-                        block.spawn((
-                            FamilyWidget,
-                            Name::new(format!("family inspector {name}")),
-                            bevy_gooey::inspector(target),
-                        ));
-                    }
-                } else {
-                    // **A crate whose settings type is not this build's is read, not guessed at.** The text
-                    // is its own file, so what a person sees is what a game will read.
-                    block.spawn((
-                        FamilyFile { krate: name.clone() },
-                        Name::new(format!("family file {name}")),
-                        bevy_gooey::label(file_text.unwrap_or_default()),
-                    ));
-                }
-            })
-            .id();
-        // At the end of the panel, not above what is selected: the pose inspector and the outliner are
-        // about the piece in hand, which is what a person looked at first.
-        commands.entity(pane).add_child(block);
+        _ => {}
     }
 }
 
@@ -602,14 +629,16 @@ fn write_the_edit(world: &mut World, inspector: Entity, path: &str) {
     if let Some(scrub) = root.scrub.filter(|s| s.path == path) {
         let Some(hour) = reflected_at(world, target, path, number_of) else { return };
         (scrub.hold)(world, hour);
+        let said = world.resource::<Words>().format(PREVIEW_AT, &[("hour", &format!("{hour:.2}"))]);
         if let Some(mut state) = world.get_resource_mut::<EditorState>() {
-            state.status.note(format!("the preview is at {hour:.2}:00"));
+            state.status.note(said);
         }
         return;
     }
     let Some(value) = reflected_at(world, target, path, yaml_of) else {
+        let said = world.resource::<Words>().format(NO_VALUE, &[("path", path)]);
         if let Some(mut state) = world.get_resource_mut::<EditorState>() {
-            state.status.problem(format!("`{path}` has no value to write, so nothing was written."));
+            state.status.problem(said);
         }
         return;
     };

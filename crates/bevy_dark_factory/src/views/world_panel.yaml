@@ -1,0 +1,80 @@
+version: 1
+# The World workspace's panel (NV-08, #385; HC-31, #798): the ground and the sky under the level, in the left dock and scrolling like the Map's.
+# `TERRAIN`, `ENVIRONMENT`, `LIGHT MAP` and the pool button are the sections other modules draw (the terrain line in `editor.rs`, the family
+# crates' own sections), so each stands in a slot a mark names, filled the frame the slot is built (`workspace_panels::fill_the_slots`); `ENVIRONMENT` is a
+# view of its own (`environment.yaml`, which needs `bevy_elements`). A slot a build lacks the crate for is not spawned (`when`), so it takes no gap.
+# `WATER`, `FOREST` and `LIGHTS` list what the map's plan, forest and placements hold, from the sources `world_panel_water`, `world_panel_forest` and
+# `world_panel_lights` (`world_lists.rs`).
+root:
+  widget: chrome_panel_root
+  id: panel
+  mark: [world_panel_root]
+  props: {side: left, width_px: 380.0, full_height: true}
+  text: !Word workspace_panels.inspector
+  children:
+    # The title row: the heading and the "?" that opens the guide page the heading points at (`help.rs`). A row of the view's own, so nothing moves the
+    # heading out of it afterwards (`view_widgets/world.rs`).
+    - widget: chrome_gapped_row
+      id: title_row
+      props: {gap: tight, align: center, margin: {bottom: {Step: 1}}}
+      children:
+        - {widget: chrome_typed, id: title, mark: [agent_wraps_anywhere], props: {ink: text, role: title}, text: !Word workspace_panels.inspector}
+        - {widget: world_help, id: help, text: !Word workspace_panels.inspector}
+    # FOLLOW-OK: a stack of fields and buttons, not a list; nothing in it is walked by the arrows, so the scroll exists for HEIGHT, as the Map's inspector's does.
+    - widget: chrome_scroll_list
+      id: scroll
+      mark: [world_panel_pane]
+      children:
+        - {widget: column, id: environment, class: chrome-gap-tight, when: world_panel_state.environment, mark: [world_panel_environment_slot], props: {gap: 0.0}}
+        - {widget: column, id: light_map, class: chrome-gap-tight, when: world_panel_state.light_map, mark: [world_panel_light_map_slot], props: {gap: 0.0}}
+        - {widget: column, id: terrain, class: chrome-gap-tight, mark: [world_panel_terrain_slot], props: {gap: 0.0}}
+        - widget: column
+          id: water
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: water_heading, text: !Word workspace_panels.water}
+            - {widget: chrome_typed, id: water_hint, mark: [agent_wraps_anywhere], props: {ink: dim, role: body}, text: !Bind world_panel_state.water_hint}
+            - widget: column
+              id: water_list
+              class: chrome-gap-tight
+              mark: [world_lists_water]
+              props: {gap: 0.0}
+              for: world_panel_water.rows
+              key: item.n
+              children:
+                - {widget: chrome_typed, id: water_row, mark: [agent_wraps_anywhere], props: {ink: text, role: body}, text: !Bind item.text}
+        - widget: column
+          id: forest
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: forest_heading, text: !Word workspace_panels.forest}
+            - {widget: chrome_typed, id: forest_hint, mark: [agent_wraps_anywhere], props: {ink: dim, role: body}, text: !Bind world_panel_state.forest_hint}
+            - widget: column
+              id: forest_list
+              class: chrome-gap-tight
+              mark: [world_lists_forest]
+              props: {gap: 0.0}
+              for: world_panel_forest.rows
+              key: item.n
+              children:
+                - {widget: chrome_typed, id: forest_row, mark: [agent_wraps_anywhere], props: {ink: text, role: body}, text: !Bind item.text}
+        # One LIGHTS heading, then the pool's button where the crate is built, then the fixtures (NV-11, #395).
+        - widget: column
+          id: lights
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: lights_heading, text: !Word workspace_panels.lights}
+            - {widget: column, id: pool, class: chrome-gap-tight, when: world_panel_state.pool, mark: [world_panel_pool_slot], props: {gap: 0.0}}
+            - {widget: chrome_typed, id: lights_hint, mark: [agent_wraps_anywhere], props: {ink: dim, role: body}, text: !Bind world_panel_state.lights_hint}
+            - widget: column
+              id: lights_list
+              class: chrome-gap-tight
+              mark: [world_lists_lights]
+              props: {gap: 0.0}
+              for: world_panel_lights.rows
+              key: item.n
+              children:
+                - {widget: chrome_typed, id: lights_row, mark: [agent_wraps_anywhere], props: {ink: text, role: body}, text: !Bind item.text}

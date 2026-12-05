@@ -30,6 +30,7 @@ pub mod anim;
 pub mod home;
 pub mod project_page;
 pub mod tiles;
+pub mod world;
 
 /// **Why a widget is written in Rust and not as a view** (C5): one of these closed reasons, or it is a view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +55,12 @@ pub fn placed_mount(inset: UiRect) -> impl Bundle {
     bevy_gooey::placed(inset)
 }
 
+/// **The mount of a block that stands in a column among its siblings**: gooey's column with the chrome's tight gap, which is what the hand-built block it replaces
+/// was (the family crates' block in the Map's INSPECTOR, the Game UI preview panel). The view's root is its only child.
+pub fn block_mount() -> impl Bundle {
+    (bevy_gooey::column(0.0), chrome::Gap::Tight.class())
+}
+
 /// **The registry the editor builds views from**: gooey's catalogue, the furniture of `chrome.rs` and a verb per command.
 pub fn register(app: &mut App) {
     {
@@ -67,6 +74,8 @@ pub fn register(app: &mut App) {
         home::register(&mut registry);
         // The rig bench's host widget and marks (HC-26, #793).
         anim::register(&mut registry);
+        // The World and Sound panels' help button (HC-31, #798).
+        world::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);

@@ -14,11 +14,13 @@
 //!
 //! # Filled when the file changes
 //!
-//! Each section is spawned with its workspace's panel (`workspace_panels`) and filled by a system that **subscribes to the project index**
-//! (#501, [`crate::project_index`]): it reads its file when the index says the file's stamp moved (and once when the list first has an
-//! index to ask), never on a clock, and rebuilds the rows only when what they say changed, as `problems_view` does for the PROBLEMS list.
-//! A frame in which nothing moved costs an atomic load per list and no `stat`. A list built from the open map alone (the lights) is
-//! rebuilt when the map changes, and the cue uses when the chosen cue or the finder's index changes: none of those reads a file.
+//! Each section is a node of its workspace's view (`src/views/world_panel.yaml`, `sound_panel.yaml`, `audio_panel.yaml`; HC-31, #798) whose rows are a **source**
+//! that **subscribes to the project index** (#501, [`crate::project_index`]): it reads its file when the index says the file's stamp moved (and once when
+//! the list first has an index to ask), never on a clock, and answers the same rows until something moves, so the view patches only what changed, as
+//! `problems_view` does for the PROBLEMS list. A list is a keyed `for` over the rows, each row's key its place in the list. A frame in which nothing
+//! moved costs an atomic load per list and no `stat`. A list built from the open map alone (the lights) is rebuilt when the map changes, and the cue
+//! uses when the chosen cue or the finder's index changes: none of those reads a file. A list a door change or a saved view respawned is drawn again
+//! from the rows its source holds, with no read.
 //!
 //! **What follows from reading the index and not the disk:** a file is seen up to the index's debounce and one sweep after it is written
 //! ([`crate::project_index::SWEEP`], one second) unless the writer says it has finished ([`crate::project_index::note_written`]); a file the
@@ -33,12 +35,13 @@ use bevy::prelude::*;
 use blueprint_model::map::Map;
 use blueprint_model::water::WaterPlan;
 
-use crate::chrome;
+use bevy_gooey::ViewApp as _;
+use serde_json::{Value, json};
+
 use crate::ops_forest::Forest;
 use crate::project::{OpenMap, Project};
 use crate::project_index::{FileStamp, ProjectIndex, Snapshot};
-use crate::screen::Screen;
-use crate::workspace::Workspace;
+use crate::view_host::ViewHostAppExt as _;
 
 /// What the WATER list says when the map has none.
 pub const NO_WATER: &str = "no water placed";
@@ -48,7 +51,7 @@ pub const NO_WATER: &str = "no water placed";
 pub const WATER_HINT: &str = "set on the TERRAIN line: water ...";
 
 /// The WATER section's list, in the World workspace's panel.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct WaterList;
 
 /// What the FOREST list says when the map has none.
@@ -58,7 +61,7 @@ pub const NO_TREES: &str = "no trees planted";
 pub const FOREST_HINT: &str = "set on the TERRAIN line: forest ...";
 
 /// The FOREST section's list, in the World workspace's panel.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct ForestList;
 
 /// The most characters of a light's settings one row shows before it is cut with an ellipsis. A row is one line of the panel.
@@ -74,7 +77,7 @@ pub const NO_LIGHTS: &str = "no light fixtures on this map";
 pub const LIGHTS_HINT: &str = "set per piece with family_set";
 
 /// The LIGHTS section's list, in the World workspace's panel.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct LightsList;
 
 /// The crate's sound file under the project's `family/`, the same name `audio_panel::FILE` holds in a build that has the crate.
@@ -87,7 +90,7 @@ pub const NO_CUES: &str = "no cues in this project";
 pub const CUES_HINT: &str = "cues live in family/bevy_siren.yaml";
 
 /// The CUES list, in the Sound workspace's panel.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct CueList;
 
 /// **The cue the list marks as selected** (NV-07, #384): the one a reference followed to, or a finder result chose. `Session`: it is
@@ -100,7 +103,7 @@ pub struct SelectedCue(pub Option<String>);
 pub const CUE_MARK: &str = "▸ ";
 
 /// **The files that name the selected cue** (NV-07, #384), under the cue list.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct CueUses;
 
 pub struct WorldListsPlugin;
@@ -108,37 +111,21 @@ pub struct WorldListsPlugin;
 impl Plugin for WorldListsPlugin {
     fn build(&self, app: &mut App) {
         crate::project_index::ensure(app);
-        app.init_resource::<SelectedCue>().add_systems(
-            Update,
-            (
-                refresh_water.run_if(Workspace::world_is_open),
-                refresh_forest.run_if(Workspace::world_is_open),
-                refresh_lights.run_if(Workspace::world_is_open),
-                // **After the arrow that moved it**, so a press and the mark it moves land in one frame
-                // (#557). The walk is the audio panel's, ordered here because this reader draws its result.
-                #[cfg(feature = "bevy_siren")]
-                refresh_cues.run_if(Workspace::sound_is_open).after(crate::audio_panel::TheCueWalk),
-                #[cfg(not(feature = "bevy_siren"))]
-                refresh_cues.run_if(Workspace::sound_is_open),
-                refresh_cue_uses.run_if(Workspace::sound_is_open),
-            )
-                .run_if(in_state(Screen::Editor)),
-        );
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        crate::agent_marks::ensure(app);
+        app.init_resource::<SelectedCue>()
+            .view_mark::<WaterList>("world_lists_water")
+            .view_mark::<ForestList>("world_lists_forest")
+            .view_mark::<LightsList>("world_lists_lights")
+            .view_mark::<CueList>("world_lists_cues")
+            .view_mark::<CueUses>("world_lists_cue_uses");
+        app.add_view_source("world_panel_water", water_source)
+            .add_view_source("world_panel_forest", forest_source)
+            .add_view_source("world_panel_lights", lights_source)
+            .add_view_source("common_cues", cues_source)
+            .add_view_source("common_cue_uses", cue_uses_source);
     }
-}
-
-/// **The WATER section**: a heading, how to place some, and what the map's plan holds.
-pub fn spawn_water_section(p: &mut ChildSpawnerCommands) {
-    chrome::section(p, "WATER");
-    chrome::body(p, WATER_HINT, chrome::ink().dim);
-    p.spawn((WaterList, list_node()));
-}
-
-/// **The FOREST section**: a heading, how to plant one, and what the map's forest holds.
-pub fn spawn_forest_section(p: &mut ChildSpawnerCommands) {
-    chrome::section(p, "FOREST");
-    chrome::body(p, FOREST_HINT, chrome::ink().dim);
-    p.spawn((ForestList, list_node()));
 }
 
 /// **What reading a map's file found**: none, the value, or why it did not read.
@@ -196,13 +183,6 @@ pub fn forest_rows(forest: &Forest) -> Vec<String> {
     rows
 }
 
-/// **The fixtures list of the LIGHTS section**: the heading is the caller's (the family crate's section draws its own, with the pool
-/// button), the rows are drawn in every build.
-pub fn spawn_lights_list(p: &mut ChildSpawnerCommands) {
-    chrome::body(p, LIGHTS_HINT, chrome::ink().dim);
-    p.spawn((LightsList, list_node()));
-}
-
 /// **A map's lights in words**: a row per placement that carries `bevy_lights` settings, `<id>: <settings>`, the settings on one line and cut
 /// at `ROW_CHARS`. A build without the crate reads the same value as text: it cannot tell a flicker from a fire, and does not need to.
 pub fn light_rows(map: &Map) -> Vec<String> {
@@ -225,38 +205,6 @@ fn one_line(text: &str) -> String {
     }
     let cut: String = joined.chars().take(ROW_CHARS.saturating_sub(1)).collect();
     format!("{cut}…")
-}
-
-/// **The cues list of the AUDIO section**, drawn in every build under the heading the caller draws.
-pub fn spawn_cue_list(p: &mut ChildSpawnerCommands) {
-    chrome::body(p, CUES_HINT, chrome::ink().dim);
-    spawn_cue_column(p);
-    p.spawn((CueUses, list_node()));
-}
-
-/// **The cue names, as the one `CueList` this reader fills** — spawned by [`spawn_cue_list`] without the crate,
-/// and by the audio panel's own section with it (#600). One list, one reader, one selection.
-///
-/// The panel already reads `family/bevy_siren.yaml` as the crate's `SirenSettings` and `CueTable` when it is
-/// built, so `refresh_cues` takes this list's names from the panel there rather than reading the file a
-/// second time; a second reader would be a second wording for one failure, which is how the Sound workspace
-/// came to say a broken file twice and the panel once.
-pub fn spawn_cue_column(p: &mut ChildSpawnerCommands) {
-    p.spawn((CueList, list_node()));
-}
-
-/// **Just the `used by` column**, for a build where the audio panel already names the cues (#600).
-///
-/// The panel draws the names and the choice Audition plays; this column answers the other question a following
-/// reference asks — which file and line names this cue — and the two are one selection
-/// (`world_lists::SelectedCue`), not two. Spawning `spawn_cue_list` beside the panel would draw the names twice.
-pub fn spawn_cue_uses(p: &mut ChildSpawnerCommands) {
-    p.spawn((CueUses, list_node()));
-}
-
-/// A list's column.
-fn list_node() -> impl Bundle {
-    (bevy_gooey::column(0.0), chrome::Gap::Tight.class())
 }
 
 /// **The cue names in `family/bevy_siren.yaml`**, read as a plain value rather than as the crate's `CueTable`, so a build without
@@ -486,38 +434,11 @@ fn rel_of(root: &Path, path: &Path) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
-/// **Keep one list equal to its rows.** `stale` says the rows may have changed (a file moved, or what the rows are made from did): then
-/// `now` makes them, and they are rebuilt only when what they say changed. A list that a door change respawned has no children, and is
-/// filled again from the rows held, with no read, even when nothing it says changed.
-fn keep<L: Component>(
-    commands: &mut Commands,
-    held: &mut Option<Vec<String>>,
-    lists: &Query<(Entity, Has<Children>), With<L>>,
-    stale: bool,
-    now: impl FnOnce() -> Option<Vec<String>>,
-) {
-    let mut changed = false;
-    if stale {
-        let Some(rows) = now() else { return };
-        if held.as_ref() != Some(&rows) {
-            *held = Some(rows);
-            changed = true;
-        }
-    }
-    let Some(rows) = held.as_ref() else { return };
-    // **A list that is meant to be empty has nothing to be missing** (the cue uses, with no cue chosen), or it would be rebuilt every frame.
-    let unfilled = !rows.is_empty() && lists.iter().any(|(_, filled)| !filled);
-    if !changed && !unfilled {
-        return;
-    }
-    for (list, _) in lists {
-        commands.entity(list).despawn_related::<Children>();
-        commands.entity(list).with_children(|p| {
-            for row in rows {
-                chrome::body(p, row.clone(), chrome::ink().text);
-            }
-        });
-    }
+/// **A list's rows, as the view draws them**: each with its place as its key, because a row has no identity beyond where it stands and two
+/// rows may say the same words (two springs at one point). Nothing held yet is an empty list: a list that has nothing to say waits.
+fn rows_value(rows: Option<&[String]>) -> Value {
+    let rows = rows.unwrap_or_default();
+    json!({ "rows": rows.iter().enumerate().map(|(n, text)| json!({ "n": n, "text": text })).collect::<Vec<_>>() })
 }
 
 /// What a list that follows a file keeps between frames: the rows it shows and the file it follows.
@@ -543,23 +464,17 @@ fn changed<T: Resource>(resource: &Option<Res<T>>) -> bool {
     resource.as_ref().is_some_and(|r| r.is_changed())
 }
 
-/// **The cue list's rows, from the reader that owns them.**
+/// **The cue list's rows, from the reader that owns them**: the source `common_cues`, which the Sound panel and the audio section both draw.
 ///
 /// Two readers, one per build, and never both: a build with `bevy_siren` takes the names from the audio
 /// panel, which has already parsed the file as the crate's own `SirenSettings` and `CueTable` and knows why it
 /// did not read; a build without the crate reads the `cues:` names as plain values ([`cue_names_at`]).
 #[cfg(feature = "bevy_siren")]
-fn refresh_cues(
-    mut commands: Commands,
-    selected: Option<Res<SelectedCue>>,
-    panel: Option<Res<crate::audio_panel::AudioPanel>>,
-    lists: Query<(Entity, Has<Children>), With<CueList>>,
-    mut held: Local<CuesHeld>,
-) {
+fn cues_source(selected: Option<Res<SelectedCue>>, panel: Option<Res<crate::audio_panel::AudioPanel>>, mut held: Local<CuesHeld>) -> Value {
     // **No panel, no rows**: the crate's store is what the panel reads into, and a build that never made one
     // has nothing to show. Waiting for it is the honest answer, not a second reader with a second wording.
-    let Some(panel) = panel else { return };
     let CuesHeld { rows, names } = &mut *held;
+    let Some(panel) = panel else { return rows_value(rows.as_deref()) };
     let read = match panel.unread.as_deref() {
         Some(why) => Err(why.to_owned()),
         None => Ok(panel.cues.clone()),
@@ -567,24 +482,17 @@ fn refresh_cues(
     // **A choice is shown on the frame it is made**, and a file that changed on disk is re-read by the panel
     // (whose `text` is what its own comparison holds), so this list follows the panel's answer and nothing else.
     let stale = changed(&selected) || !panel.is_changed() && rows.is_none() || names.as_ref() != Some(&read);
-    *names = Some(read);
-    let chosen = selected.as_deref().and_then(|s| s.0.as_deref());
-    let names = names.clone();
-    keep(&mut commands, rows, &lists, stale, || {
-        names.map(|read| cue_rows_of(read, chosen))
-    });
+    *names = Some(read.clone());
+    if stale {
+        let chosen = selected.as_deref().and_then(|s| s.0.as_deref());
+        *rows = Some(cue_rows_of(read, chosen));
+    }
+    rows_value(rows.as_deref())
 }
 
-/// **The cue list's rows read from the file** (a build without `bevy_siren`, where no crate parses it).
+/// **The cue list's rows read from the file** (a build without `bevy_siren`, where no crate parses it): the source `common_cues`.
 #[cfg(not(feature = "bevy_siren"))]
-fn refresh_cues(
-    mut commands: Commands,
-    index: Res<ProjectIndex>,
-    project: Option<Res<Project>>,
-    selected: Option<Res<SelectedCue>>,
-    lists: Query<(Entity, Has<Children>), With<CueList>>,
-    mut held: Local<CuesHeld>,
-) {
+fn cues_source(index: Res<ProjectIndex>, project: Option<Res<Project>>, selected: Option<Res<SelectedCue>>, mut held: Local<CuesHeld>) -> Value {
     let CuesHeld { rows, file, names } = &mut *held;
     // **A choice is shown on the frame it is made.**
     let mut stale = changed(&selected) || rows.is_none();
@@ -605,94 +513,84 @@ fn refresh_cues(
         }
         None => {}
     }
-    let Some(names) = names.as_ref() else { return };
-    let chosen = selected.as_deref().and_then(|s| s.0.as_deref());
-    keep(&mut commands, rows, &lists, stale, || Some(cue_rows_of(names.clone(), chosen)));
+    let Some(names) = names.as_ref() else { return rows_value(rows.as_deref()) };
+    if stale {
+        let chosen = selected.as_deref().and_then(|s| s.0.as_deref());
+        *rows = Some(cue_rows_of(names.clone(), chosen));
+    }
+    rows_value(rows.as_deref())
 }
 
-fn refresh_cue_uses(
-    mut commands: Commands,
-    selected: Option<Res<SelectedCue>>,
-    index: Res<crate::goto::GotoIndex>,
-    lists: Query<(Entity, Has<Children>), With<CueUses>>,
-    mut held: Local<Option<Vec<String>>>,
-) {
-    let stale = held.is_none() || changed(&selected) || index.is_changed();
-    let chosen = selected.as_deref().and_then(|s| s.0.as_deref());
-    keep(&mut commands, &mut held, &lists, stale, || Some(cue_use_rows(chosen, &index)));
+/// **The files that name the selected cue**: the source `common_cue_uses`, nothing at all while no cue is selected.
+fn cue_uses_source(selected: Option<Res<SelectedCue>>, index: Res<crate::goto::GotoIndex>, mut held: Local<Option<Vec<String>>>) -> Value {
+    if held.is_none() || changed(&selected) || index.is_changed() {
+        let chosen = selected.as_deref().and_then(|s| s.0.as_deref());
+        *held = Some(cue_use_rows(chosen, &index));
+    }
+    rows_value(held.as_deref())
 }
 
-fn refresh_lights(
-    mut commands: Commands,
-    open: Option<Res<OpenMap>>,
-    lists: Query<(Entity, Has<Children>), With<LightsList>>,
-    mut held: Local<Option<Vec<String>>>,
-) {
-    let stale = held.is_none() || changed(&open);
-    keep(&mut commands, &mut held, &lists, stale, || Some(light_rows(&open.as_deref()?.map)));
+/// **The fixtures the map carries**: the source `world_panel_lights`, which follows the map on the frame it changes and reads no file.
+fn lights_source(open: Option<Res<OpenMap>>, mut held: Local<Option<Vec<String>>>) -> Value {
+    if (held.is_none() || changed(&open))
+        && let Some(open) = open.as_deref()
+    {
+        *held = Some(light_rows(&open.map));
+    }
+    rows_value(held.as_deref())
 }
 
-fn refresh_water(
-    mut commands: Commands,
-    index: Res<ProjectIndex>,
-    project: Option<Res<Project>>,
-    open: Option<Res<OpenMap>>,
-    lists: Query<(Entity, Has<Children>), With<WaterList>>,
-    mut held: Local<Held>,
-) {
+/// **What the map's water plan holds**: the source `world_panel_water`.
+fn water_source(index: Res<ProjectIndex>, project: Option<Res<Project>>, open: Option<Res<OpenMap>>, mut held: Local<Held>) -> Value {
     let Held { rows, file } = &mut *held;
     let moved = file.moved(&index, project.as_deref(), changed(&project) || changed(&open), |p| crate::ops_water::plan_path_of(p, open.as_deref()?));
-    let now = moved.map(|moved| match moved {
-        Ok(path) => {
-            let shown_as = path.file_name().map_or_else(|| path.display().to_string(), |name| format!("water/{}", name.to_string_lossy()));
-            match read_file::<WaterPlan>(&path, &shown_as) {
-                Read::Value(plan) => water_rows(&plan),
-                Read::Absent => vec![NO_WATER.to_owned()],
-                Read::Broken(why) => {
-                    warn!("{why}");
-                    vec![why]
+    if let Some(moved) = moved {
+        *rows = Some(match moved {
+            Ok(path) => {
+                let shown_as = path.file_name().map_or_else(|| path.display().to_string(), |name| format!("water/{}", name.to_string_lossy()));
+                match read_file::<WaterPlan>(&path, &shown_as) {
+                    Read::Value(plan) => water_rows(&plan),
+                    Read::Absent => vec![NO_WATER.to_owned()],
+                    Read::Broken(why) => {
+                        warn!("{why}");
+                        vec![why]
+                    }
                 }
             }
-        }
-        Err(why) => {
-            warn!("{why}");
-            vec![why]
-        }
-    });
-    let stale = now.is_some();
-    keep(&mut commands, rows, &lists, stale, || now);
+            Err(why) => {
+                warn!("{why}");
+                vec![why]
+            }
+        });
+    }
+    rows_value(rows.as_deref())
 }
 
-fn refresh_forest(
-    mut commands: Commands,
-    index: Res<ProjectIndex>,
-    project: Option<Res<Project>>,
-    open: Option<Res<OpenMap>>,
-    lists: Query<(Entity, Has<Children>), With<ForestList>>,
-    mut held: Local<Held>,
-) {
+/// **What the map's forest holds**: the source `world_panel_forest`.
+fn forest_source(index: Res<ProjectIndex>, project: Option<Res<Project>>, open: Option<Res<OpenMap>>, mut held: Local<Held>) -> Value {
     let Held { rows, file } = &mut *held;
     let moved = file.moved(&index, project.as_deref(), changed(&project) || changed(&open), |p| {
         let name = &open.as_deref()?.map.name;
         Some(p.blueprint_dir.join("forest").join(format!("{name}.yaml")))
     });
-    let now = moved.map(|moved| match moved {
-        Ok(path) => {
-            let shown_as = path.file_name().map_or_else(|| path.display().to_string(), |name| format!("forest/{}", name.to_string_lossy()));
-            match read_file::<Forest>(&path, &shown_as) {
-                Read::Value(forest) => forest_rows(&forest),
-                Read::Absent => vec![NO_TREES.to_owned()],
-                Read::Broken(why) => {
-                    warn!("{why}");
-                    vec![why]
+    if let Some(moved) = moved {
+        *rows = Some(match moved {
+            Ok(path) => {
+                let shown_as = path.file_name().map_or_else(|| path.display().to_string(), |name| format!("forest/{}", name.to_string_lossy()));
+                match read_file::<Forest>(&path, &shown_as) {
+                    Read::Value(forest) => forest_rows(&forest),
+                    Read::Absent => vec![NO_TREES.to_owned()],
+                    Read::Broken(why) => {
+                        warn!("{why}");
+                        vec![why]
+                    }
                 }
             }
-        }
-        Err(why) => {
-            warn!("{why}");
-            vec![why]
-        }
-    });
-    let stale = now.is_some();
-    keep(&mut commands, rows, &lists, stale, || now);
+            Err(why) => {
+                warn!("{why}");
+                vec![why]
+            }
+        });
+    }
+    rows_value(rows.as_deref())
 }

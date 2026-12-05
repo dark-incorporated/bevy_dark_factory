@@ -25,22 +25,38 @@
 //! button, a toggle, a meter — drawn under the project's skin. Editing the project's `accent` moves the
 //! primary button's fill and its label's ink, and no chrome button anywhere, which is exactly what
 //! `tests/a_project_skin_previews_only_in_the_panel.rs` asserts.
+//!
+//! # A view, and the game's skin stays the game's
+//!
+//! The panel is `src/views/game_ui_preview.yaml` (HC-31, #798), mounted on a node that carries [`ProjectSkinScope`]: the frame (the heading and the line
+//! that says whose palette this is) is the editor's words, and the sample screen is gooey's own widgets, each taking its colour from the skin it stands under.
+//! What the skin is stays `ui_skin.rs`'s and the game's `family/bevy_gooey.yaml`; this module only says where it applies.
 
 use bevy::prelude::*;
-use bevy_gooey::{button, heading, label, meter, primary_button, toggle, ValueChange};
+use bevy_gooey::{ValueChange, ViewApp as _, ViewRoot};
+use serde_json::{Value, json};
 
 use crate::editor::MapControlsPane;
 use crate::screen::Screen;
 use crate::ui_skin::{GameSkin, ProjectSkinScope};
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
+
+/// The view the panel is drawn from (`src/views/game_ui_preview.yaml`).
+const VIEW: &str = "game_ui_preview";
+
+/// **What the panel's line says**, by whose palette the panel is drawn from: the project's, or the editor's where the project ships none.
+const NOTE_SHIPPED: Word = Word("game_ui_preview.note_shipped");
+const NOTE_EDITORS: Word = Word("game_ui_preview.note_editors");
 
 /// **The Game UI preview panel**, marked so the menu row can find it and the scope system can reach it.
 ///
-/// It carries [`ProjectSkinScope`], which is what puts the project's [`bevy_gooey::SkinScope`] on it.
+/// It is the mount of the panel's view, and carries [`ProjectSkinScope`], which is what puts the project's [`bevy_gooey::SkinScope`] on it.
 #[derive(Component)]
 pub struct GameUiPreview;
 
 /// The panel's body: the words above the sample widgets, so a person reads which skin they are seeing.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct GameUiPreviewNote;
 
 /// The View ▸ Game UI preview row.
@@ -48,26 +64,34 @@ pub struct GameUiPreviewNote;
 pub struct GameUiPreviewItem;
 
 /// The primary button in the sample screen, so a test can read the fill it is drawn with.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct PreviewPrimary;
 
 /// A plain button in the sample screen.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct PreviewPlain;
 
 /// The toggle in the sample screen.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct PreviewToggle;
 
 pub struct GameUiPreviewPanelPlugin;
 
 impl Plugin for GameUiPreviewPanelPlugin {
     fn build(&self, app: &mut App) {
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(&[NOTE_SHIPPED, NOTE_EDITORS])
+            .view_mark::<GameUiPreviewNote>("game_ui_preview_note")
+            .view_mark::<PreviewPrimary>("game_ui_preview_primary")
+            .view_mark::<PreviewPlain>("game_ui_preview_plain")
+            .view_mark::<PreviewToggle>("game_ui_preview_toggle")
+            .add_view_source("game_ui_preview_state", state);
         // **No global `ValueChange` observer here.** The menu row carries the press observer on
         // itself (`observe(toggle_the_preview)` in `menu_bar`), the way the outliner's and the library
         // browser's rows do; an `add_observer` beside it would answer every `ValueChange` in the
         // editor and spawn a second panel for one press.
-        app.add_systems(Update, (tick_the_menu_row, note_the_skin).chain().run_if(in_state(Screen::Editor)));
+        app.add_systems(Update, tick_the_menu_row.run_if(in_state(Screen::Editor)));
     }
 }
 
@@ -93,36 +117,14 @@ pub fn toggle_the_preview(
     let Ok(pane) = panes.single() else { return };
     let panel = commands
         .spawn((
+            ViewRoot { view: VIEW.to_owned() },
             GameUiPreview,
             // **The scope's home.** `ui_skin::skin_scope` puts the project's skin here the frame the
             // file lands, and takes it off when the project stops shipping one.
             ProjectSkinScope,
             Name::new("game_ui_preview"),
-            (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
+            crate::view_widgets::block_mount(),
         ))
-        .with_children(|panel| {
-            crate::chrome::list_heading(panel, "GAME UI PREVIEW");
-            panel.spawn((
-                GameUiPreviewNote,
-                Text::new(""),
-                crate::chrome::typed(crate::chrome::text::HINT),
-                TextColor(crate::chrome::ink().label),
-            ));
-            // **What a game's screen is made of**, on gooey's own widgets: a heading, body words, the
-            // one main action, an ordinary button, a switch and a meter. Each takes its colour from the
-            // skin it stands under — the project's, here — so an edit to `accent` moves the primary
-            // button and nothing in the editor's chrome.
-            // A gooey panel: its padding, gap, frame and radius are the skin's (the raw node's own 12 px and 3 px were overwritten by the skin's panel).
-            panel.spawn(bevy_gooey::panel())
-            .with_children(|sample| {
-                sample.spawn(heading("A game's own screen"));
-                sample.spawn(label("Words a player reads, in the game's own ink."));
-                sample.spawn((primary_button("Play"), PreviewPrimary));
-                sample.spawn((button("Settings"), PreviewPlain));
-                sample.spawn((toggle("Sound", true), PreviewToggle));
-                sample.spawn(meter(0.6, 1.0));
-            });
-        })
         .id();
     commands.entity(pane).insert_children(0, &[panel]);
 }
@@ -130,17 +132,8 @@ pub fn toggle_the_preview(
 /// **The panel's own line says which skin it is drawing** — the project's, or the editor's where the
 /// project ships none. A preview that did not say so would leave a person guessing whether the palette
 /// on screen is their game's or the editor's.
-fn note_the_skin(game: Res<GameSkin>, mut notes: Query<&mut Text, With<GameUiPreviewNote>>) {
-    let text = if game.0.is_some() {
-        "Drawn from this project's family/bevy_gooey.yaml. The editor's own panels keep their palette."
-    } else {
-        "This project ships no family/bevy_gooey.yaml, so this is the editor's own palette. Edit a game skin's accent and the buttons here follow it."
-    };
-    for mut note in &mut notes {
-        if note.0 != text {
-            note.0 = text.to_owned();
-        }
-    }
+fn state(game: Res<GameSkin>, words: Res<Words>) -> Value {
+    json!({ "note": words.text(if game.0.is_some() { NOTE_SHIPPED } else { NOTE_EDITORS }) })
 }
 
 /// **The tick on the menu row says whether the panel is there**, whichever way it came or went (a door

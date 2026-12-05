@@ -1,0 +1,4 @@
+version: 1
+words:
+  preview_at: "the preview is at {hour}:00"
+  no_value: "`{path}` has no value to write, so nothing was written."
