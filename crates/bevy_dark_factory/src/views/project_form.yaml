@@ -1,0 +1,102 @@
+version: 1
+# The project page's four dialogs (HC-22, #789): New map, New kit, Rename the map and Map settings. One view, because they are one
+# form; the source `project_form_state` says which of its fields the open kind shows. A field's shown value is what the form
+# held when it opened (`project_form_state.name` and the rest), never what has been typed since, so a keystroke is not written back
+# into the field it came from.
+root:
+  widget: dialog
+  id: dialog
+  children:
+    - widget: panel
+      id: card
+      children:
+        - {widget: heading, id: title_new_map, when: project_form_state.kind_new_map, text: !Word title_new_map}
+        - {widget: heading, id: title_new_kit, when: project_form_state.kind_new_kit, text: !Word title_new_kit}
+        - {widget: heading, id: title_rename, when: project_form_state.kind_rename, text: !Word title_rename}
+        - {widget: heading, id: title_settings, when: project_form_state.kind_settings, text: !Word title_settings}
+        # A map's name is changed by Rename, which also moves its file; here it is only what the settings are of.
+        - {widget: label, id: map_of, when: project_form_state.kind_settings, text: !Format {word: map_of, args: {name: project_form_state.map_name}}}
+        - widget: text_input
+          id: name
+          when: project_form_state.has_name
+          mark: [project_form_name_field]
+          text: !Word name_label
+          value: project_form_state.name
+          on_change: {verb: project_form_set_name}
+        - {widget: label, id: saved_as, when: project_form_state.has_name, mark: [project_form_saved_as], text: !Bind project_form_state.saved_line}
+        - widget: number_field
+          id: width
+          when: project_form_state.has_size
+          mark: [project_form_width_field]
+          text: !Word width_metres
+          props: {value: 10.0, step: 0.5, min: 1.0, max: 1000.0}
+          value: project_form_state.width
+          on_change: {verb: project_form_set_size, with: {axis: 0}}
+        - widget: number_field
+          id: depth
+          when: project_form_state.has_size
+          mark: [project_form_depth_field]
+          text: !Word depth_metres
+          props: {value: 10.0, step: 0.5, min: 1.0, max: 1000.0}
+          value: project_form_state.depth
+          on_change: {verb: project_form_set_size, with: {axis: 1}}
+        - widget: number_field
+          id: height
+          when: project_form_state.has_size
+          mark: [project_form_height_field]
+          text: !Word height_metres
+          props: {value: 4.0, step: 0.5, min: 1.0, max: 1000.0}
+          value: project_form_state.height
+          on_change: {verb: project_form_set_size, with: {axis: 2}}
+        # Which of the project's combinations of kits a new map draws its pieces from: the options are the project's, so the choice is a host widget.
+        - widget: project_page_source_choice
+          id: source
+          when: project_form_state.has_source
+          text: !Word uses_pieces_from
+          on_change: {verb: project_form_set_source}
+        - widget: number_field
+          id: origin_x
+          when: project_form_state.has_origin
+          mark: [project_form_origin_x_field]
+          text: !Word origin_x_metres
+          props: {value: 0.0, step: 0.5, min: -1000.0, max: 1000.0}
+          value: project_form_state.origin_x
+          on_change: {verb: project_form_set_origin, with: {axis: 0}}
+        - widget: number_field
+          id: origin_y
+          when: project_form_state.has_origin
+          mark: [project_form_origin_y_field]
+          text: !Word origin_y_metres
+          props: {value: 0.0, step: 0.5, min: -1000.0, max: 1000.0}
+          value: project_form_state.origin_y
+          on_change: {verb: project_form_set_origin, with: {axis: 1}}
+        - widget: number_field
+          id: origin_z
+          when: project_form_state.has_origin
+          mark: [project_form_origin_z_field]
+          text: !Word origin_z_metres
+          props: {value: 0.0, step: 0.5, min: -1000.0, max: 1000.0}
+          value: project_form_state.origin_z
+          on_change: {verb: project_form_set_origin, with: {axis: 2}}
+        - widget: text_input
+          id: note
+          when: project_form_state.has_note
+          mark: [project_form_note_field]
+          text: !Word note_label
+          value: project_form_state.note
+          on_change: {verb: project_form_set_note}
+        - widget: toggle
+          id: make_default
+          when: project_form_state.kind_new_kit
+          text: !Word make_default
+          props: {on: false}
+          value: project_form_state.default
+          on_change: {verb: project_form_set_default}
+        - widget: chrome_end_row
+          id: actions
+          props: {gap: group}
+          children:
+            - {widget: button, id: cancel, text: !Word cancel, on_press: {verb: project_form_cancel}}
+            - {widget: button, id: accept_create, when: project_form_state.accept_create, mark: [project_form_create, project_form_default_button], text: !Word accept_create, on_press: {verb: project_form_create}}
+            - {widget: button, id: accept_rename, when: project_form_state.accept_rename, mark: [project_form_create, project_form_default_button], text: !Word accept_rename, on_press: {verb: project_form_create}}
+            - {widget: button, id: accept_save, when: project_form_state.accept_save, mark: [project_form_create, project_form_default_button], text: !Word accept_save, on_press: {verb: project_form_create}}

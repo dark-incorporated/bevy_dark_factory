@@ -161,10 +161,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("problems_view.rs", 10),
     // HC-35
     ("profile.rs", 8),
-    // HC-22
-    ("project_config.rs", 21),
-    // HC-22
-    ("project_page.rs", 60),
     // HC-36
     ("report.rs", 18),
     // HC-36

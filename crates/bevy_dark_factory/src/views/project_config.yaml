@@ -1,0 +1,54 @@
+version: 1
+# The project configuration screen (UI-74, #252; HC-22, #789): which family crates the project uses, the kits it binds and the packs the
+# kit leaves out. The column of lines is one keyed `for` over the source's lines, each keyed by the revision it was read at, so a change to
+# the file, the verdict or a pack rebuilds the whole column (a switch the file refused is drawn as the file says, and not as the click left it).
+root:
+  widget: dialog
+  id: dialog
+  children:
+    - widget: sized_panel
+      id: card
+      props: {width: {Text: 36.0}}
+      children:
+        - {widget: heading, id: title, text: !Word title}
+        - widget: column
+          id: lines
+          props: {gap: 0.0}
+          for: project_config_state.lines
+          key: item.key
+          children:
+            - {widget: heading, id: family_heading, when: item.is_family_heading, text: !Word family_heading}
+            - {widget: label, id: family_intro, when: item.is_family_intro, text: !Word family_intro}
+            - {widget: label, id: family_broken, when: item.is_family_broken, text: !Format {word: family_broken, args: {why: item.text}}}
+            # A list, so the nine switches scroll in a window of any height; a crate this build lacks says so on its own switch.
+            - widget: list
+              id: family_list
+              when: item.is_family_list
+              props: {rows: 4.5}
+              for: item.crates
+              key: item.name
+              children:
+                - {widget: toggle, id: crate_built, when: item.built, text: !Bind item.name, value: item.on, on_change: {verb: project_config_set_family, bind: {name: item.name}}}
+                - {widget: toggle, id: crate_unbuilt, when: item.unbuilt, text: !Format {word: not_built_here, args: {name: item.name}}, value: item.on, on_change: {verb: project_config_set_family, bind: {name: item.name}}}
+            # What is wrong with what the file lists, in the status line's own words.
+            - {widget: label, id: family_problem, when: item.is_family_problem, text: !Bind item.text}
+            - {widget: label, id: verdict, when: item.is_verdict, text: !Format {word: verdict, args: {said: item.text}}}
+            - {widget: label, id: verdict_none, when: item.is_no_verdict, text: !Word verdict_none}
+            - {widget: label, id: write_problem, when: item.is_write_problem, text: !Bind item.text}
+            - {widget: heading, id: kits_heading, when: item.is_kits_heading, text: !Word kits_heading}
+            - {widget: label, id: kit, when: item.is_kit, text: !Format {word: kit_line, args: {dir: item.text, namespace: item.namespace}}}
+            - {widget: label, id: kit_authoring, when: item.is_kit_authoring, text: !Format {word: kit_line_authoring, args: {dir: item.text, namespace: item.namespace}}}
+            - {widget: heading, id: packs_heading, when: item.is_packs_heading, text: !Word packs_heading}
+            - {widget: label, id: packs_intro, when: item.is_packs_intro, text: !Word packs_intro}
+            - widget: list
+              id: pack_list
+              when: item.is_pack_list
+              props: {rows: 4.5}
+              for: item.packs
+              key: item.name
+              children:
+                - {widget: toggle, id: pack, text: !Bind item.name, value: item.on, on_change: {verb: project_config_leave_out, bind: {name: item.name}}}
+        - widget: menu
+          id: actions
+          children:
+            - {widget: button, id: close, text: !Word close, on_press: {verb: project_config_close}}

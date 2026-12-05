@@ -329,11 +329,18 @@ pub fn sync_views(
 pub trait ViewHostAppExt {
     /// A unit mark: a component with no data, put on a node by naming it in `mark`.
     fn view_mark<C: Component + Default>(&mut self, name: &str) -> &mut Self;
+    /// A data mark: a component read from the value the node's `mark_bind` path reads (`MapCard("m")` from the string `"m"`).
+    fn view_data_mark<C: Component + serde::de::DeserializeOwned>(&mut self, name: &str) -> &mut Self;
 }
 
 impl ViewHostAppExt for App {
     fn view_mark<C: Component + Default>(&mut self, name: &str) -> &mut Self {
         self.world_mut().get_resource_or_insert_with(ViewRegistry::gooey).mark::<C>(name);
+        self
+    }
+
+    fn view_data_mark<C: Component + serde::de::DeserializeOwned>(&mut self, name: &str) -> &mut Self {
+        self.world_mut().get_resource_or_insert_with(ViewRegistry::gooey).data_mark::<C>(name);
         self
     }
 }
