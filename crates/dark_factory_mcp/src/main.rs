@@ -42,13 +42,16 @@
 //! | `blueprint_jobs_stop` | ask a background job, such as the palette's thumbnail bake, to stop |
 //! | `editor_inspect` | every source of what the editor draws at a point or a node: classes, style sheet rules and their lines, the view, file, line, word and route that drew it, and the places an edit could go (the `editor_dev` surface only) |
 //! | `editor_tree` | the editor's interface as a bounded tree of named nodes, each with the view and line that spawned it, and what a cut left out (the `editor_dev` surface only) |
+//! | `editor_patch` | edits to the editor's own chrome files (style sheets, views, words, defaults), each read with its file kind's own reader before a byte is written, with the editor's verdict (the `editor_dev` surface only) |
+//! | `editor_undo` | a patch's files put back, unless the value it wrote has moved (the `editor_dev` surface only) |
+//! | `editor_state` | what the editor made of each chrome file, whether a newer build is waiting, and the registry's widgets, verbs, sources, marks and words (the `editor_dev` surface only) |
 //! | `editor_relaunch` | the editor development agent's relaunch on the build it just made; its session is restored in the new editor (the `editor_dev` surface only) |
 //! | `editor_report_close` | the person's verdict on a report, `fixed` or `not_fixed`; answers the report's clock (the `editor_dev` surface only) |
 //! | `blueprint_read_log` | the editor's own log file, read from disk, so it answers when the editor does not |
 //! | `blueprint_open_project` | open a project folder in the running editor, from any screen including the Projects home |
 //! | `blueprint_self_test` | the power-on self test an agent runs when Dark Factory's terminal starts it |
 //!
-//! **Thirty-two tools, and the set is small on purpose.** An agent's context is spent on the tools it
+//! **Thirty-six tools, and the set is small on purpose.** An agent's context is spent on the tools it
 //! is offered, and a catalogue of ninety-six verbs is a catalogue of ninety-six things to choose
 //! badly from. **The operation tools are a discovery surface**: the first names what exists, and
 //! the others preview, run and take back what it names. Later iterations add one tool per
@@ -79,7 +82,7 @@ use serde_json::{Value, json};
 
 use dark_factory_mcp::{Surface, brp, docs, sequence};
 
-use brp::{Brp, CLOCK_MARK_COMMAND, INSPECT_COMMAND, RELAUNCH_COMMAND, REPORT_CLOSE_COMMAND, TREE_COMMAND};
+use brp::{Brp, CLOCK_MARK_COMMAND, INSPECT_COMMAND, PATCH_COMMAND, PATCH_POLL_BUDGET_MS, PATCH_POLL_MS, RELAUNCH_COMMAND, REPORT_CLOSE_COMMAND, STATE_COMMAND, TREE_COMMAND, UNDO_COMMAND};
 
 /// **The parameters of `blueprint_list_operations`** (#141).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -656,6 +659,102 @@ pub struct TreeParams {
     /// **The `next` of a truncated answer**: continue after that node, with the same other parameters.
     #[serde(default)]
     pub after: Option<String>,
+}
+
+/// **What an `editor_patch` edit must find at its path**, checked before anything is written.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PatchExpect {
+    /// The view node's `id`.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The view node's `widget`.
+    #[serde(default)]
+    pub widget: Option<String>,
+}
+
+/// **One edit of `editor_patch`.**
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PatchEdit {
+    /// `set` (one scalar, keeping its kind), `replace` (one value of any shape), `add_item`, `remove_item`, `add_entry`, `set_entry`,
+    /// `remove_entry`, or `create` (a new file, only under `src/views/` or `src/words/`).
+    pub op: String,
+    /// **Where**: the walk's path (`root.children[2].class`, `words.title`, `rules['.chrome-chip'].fill`: a key with a `.` is bracket-quoted),
+    /// or `#<id>.<field>`, the view node whose `id` is that name. Not used by `create`.
+    #[serde(default)]
+    pub at: Option<String>,
+    /// The value `set` writes (a string, number, bool or null), or the value `replace`, `add_item`, `add_entry` and `set_entry` write as JSON.
+    #[serde(default)]
+    pub value: Option<Value>,
+    /// The item `remove_item` takes out.
+    #[serde(default)]
+    pub index: Option<usize>,
+    /// The key of the entry `add_entry`, `set_entry` or `remove_entry` names.
+    #[serde(default)]
+    pub key: Option<String>,
+    /// YAML: the item, the entry (`key: value`), the value, or the whole new file.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// What the view node at `at` must be: refused with nothing written when it is not.
+    #[serde(default)]
+    pub expect: Option<PatchExpect>,
+}
+
+/// **One file of a multi-file `editor_patch`.**
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PatchChange {
+    /// The chrome file, relative to `crates/bevy_dark_factory/`: `src/words/reload.yaml`.
+    pub file: String,
+    pub edits: Vec<PatchEdit>,
+    /// The file's revision as `editor_state` gave it.
+    #[serde(default)]
+    pub if_revision: Option<u64>,
+}
+
+/// **The parameters of `editor_patch`.**
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditorPatchParams {
+    /// One chrome file, with `edits`.
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub edits: Option<Vec<PatchEdit>>,
+    /// Several files, written all or none with one `patch_id` and one undo: a new label needs a words file and a view file.
+    #[serde(default)]
+    pub changes: Option<Vec<PatchChange>>,
+    /// Answer the verdict without writing.
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+    /// With `file`: the file's revision as `editor_state` gave it; refused when the file moved since.
+    #[serde(default)]
+    pub if_revision: Option<u64>,
+}
+
+/// **The parameters of `editor_undo`.**
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditorUndoParams {
+    /// The patch to undo; the newest when absent.
+    #[serde(default)]
+    pub patch_id: Option<u64>,
+    /// The revision of the patch's file as `editor_state` gave it; refused when the file moved since.
+    #[serde(default)]
+    pub if_revision: Option<u64>,
+}
+
+/// **The parameters of `editor_state`.**
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditorStateParams {
+    /// `widgets`, `verbs`, `sources`, `marks` or `words`: the registry's names with their argument names. Absent: the files' verdicts.
+    #[serde(default)]
+    pub list: Option<String>,
+    /// With `list`: only the names of this area (`reload`).
+    #[serde(default)]
+    pub area: Option<String>,
 }
 
 /// **How long the server waits between asking the editor whether the art reading has landed**, milliseconds.
@@ -2798,6 +2897,97 @@ impl Blueprint {
         }
     }
 
+    /// **`editor_patch` — checked edits of the editor's own chrome files** (the editor's `editor/patch`; the `editor_dev` surface only; HC-11, #778).
+    ///
+    /// **A write, checked first.** The editor makes each file's new text, reads it with that file kind's own reader and checks, and only then
+    /// writes; a refusal writes nothing and names the next call. The editor answers `pending` in the call, and this tool waits (up to
+    /// `PATCH_POLL_BUDGET_MS`) for the readers' verdict of the revision it wrote, so one call is one answer.
+    #[tool(
+        name = "editor_patch",
+        description = "Change the editor's own chrome files (style sheets in src/style, views in src/views, words in src/words, \
+                       defaults in src/defaults, relative to crates/bevy_dark_factory/) and see the editor change about a second \
+                       later. Each edit is `op` at `at`: set (one scalar, keeping its kind), replace (one value of any shape), \
+                       add_item, remove_item, add_entry, set_entry, remove_entry, or create (a new file under src/views/ or \
+                       src/words/ only). `at` is the walk's path as editor_inspect and editor_tree name it (`root.children[2].class`, \
+                       `words.title`); a key with a `.` is bracket-quoted (`rules['.chrome-chip'].fill`); `#<id>.<field>` is the view \
+                       node with that id, which an earlier add_item cannot shift. `expect` {id, widget} refuses the edit when the \
+                       node at `at` is another. Before a byte is written the whole new text is read by its file kind's own reader and \
+                       checks: a refusal answers {verdict: refused, written: false, kind, file, path, line, reason, candidates (at \
+                       most 5 nearest valid names), file_sha256, next}, and `next` says the call to make; kind is one of parse, \
+                       unknown_widget, unknown_prop, unknown_source, unknown_verb, unknown_word, literal_text, class_scope, \
+                       path_not_found, stale_expect, binary_file, compiled_source, needs_rust (a source, verb or widget that only \
+                       Rust can add: add it in the area's plugin, build with --features bevy_dark_factory/editor_dev, run \
+                       editor_relaunch, send the edit again). `changes` [{file, edits}] writes several files all or none with one \
+                       patch_id (a new label needs a words file and a view file); a byte-equal edit answers unchanged; dry_run \
+                       answers the verdict without writing. The answer is {patch_id, verdict: applied|unchanged|pending|refused, \
+                       file, line, files [{file, revision, outcome}], diff, drawn}: `applied` is the reader's verdict of the \
+                       revision written, and `pending` means no reader had decided it within 2 s (read editor_state). Undo with \
+                       editor_undo. Refused with `development mode reads no checkout` when the editor has no source checkout.",
+        annotations(
+            title = "Patch the editor's chrome files, checked before writing",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn editor_patch(&self, Parameters(p): Parameters<EditorPatchParams>) -> Result<CallToolResult, ErrorData> {
+        let params = json!({"file": p.file, "edits": p.edits, "changes": p.changes, "dry_run": p.dry_run, "if_revision": p.if_revision});
+        let params = drop_nulls(params);
+        match self.editor.call(PATCH_COMMAND, params).await {
+            Ok(answer) => settle(&self.editor, answer).await,
+            Err(e) => Ok(refusal(&e)),
+        }
+    }
+
+    /// **`editor_undo` — put a patch's files back** (the editor's `editor/undo`; the `editor_dev` surface only; HC-11, #778).
+    #[tool(
+        name = "editor_undo",
+        description = "Put the files of an editor_patch back as they were before it (the newest patch, or `patch_id`). Refused, \
+                       saying which path, when the value the patch wrote is no longer the value at that path (someone edited it \
+                       since: the guard is the value, not the whole file), or when `if_revision` is not the file's revision. The \
+                       journal is a file, so an undo survives editor_relaunch. A file a patch created is removed by hand, not by \
+                       undo. Answers {restored: file, files, undone, verdict} with the readers' verdict of the restored revision.",
+        annotations(
+            title = "Undo a patch of the editor's chrome files",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn editor_undo(&self, Parameters(p): Parameters<EditorUndoParams>) -> Result<CallToolResult, ErrorData> {
+        let params = drop_nulls(json!({"patch_id": p.patch_id, "if_revision": p.if_revision}));
+        match self.editor.call(UNDO_COMMAND, params).await {
+            Ok(answer) => settle(&self.editor, answer).await,
+            Err(e) => Ok(refusal(&e)),
+        }
+    }
+
+    /// **`editor_state` — what the editor made of each chrome file** (the editor's `editor/state`; the `editor_dev` surface only; HC-11, #778).
+    #[tool(
+        name = "editor_state",
+        description = "What the editor made of each chrome file it reads: {source (`checkout` or `compiled`), digest, files [{path, \
+                       revision, current_revision, outcome (applied|unchanged|refused), reason?, line?, at_ms}], relaunch \
+                       {binary_newer, binary_age_s}, open_report?}. A refused file keeps its last good content in use, and the \
+                       line is where its reader stopped. With `list` (widgets, verbs, sources, marks or words) the registry's names \
+                       with the argument names of a widget and the placeholders of a word, for one `area` when given: the names a \
+                       view or an editor_patch may use. A read.",
+        annotations(
+            title = "Read the editor's verdict on each chrome file",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn editor_state(&self, Parameters(p): Parameters<EditorStateParams>) -> Result<CallToolResult, ErrorData> {
+        match self.editor.call(STATE_COMMAND, drop_nulls(json!({"list": p.list, "area": p.area}))).await {
+            Ok(answer) => Ok(CallToolResult::structured(answer)),
+            Err(e) => Ok(refusal(&e)),
+        }
+    }
+
     /// **`editor_relaunch` — the editor development agent's relaunch** (the editor's `editor/relaunch`; the `editor_dev` surface only).
     ///
     /// **The token is this server's own** (`DARK_FACTORY_AGENT_TOKEN`), so only the tab that started this server can ask, and the
@@ -3153,6 +3343,78 @@ impl Blueprint {
         ));
         Ok(CallToolResult::success(blocks))
     }
+}
+
+/// **The request without its absent fields**: the editor's parameter structs refuse an unknown field, and a `null` is not an absent one.
+fn drop_nulls(params: Value) -> Value {
+    match params {
+        Value::Object(map) => Value::Object(map.into_iter().filter(|(_, v)| !v.is_null()).collect()),
+        other => other,
+    }
+}
+
+/// **The answer of `editor_patch` or `editor_undo` once the readers have decided it** (HC-11, #778).
+///
+/// A BRP handler is one system run and cannot wait for the frame that reads the file it wrote, so the editor answers `pending` with the
+/// revision of each file, and this polls `editor/state` (every [`PATCH_POLL_MS`], for up to [`PATCH_POLL_BUDGET_MS`]) for a verdict of that
+/// revision or a later one. Every verdict in: `applied`, `unchanged`, or `refused` (the file is written, did not read, and the editor
+/// keeps its last good content). Not every verdict in by then: still `pending`, naming the files nobody decided, so the agent reads
+/// `editor_state`. A refusal of the checks, before any write, passes through with nothing to wait for.
+async fn settle(editor: &Brp, mut answer: Value) -> Result<CallToolResult, ErrorData> {
+    if answer["verdict"] != "pending" {
+        let refused = answer["verdict"] == "refused";
+        return Ok(if refused { CallToolResult::structured_error(answer) } else { CallToolResult::structured(answer) });
+    }
+    let wanted: Vec<(String, u64)> = answer["files"]
+        .as_array()
+        .map(|files| files.iter().filter_map(|f| Some((f["file"].as_str()?.to_owned(), f["revision"].as_u64()?))).collect())
+        .unwrap_or_default();
+    let started = std::time::Instant::now();
+    let budget = std::time::Duration::from_millis(PATCH_POLL_BUDGET_MS);
+    let decided = loop {
+        let state = match editor.call(STATE_COMMAND, json!({})).await {
+            Ok(state) => state,
+            Err(e) => return Ok(refusal(&e)),
+        };
+        let found: Vec<Option<Value>> = wanted
+            .iter()
+            .map(|(file, revision)| state["files"].as_array().and_then(|files| files.iter().find(|e| e["path"] == *file && e["revision"].as_u64() >= Some(*revision)).cloned()))
+            .collect();
+        if found.iter().all(Option::is_some) || started.elapsed() >= budget {
+            break found;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(PATCH_POLL_MS)).await;
+    };
+    let waiting: Vec<&str> = wanted.iter().zip(&decided).filter(|(_, d)| d.is_none()).map(|((file, _), _)| file.as_str()).collect();
+    let mut outcomes = Vec::new();
+    for (entry, (file, revision)) in decided.iter().zip(&wanted) {
+        outcomes.push(match entry {
+            Some(e) => json!({"file": file, "revision": revision, "outcome": e["outcome"], "reason": e["reason"], "line": e["line"], "live_sha": e["live_sha"]}),
+            None => json!({"file": file, "revision": revision, "outcome": "pending"}),
+        });
+    }
+    let refused = outcomes.iter().find(|o| o["outcome"] == "refused").cloned();
+    let all_unchanged = outcomes.iter().all(|o| o["outcome"] == "unchanged");
+    answer["files"] = json!(outcomes);
+    if let Some(bad) = refused {
+        answer["verdict"] = json!("refused");
+        answer["kind"] = json!("parse");
+        answer["file"] = bad["file"].clone();
+        answer["line"] = bad["line"].clone();
+        answer["reason"] = bad["reason"].clone();
+        answer["next"] = json!("the file was written and the editor's reader refused it: the editor keeps the last good content in use. Fix the line named, or call editor_undo");
+        answer["drawn"] = json!(false);
+        return Ok(CallToolResult::structured_error(answer));
+    }
+    if waiting.is_empty() {
+        answer["verdict"] = json!(if all_unchanged { "unchanged" } else { "applied" });
+        answer["drawn"] = json!(true);
+    } else {
+        answer["waiting_on"] = json!(waiting);
+        answer["next"] = json!("no reader had decided that revision within the wait: read editor_state for its verdict");
+        answer["drawn"] = json!(false);
+    }
+    Ok(CallToolResult::structured(answer))
 }
 
 /// **A refusal, as a tool result an agent can read.**

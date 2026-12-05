@@ -859,9 +859,114 @@ fn child_path(stack: &[Frame]) -> String {
 fn join_key(parent: &str, key: &str) -> String {
     match (parent.is_empty(), key.is_empty()) {
         (_, true) => parent.to_owned(),
+        // **A key a path cannot spell with a `.` is bracket-quoted** (`rules['.chrome-chip']`): the path `rules..chrome-chip.fill` could be
+        // read as a key `` under `rules` and `chrome-chip` under that, and a walk, a surgery and a patch tool must agree on one reading.
+        _ if needs_quotes(key) => format!("{parent}['{}']", escape_quoted(key)),
         (true, false) => key.to_owned(),
         (false, false) => format!("{parent}.{key}"),
     }
+}
+
+/// Whether a key holds a character a path uses for itself.
+fn needs_quotes(key: &str) -> bool {
+    key.contains(['.', '[', ']', '\'', '\\'])
+}
+
+/// A quoted segment's text with `\` and `'` written as `\\` and `\'`.
+fn escape_quoted(key: &str) -> String {
+    let mut out = String::with_capacity(key.len() + 2);
+    for c in key.chars() {
+        if matches!(c, '\'' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// **One step of a path**: a mapping's key, or a sequence's index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Segment {
+    /// `.key`, or `['any.key']` for a key a bare segment cannot spell.
+    Key(String),
+    /// `[3]`.
+    Index(usize),
+}
+
+/// **The steps of `path`, each with the byte its own text starts at** (its `.` or `[`, and `0` for a bare first key), or `None` for a path
+/// that is not the walk's spelling: `root.children[2].class`, `rules['.chrome-chip'].fill`, `placements[0]`.
+///
+/// The empty path is the file's root and has no steps.
+pub fn segments(path: &str) -> Option<Vec<(usize, Segment)>> {
+    let bytes = path.as_bytes();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let start = at;
+        match bytes[at] {
+            b'[' if bytes.get(at + 1) == Some(&b'\'') => {
+                let mut key = String::new();
+                let mut chars = path[at + 2..].char_indices();
+                let mut closed = None;
+                while let Some((offset, c)) = chars.next() {
+                    match c {
+                        '\\' => key.push(chars.next()?.1),
+                        '\'' => {
+                            closed = Some(at + 2 + offset + 1);
+                            break;
+                        }
+                        other => key.push(other),
+                    }
+                }
+                let close = closed?;
+                if bytes.get(close) != Some(&b']') {
+                    return None;
+                }
+                out.push((start, Segment::Key(key)));
+                at = close + 1;
+            }
+            b'[' => {
+                let close = path[at..].find(']')? + at;
+                out.push((start, Segment::Index(path[at + 1..close].parse().ok()?)));
+                at = close + 1;
+            }
+            first => {
+                // A bare key: the first step of a path has none before it, every later one follows a `.`.
+                let from = if first == b'.' { at + 1 } else if at == 0 { at } else { return None };
+                let end = path[from..].find(['.', '[']).map_or(path.len(), |n| from + n);
+                if end == from {
+                    return None;
+                }
+                out.push((start, Segment::Key(path[from..end].to_owned())));
+                at = end;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// **The one step `rest` is**, for `parent` + `rest` = a path one level below `parent`: `.key`, `['any.key']` or `[3]`.
+pub(crate) fn one_step(rest: &str) -> Option<Segment> {
+    if !rest.starts_with(['.', '[']) {
+        return None;
+    }
+    let mut steps = segments(rest)?;
+    (steps.len() == 1).then(|| steps.remove(0).1)
+}
+
+/// **`path` with its last step taken off**, or `None` for the root.
+pub fn parent_path(path: &str) -> Option<&str> {
+    segments(path)?.last().map(|(start, _)| &path[..*start])
+}
+
+/// **The path of the mapping key `key` under `parent`**, spelled as the walk spells it.
+pub fn key_path(parent: &str, key: &str) -> String {
+    join_key(parent, key)
+}
+
+/// **The path of item `index` under `parent`**, spelled as the walk spells it.
+pub fn index_path(parent: &str, index: usize) -> String {
+    join_index(parent, index)
 }
 
 fn join_index(parent: &str, index: usize) -> String {

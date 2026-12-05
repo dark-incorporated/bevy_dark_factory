@@ -73,6 +73,8 @@ pub struct ViewRefusal {
     pub reason: String,
     /// The word or source a later revision of another file may bring, when that is the whole of what is missing.
     pub waiting_on: Option<String>,
+    /// Each problem on its own, at its node's path, with the names nearest to an unknown one: what a patch tool says by kind.
+    pub problems: Vec<ViewProblem>,
 }
 
 impl ViewRefusal {
@@ -201,7 +203,7 @@ fn resolve_words(area: &str, words: &ViewWords, node: &mut ViewNode) {
 /// **Read one view file and check it**, or say why it is refused. `Ok(None)` is a view whose `requires` tag this build lacks: it
 /// is not checked and not spawned.
 pub fn read_view(path: &str, text: &str, registry: &ViewRegistry, words: &ViewWords) -> Result<Option<ViewDef>, ViewRefusal> {
-    let refuse = |line: Option<usize>, reason: String, waiting_on: Option<String>| ViewRefusal { path: path.to_owned(), line, reason, waiting_on };
+    let refuse = |line: Option<usize>, reason: String, waiting_on: Option<String>| ViewRefusal { path: path.to_owned(), line, reason, waiting_on, problems: Vec::new() };
     let Some(area) = view_id(path) else {
         return Err(refuse(None, format!("a view file is `{VIEWS_DIR}/<view>.yaml`"), None));
     };
@@ -239,7 +241,9 @@ pub fn read_view(path: &str, text: &str, registry: &ViewRegistry, words: &ViewWo
         .map(|p| if p.nearest.is_empty() { format!("{}: {}", p.path, p.message) } else { format!("{}: {} (nearest: {})", p.path, p.message, p.nearest.join(", ")) })
         .collect::<Vec<_>>()
         .join("; ");
-    Err(refuse(problems.first().and_then(|p| line_of(&p.path)), reason, waiting_on))
+    let mut refusal = refuse(problems.first().and_then(|p| line_of(&p.path)), reason, waiting_on);
+    refusal.problems = problems;
+    Err(refusal)
 }
 
 /// **What the host has decided about each view file**: the revision a verdict was made on, the SHA-256 of the file in use, and the
@@ -271,7 +275,7 @@ impl ViewHost {
 }
 
 /// **`ViewWords` from `Words`**: every word by its full name.
-fn view_words_of(words: &Words) -> HashMap<String, String> {
+pub(crate) fn view_words_of(words: &Words) -> HashMap<String, String> {
     words.names().filter_map(|name| words.get(name).map(|text| (name.to_owned(), text.to_owned()))).collect()
 }
 
@@ -309,7 +313,7 @@ pub fn sync_views(
         let Some(view) = view_id(&path).map(str::to_owned) else { continue };
         let read = files
             .text(&path)
-            .map_err(|reason| ViewRefusal { path: path.clone(), line: None, reason, waiting_on: None })
+            .map_err(|reason| ViewRefusal { path: path.clone(), line: None, reason, waiting_on: None, problems: Vec::new() })
             .and_then(|text| read_view(&path, text, &registry, &view_words));
         let outcome = match read {
             Ok(Some(def)) => {
@@ -396,7 +400,7 @@ impl Plugin for ViewHostPlugin {
                 host.decided.insert(path.to_owned(), files.revision(path));
                 let read = files
                     .text(path)
-                    .map_err(|reason| ViewRefusal { path: path.to_owned(), line: None, reason, waiting_on: None })
+                    .map_err(|reason| ViewRefusal { path: path.to_owned(), line: None, reason, waiting_on: None, problems: Vec::new() })
                     .and_then(|text| read_view(path, text, &registry, &view_words));
                 match read {
                     Ok(Some(def)) => {
@@ -411,6 +415,19 @@ impl Plugin for ViewHostPlugin {
         }
         if !refusals.is_empty() {
             panic!("the compiled views are refused:\n{}", refusals.join("\n"));
+        }
+        // **The views the editor started with were read and accepted** (a refusal is a build that cannot be made): their verdicts are the
+        // first of each file's ring, as the words' are, so `editor/state` lists every view beside the ones a later save decides.
+        let first: Vec<(String, u64, String)> = host
+            .live
+            .iter()
+            .map(|(path, sha)| (path.clone(), host.decided.get(path).copied().unwrap_or_default(), sha.clone()))
+            .collect();
+        {
+            let mut verdicts = world.resource_mut::<ChromeVerdicts>();
+            for (path, revision, sha) in first {
+                verdicts.record(&path, ChromeVerdict::new(revision, ChromeOutcome::Applied, sha));
+            }
         }
         world.insert_resource(view_words);
         world.insert_resource(defs);

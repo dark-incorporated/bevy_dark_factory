@@ -212,7 +212,7 @@ fn read_file(path: &str, text: &str) -> Result<ReadFile, WordsRefusal> {
     let mut entries = BTreeMap::new();
     let mut word_lines = BTreeMap::new();
     for (key, entry) in file.words {
-        let line = lines.get(&format!("words.{key}")).copied();
+        let line = lines.get(&blueprint_model::yaml::key_path("words", &key)).copied();
         if !is_key(&key) {
             return Err(refuse(line, format!("`{key}` is not a key: it matches ^[a-z][a-z0-9_.]*$")));
         }
@@ -309,6 +309,20 @@ impl Words {
         }
         words.reindex();
         Ok(words)
+    }
+
+    /// **Read `text` as the words file `path` would be, and check every required word against the files as they would stand**, or
+    /// say why not: the check `editor/patch` makes before it writes a byte. Answers the file's words by full name with their texts, which a
+    /// view that is checked beside it reads. The words in use are not touched.
+    pub fn check_file(&self, path: &str, text: &str, required: &RequiredWords) -> Result<BTreeMap<String, String>, WordsRefusal> {
+        let ReadFile { entries, words_line, lines } = read_file(path, text)?;
+        let mut candidate = self.files.clone();
+        candidate.insert(path.to_owned(), LoadedFile { sha: String::new(), words_line, entries: entries.clone(), lines });
+        let area = path.strip_prefix(WORDS_DIR).and_then(|rest| rest.strip_prefix('/')).and_then(|rest| rest.strip_suffix(".yaml"));
+        if let Some(refusal) = required.0.iter().filter(|word| word.area() == area).find_map(|word| check_required(&candidate, *word).err()) {
+            return Err(refusal);
+        }
+        Ok(entries.into_iter().map(|(name, entry)| (name, entry.text)).collect())
     }
 
     fn reindex(&mut self) {
@@ -535,8 +549,20 @@ impl Plugin for WordsPlugin {
         // `ui::register_the_shell_panels`) reads its text and not its name: a stepped editor is never `finish`ed without a device, and
         // would otherwise hold no word until `sync_words` ran. This load checks no required word: `finish` does (and refuses the build), and
         // `sync_words` does for a saved file.
-        let preloaded = Words::load(app.world().resource::<ChromeFiles>(), &[]).unwrap_or_default();
-        app.init_resource::<RequiredWords>().insert_resource(preloaded).add_systems(
+        let loaded = Words::load(app.world().resource::<ChromeFiles>(), &[]);
+        // **Every reader records one verdict per revision** (C2), the first included: the files the editor starts with were read, and
+        // `editor/state` lists them beside the ones a later save decides.
+        let first: Vec<(String, u64, String)> = {
+            let files = app.world().resource::<ChromeFiles>();
+            files.paths_under(WORDS_DIR).filter(|_| loaded.is_ok()).map(|path| (path.to_owned(), files.revision(path), files.bytes(path).map(chrome_files::sha256_hex).unwrap_or_default())).collect()
+        };
+        {
+            let mut verdicts = app.world_mut().resource_mut::<ChromeVerdicts>();
+            for (path, revision, sha) in first {
+                verdicts.record(&path, ChromeVerdict::new(revision, ChromeOutcome::Applied, sha));
+            }
+        }
+        app.init_resource::<RequiredWords>().insert_resource(loaded.unwrap_or_default()).add_systems(
             Update,
             // A revision [`chrome_files::ChromeFollowPlugin`] writes this frame is read at the next: the follower reads the disk
             // on a 100 ms sweep, so a frame is not the delay.

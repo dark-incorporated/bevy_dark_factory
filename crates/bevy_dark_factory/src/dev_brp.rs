@@ -4,6 +4,7 @@
 //! |---|---|---|
 //! | [`INSPECT`] | why the editor's chrome looks the way it does at a point or a ref, and every source of what is drawn there ([`crate::style_inspect::editor_inspect`]) | `editor_inspect` |
 //! | [`TREE`] | the interface as a bounded tree of named nodes, or what `find` matches in it ([`crate::editor_tree::tree`]; HC-10, #777) | `editor_tree` |
+//! | [`PATCH`], [`UNDO`], [`STATE`] | a checked patch of the chrome files, its undo, and the verdict each file got ([`crate::chrome_patch`]; HC-11, #778) | `editor_patch`, `editor_undo`, `editor_state` |
 //! | [`RELAUNCH`] | start the build the editor development agent just made ([`crate::relaunch::request`]) | `editor_relaunch` |
 //! | [`REPORT_INBOX`], [`REPORT_ACK`] | a Cmd+D report reaches the open editor development agent ([`crate::report_inbox`]) | the extension, not a tool |
 //! | [`CLOCK_MARK`], [`REPORT_CLOSE`] | the report loop is timed from the report to the person's verdict ([`crate::loop_clock`]) | `editor_report_close`, and every still or snip on the editor development surface |
@@ -37,6 +38,13 @@ pub const REPORT_ACK: &str = "editor/report_ack";
 pub const CLOCK_MARK: &str = "editor/clock_mark";
 /// **The close command** (HC-14, #781): the person answered, `fixed` or `not_fixed`; answers the report's clock.
 pub const REPORT_CLOSE: &str = "editor/report_close";
+
+/// **The patch command** (HC-11, #778): edits to chrome files, checked by each file kind's own reader before a byte is written.
+pub const PATCH: &str = "editor/patch";
+/// **The undo command** (HC-11, #778): put a patch's files back unless what the patch wrote has moved.
+pub const UNDO: &str = "editor/undo";
+/// **The state command** (HC-11, #778): each chrome file's verdict, and the registry's names.
+pub const STATE: &str = "editor/state";
 
 /// **The parameters of `editor/relaunch`**: the asking agent's tab token (`DARK_FACTORY_AGENT_TOKEN`).
 #[derive(Debug, Clone, Deserialize)]
@@ -117,6 +125,21 @@ fn tree_of_the_editor(In(p): In<crate::editor_tree::TreeParams>, world: &mut Wor
     crate::editor_tree::tree(world, &p)
 }
 
+/// **`editor/patch` — checked edits of chrome files** ([`crate::chrome_patch::patch`]).
+fn patch_the_chrome(In(p): In<crate::chrome_patch::PatchParams>, world: &mut World) -> Result<Value, String> {
+    crate::chrome_patch::patch(world, &p)
+}
+
+/// **`editor/undo` — put a patch's files back** ([`crate::chrome_patch::undo`]).
+fn undo_a_patch(In(p): In<crate::chrome_patch::UndoParams>, world: &mut World) -> Result<Value, String> {
+    crate::chrome_patch::undo(world, &p)
+}
+
+/// **`editor/state` — each chrome file's verdict** ([`crate::chrome_patch::state`]).
+fn state_of_the_chrome(In(p): In<crate::chrome_patch::StateParams>, world: &mut World) -> Result<Value, String> {
+    crate::chrome_patch::state(world, &p)
+}
+
 /// **The `editor/*` commands.** Added by [`crate::dev_mode::DevModePlugin`].
 pub struct DevBrpPlugin;
 
@@ -163,6 +186,48 @@ impl Plugin for DevBrpPlugin {
             )
             .example(json!({"view": "reload"})),
             tree_of_the_editor,
+        );
+        app.add_debug_command(
+            DebugCommandInfo::new(
+                PATCH,
+                "Edit chrome files (style sheets, views, words, defaults) and see the editor change. Each edit is one \
+                 yaml_surgery call at a path the walk spells (`root.children[2].class`, `words.title`, `rules['.chrome-chip'].fill`, or \
+                 `#<id>.<field>` for the view node with that id): set, replace, add_item, remove_item, add_entry, set_entry, \
+                 remove_entry, or create (a new file under src/views/ or src/words/ only). Before a byte is written the whole new \
+                 text is read by its file kind's own reader and checks; a refusal writes nothing and answers {verdict: refused, \
+                 written: false, kind, file, path, line, reason, candidates, file_sha256, next}. `changes` writes several files \
+                 all or none with one patch_id. A byte-equal edit answers unchanged; dry_run answers the verdict without writing. \
+                 A written patch answers `pending` with each file's revision: read editor/state for the verdict of that revision.",
+            )
+            .params(
+                "file + edits: [{op, at, value?, index?, key?, text?, expect?: {id?, widget?}}], or changes: [{file, edits, if_revision?}]. \
+                 dry_run: true to check only. if_revision: the file's revision from editor/state, with `file`.",
+            )
+            .example(json!({"file": "src/words/reload.yaml", "edits": [{"op": "set", "at": "words.title", "value": "RELOADED"}]})),
+            patch_the_chrome,
+        );
+        app.add_debug_command(
+            DebugCommandInfo::new(
+                UNDO,
+                "Put a patch's files back as they were before it. Refused, saying why, when the value the patch wrote is not the value \
+                 now at that path (someone edited it since), or when if_revision is stale. The newest patch when patch_id is absent; \
+                 the journal survives a relaunch.",
+            )
+            .params("patch_id: the patch to undo (default the newest). if_revision: the file's revision from editor/state.")
+            .example(json!({"patch_id": 3})),
+            undo_a_patch,
+        );
+        app.add_debug_command(
+            DebugCommandInfo::new(
+                STATE,
+                "What the editor made of each chrome file: {source, digest, files: [{path, revision, current_revision, outcome, reason?, \
+                 line?, at_ms}], relaunch: {binary_newer, binary_age_s}, open_report?}. A patched file's verdict has arrived when \
+                 its revision is the patch's. With `list` (widgets, verbs, sources, marks or words): the registry's names with the \
+                 argument names of a widget and the placeholders of a word, for `area` when given.",
+            )
+            .params("list: widgets|verbs|sources|marks|words. area: only the names of one area.")
+            .example(json!({"list": "widgets"})),
+            state_of_the_chrome,
         );
         app.add_debug_command(
             DebugCommandInfo::new(

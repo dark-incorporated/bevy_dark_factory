@@ -58,6 +58,13 @@ impl ReportInbox {
     }
 }
 
+impl ReportInbox {
+    /// **The report an agent has been handed and has not acknowledged**: `editor/state`'s `open_report`.
+    pub fn open_report(&self) -> Option<&str> {
+        self.handed.values().next().map(String::as_str)
+    }
+}
+
 /// **The kind of agent the tab with `token` is**, or why there is none.
 fn kind_of(world: &mut World, token: &str) -> Result<AgentKind, String> {
     let mut terminal = world.get_resource_mut::<Terminal>().ok_or("the editor has no terminal")?;
