@@ -319,8 +319,8 @@ pub fn rows(index: &GotoIndex, recents: &[String]) -> Vec<PaletteCommand> {
 
 /// **The command registry as the same finder lists it**: the `>` a person typed in front of the query
 /// in front of every heading, so the one character is what narrows the list to commands.
-pub fn command_rows(live: Live, development: bool) -> Vec<PaletteCommand> {
-    crate::command_palette::list_in(live, development)
+pub fn command_rows(live: Live, development: bool, words: &crate::words::Words) -> Vec<PaletteCommand> {
+    crate::command_palette::list_in_words(live, development, words)
         .into_iter()
         .map(|mut row| {
             let heading = row
@@ -783,6 +783,13 @@ pub fn show_in_world(world: &mut World, entry: &Entry) {
     }
 }
 
+/// What the command rows are built from: whether the development-only commands are listed, and the words that title them.
+#[derive(bevy::ecs::system::SystemParam)]
+struct CommandSource<'w> {
+    dev: Option<Res<'w, crate::dev_mode::DevMode>>,
+    words: Res<'w, crate::words::Words>,
+}
+
 /// **Swap the open finder's source when the query crosses `>`.** The list is written once per source
 /// change, not per frame, and it is written into `CommandList` — the palette's own list — so the rows,
 /// their ranking and their Enter are the widget's rather than a second implementation's.
@@ -792,7 +799,7 @@ fn choose_the_source(
     history: Res<PaletteHistory>,
     open: Query<(&bevy_gooey::PaletteInput, &bevy_gooey::TextInputValue)>,
     mut list: ResMut<CommandList>,
-    dev: Option<Res<crate::dev_mode::DevMode>>,
+    commands: CommandSource,
     mut shown: Local<Option<Source>>,
 ) {
     let Some(live) = finder.judged_in() else {
@@ -810,7 +817,7 @@ fn choose_the_source(
     }
     *shown = Some(want);
     list.0 = match want {
-        Source::Commands => command_rows(live, dev.is_some()),
+        Source::Commands => command_rows(live, commands.dev.is_some(), &commands.words),
         Source::Everything => rows(&index, &history.0),
     };
 }
@@ -822,6 +829,8 @@ impl Plugin for GotoPlugin {
     fn build(&self, app: &mut App) {
         // **The finder's files come from the project index**, so the plugin that reads it adds it.
         crate::project_index::ensure(app);
+        // The command rows' titles are words (HC-18, #785).
+        crate::words::ensure(app);
         app.init_resource::<GotoIndex>()
             .init_resource::<Finder>()
             .add_systems(

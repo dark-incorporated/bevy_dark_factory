@@ -64,6 +64,7 @@ pub mod chrome;
 pub mod chrome_files;
 // **The defaults, settings and dock layouts, read as chrome files** (HC-16, #783).
 pub mod chrome_defaults;
+pub mod chrome_keys;
 // **The editor's faces, read as chrome files** (HC-17, #784).
 pub mod chrome_fonts;
 // **Monokai, Solarized and GitHub as gooey syntax themes**, for the Code colours row (#610).
