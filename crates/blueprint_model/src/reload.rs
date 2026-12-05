@@ -441,8 +441,8 @@ pub const REBUILD: &[Rebuild] = &[
     },
     Rebuild {
         id: "editor_surface",
-        what: "The editor's own panels, colours and key chords.",
-        reason: "The panels are spawned by systems, the colours are constants and the chords are a table in code; no file reads them today. They could take a file form, and until one does a change is a rebuild.",
+        what: "The editor's own interface.",
+        reason: "Compiled into a release on purpose (owner, 2026-12-04); a build with the `editor_dev` feature reads the files under `chrome_files::CHROME_DIRS` from its source checkout.",
     },
     Rebuild {
         id: "game_systems",

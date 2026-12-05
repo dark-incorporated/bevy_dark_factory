@@ -33,7 +33,7 @@ use crate::settings::TerminalAgent;
 use crate::terminal::Terminal;
 
 /// **Which agent a tab is**: the project's, started where the project is for the project's work, or the **editor development
-/// agent**, started in the editor's own source checkout ([`crate::style::editor_source`]) to change the editor itself
+/// agent**, started in the editor's own source checkout ([`crate::chrome_files::editor_source`]) to change the editor itself
 /// (`.omp/commands/editor-dev.md`). Each has its own folder for the config it is handed and its own resume record, so the two
 /// never overwrite each other.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -712,7 +712,7 @@ pub fn plan_resuming(
 /// | the server's `--project` | the open project | none: the server follows the editor |
 /// | the line | the self-test prompt, or `--resume <id>` | no prompt (the editor types `/editor-dev` after the hello), or `--restore <id>` after a relaunch |
 /// | its harness | the settings' | omp only |
-/// | its checkout | — | [`crate::style::editor_source`], refused at the first check when there is none |
+/// | its checkout | — | [`crate::chrome_files::editor_source`], refused at the first check when there is none |
 ///
 /// For an editor development tab `resume` is the session a relaunch carries (`--restore-dev-agent`), which `--restore`
 /// continues mid-turn: the agent asked for the relaunch, so it is the one that goes on.
@@ -764,7 +764,7 @@ pub fn plan_with_model(
     if kind == AgentKind::EditorDev && harness != TerminalAgent::OhMyPi {
         return nothing(post, "the editor dev agent runs in omp: choose omp in Settings, Terminal".to_owned());
     }
-    let source = crate::style::editor_source();
+    let source = crate::chrome_files::editor_source();
     if kind == AgentKind::EditorDev && source.is_none() {
         return nothing(post, NO_CHECKOUT.to_owned());
     }
@@ -1080,7 +1080,7 @@ pub fn open_agent_tab_resuming(
     );
     // **The editor development agent works in the editor's checkout**; when there is none the launch above refused at its first
     // check, and the tab opens where any shell would, to show the card.
-    let cwd = match (kind, crate::style::editor_source()) {
+    let cwd = match (kind, crate::chrome_files::editor_source()) {
         (AgentKind::EditorDev, Some(source)) => source,
         _ => terminal.next_cwd(),
     };

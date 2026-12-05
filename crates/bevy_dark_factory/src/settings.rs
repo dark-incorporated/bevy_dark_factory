@@ -536,9 +536,9 @@ pub struct EditorSettings {
     pub auto_save_interval_s: f64,
     /// **The checkout that receives captures** (#495), or empty for "captures stay local".
     pub capture_issue_repo: String,
-    /// **The editor's own source checkout** (`crate::style::editor_source`): where the base style sheet is read and watched
-    /// and where the editor-development agent works. `None` is the checkout this binary was built from, when it is on disk.
-    /// A free-text key, set in the file: an absolute path to a `bevy_dark_factory` checkout.
+    /// **The editor's own source checkout** (`crate::chrome_files::editor_source`): where development mode (the `editor_dev` feature)
+    /// reads the chrome files and where the editor-development agent works; a release ignores it. `None` is the checkout this
+    /// binary was built from, when it is on disk. A free-text key, set in the file: an absolute path to a `bevy_dark_factory` checkout.
     pub editor_source: Option<PathBuf>,
     /// **The Map camera's tunables** (`view:`): how near and how far it goes, one wheel notch, the keys' pan and one
     /// turn of a piece. Read through [`crate::view::tunables`].
@@ -781,7 +781,8 @@ pub struct SettingsLayer {
     /// the Settings screen shows, so the field's `_s` suffix is a Rust reading of the unit and not a second name for the key.
     #[serde(default, rename = "auto_save_interval", skip_serializing_if = "Option::is_none")]
     pub auto_save_interval_s: Option<f64>,
-    /// **The editor's own source checkout** (`crate::style::editor_source`). Absent leaves the detected checkout.
+    /// **The editor's own source checkout** (`crate::chrome_files::editor_source`), read by development mode only. Absent leaves the
+    /// checkout this binary was built from. Parsed in every build, so a person's settings file reads the same in a release.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editor_source: Option<PathBuf>,
     /// **The Map camera's tunables** (`view:`), only the keys this file sets.
@@ -876,16 +877,13 @@ impl SettingsLayer {
         {
             return Err(refuse("terminal_agent_command", "an empty command runs nothing: leave the key out or name a program".to_owned()));
         }
-        if let Some(source) = &layer.editor_source {
-            if !source.is_absolute() {
-                return Err(refuse("editor_source", "must be an absolute path to a bevy_dark_factory checkout".to_owned()));
-            }
-            if !source.join("crates/bevy_dark_factory/Cargo.toml").is_file() {
-                return Err(refuse(
-                    "editor_source",
-                    format!("must be an absolute path to a bevy_dark_factory checkout: {} has no crates/bevy_dark_factory/Cargo.toml", source.display()),
-                ));
-            }
+        // **Only absoluteness is checked here.** Whether the path holds a checkout is development mode's question
+        // (`chrome_files::ChromeFollowPlugin`, which says it and stays on the compiled chrome): a refusal here dropped a person's
+        // whole settings file in every build, release included, at first start.
+        if let Some(source) = &layer.editor_source
+            && !source.is_absolute()
+        {
+            return Err(refuse("editor_source", "must be an absolute path to a bevy_dark_factory checkout".to_owned()));
         }
         if let Some(shell) = &layer.terminal_shell
             && shell.trim().is_empty()

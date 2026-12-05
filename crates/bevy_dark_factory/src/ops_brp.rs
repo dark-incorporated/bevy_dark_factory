@@ -1443,6 +1443,13 @@ impl Gates<'_, '_> {
     }
 }
 
+/// What `blueprint_state` reads of the style sheet: its seed and the chrome table it was read from.
+#[derive(bevy::ecs::system::SystemParam)]
+struct StyleRead<'w> {
+    seed: Option<Res<'w, crate::style::SeedState>>,
+    chrome: Option<Res<'w, crate::chrome_files::ChromeFiles>>,
+}
+
 /// The project and the open map, both optional: `editor_state` answers for an editor with neither.
 #[derive(bevy::ecs::system::SystemParam)]
 struct Loaded<'w, 's> {
@@ -1469,9 +1476,9 @@ struct Loaded<'w, 's> {
     /// and the ledger asks for that picture then, so the note reads it here rather than asking for a second
     /// readback of the same frame. A read, so it belongs in this bundle and not in the seventeenth parameter.
     turns: Option<Res<'w, crate::turn_ledger::TurnLedger>>,
-    /// **Which seed the running skin derives from, and the last one's failing pairs** (UX-33, #754): a read, so
-    /// it belongs here beside the reloads it is decided with, not in a parameter of its own.
-    seed: Option<Res<'w, crate::style::SeedState>>,
+    /// **Which seed the running skin derives from, and the last one's failing pairs** (UX-33, #754), and **where the chrome was read
+    /// from** (HC-04, #771): reads, so they belong here beside the reloads they are decided with, not in parameters of their own.
+    style: StyleRead<'w>,
     /// **Which shell the editor is in** (UX-29, #750): the scope, what it folded and what is drawn over the art.
     shell: crate::shell_view::ShellRead<'w, 's>,
     /// **The person's attention** (UX-30, #751): the follow's one answer to *"is the person using the
@@ -1573,7 +1580,7 @@ fn editor_state(
     #[cfg(feature = "bevy_elements")] clock: Option<Res<bevy_elements::WorldClock>>,
     #[cfg(feature = "bevy_elements")] scrub: Option<Res<crate::environment::ClockScrub>>,
 ) -> Result<Value, String> {
-    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns, attention, seed, shell } = loaded;
+    let Loaded { project, open, game, reloads, live, diagnostics, profiler, files, session, style_proposals, pause, pause_refusals, turns, attention, style, shell } = loaded;
     // **Is the workbench the screen?** Read once, because two fields ask it: `screen` names the screen and
     // `mode` only means anything while this holds (#601).
     // **The viewport is the marked node; the window is the widest unmarked one** ([`measure_rects`], the
@@ -1948,7 +1955,11 @@ fn editor_state(
         // is the three colours the running skin was derived from, or null while the sheet's literal colours are
         // drawn; `refused` lists every failing pair (`text on surface 3.9:1`) the last seed named. Null with no
         // style plugin, the same answer every resource here gives a harness without one.
-        "skin": seed.as_deref().map_or(Value::Null, crate::style::SeedState::json),
+        "skin": style.seed.as_deref().map_or(Value::Null, crate::style::SeedState::json),
+        // **Where the editor's own interface was read from** (HC-04, #771): `{source: "compiled" | "checkout", digest}`, the SHA-256
+        // over every chrome file's path and bytes. A release's digest is the compiled table's, which is the proof that it read
+        // nothing from disk. The checkout's path is never in a project agent's answer. Null with no chrome table.
+        "chrome": style.chrome.as_deref().map_or(Value::Null, crate::chrome_files::ChromeFiles::state_json),
         // **What became of each file's latest edit, as a running game says it** (#203, H6): `{now_unix_ms,
         // game: {connected, watching, at_unix_ms, seq}, files}`, one entry per file of the open project with its
         // kind, path, `state` (`no_game_connected`, `pending`, `game_applied`, `game_refused`,

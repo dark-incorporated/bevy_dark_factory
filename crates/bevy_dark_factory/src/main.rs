@@ -231,6 +231,8 @@ fn main() -> AppExit {
     // plugin list's — a list that changed with the screen would be two plugin graphs, and only one
     // of them would ever be the one under test.
     harness::add_editor_plugins(&mut app);
+    // **Development mode** (`dev_mode.rs`): the one line that mentions the feature. A release carries the plugin as library code and never adds it.
+    if cfg!(feature = "editor_dev") { app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin); }
     // **`--live`: every committed change goes to disk at once**, so a running game reloads it.
     let split = args::split(&argv);
     if split.live {

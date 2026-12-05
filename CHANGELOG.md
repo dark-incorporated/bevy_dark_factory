@@ -2,6 +2,10 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-12-05
+
+- **hc04-development-mode** `122bb55881` Development mode and one chrome file table: a build with the editor_dev feature reads the editor's own style sheets from its source checkout and follows them every 100 ms, while a release reads only the copies compiled in, through one reader with a verdict per revision (HC-04, #771) *No clip: a build feature and the table every chrome reader reads from; proved by a_chrome_file_saved_in_the_checkout_reaches_the_running_editor, without_development_mode_the_editor_reads_only_compiled_chrome, every_compiled_chrome_file_reads_clean, the_compiled_table_is_the_checkout*
+
 ## 2026-12-04
 
 - **fleet-worker-model** `62f46f2687` An entry of the fleet lanes file names its worker model, and the default worker is Sonnet 5.5 (deploy.py; a model that is not a non-empty string is refused by name) *No clip: a change inside the fleet tooling; proved by tools/loop/fleet/test_deploy.py*

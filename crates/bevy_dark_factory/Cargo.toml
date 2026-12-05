@@ -50,6 +50,10 @@ publish = false
 # process fails to bind. That is a loud failure, not a silent one.
 default = ["debugger"]
 debugger = ["bevy/bevy_remote", "dep:bevy_debugger_bevy"]
+# **Development mode** (`src/dev_mode.rs`, `docs/design/hot-chrome.md` C1). Not in `default`: only the editor-development build
+# (`~/dark-incorporated/.omp/tools/editor.sh`, `.omp/commands/editor-dev.md`) passes it. The one line that mentions it is the
+# `cfg!(feature = "editor_dev")` in `src/main.rs`; a release compiles the same chrome in and nothing can change it.
+editor_dev = ["debugger"]
 # **Family crates (#96).** One optional feature per crate, named after it, off by default: a game
 # that lists none pays nothing. Pinned by git revision on the crate's `main`, never a path. A project's
 # `family.yaml` lists the crates it uses (`bevy_gooey` is not one of these features: the editor's UI is

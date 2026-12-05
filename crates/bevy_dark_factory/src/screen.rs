@@ -786,6 +786,11 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::style::StyleWatch", Ownership::Session),
     ("bevy_dark_factory::style::StyleRevision", Ownership::Session),
     ("bevy_dark_factory::style::StyleLines", Ownership::Session),
+    // **`Session`: the chrome files and their verdicts** (`crate::chrome_files`, HC-04, #771): the bytes the editor's own interface is
+    // read from and what each reader made of every revision are the process's, whichever door is open; a door change rebuilds panels
+    // from the same files.
+    ("bevy_dark_factory::chrome_files::ChromeFiles", Ownership::Session),
+    ("bevy_dark_factory::chrome_files::ChromeVerdicts", Ownership::Session),
     // **`Session`**: which seed the running skin derives from, and the pairs the last refused one named (#754). The
     // sheet is the process's look, whichever door is open, and a door change rebuilds panels under the same skin.
     ("bevy_dark_factory::style::SeedState", Ownership::Session),
