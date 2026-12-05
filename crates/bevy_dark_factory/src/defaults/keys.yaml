@@ -1,0 +1,1082 @@
+version: 1
+bindings:
+  - action: workspace.project
+    key: Digit1
+    needs_mod: true
+    context: Global
+    chord: "1"
+    does: "workspace 1 to 0"
+    home: WorkspaceStrip
+  - action: workspace.map
+    key: Digit2
+    needs_mod: true
+    context: Global
+    chord: "2"
+    does: "workspace 1 to 0"
+    home: WorkspaceStrip
+  - action: workspace.world
+    key: Digit3
+    needs_mod: true
+    context: Global
+    chord: "3"
+    does: "workspace 1 to 0"
+    home: WorkspaceStrip
+  - action: workspace.kit
+    key: Digit4
+    needs_mod: true
+    context: Global
+    chord: "4"
+    does: "workspace 1 to 0"
+    home: WorkspaceStrip
+  - action: workspace.animation
+    key: Digit5
+    needs_mod: true
+    context: Global
+    chord: "5"
+    does: "workspace 1 to 0"
+    home: WorkspaceStrip
+  - action: workspace.sound
+    key: Digit6
+    needs_mod: true
+    context: Global
+    chord: "6"
+    does: "workspace 1 to 0"
+    home: WorkspaceStrip
+  - action: workspace.files
+    key: Digit7
+    needs_mod: true
+    context: Global
+    chord: "7"
+    does: "workspace 1 to 0"
+    home: WorkspaceStrip
+  - action: workspace.game
+    key: Digit8
+    needs_mod: true
+    context: Global
+    chord: "8"
+    does: "workspace 1 to 0"
+    home: WorkspaceStrip
+  - action: workspace.agent
+    key: Digit9
+    needs_mod: true
+    context: Global
+    chord: "9"
+    does: "workspace 1 to 0"
+    home: WorkspaceStrip
+  - action: workspace.design
+    key: Digit0
+    needs_mod: true
+    needs_shift: false
+    context: Global
+    chord: "0"
+    does: "workspace 1 to 0"
+    home: WorkspaceStrip
+  - action: meshes.define_piece
+    key: Delete
+    needs_mod: true
+    context: Global
+    chord: "Del"
+    does: "define this piece"
+    home: Legend
+    on_macos:
+      key: Backspace
+      chord: "Delete"
+  - action: help.show_keys
+    key: KeyK
+    context: Global
+    chord: "K"
+    does: "hold: every key lands on what it does"
+    home: Hint
+  - action: file.save
+    key: KeyS
+    needs_mod: true
+    context: Global
+    chord: "S"
+    does: "save"
+    home: Title
+  - action: tools.snip
+    key: Backslash
+    needs_mod: true
+    context: Global
+    chord: "\\"
+    does: "snip an area"
+    home: Title
+  - action: file.main_menu
+    key: KeyO
+    needs_mod: true
+    context: Global
+    chord: "O"
+    does: "back to the menu"
+    home: Back
+  - action: view.show_errors
+    key: KeyE
+    needs_mod: true
+    needs_shift: false
+    context: Global
+    chord: "E"
+    does: "notifications this session"
+    home: Legend
+    while_journal: true
+  - action: edit.copy_tab_text
+    key: KeyC
+    needs_mod: true
+    context: Global
+    chord: "C"
+    does: "copy this tab's text"
+    home: Detail
+    while_journal: true
+  - action: view.inspect_style
+    key: KeyI
+    needs_mod: true
+    needs_alt: true
+    context: Global
+    chord: "I"
+    does: "inspect the style under the pointer"
+    home: Title
+  - action: edit.cancel
+    key: Escape
+    context: Global
+    chord: "Esc"
+    does: "back out"
+    home: Legend
+    while_journal: true
+  - action: edit.undo
+    key: KeyZ
+    needs_mod: true
+    needs_shift: false
+    context: Map
+    chord: "Z"
+    does: "undo / redo"
+    home: Detail
+  - action: edit.redo
+    key: KeyZ
+    needs_mod: true
+    needs_shift: true
+    context: Map
+    chord: "Z"
+    does: "undo / redo"
+    home: Detail
+  - action: map.cycle_target
+    key: KeyH
+    context: Map
+    chord: "H"
+    does: "target the stack"
+    home: Under
+  - action: map.palette_prev
+    key: ArrowUp
+    only: Idle
+    context: Map
+    chord: "up"
+    does: "walk the palette / Shift: x5"
+    home: Palette
+    while_filtering: true
+  - action: map.palette_next
+    key: ArrowDown
+    only: Idle
+    context: Map
+    chord: "down"
+    does: "walk the palette / Shift: x5"
+    home: Palette
+    while_filtering: true
+  - action: map.pick_composition
+    key: KeyP
+    only: Idle
+    context: Map
+    chord: "P"
+    does: "take the arrows to the compositions"
+    home: Detail
+  - action: map.composition_prev
+    key: ArrowUp
+    needs_shift: true
+    only: Picking
+    context: Map
+    chord: "up"
+    does: "walk the compositions"
+    home: Detail
+  - action: map.composition_next
+    key: ArrowDown
+    needs_shift: true
+    only: Picking
+    context: Map
+    chord: "down"
+    does: "walk the compositions"
+    home: Detail
+  - action: map.turn_left
+    key: KeyR
+    context: Map
+    chord: "R"
+    does: "turn L / turn R / tip x / tip z / straight"
+    home: Yaw
+  - action: map.turn_right
+    key: KeyT
+    context: Map
+    chord: "T"
+    does: "turn L / turn R / tip x / tip z / straight"
+    home: Yaw
+  - action: map.tip_x
+    key: KeyY
+    context: Map
+    chord: "Y"
+    does: "turn L / turn R / tip x / tip z / straight"
+    home: Yaw
+  - action: map.tip_z
+    key: KeyU
+    context: Map
+    chord: "U"
+    does: "turn L / turn R / tip x / tip z / straight"
+    home: Yaw
+  - action: map.straighten
+    key: KeyV
+    context: Map
+    chord: "V"
+    does: "turn L / turn R / tip x / tip z / straight"
+    home: Yaw
+  - action: map.cycle_grid
+    key: KeyJ
+    context: Map
+    chord: "J"
+    does: "grid rung: tile / fine / finer"
+    home: Legend
+  - action: map.lower
+    key: BracketLeft
+    context: Map
+    chord: "["
+    does: "lift / lower this"
+    home: Under
+  - action: map.lift
+    key: BracketRight
+    context: Map
+    chord: "]"
+    does: "lift / lower this"
+    home: Under
+  - action: map.remove_mode
+    key: KeyX
+    context: Map
+    chord: "X"
+    does: "removal mode"
+    home: Under
+  - action: view.frame
+    key: Home
+    context: Map
+    chord: "Home"
+    does: "frame the view"
+    home: Under
+  - action: view.look_at_agent_change
+    key: KeyL
+    needs_mod: true
+    needs_shift: true
+    context: Map
+    chord: "L"
+    does: "look at the agent's change"
+    home: Detail
+  - action: map.move_mode
+    key: KeyB
+    needs_shift: false
+    context: Map
+    chord: "B"
+    does: "move / Shift: clone / Shift+Cmd: run / M: keep as a composition"
+    home: Legend
+  - action: map.clone_mode
+    key: KeyB
+    needs_shift: true
+    context: Map
+    chord: "B"
+    does: "move / Shift: clone / Shift+Cmd: run / M: keep as a composition"
+    home: Legend
+  - action: map.run_mode
+    key: KeyB
+    needs_mod: true
+    needs_shift: true
+    context: Map
+    chord: "B"
+    does: "move / Shift: clone / Shift+Cmd: run / M: keep as a composition"
+    home: Legend
+  - action: map.keep_as_composition
+    key: KeyM
+    context: Map
+    chord: "M"
+    does: "move / Shift: clone / Shift+Cmd: run / M: keep as a composition"
+    home: Legend
+  - action: map.rename
+    key: KeyN
+    needs_shift: false
+    context: Map
+    chord: "N"
+    does: "rename map"
+    home: Title
+  - action: map.set_rule
+    key: KeyL
+    context: Map
+    chord: "L"
+    does: "set the rule seed"
+    home: Title
+  - action: map.pin
+    key: KeyO
+    context: Map
+    chord: "O"
+    does: "pin / unpin"
+    home: Under
+  - action: map.fill
+    key: KeyF
+    only: Idle
+    context: Map
+    chord: "F"
+    does: "fill: brush / learned / declared / composed"
+    home: Legend
+  - action: map.generate
+    key: KeyG
+    needs_shift: false
+    only: Idle
+    context: Map
+    chord: "G"
+    does: "fill: brush / learned / declared / composed"
+    home: Legend
+  - action: map.generate_declared
+    key: KeyG
+    needs_shift: true
+    only: Idle
+    context: Map
+    chord: "G"
+    does: "fill: brush / learned / declared / composed"
+    home: Legend
+  - action: map.generate_composed
+    key: KeyG
+    needs_mod: true
+    needs_shift: false
+    only: Idle
+    context: Map
+    chord: "G"
+    does: "fill: brush / learned / declared / composed"
+    home: Legend
+  - action: map.accept_layout
+    key: Enter
+    only: Proposed
+    context: Map
+    chord: "Enter"
+    does: "keep this layout / Esc throws it away"
+    home: Legend
+  - action: map.arm_composition
+    key: Enter
+    only: Picking
+    context: Map
+    chord: "Enter"
+    does: "arm this composition for the map"
+    home: Detail
+  - action: view.pan_forward
+    key: KeyW
+    context: Global
+    chord: "W"
+    does: "pan"
+    home: Legend
+  - action: view.pan_left
+    key: KeyA
+    context: Global
+    chord: "A"
+    does: "pan"
+    home: Legend
+  - action: view.pan_back
+    key: KeyS
+    context: Global
+    chord: "S"
+    does: "pan"
+    home: Legend
+  - action: view.pan_right
+    key: KeyD
+    context: Global
+    chord: "D"
+    does: "pan"
+    home: Legend
+  - action: view.turn_left
+    key: KeyQ
+    context: Global
+    chord: "Q"
+    does: "turn view"
+    home: Legend
+  - action: view.turn_right
+    key: KeyE
+    context: Global
+    chord: "E"
+    does: "turn view"
+    home: Legend
+  - action: meshes.candidate_prev
+    key: ArrowUp
+    context: Meshes
+    chord: "up"
+    does: "walk the lists / Shift: x5"
+    home: Pieces
+    while_filtering: true
+  - action: meshes.candidate_next
+    key: ArrowDown
+    context: Meshes
+    chord: "down"
+    does: "walk the lists / Shift: x5"
+    home: Pieces
+    while_filtering: true
+  - action: meshes.focus_candidates
+    key: ArrowLeft
+    context: Meshes
+    chord: "left"
+    does: "walk the lists / Shift: x5"
+    home: Pieces
+    while_filtering: true
+  - action: meshes.focus_library
+    key: ArrowRight
+    context: Meshes
+    chord: "right"
+    does: "walk the lists / Shift: x5"
+    home: Pieces
+    while_filtering: true
+  - action: meshes.type_id
+    key: KeyI
+    context: Meshes
+    chord: "I"
+    does: "type an id"
+    home: IdField
+  - action: meshes.cycle_mount
+    key: KeyM
+    context: Meshes
+    chord: "M"
+    does: "mount"
+    home: Mount
+  - action: meshes.accept
+    key: Enter
+    only: Idle
+    context: Meshes
+    chord: "Enter"
+    does: "add / update this tile"
+    home: Pieces
+  - action: meshes.fold_pack
+    key: Space
+    unless: Holding
+    context: Meshes
+    chord: "Space"
+    does: "open / close the pack"
+    home: Pieces
+  - action: meshes.accept_edges
+    key: Enter
+    only: Proposed
+    context: Meshes
+    chord: "Enter"
+    does: "keep the derived edges / Esc throws them away"
+    home: Detail
+  - action: meshes.rescan
+    key: KeyR
+    needs_shift: false
+    context: Meshes
+    chord: "R"
+    does: "rescan / exclude"
+    home: Pieces
+  - action: meshes.exclude_pack
+    key: KeyR
+    needs_shift: true
+    context: Meshes
+    chord: "R"
+    does: "rescan / exclude"
+    home: Pieces
+  - action: meshes.remove_piece
+    key: Delete
+    needs_shift: false
+    context: Meshes
+    chord: "Del"
+    does: "send back to NOT IMPORTED"
+    home: Pieces
+    on_macos:
+      key: Backspace
+      chord: "Delete"
+  - action: meshes.undo
+    key: KeyZ
+    needs_mod: true
+    needs_shift: false
+    context: Meshes
+    chord: "Z"
+    does: "undo / redo"
+    home: Detail
+  - action: meshes.redo
+    key: KeyZ
+    needs_mod: true
+    needs_shift: true
+    context: Meshes
+    chord: "Z"
+    does: "undo / redo"
+    home: Detail
+  - action: meshes.cell_forward
+    key: KeyT
+    needs_shift: false
+    context: Meshes
+    chord: "T"
+    does: "cell forward"
+    home: CellGrid
+  - action: meshes.cell_left
+    key: KeyF
+    context: Meshes
+    chord: "F"
+    does: "cell left"
+    home: CellGrid
+  - action: meshes.cell_back
+    key: KeyG
+    context: Meshes
+    chord: "G"
+    does: "cell back"
+    home: CellGrid
+  - action: meshes.cell_right
+    key: KeyH
+    context: Meshes
+    chord: "H"
+    does: "cell right"
+    home: CellGrid
+  - action: meshes.new_token
+    key: KeyT
+    needs_shift: true
+    context: Meshes
+    chord: "T"
+    does: "add a vocabulary token"
+    home: Tags
+  - action: meshes.layer_down
+    key: BracketLeft
+    context: Meshes
+    chord: "["
+    does: "previous layer"
+    home: CellGrid
+  - action: meshes.layer_up
+    key: BracketRight
+    context: Meshes
+    chord: "]"
+    does: "next layer"
+    home: CellGrid
+  - action: meshes.cell_solid
+    key: KeyZ
+    context: Meshes
+    chord: "Z"
+    does: "solid this cell"
+    home: Mesh
+  - action: meshes.cell_edge
+    key: KeyX
+    context: Meshes
+    chord: "X"
+    does: "edge this cell"
+    home: Mesh
+  - action: meshes.cell_clear
+    key: KeyV
+    context: Meshes
+    chord: "V"
+    does: "clear this cell"
+    home: Mesh
+  - action: tiles.tile_prev
+    key: ArrowUp
+    only: Browsing
+    context: Tiles
+    chord: "up"
+    does: "walk the tiles / Shift: x5"
+    home: Pieces
+    while_filtering: true
+  - action: tiles.tile_next
+    key: ArrowDown
+    only: Browsing
+    context: Tiles
+    chord: "down"
+    does: "walk the tiles / Shift: x5"
+    home: Pieces
+    while_filtering: true
+  - action: tiles.page_enter
+    key: ArrowRight
+    only: Browsing
+    context: Tiles
+    chord: "right"
+    does: "to the meshes / left goes back"
+    home: Pieces
+  - action: tiles.page_leave
+    key: ArrowLeft
+    only: Idle
+    context: Tiles
+    chord: "left"
+    does: "back to the tiles"
+    home: Pieces
+  - action: tiles.open
+    key: Enter
+    only: Browsing
+    context: Tiles
+    chord: "Enter"
+    does: "open this tile"
+    home: Pieces
+  - action: view.focus_filter
+    key: KeyF
+    needs_mod: true
+    needs_shift: false
+    context: Global
+    chord: "F"
+    does: "filter the list"
+    home: Filter
+  - action: tiles.library_prev
+    key: ArrowUp
+    only: Idle
+    context: Tiles
+    chord: "up"
+    does: "walk the library / Shift: x5"
+    home: Pieces
+    while_filtering: true
+  - action: tiles.library_next
+    key: ArrowDown
+    only: Idle
+    context: Tiles
+    chord: "down"
+    does: "walk the library / Shift: x5"
+    home: Pieces
+    while_filtering: true
+  - action: tiles.move_forward
+    key: ArrowUp
+    needs_shift: false
+    only: Holding
+    context: Tiles
+    chord: "up"
+    does: "move the piece"
+    home: Members
+  - action: tiles.move_back
+    key: ArrowDown
+    needs_shift: false
+    only: Holding
+    context: Tiles
+    chord: "down"
+    does: "move the piece"
+    home: Members
+  - action: tiles.move_left
+    key: ArrowLeft
+    needs_shift: false
+    only: Holding
+    context: Tiles
+    chord: "left"
+    does: "move the piece"
+    home: Members
+  - action: tiles.move_right
+    key: ArrowRight
+    needs_shift: false
+    only: Holding
+    context: Tiles
+    chord: "right"
+    does: "move the piece"
+    home: Members
+  - action: tiles.member_prev
+    key: Comma
+    needs_shift: false
+    only: Holding
+    context: Tiles
+    chord: ","
+    does: "step to the previous / next member"
+    home: Members
+  - action: tiles.member_next
+    key: Period
+    needs_shift: false
+    only: Holding
+    context: Tiles
+    chord: "."
+    does: "step to the previous / next member"
+    home: Members
+  - action: tiles.align_forward
+    key: ArrowUp
+    needs_shift: true
+    only: Holding
+    context: Tiles
+    chord: "up"
+    does: "flush it to that side"
+    home: Members
+  - action: tiles.align_back
+    key: ArrowDown
+    needs_shift: true
+    only: Holding
+    context: Tiles
+    chord: "down"
+    does: "flush it to that side"
+    home: Members
+  - action: tiles.align_left
+    key: ArrowLeft
+    needs_shift: true
+    only: Holding
+    context: Tiles
+    chord: "left"
+    does: "flush it to that side"
+    home: Members
+  - action: tiles.align_right
+    key: ArrowRight
+    needs_shift: true
+    only: Holding
+    context: Tiles
+    chord: "right"
+    does: "flush it to that side"
+    home: Members
+  - action: tiles.take_piece
+    key: Space
+    unless: Browsing
+    context: Tiles
+    chord: "Space"
+    does: "take the piece / Esc puts it back"
+    home: Pieces
+  - action: tiles.layer_down
+    key: BracketLeft
+    unless: Browsing
+    context: Tiles
+    chord: "["
+    does: "layer"
+    home: Grid
+  - action: tiles.layer_up
+    key: BracketRight
+    unless: Browsing
+    context: Tiles
+    chord: "]"
+    does: "layer"
+    home: Grid
+  - action: tiles.grid_deeper
+    key: KeyJ
+    unless: Browsing
+    context: Tiles
+    chord: "J"
+    does: "grid deeper by thirds, wrapping"
+    home: Grid
+  - action: tiles.drop_piece
+    key: Enter
+    needs_shift: false
+    only: Idle
+    context: Tiles
+    chord: "Enter"
+    does: "drop the piece / Shift: a slot"
+    home: Pieces
+  - action: tiles.drop_slot
+    key: Enter
+    needs_shift: true
+    only: Idle
+    context: Tiles
+    chord: "Enter"
+    does: "drop the piece / Shift: a slot"
+    home: Pieces
+  - action: tiles.turn_piece
+    key: KeyR
+    unless: Browsing
+    context: Tiles
+    chord: "R"
+    does: "turn / remove this / Shift: empty the tile"
+    home: Tile
+  - action: tiles.remove_member
+    key: Delete
+    needs_shift: false
+    unless: Browsing
+    context: Tiles
+    chord: "Del"
+    does: "turn / remove this / Shift: empty the tile"
+    home: Tile
+    on_macos:
+      key: Backspace
+      chord: "Delete"
+  - action: tiles.clear
+    key: Delete
+    needs_shift: true
+    unless: Browsing
+    context: Tiles
+    chord: "Del"
+    does: "turn / remove this / Shift: empty the tile"
+    home: Tile
+    on_macos:
+      key: Backspace
+      chord: "Delete"
+  - action: tiles.new
+    key: KeyN
+    context: Tiles
+    chord: "N"
+    does: "name a new tile"
+    home: Tile
+  - action: tiles.close
+    key: KeyC
+    context: Tiles
+    chord: "C"
+    does: "close the tile"
+    home: Tile
+  - action: tiles.undo
+    key: KeyZ
+    needs_mod: true
+    needs_shift: false
+    unless: Browsing
+    context: Tiles
+    chord: "Z"
+    does: "undo / redo"
+    home: Detail
+  - action: tiles.redo
+    key: KeyZ
+    needs_mod: true
+    needs_shift: true
+    unless: Browsing
+    context: Tiles
+    chord: "Z"
+    does: "undo / redo"
+    home: Detail
+  - action: meshes.scan_solid
+    key: KeyB
+    context: Meshes
+    chord: "B"
+    does: "rescan solid / turn x / y / z"
+    home: Mesh
+  - action: meshes.rotate_x
+    key: KeyN
+    context: Meshes
+    chord: "N"
+    does: "rescan solid / turn x / y / z"
+    home: Mesh
+  - action: meshes.rotate_y
+    key: KeyO
+    context: Meshes
+    chord: "O"
+    does: "rescan solid / turn x / y / z"
+    home: Mesh
+  - action: meshes.rotate_z
+    key: KeyP
+    context: Meshes
+    chord: "P"
+    does: "rescan solid / turn x / y / z"
+    home: Mesh
+  - action: meshes.suggest_labels
+    key: KeyL
+    needs_shift: false
+    context: Meshes
+    chord: "L"
+    does: "suggest / all / abandon"
+    home: Tags
+  - action: meshes.suggest_all
+    key: KeyL
+    needs_shift: true
+    context: Meshes
+    chord: "L"
+    does: "suggest / all / abandon"
+    home: Tags
+  - action: meshes.discard_suggestions
+    key: KeyY
+    needs_shift: true
+    context: Meshes
+    chord: "Y"
+    does: "suggest / all / abandon"
+    home: Tags
+  - action: meshes.filter_tags
+    key: Slash
+    context: Meshes
+    chord: "/"
+    does: "filter the tags"
+    home: Tags
+  - action: rigs.prev
+    key: ArrowUp
+    context: Anim
+    chord: "up"
+    does: "walk the rigs / Shift: x5"
+    home: Rigs
+    while_filtering: true
+  - action: rigs.next
+    key: ArrowDown
+    context: Anim
+    chord: "down"
+    does: "walk the rigs / Shift: x5"
+    home: Rigs
+    while_filtering: true
+  - action: rigs.adopt_measured
+    key: Enter
+    context: Anim
+    chord: "Enter"
+    does: "adopt measured values into rigs.yaml"
+    home: Detail
+  - action: compose.prev
+    key: ArrowUp
+    context: Compose
+    chord: "up"
+    does: "walk the focused list / Shift: x5"
+    home: Detail
+  - action: compose.next
+    key: ArrowDown
+    context: Compose
+    chord: "down"
+    does: "walk the focused list / Shift: x5"
+    home: Detail
+  - action: compose.arm
+    key: Enter
+    context: Compose
+    chord: "Enter"
+    does: "arm this composition for the map"
+    home: Detail
+  - action: compose.rename
+    key: KeyI
+    context: Compose
+    chord: "I"
+    does: "rename this composition"
+    home: ComposeNames
+  - action: compose.list_prev
+    key: ArrowLeft
+    context: Compose
+    chord: "left"
+    does: "which list the arrows walk"
+    home: Detail
+  - action: compose.list_next
+    key: ArrowRight
+    context: Compose
+    chord: "right"
+    does: "which list the arrows walk"
+    home: Detail
+  - action: compose.carousel_prev
+    key: KeyO
+    context: Compose
+    chord: "O"
+    does: "previous / next composition"
+    home: Detail
+  - action: compose.carousel_next
+    key: KeyP
+    context: Compose
+    chord: "P"
+    does: "previous / next composition"
+    home: Detail
+  - action: rigs.undo
+    key: KeyZ
+    needs_mod: true
+    needs_shift: false
+    context: Anim
+    chord: "Z"
+    does: "undo / redo the last write"
+    home: Detail
+  - action: rigs.redo
+    key: KeyZ
+    needs_mod: true
+    needs_shift: true
+    context: Anim
+    chord: "Z"
+    does: "undo / redo the last write"
+    home: Detail
+  - action: rigs.scrub_back
+    key: ArrowLeft
+    context: Anim
+    chord: "left"
+    does: "scrub phase (Shift: fine)"
+    home: Detail
+  - action: rigs.scrub_forward
+    key: ArrowRight
+    context: Anim
+    chord: "right"
+    does: "scrub phase (Shift: fine)"
+    home: Detail
+  - action: rigs.play_pause
+    key: Space
+    context: Anim
+    chord: "Space"
+    does: "play / scrub"
+    home: Detail
+  - action: rigs.check_all
+    key: KeyC
+    context: Anim
+    chord: "C"
+    does: "check all rigs"
+    home: Rigs
+  - action: rigs.toggle_ghost
+    key: KeyG
+    context: Anim
+    chord: "G"
+    does: "ghost: measured over declared"
+    home: Detail
+  - action: rigs.cycle_camera
+    key: KeyV
+    context: Anim
+    chord: "V"
+    does: "view: figure / feet / side / ground"
+    home: Legend
+  - action: rigs.toggle_list
+    key: KeyR
+    needs_mod: true
+    context: Anim
+    chord: "R"
+    does: "show or hide the rig list"
+    home: Rigs
+chords:
+  - id: app.quit
+    key: KeyQ
+    modifiers: [primary]
+  - id: settings.open
+    key: Comma
+    modifiers: [primary]
+  - id: goto.open
+    key: KeyP
+    modifiers: [primary]
+  - id: palette.open
+    key: KeyP
+    modifiers: [primary, shift]
+  - id: palette.open_alt
+    key: KeyK
+    modifiers: [primary]
+  - id: console.open
+    key: KeyE
+    modifiers: [primary, shift]
+  - id: profile.open
+    key: KeyF
+    modifiers: [primary, shift]
+  - id: problems.show
+    key: KeyX
+    modifiers: [primary, shift]
+  - id: issue.compose
+    key: KeyI
+    modifiers: [primary, shift]
+  - id: report.developers
+    key: KeyD
+    modifiers: [primary]
+  - id: report.project
+    key: KeyD
+    modifiers: [primary, shift]
+  - id: interface_scale.up
+    key: Equal
+    modifiers: [primary]
+  - id: interface_scale.down
+    key: Minus
+    modifiers: [primary]
+  - id: interface_scale.reset
+    key: Digit0
+    modifiers: [primary, shift]
+  - id: session.close_tab
+    key: KeyW
+    modifiers: [primary]
+  - id: session.reopen_tab
+    key: KeyT
+    modifiers: [primary, shift]
+  - id: session.next_tab
+    key: Tab
+    modifiers: [ctrl]
+  - id: session.previous_tab
+    key: Tab
+    modifiers: [ctrl, shift]
+  - id: shell.left_panel
+    key: KeyB
+    modifiers: [primary]
+  - id: shell.zen
+    key: KeyM
+    modifiers: [primary, shift]
+  - id: shell.bands
+    key: KeyB
+    modifiers: [primary, alt]
+  - id: shell.classic
+    key: KeyL
+    modifiers: [primary, alt]
+  - id: terminal.find
+    key: KeyF
+    modifiers: [primary]
+  - id: terminal.clear
+    key: KeyK
+    modifiers: [primary, shift]
+  - id: terminal.close_tab
+    key: Backquote
+    modifiers: [primary, shift]
+  - id: terminal.collapse
+    key: KeyJ
+    modifiers: [primary]
+  - id: terminal.maximise
+    key: KeyJ
+    modifiers: [primary, shift]
+  - id: terminal.raise
+    key: Backquote
+    modifiers: [primary]
+  - id: agent.editor_dev
+    key: KeyD
+    modifiers: [primary, alt]
+  - id: files.toggle_comment
+    key: Slash
+    modifiers: [primary]
+  - id: layout.save_arrangement
+    key: KeyA
+    modifiers: [primary, alt]
+  - id: layout.swap_back
+    key: KeyA
+    modifiers: [primary, alt, shift]
