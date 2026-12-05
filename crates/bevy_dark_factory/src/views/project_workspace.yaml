@@ -1,0 +1,20 @@
+version: 1
+# The Project workspace's panel (NV-08, #385; HC-22, #789): the box in the left dock that holds the project page. The page's own view,
+# `project_page`, is mounted in the scroll list below by `project_page::mount_the_workspace_body` when the list appears.
+root:
+  widget: chrome_panel_root
+  id: panel
+  mark: [project_workspace_panel]
+  props: {side: left, width_px: 560.0, full_height: true}
+  text: !Word project_page.panel_title
+  children:
+    - widget: chrome_typed
+      id: title
+      class: project-workspace-title
+      mark: [project_page_sized, project_page_wraps]
+      props: {role: title, ink: text}
+      text: !Word project_page.panel_title
+    # FOLLOW-OK: sections of cards and rows, not a list the arrows walk; the scroll exists for HEIGHT, as the Map's inspector's does.
+    - widget: chrome_scroll_list
+      id: scroll
+      mark: [project_workspace_scroll]

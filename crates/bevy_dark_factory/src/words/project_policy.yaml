@@ -1,0 +1,6 @@
+version: 1
+words:
+  title: "Policy of {kit}"
+  nothing: "This kit leaves nothing out and changes nothing."
+  remove: "Remove"
+  close: "Close"
