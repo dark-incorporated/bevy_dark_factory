@@ -6,7 +6,7 @@ rev `f1904be`, a 2176 x 1406 surface (1088 x 703 logical px at `ui_scale` 2).
 
 **Since 2026-11-22** the type sizes and the body measures named below (`BODY_CHAR_W`, `BODY_LINE_H`, and the group gap
 that was `GAP_GROUP`, now the sheet's `.chrome-gap-group` rule) come from `metrics.type` and the class rules of the
-editor's live style sheet, `crates/bevy_dark_factory/src/style/editor.yaml`
+editor's style sheet, live only in `editor_dev` (a release draws the compiled values), `crates/bevy_dark_factory/src/style/editor.yaml`
 ([data files](../guide/data-files.md#the-editors-style-sheet)). **The `px` column of the role table in §2 is read from that sheet by
 `tests/the_documents_state_the_codes_own_counts.rs`**, so it cannot drift; the `measured` columns, **§1.1's before-census**
 and the capture numbers quoted in §1 are this page's snapshot at `b64c689f`, where `HEADING` was drawn at 10 and a

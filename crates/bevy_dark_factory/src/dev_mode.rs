@@ -1,0 +1,30 @@
+//! **Development mode** (`docs/design/hot-chrome.md` C1, HC-04, #771): the editor's own interface read live from its source
+//! checkout, so an agent that edits a chrome file sees the running editor change.
+//!
+//! [`DevModePlugin`] is ordinary library code. A release carries it and its `main` never adds it: the one line that
+//! decides is `if cfg!(feature = "editor_dev") { app.add_plugins(DevModePlugin); }` in `src/main.rs`. It is `cfg!` and
+//! not a `#[cfg]` attribute so that the default-feature check type-checks it on every push (no gate step builds
+//! `editor_dev`, so an attribute line would be compiled by nothing while several rows edit this file). A test adds the
+//! plugin to test development mode and leaves it out to test a release, in the one test binary.
+//!
+//! **No flag, setting or environment variable turns it on.** [`DevMode`] is the marker a system asks for.
+//!
+//! Each concern is its own sub-plugin, added by one line preceded by a comment naming its row, so lanes that add a
+//! concern merge cleanly.
+
+use bevy::prelude::*;
+
+/// **The editor runs in development mode**: inserted by [`DevModePlugin`], and nothing else inserts it.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct DevMode;
+
+/// **Everything that exists only in development mode.**
+pub struct DevModePlugin;
+
+impl Plugin for DevModePlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(DevMode);
+        // HC-04: the chrome files, read from the checkout.
+        app.add_plugins(crate::chrome_files::ChromeFollowPlugin);
+    }
+}

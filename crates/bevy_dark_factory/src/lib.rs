@@ -60,6 +60,8 @@ pub mod chords;
 // **The editor's own log, in the window** (#509).
 pub mod console;
 pub mod chrome;
+// **The chrome files, read from one table** (HC-04, #771).
+pub mod chrome_files;
 // **Monokai, Solarized and GitHub as gooey syntax themes**, for the Code colours row (#610).
 pub mod code_palette;
 pub mod command_palette;
@@ -77,6 +79,8 @@ pub mod confirm;
 pub mod crowd_preview;
 pub mod decide_labels;
 pub mod decision_model;
+// **Development mode** (HC-04, #771): the one thing `main` adds under `cfg!(feature = "editor_dev")`.
+pub mod dev_mode;
 pub mod devshot;
 pub mod editor;
 pub mod file_outline;

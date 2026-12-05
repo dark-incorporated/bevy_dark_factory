@@ -11,12 +11,13 @@
 //! 3. **user** — `<config_dir>/Blueprint/style.yaml` ([`UserStyleFile`]);
 //! 4. **project** — the open project's `assets/blueprint/editor_style.yaml` ([`PROJECT_FILE`]).
 //!
-//! **Base and theme are read from the checkout when the editor runs from one** ([`editor_source`]): edit the
-//! shipped file and the running editor changes as soon as the file index sees the save (about a second at its
-//! default sweep). Without a checkout they are the compiled copies. Both feed the same read, the same check and
-//! the same merge, so there is one path.
+//! **Base and theme are chrome files** ([`crate::chrome_files`]): read from [`ChromeFiles`], the bytes this binary was built
+//! with. A release draws those compiled copies and nothing can change them. **Only a build with the `editor_dev` feature
+//! reads the checkout** ([`crate::dev_mode::DevModePlugin`]): edit the shipped file there and the running editor changes as
+//! soon as the follower sees the save (about a quarter of a second at [`crate::chrome_files::CHROME_SWEEP`]). Both feed the
+//! same read, the same check and the same merge, so there is one path.
 //!
-//! **Nothing is polled** (#501): the checkout's style folder and the person's config folder are followed by
+//! **Nothing is polled** (#501): the checkout's chrome folders and the person's config folder are followed by
 //! [`crate::project_index::OutsideFiles`] for the layer files' names, the project's layer by the project's
 //! [`crate::project_index::ProjectIndex`], and a layer is read when its index says it moved.
 //!
@@ -34,10 +35,11 @@
 //! [`StylePlugin`] writes the merged skin into gooey's `GooeySkin` (keeping the person's `text_scale`), the
 //! metrics into [`metrics`] (read by code that measures, as [`crate::chrome::ink`] is), and the rules into
 //! gooey's `StyleSheet`, whose cascade styles every node carrying a `StyleClass`. A file that does not read
-//! keeps the last good one and is refused in `blueprint_state.reloads` (kind `editor_style`).
+//! keeps the last good one and is refused in `blueprint_state.reloads` (kind `editor_style`); the base and the theme, which are
+//! chrome files, are refused in [`crate::chrome_files::ChromeVerdicts`] instead.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{LazyLock, PoisonError, RwLock};
 
 use bevy::ecs::system::SystemParam;
@@ -48,7 +50,10 @@ use bevy_gooey::{GooeySkin, StyleRules, StyleSheet, StyleSheetProblems};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::project_index::{self, OutsideFileChanged, OutsideFiles, ProjectFileChanged, ProjectIndex};
+use crate::chrome_files::{
+    self, CRATE_DIR, ChromeFiles, ChromeOutcome, ChromeSource, ChromeVerdict, ChromeVerdicts, refusal_sentence,
+};
+use crate::project_index::{self, OutsideFiles, OutsideFileChanged, ProjectFileChanged, ProjectIndex};
 use crate::settings::{Feed, Theme};
 
 /// The one version of a style layer this build reads.
@@ -64,37 +69,20 @@ pub const FLOAT_ALPHA_FLOOR: f32 = 0.5;
 /// **A project's style layer**, under the project's blueprint directory, beside its `editor.yaml` settings.
 pub const PROJECT_FILE: &str = "editor_style.yaml";
 
-/// Where the base and theme sheets live inside a checkout.
-const STYLE_DIR: &str = "crates/bevy_dark_factory/src/style";
+/// The base sheet's chrome path (`chrome_files::CHROME_DIRS`'s `src/style`).
+const BASE_FILE: &str = "src/style/editor.yaml";
 
-/// The base sheet's file name in [`STYLE_DIR`].
-const BASE_FILE: &str = "editor.yaml";
+/// The Parchment layer's chrome path.
+const PARCHMENT_FILE: &str = "src/style/theme_parchment.yaml";
+/// The High contrast layer's chrome path.
+const HIGH_CONTRAST_FILE: &str = "src/style/theme_high_contrast.yaml";
 
-/// The file a checkout must hold to be the editor's source ([`editor_source`]).
-const SOURCE_MARK: &str = "crates/bevy_dark_factory/src/style/editor.yaml";
-
-/// Every layer file a checkout's [`STYLE_DIR`] is followed for: the base and each theme's.
-const CHECKOUT_FILES: [&str; 3] = [BASE_FILE, PARCHMENT_FILE, HIGH_CONTRAST_FILE];
-
-/// The Parchment layer's file name in [`STYLE_DIR`].
-const PARCHMENT_FILE: &str = "theme_parchment.yaml";
-/// The High contrast layer's file name in [`STYLE_DIR`].
-const HIGH_CONTRAST_FILE: &str = "theme_high_contrast.yaml";
-
-/// The compiled base sheet.
-const BASE_TEXT: &str = include_str!("style/editor.yaml");
-/// The compiled Parchment layer.
-const PARCHMENT_TEXT: &str = include_str!("style/theme_parchment.yaml");
-/// The compiled High contrast layer.
-const HIGH_CONTRAST_TEXT: &str = include_str!("style/theme_high_contrast.yaml");
-
-/// The name a theme's layer has in a checkout's [`STYLE_DIR`], and its compiled text; `None` for Tool dark,
-/// which is the base sheet alone.
-fn theme_layer(theme: Theme) -> Option<(&'static str, &'static str)> {
+/// The chrome path of a theme's layer; `None` for Tool dark, which is the base sheet alone.
+fn theme_layer(theme: Theme) -> Option<&'static str> {
     match theme {
         Theme::ToolDark => None,
-        Theme::Parchment => Some((PARCHMENT_FILE, PARCHMENT_TEXT)),
-        Theme::HighContrast => Some((HIGH_CONTRAST_FILE, HIGH_CONTRAST_TEXT)),
+        Theme::Parchment => Some(PARCHMENT_FILE),
+        Theme::HighContrast => Some(HIGH_CONTRAST_FILE),
     }
 }
 
@@ -790,12 +778,12 @@ fn type_scale_of(sizes: &TypeMetrics) -> [f32; 5] {
 }
 
 /// The compiled base and theme layers, read once: their text is in the binary, so a failure is a build that
-/// shipped a broken sheet, which `tests/the_style_sheet_reloads_live.rs` and the theme tests catch.
+/// shipped a broken sheet, which `tests/every_compiled_chrome_file_reads_clean.rs` and the theme tests catch.
 static COMPILED: LazyLock<[EditorStyle; 3]> = LazyLock::new(|| {
-    let read = |name: &str, text: &str| read_layer(name, text).unwrap_or_else(|r| panic!("the compiled style layer {}", r.sentence()));
-    let base = read("style/editor.yaml", BASE_TEXT);
+    let read = |name: &str| read_layer(name, chrome_files::compiled_text(name)).unwrap_or_else(|r| panic!("the compiled style layer {}", r.sentence()));
+    let base = read(BASE_FILE);
     [Theme::ToolDark, Theme::Parchment, Theme::HighContrast].map(|theme| {
-        let theme_layer = theme_layer(theme).map(|(file, text)| read(&format!("style/{file}"), text));
+        let theme_layer = theme_layer(theme).map(read);
         let layers: Vec<&StyleLayer> = std::iter::once(&base).chain(theme_layer.as_ref()).collect();
         merge(&layers).unwrap_or_else(|e| panic!("the compiled style for {theme:?}: {e}"))
     })
@@ -823,36 +811,13 @@ pub fn shipped_rule(selector: &str) -> Option<bevy_gooey::StyleDecl> {
     compiled_default().rules.0.into_iter().find(|rule| rule.selector.text() == selector).map(|rule| rule.decl)
 }
 
-// ── the source checkout ──────────────────────────────────────────────────────────────────────────
+// `editor_source`, `detected_checkout` and `is_checkout` live in `crate::chrome_files` (HC-04, #771): the checkout is where
+// development mode reads chrome files from, and a release reads none.
 
-/// **The checkout this binary was built from**, when it is still on disk: `CARGO_MANIFEST_DIR/../..`
-/// holding the style sheet. The rule `launcher::example_project` already uses for the example.
-pub fn detected_checkout() -> Option<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    is_checkout(&root).then(|| root.canonicalize().unwrap_or(root))
-}
-
-/// Whether `root` holds the editor's style sheet where a checkout keeps it.
-pub fn is_checkout(root: &Path) -> bool {
-    root.join(SOURCE_MARK).is_file()
-}
-
-/// The checkout the running editor reads its sheet from, as [`StylePlugin`] last resolved it.
-static SOURCE: LazyLock<RwLock<Option<PathBuf>>> = LazyLock::new(|| RwLock::new(detected_checkout()));
-
-/// **The editor's own source checkout**, or `None` when it runs from a binary with none: the settings'
-/// `editor_source` when it is set, else the checkout this binary was built from ([`detected_checkout`]).
-/// The base and theme sheets are read and watched there, and the editor-development agent works in it.
-pub fn editor_source() -> Option<PathBuf> {
-    SOURCE.read().unwrap_or_else(PoisonError::into_inner).clone()
-}
-
-fn publish_source(source: Option<PathBuf>) {
-    let mut held = SOURCE.write().unwrap_or_else(PoisonError::into_inner);
-    if *held != source {
-        *held = source;
-    }
-}
+/// `crate::chrome_files::editor_source`, kept where the editor-development agent's own unit test reads it. The agent is in
+/// `terminal_agent.rs`, whose `#[cfg(test)]` block is not edited by this change.
+#[cfg(test)]
+pub use crate::chrome_files::editor_source;
 
 // ── watching ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -883,12 +848,12 @@ pub struct StyleLines {
     pub paths: BTreeMap<String, PathBuf>,
 }
 
-/// One layer's file, as last looked at.
+/// One layer, as last looked at.
 #[derive(Default)]
 struct Look {
-    /// The file looked at, or `None` for a compiled layer.
+    /// The file looked at, or `None` for a layer that is a chrome file (read from [`ChromeFiles`]).
     path: Option<PathBuf>,
-    /// The name its verdicts and rules carry.
+    /// The name its verdicts and rules carry: the file's path for a file on disk, the chrome path for a chrome layer.
     name: String,
     /// What this layer has heard of its file's index: when it must be read again.
     feed: Feed,
@@ -896,6 +861,10 @@ struct Look {
     text: Option<String>,
     /// The layer as it last read.
     good: Option<StyleLayer>,
+    /// For a chrome layer, the revision of its file last decided.
+    revision: u64,
+    /// For a chrome layer, the SHA-256 of the text that `good` was read from: the content in use.
+    live_sha: String,
 }
 
 /// What one look found.
@@ -909,16 +878,47 @@ enum Found {
 }
 
 impl Look {
-    /// Aim at a file, or at a compiled text when `path` is `None`; reset whenever either changes, and decided at once then: a
-    /// file is read when it is first aimed at, and again only when its index says it moved.
-    fn aim(&mut self, path: Option<PathBuf>, name: String, compiled: Option<&str>) -> Option<Found> {
+    /// Aim at a file; reset whenever it changes, and decided at once then: a file is read when it is first aimed at, and
+    /// again only when its index says it moved.
+    fn aim(&mut self, path: Option<PathBuf>, name: String) -> Option<Found> {
         if self.path == path && self.name == name {
             return None;
         }
         *self = Look { path, name, ..Look::default() };
         match &self.path {
-            None => compiled.map(|text| self.decide(text.to_owned())),
+            None => None,
             Some(_) => self.look(),
+        }
+    }
+
+    /// **Read this chrome layer from `files` when its revision moved** (or when it was never read), and say what became of it.
+    /// A refused revision leaves the last good layer in use. `None` when the revision is the one already decided.
+    fn chrome(&mut self, key: &str, files: &ChromeFiles) -> Option<ChromeOutcome> {
+        let revision = files.revision(key);
+        if self.name == key && self.revision == revision {
+            return None;
+        }
+        if self.name != key {
+            *self = Look { name: key.to_owned(), ..Look::default() };
+        }
+        self.revision = revision;
+        let text = match files.text(key) {
+            Ok(text) => text,
+            Err(reason) => return Some(ChromeOutcome::Refused { reason, line: None, waiting_on: None }),
+        };
+        let before = self.good.clone();
+        match self.decide(text.to_owned()) {
+            Found::Applied if before.is_some() && before == self.good => Some(ChromeOutcome::Unchanged),
+            Found::Applied => Some(ChromeOutcome::Applied),
+            Found::Refused(refusal) => {
+                let line = chrome_files::line_of_reason(&refusal.reason);
+                let reason = match &refusal.field {
+                    Some(field) => format!("({field}) {}", refusal.reason),
+                    None => refusal.reason,
+                };
+                Some(ChromeOutcome::Refused { reason, line, waiting_on: None })
+            }
+            Found::Gone => None,
         }
     }
 
@@ -945,6 +945,7 @@ impl Look {
         let found = match read_layer(&self.name, &text) {
             Ok(layer) => {
                 self.good = Some(layer);
+                self.live_sha = chrome_files::sha256_hex(text.as_bytes());
                 Found::Applied
             }
             Err(refusal) => Found::Refused(refusal),
@@ -999,26 +1000,11 @@ impl StyleNews<'_, '_> {
     }
 }
 
-/// **Follow the folders outside the project that hold style layers**, for those files' names and no others: the checkout's style folder
-/// for the base and theme sheets, and the person's config folder for `style.yaml`. A checkout no longer named is unfollowed; the
-/// person's folder never is, because it is also the folder `settings::follow_the_user_file` follows for `settings.yaml`, and an
-/// unfollow ends the folder's thread for every name in it.
-pub fn follow_the_style_files(
-    settings: Option<Res<crate::settings::EditorSettings>>,
-    user_file: Option<Res<UserStyleFile>>,
-    mut outside: ResMut<OutsideFiles>,
-    mut followed: Local<Option<PathBuf>>,
-) {
-    let checkout = settings.as_ref().and_then(|s| s.editor_source.clone()).or_else(detected_checkout).map(|root| root.join(STYLE_DIR));
-    if *followed != checkout {
-        if let Some(old) = followed.take() {
-            outside.unfollow(&old);
-        }
-        if let Some(dir) = &checkout {
-            outside.follow(dir, &CHECKOUT_FILES);
-        }
-        *followed = checkout;
-    }
+/// **Follow the person's config folder for `style.yaml`**, for that file's name and no other. The base and theme sheets are chrome
+/// files and are followed by [`crate::chrome_files::ChromeFollowPlugin`] in development mode only. The person's folder is never
+/// unfollowed, because it is also the folder `settings::follow_the_user_file` follows for `settings.yaml`, and an unfollow ends the
+/// folder's thread for every name in it.
+pub fn follow_the_style_files(user_file: Option<Res<UserStyleFile>>, mut outside: ResMut<OutsideFiles>) {
     if let Some(user) = user_file
         && user.is_changed()
         && let Some((dir, name)) = project_index::split_file(&user.0)
@@ -1072,6 +1058,8 @@ pub fn apply_style(
     settings: Option<Res<crate::settings::EditorSettings>>,
     project: Option<Res<crate::project::Project>>,
     user_file: Option<Res<UserStyleFile>>,
+    chrome: Res<ChromeFiles>,
+    mut chrome_verdicts: ResMut<ChromeVerdicts>,
     mut watch: ResMut<StyleWatch>,
     mut targets: StyleTargets,
     mut reloads: Option<ResMut<crate::live::EditorReloads>>,
@@ -1079,20 +1067,23 @@ pub fn apply_style(
     mut commands: Commands,
 ) {
     let theme = settings.as_ref().map_or(Theme::default(), |s| s.theme);
-    let source = settings.as_ref().and_then(|s| s.editor_source.clone()).or_else(detected_checkout);
-    publish_source(source.clone());
     let watch = &mut *watch;
+    // **The base and the theme are chrome files**: read from [`ChromeFiles`] by revision, whichever source it holds, and
+    // their verdicts are [`ChromeVerdicts`]'. A theme that is Tool dark has no layer.
+    let mut chrome_found: Vec<(String, u64, ChromeOutcome)> = Vec::new();
+    if let Some(outcome) = watch.base.chrome(BASE_FILE, &chrome) {
+        chrome_found.push((BASE_FILE.to_owned(), watch.base.revision, outcome));
+    }
+    match theme_layer(theme) {
+        Some(key) => {
+            if let Some(outcome) = watch.theme.chrome(key, &chrome) {
+                chrome_found.push((key.to_owned(), watch.theme.revision, outcome));
+            }
+        }
+        None => watch.theme = Look::default(),
+    }
+    // Aim the person's and the project's layers at their files; a layer aimed somewhere new is decided at once.
     let mut found: Vec<(String, Found)> = Vec::new();
-    // Aim each layer at its file (or its compiled text); a layer aimed somewhere new is decided at once.
-    let base_path = source.as_ref().map(|root| root.join(STYLE_DIR).join(BASE_FILE));
-    let base_name = base_path.as_ref().map_or_else(|| "style/editor.yaml".to_owned(), |p| shown(p, source.as_deref()));
-    let theme_file = theme_layer(theme);
-    let theme_path = theme_file.and_then(|(file, _)| source.as_ref().map(|root| root.join(STYLE_DIR).join(file)));
-    let theme_name = match (&theme_path, theme_file) {
-        (Some(p), _) => shown(p, source.as_deref()),
-        (None, Some((file, _))) => format!("style/{file}"),
-        (None, None) => String::new(),
-    };
     let user_path = user_file.as_ref().map(|f| f.0.clone());
     let user_name = user_path.as_ref().map_or_else(String::new, |p| p.to_string_lossy().replace('\\', "/"));
     let project_path = project.as_ref().map(|p| p.project_dir.join(PROJECT_FILE));
@@ -1100,16 +1091,11 @@ pub fn apply_style(
         (Some(project), Some(path)) => crate::map_files::file_name(project, path),
         _ => String::new(),
     };
-    let aims: [(&mut Look, Option<PathBuf>, String, Option<&str>); 4] = [
-        (&mut watch.base, base_path, base_name, Some(BASE_TEXT)),
-        (&mut watch.theme, theme_path, theme_name, theme_file.map(|(_, text)| text)),
-        (&mut watch.user, user_path, user_name, None),
-        (&mut watch.project, project_path, project_name, None),
-    ];
-    for (look, path, name, compiled) in aims {
+    let aims: [(&mut Look, Option<PathBuf>, String); 2] = [(&mut watch.user, user_path, user_name), (&mut watch.project, project_path, project_name)];
+    for (look, path, name) in aims {
         let was_named = !look.name.is_empty();
         let old_name = look.name.clone();
-        if let Some(f) = look.aim(path, name, compiled) {
+        if let Some(f) = look.aim(path, name) {
             found.push((look.name.clone(), f));
         }
         // A layer that names another file now: the old one's verdict is not this file's.
@@ -1121,7 +1107,7 @@ pub fn apply_style(
         }
     }
     let heard = news.heard();
-    for look in [&mut watch.base, &mut watch.theme, &mut watch.user, &mut watch.project] {
+    for look in [&mut watch.user, &mut watch.project] {
         if news.moved(&heard, look)
             && let Some(f) = look.look()
         {
@@ -1130,6 +1116,20 @@ pub fn apply_style(
     }
     let theme_moved = watch.theme_now != Some(theme);
     watch.theme_now = Some(theme);
+    let mut chrome_moved = false;
+    for (key, revision, outcome) in chrome_found {
+        let live_sha = if key == BASE_FILE { watch.base.live_sha.clone() } else { watch.theme.live_sha.clone() };
+        match &outcome {
+            ChromeOutcome::Refused { reason, line, .. } => {
+                if let Some(state) = state.as_deref_mut() {
+                    state.status.problem(refusal_sentence(&key, *line, reason));
+                }
+            }
+            ChromeOutcome::Applied | ChromeOutcome::Unchanged => {}
+        }
+        chrome_moved |= !matches!(outcome, ChromeOutcome::Unchanged);
+        chrome_verdicts.record(&key, ChromeVerdict::new(revision, outcome, live_sha));
+    }
     for (name, f) in &found {
         let verdict = match f {
             Found::Applied => KindVerdict::applied(KIND, name.clone()),
@@ -1170,7 +1170,7 @@ pub fn apply_style(
     {
         targets.skin.syntax_theme = chosen.theme();
     }
-    if found.is_empty() && !theme_moved && watch.applied.is_some() {
+    if found.is_empty() && !chrome_moved && !theme_moved && watch.applied.is_some() {
         return;
     }
     // **No base, no sum**: a base sheet that has never read (a checkout's file broken before the editor
@@ -1251,10 +1251,14 @@ pub fn apply_style(
             }
         }
     }
-    let paths: BTreeMap<String, PathBuf> = [&watch.base, &watch.theme, &watch.user, &watch.project]
-        .into_iter()
-        .filter_map(|look| look.path.clone().map(|path| (look.name.clone(), path)))
-        .collect();
+    let mut paths: BTreeMap<String, PathBuf> =
+        [&watch.user, &watch.project].into_iter().filter_map(|look| look.path.clone().map(|path| (look.name.clone(), path))).collect();
+    // A chrome layer has a file on disk only while the table is read from a checkout; a release draws the compiled copy.
+    if let ChromeSource::Checkout(root) = chrome.source() {
+        for look in [&watch.base, &watch.theme].into_iter().filter(|look| !look.name.is_empty()) {
+            paths.insert(look.name.clone(), root.join(CRATE_DIR).join(&look.name));
+        }
+    }
     let lines = StyleLines { lines: style.lines.clone(), paths };
     if *targets.lines != lines {
         *targets.lines = lines;
@@ -1268,11 +1272,6 @@ pub fn apply_style(
         }
     }
     watch.applied = Some(style);
-}
-
-/// A checkout's file as a refusal names it: relative to the checkout, so `crates/.../style/editor.yaml`.
-fn shown(path: &Path, root: Option<&Path>) -> String {
-    root.and_then(|root| path.strip_prefix(root).ok()).unwrap_or(path).to_string_lossy().replace('\\', "/")
 }
 
 /// **The rules' own problems** (a tone, a host paint or a surface step that is not there), as one
@@ -1424,6 +1423,7 @@ impl Plugin for StylePlugin {
     fn build(&self, app: &mut App) {
         project_index::ensure(app);
         project_index::ensure_outside(app);
+        crate::chrome_files::ensure(app);
         let style = compiled_default();
         app.add_message::<RebuildPanels>()
             .init_resource::<StyleWatch>()
