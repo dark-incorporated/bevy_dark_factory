@@ -234,7 +234,9 @@ impl Plugin for JobsPlugin {
         app.init_resource::<Jobs>().add_systems(
             Update,
             (
-                mount_the_band_item.after(crate::view_host::sync_views).before(ViewSet::Bind),
+                // **After the wish chip's mount, so the band's two mounts stand in the same order whatever else is scheduled** (a development build adds systems,
+                // and two systems with no order between them are run in whichever order the schedule settles on).
+                mount_the_band_item.after(crate::view_host::sync_views).after(crate::wish_view::mount_the_chip).before(ViewSet::Bind),
                 refresh_band.before(bevy_gooey::GooeySystems::Style),
                 close_the_empty_popover,
             )

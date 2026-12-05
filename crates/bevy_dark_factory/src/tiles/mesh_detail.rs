@@ -351,7 +351,7 @@ struct MeshDetailJson {
 /// **The mesh detail's state, as the source hands it** (`tiles_mesh_detail_state`): written by [`describe_mesh_detail`], read every frame by the bind, which patches
 /// what changed in the nodes of the view.
 #[derive(Resource)]
-pub(super) struct MeshDetail(Value);
+pub(crate) struct MeshDetail(Value);
 
 impl Default for MeshDetail {
     fn default() -> Self {

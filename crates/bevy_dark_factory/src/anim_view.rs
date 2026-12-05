@@ -570,7 +570,11 @@ pub fn register(app: &mut App) {
     app.add_systems(
         Update,
         (
-            mount_the_bench.after(crate::view_host::sync_views).before(ViewSet::Bind),
+            // **After the Tiles mounts, so a release and a development build stand the panels in the same order.** The bench's panels are the docks' own
+            // children, built where the dock is given its `ViewRoot`, and a development build builds every view again once it has read the checkout's
+            // (a definition that now carries its file's lines is another definition): the panel then stands last in its dock, behind the Tiles mounts, which stay.
+            // Mounted after them, a release stands it last at once (`a_development_build_draws_the_same_nodes_as_a_release`).
+            mount_the_bench.after(crate::view_host::sync_views).after(crate::tiles::mount_the_tiles).before(ViewSet::Bind),
             (crate::view_widgets::anim::dress_the_bench, wire_the_filter, mark_the_selected_rig, colour_the_legend, open_the_panels_the_workspace_shows).after(ViewSet::Bind),
         ),
     );

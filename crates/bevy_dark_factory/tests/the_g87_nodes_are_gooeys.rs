@@ -220,7 +220,7 @@ fn the_launchers_cards_and_grounds_keep_their_boxes() {
 ///   forbids. Only chips are held to it: a `ListRow`'s height is its content's.
 /// - **`0.0`, counted and left out**: a control laid to nothing — the terminal's chips, in a pane collapsed by
 ///   default (#421) — is not a height the floor is about.
-/// - **The palette's group band, counted and left out** (`Role::Row` under `.editor-category-header`, a `UiButton`
+/// - **The palette's group band, counted and left out** (`Role::Row` under `.map-palette-band`, which the Map's palette view gives the rules `.editor-category-header` had, a view using only `chrome-*` or its own area's classes; a `UiButton`
 ///   that folds a category). It is a signpost over the rows rather than one of them, and carries `RowRest` only so
 ///   `chrome::style_list_rows` colours it with the rows it names. `style::is_a_control` leaves `Role::Row` out on
 ///   purpose: gooey gives every bar, panel and spacer that role, and flooring them all would rewrite the frame.
@@ -248,7 +248,7 @@ fn the_chips_buttons_and_rows_keep_their_drawn_heights() {
             height: c.size().y * c.inverse_scale_factor(),
             scale: c.inverse_scale_factor().recip(),
             chip: role.is_some_and(|role| *role == Role::Chip),
-            band: class.is_some_and(|class| class.0.iter().any(|name| name == "editor-category-header")),
+            band: class.is_some_and(|class| class.0.iter().any(|name| name == "map-palette-band")),
         })
         .collect();
     let mut drawn: Vec<f32> = measured.iter().map(|b| b.height).filter(|height| *height > 0.0).collect();
@@ -262,6 +262,13 @@ fn the_chips_buttons_and_rows_keep_their_drawn_heights() {
     assert!(scales.iter().all(|other| (*other - scale).abs() < 1e-4), "every box is laid at one layout scale: {scales:?}");
     let floor = bevy_dark_factory::style::target_px();
     let ceiling = bevy_dark_factory::style::target_floor_at(scale) + 1.0 / scale;
+    // **Four control boxes, the band the shortest**: the band (20.0), the two chips (24.17) and the palette row (35.83), as the heights the door draws.
+    const DRAWN_HEIGHTS: [f32; 4] = [20.0, 24.17, 24.17, 35.83];
+    assert_eq!(drawn.len(), DRAWN_HEIGHTS.len(), "the Map door draws four control boxes: {drawn:?}");
+    for (height, want) in drawn.iter().zip(DRAWN_HEIGHTS) {
+        assert!((height - want).abs() < 0.01, "the Map door's control heights are {DRAWN_HEIGHTS:?}: {drawn:?}");
+    }
+    assert_eq!(measured.iter().filter(|b| b.band && b.height > 0.0).map(|b| b.height).collect::<Vec<_>>(), vec![drawn[0]], "the 20.0 box is the palette's group band");
     let controls: Vec<&Box> = measured.iter().filter(|b| b.height > 0.0 && !b.band).collect();
     assert_eq!(controls.len(), 3, "the Map door draws two chips and a row beside its group band: {drawn:?}");
     for box_ in &controls {

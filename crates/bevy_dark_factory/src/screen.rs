@@ -509,6 +509,7 @@ door_state![
     crate::tiles::AutoScanned,
     crate::tiles::DrawnRows,
     crate::tiles::ShelfStrip,
+    crate::tiles::mesh_detail::MeshDetail,
     crate::compose::ComposeState,
     crate::compose::Budget,
     crate::compose::StagedCarousel,
@@ -1429,6 +1430,8 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::night_shift::Shots", Ownership::Project),
     // `Session`: a harness switch that makes a run report no file chooser, inserted by a test and true for the whole run.
     ("bevy_dark_factory::picker::PickerOff", Ownership::Session),
+    // `Workspace`: what the Meshes tab's detail view reads is the open mesh's own working state, reset with the door that shows it.
+    ("bevy_dark_factory::tiles::mesh_detail::MeshDetail", Ownership::Workspace),
 ];
 
 /// What a door change does to this resource, or `None` if nobody has said.

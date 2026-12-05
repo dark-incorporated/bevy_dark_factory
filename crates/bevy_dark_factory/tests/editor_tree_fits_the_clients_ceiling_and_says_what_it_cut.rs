@@ -108,18 +108,41 @@ fn a_concise_answer_says_what_a_cut_left_out() {
     assert!(footer.starts_with("shown ") && footer.contains(&format!(" of {} nodes", ROWS + 1)) && footer.contains("after="), "{footer}");
 }
 
+/// **A hand-built subtree with no view in it is one line, and the way to the view below a hand-built node stays on screen** (owner-approved contract change,
+/// 2026-12-05, HC-19/HC-20). The question is about the shape of the answer, not about the whole interface: every panel that moves to a view puts nodes ahead
+/// of the probe in the whole tree's order, so a request for the whole tree cuts the probe at `max_nodes`'s own upper limit and the test would be about what the
+/// other panels weigh. The test therefore builds its own small scope, a hand-built node holding a hand-built subtree and the probe view's mount, and asks for
+/// that node by its ref.
 #[test]
 fn a_hand_built_subtree_with_no_view_in_it_is_one_line() {
+    /// How many nodes the hand-built subtree holds below its top: far more than the one line that says them.
+    const HAND_BUILT_BELOW: usize = 12;
     let mut probe = editor("tree_ceiling_hand_built", Some(ROWS_VIEW));
-    let whole = tree(&mut probe.app, json!({"include": "all", "depth": 64, "max_nodes": 1000})).unwrap_or_else(|e| panic!("{e}"));
-    let text = whole["text"].as_str().expect("a concise answer is text");
-    assert!(text.lines().any(|l| l.contains("hand-built") && l.contains(" nodes")), "a hand-built subtree is a line with its node count:\n{text}");
+    let holder = {
+        let world = probe.app.world_mut();
+        let holder = world.spawn(Node::default()).id();
+        let hand_built = world.spawn((Node::default(), ChildOf(holder))).id();
+        for _ in 0..HAND_BUILT_BELOW {
+            world.spawn((Node::default(), ChildOf(hand_built)));
+        }
+        world.spawn((bevy_gooey::ViewRoot { view: "reload_probe".to_owned() }, Node::default(), ChildOf(holder)));
+        holder
+    };
+    for _ in 0..4 {
+        probe.app.update();
+    }
+    let scoped = tree(&mut probe.app, json!({"ref": format!("hand:{holder}"), "include": "all", "depth": 64, "max_nodes": 1000})).unwrap_or_else(|e| panic!("{e}"));
+    let text = scoped["text"].as_str().expect("a concise answer is text");
+    assert!(
+        text.lines().any(|l| l.contains("hand-built") && l.contains(&format!("+{HAND_BUILT_BELOW} nodes"))),
+        "a hand-built subtree is a line with its node count:\n{text}"
+    );
     assert!(
         text.lines().any(|l| l.trim_start().starts_with("reload_probe/rows")),
         "a hand-built node with a view below it is listed, so the way to the view stays on screen:\n{text}"
     );
-    let size = serde_json::to_string(&whole).expect("an answer serialises").len();
-    assert!(size <= 20_000, "the default budget holds the whole interface's answer: {size}");
+    let size = serde_json::to_string(&scoped).expect("an answer serialises").len();
+    assert!(size <= 20_000, "the default budget holds the scope's answer: {size}");
 }
 
 #[test]

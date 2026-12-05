@@ -906,11 +906,11 @@ fn make_the_chip(mut world: DeferredWorld, HookContext { entity, .. }: HookConte
 
 /// Where the chip's view is mounted in the status band: a node that is in the band exactly while the chip is shown.
 #[derive(Component)]
-struct ChipMount;
+pub(crate) struct ChipMount;
 
 /// **Mount the chip in the status band the frame just built**, once per frame the editor builds, for the reason the jobs item is: everything a wish is — its
 /// row, its count, the answers — is one module's, and a band that grew a row per feature would put the second such feature in a second place.
-fn mount_the_chip(mut commands: Commands, frame: Option<Res<crate::chrome::Frame>>, mounts: Query<&ChildOf, With<ChipMount>>) {
+pub(crate) fn mount_the_chip(mut commands: Commands, frame: Option<Res<crate::chrome::Frame>>, mounts: Query<&ChildOf, With<ChipMount>>) {
     let Some(frame) = frame else { return };
     if mounts.iter().any(|parent| parent.parent() == frame.status) {
         return;

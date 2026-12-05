@@ -802,15 +802,15 @@ fn mount_in_the_chrome_bar(mut commands: Commands, frame: Res<crate::chrome::Fra
     if nodes.get(frame.chrome_bar).is_err() || mounts.iter().any(|parent| parent.parent() == frame.chrome_bar) {
         return;
     }
-    commands.spawn((ViewRoot { view: CHROME_VIEW.to_owned() }, UpdateMount, Node { display: Display::None, ..default() }, Name::new("update controls"), ChildOf(frame.chrome_bar)));
+    commands.spawn((ViewRoot { view: CHROME_VIEW.to_owned() }, UpdateMount, crate::view_widgets::map::bar_mount(), bevy_gooey::Shown::closed(), Name::new("update controls"), ChildOf(frame.chrome_bar)));
 }
 
 /// **Show the mount only while the chrome bar has something to offer** ([`Updater::in_chrome`]).
-fn show_the_chrome_controls(updater: Option<Res<Updater>>, mut mounts: Query<&mut Node, With<UpdateMount>>) {
-    let display = if updater.as_deref().is_some_and(Updater::in_chrome) { Display::Flex } else { Display::None };
-    for mut node in &mut mounts {
-        if node.display != display {
-            node.display = display;
+fn show_the_chrome_controls(updater: Option<Res<Updater>>, mut mounts: Query<&mut bevy_gooey::Shown, With<UpdateMount>>) {
+    let shown = updater.as_deref().is_some_and(Updater::in_chrome);
+    for mut mount in &mut mounts {
+        if mount.0 != shown {
+            mount.0 = shown;
         }
     }
 }
