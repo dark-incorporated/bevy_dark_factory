@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-05
 
+- **HC-24** `30c7b3c1` The loading screen, its report card and the chrome bar's update controls are drawn from views, so a word or a class saved in the checkout redraws them *No clip: visible, not yet recorded: fleet worker*
 - **HC-23** `750f2ff0` The Projects home, the new-project form and the vocabulary prompt are drawn from views, so a word or a class saved in the checkout redraws them *No clip: visible, not yet recorded: fleet worker*
 - **hc11-editor-patch-undo-state** `46987dac7b` The editor-dev agent patches the editor's chrome files with a check: editor_patch reads the whole new text with the file kind's own reader before it writes and refuses with kind, path, line and the nearest names, editor_undo puts a patch back unless the value it wrote has moved, editor_state lists each file's verdict, and a key with a dot has a bracket-quoted path *No clip: visible, not yet recorded: fleet worker*
 - **hc12-report-records-what-drew-the-pick** `2410e6a65c` A Cmd+D report records what drew the thing the person pointed at: the pick carries the view, path, file, line, rules, word and route of the node, a report from an older build still reads and a pick no view drew writes no new key *No clip: a field of the saved report and of editor_reports; proved by a_report_records_the_view_rule_and_word_of_its_pick and a_report_a_newer_build_wrote_is_still_read_by_an_older_one*
