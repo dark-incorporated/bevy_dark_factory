@@ -3333,7 +3333,12 @@ pub fn text_cell(row: &mut ChildSpawnerCommands, width_px: f32, text: impl Into<
 
 /// **An empty fixed-width gap between two cells of a row** (UI-59, #245): a gooey `cell` holding nothing, sized like [`text_cell`].
 pub fn gap_cell(row: &mut ChildSpawnerCommands, width_px: f32) {
-    row.spawn(bevy_gooey::cell(width_px / text::BODY.px()));
+    row.spawn(gap_cell_bundle(width_px));
+}
+
+/// **What a [`gap_cell`] is made of**, for the view host's `chrome_gap_cell`.
+pub fn gap_cell_bundle(width_px: f32) -> impl Bundle {
+    bevy_gooey::cell(width_px / text::BODY.px())
 }
 
 /// **A trailing number, in a column of its own.**

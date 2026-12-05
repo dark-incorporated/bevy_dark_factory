@@ -217,7 +217,7 @@ rules:
   # The Map's readout: `RELATIONS` (9 glyphs of the label face) and 4 px of air.
   ".editor-readout-label": {min_width: !Px 58}
   ".chrome-col-wrapping.editor-readout-label": {width: !Px 58}
-  ".tiles-placement-label": {min_width: !Px 48}
+  ".tiles-mesh-detail-placement-label": {min_width: !Px 48}
   ".editor-category-header": {gap: !Step 1, margin: {top: !Step 1}, padding: {x: !Px 6, y: !Step 0}}
   ".editor-fold-mark": {width: !Px 16}
   ".anim-rig-bench": {gap: !Px 25}
@@ -248,7 +248,7 @@ rules:
   ".project-workspace-title": {margin: {bottom: !Step 1}}
   ".terminal-bar": {gap: !Step 0, padding: {x: !Step 2}}
   ".terminal-float": {gap: !Step 0, padding: !Step 0}
-  ".tiles-note-field": {margin: {bottom: !Step 1}}
+  ".tiles-mesh-detail-note-field": {margin: {bottom: !Step 1}}
   # **The batch readout** above the list it fills: a row of room under it when it shows (`chrome::STEP_ROW`).
   ".tiles-list-batch": {margin: {bottom: !Step 1}}
   # **A trailing count in a list row**, in a column of its own: a row step off the name beside it (`tiles::count_cell`).

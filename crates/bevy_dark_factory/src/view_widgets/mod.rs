@@ -159,6 +159,10 @@ enum InkName {
     Muted,
     /// The ink of a piece that has been judged (`Ink::labeled`): a library row's id once a person or a model has answered for it.
     Labeled,
+    /// The ink of a machine's proposal, a question and not an answer (`Ink::suggest`).
+    Suggest,
+    /// The ink of a label a model wrote and no person has confirmed (`Ink::unchecked`).
+    Unchecked,
     RowBg,
     /// The fill of a chip or a row that is the one chosen (`Ink::row_selected`).
     RowSelected,
@@ -179,6 +183,8 @@ impl InkName {
             InkName::Danger => ink.danger,
             InkName::Muted => ink.muted,
             InkName::Labeled => ink.labeled,
+            InkName::Suggest => ink.suggest,
+            InkName::Unchecked => ink.unchecked,
             InkName::RowBg => ink.row_bg,
             InkName::RowSelected => ink.row_selected,
             InkName::PanelBg => ink.panel_bg,
@@ -222,6 +228,12 @@ struct TextProps {
     ink: InkName,
     #[serde(default)]
     role: RoleName,
+    /// How the text breaks its lines, when it is not Bevy's own break at a word.
+    #[serde(default)]
+    wrap: Option<WrapName>,
+    /// The leading of wrapped prose, as a multiple of the font size, when it is not Bevy's 1.2.
+    #[serde(default)]
+    line_height: Option<f32>,
 }
 
 /// How a text breaks its lines: between words, or at a letter when one word is wider than its column (what `chrome::title` says, #692).
@@ -231,6 +243,18 @@ enum WrapName {
     #[default]
     Words,
     WordOrCharacter,
+    /// One line, never broken: a label that keeps its column.
+    NoWrap,
+}
+
+impl From<WrapName> for LineBreak {
+    fn from(name: WrapName) -> Self {
+        match name {
+            WrapName::Words => LineBreak::WordBoundary,
+            WrapName::WordOrCharacter => LineBreak::WordOrCharacter,
+            WrapName::NoWrap => LineBreak::NoWrap,
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -244,6 +268,9 @@ struct SpacedProps {
     margin: Sides<Space>,
     #[serde(default)]
     wrap: WrapName,
+    /// The leading of wrapped prose, as a multiple of the font size, when it is not Bevy's 1.2.
+    #[serde(default)]
+    line_height: Option<f32>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -264,6 +291,13 @@ struct GapProps {
     gap: Option<GapName>,
     #[serde(default)]
     align: AlignName,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GapCellProps {
+    /// How wide the gap is, as a step of the skin's spacing scale.
+    width: Space,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -345,6 +379,12 @@ struct PanelProps {
 /// **A text node**: its words in `ink` at `role`'s size, with whatever flow `flow` adds.
 fn the_text(e: &mut EntityCommands, words: &str, props: &TextProps) {
     e.insert((Text::new(words.to_owned()), TextColor(props.ink.color()), chrome::typed(props.role.into())));
+    if let Some(wrap) = props.wrap {
+        e.insert(TextLayout::new(Justify::Left, wrap.into()));
+    }
+    if let Some(factor) = props.line_height {
+        e.insert(bevy::text::LineHeight::RelativeToFont(factor));
+    }
 }
 
 /// **Every `chrome_<fn>` widget.**
@@ -354,6 +394,9 @@ fn furniture(r: &mut ViewRegistry) {
         e.insert((Text::new(ctx.text().to_owned()), TextColor(p.ink.color()), chrome::typed(p.role.into())));
         if matches!(p.wrap, WrapName::WordOrCharacter) {
             e.insert(TextLayout::new(Justify::Left, LineBreak::WordOrCharacter));
+        }
+        if let Some(factor) = p.line_height {
+            e.insert(bevy::text::LineHeight::RelativeToFont(factor));
         }
         e.insert(chrome::spaced(p.margin));
     });
@@ -402,6 +445,9 @@ fn furniture(r: &mut ViewRegistry) {
     });
     r.widget("chrome_wrapping_row", |e, p: &RowProps, _| {
         e.insert(chrome::wrapping_row_bundle(p.gap.map(Gap::from), p.margin, p.align.into()));
+    });
+    r.widget("chrome_gap_cell", |e, p: &GapCellProps, _| {
+        e.insert(chrome::gap_cell_bundle(chrome::space(p.width)));
     });
     r.widget("chrome_rigid_row", |e, p: &GapProps, _| {
         e.insert(chrome::rigid_row_bundle(p.gap.map(Gap::from), p.align.into()));
