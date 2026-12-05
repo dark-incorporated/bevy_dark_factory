@@ -46,6 +46,7 @@ mod a_raised_terminal_shows_its_words_on_the_next_frame;
 mod a_project_skin_previews_only_in_the_panel;
 mod a_reference_is_followed_from_where_it_is_written;
 mod a_refused_registry_names_why_it_was_refused;
+mod a_relaunch_restores_the_camera_and_selection;
 mod a_report_reaches_the_open_editor_dev_agent;
 mod a_reports_clock_has_its_marks_in_order;
 mod a_rigs_clip_is_found_by_the_finder;

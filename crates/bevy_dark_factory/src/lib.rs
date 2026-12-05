@@ -240,6 +240,7 @@ pub mod reference_view;
 // **The editor relaunches itself on a new build, for the editor development agent** (`editor/relaunch`, development mode only).
 pub mod relaunch;
 pub mod reload_files;
+pub mod restore_view;
 pub mod loop_clock;
 pub mod report;
 pub mod report_inbox;

@@ -49,7 +49,7 @@ pub const ISO_ELEVATION: f32 = 0.615_479_7;
 /// [`ISO_OFFSET`]'s length — the camera's distance from its focus. Constant across elevation:
 /// an orthographic camera's image does not depend on distance, only on direction and the
 /// viewport height, so one length serves every preset.
-const ISO_DISTANCE: f32 = 20.784_609; // |(12, 12, 12)| = 12 * sqrt 3
+pub(crate) const ISO_DISTANCE: f32 = 20.784_609; // |(12, 12, 12)| = 12 * sqrt 3
 
 /// Quarter turns, so the grid stays square to the screen at every detent.
 pub(crate) const ROTATION_STEPS: u32 = 4;

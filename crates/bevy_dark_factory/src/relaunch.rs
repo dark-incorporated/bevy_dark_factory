@@ -52,6 +52,9 @@ pub fn request(world: &mut World, token: &str) -> Result<serde_json::Value, Stri
     let exe = std::env::current_exe().map_err(|e| format!("this editor's own binary cannot be found: {e}"))?;
     let built = std::fs::metadata(&exe).and_then(|meta| meta.modified()).map_err(|e| format!("{}: {e}", exe.display()))?;
     let session = session_to_restore(asker, token, started, built, &exe)?;
+    // **The person's place goes first**: the workspace, camera and selection the new editor puts back (`restore_view`, HC-15). A relaunch that
+    // could not keep it is refused, so the agent hears why instead of the person losing their place.
+    crate::restore_view::save(world)?;
     // **Saved the way `Cmd+S` saves**: the command's own chord, queued as an agent's, so the save is the one path a person's press takes.
     let save = crate::commands::by_id("file.save").ok_or("the editor has no file.save command")?;
     let live = world.get_resource::<crate::keys::Live>().copied().ok_or("the editor is not ready for keys yet, so it cannot save")?;
