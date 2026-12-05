@@ -179,9 +179,11 @@ fn main() -> AppExit {
     if let Some(file) = bevy_dark_factory::settings::user_file() {
         app.insert_resource(bevy_dark_factory::settings::UserSettingsFile(file));
     }
-    // **The user's style layer** (`style.rs`): only the binary names it, so no test reads the real one.
-    if let Some(file) = bevy_dark_factory::style::user_file() {
-        app.insert_resource(bevy_dark_factory::style::UserStyleFile(file));
+    // **A person's old `style.yaml` is not read** (HC-05, #772): the editor's look is its own. The file stays where it is; the status line
+    // says once that it is no longer read, and the log does too, because a bundle launch has no terminal.
+    if let Some(notice) = bevy_dark_factory::style::retired_person_style(blueprint_model::user_dirs::config_dir().as_deref()) {
+        bevy::log::warn!("{notice}");
+        app.insert_resource(bevy_dark_factory::style::RetiredPersonStyle(notice));
     }
     // **Where each choice of the decision model goes, and the key Remote needs** (DM-03, #454): the shipped endpoints and
     // `OPENROUTER_API_KEY` from the environment, the one thing the environment says. Only the binary reads it, so no test does.

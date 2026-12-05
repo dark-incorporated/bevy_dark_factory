@@ -3,8 +3,8 @@
 **Issue #521** (`feedback-1795094182023`). Research, with measurements. **Nothing was re-implemented.**
 
 **Since 2026-11-22** the measures this page once named as constants (`CONTROLS_W`, `LIST_W`, `BOTTOM_DOCK_H`,
-`WORKBENCH_FLOOR_H`, `PAD`, `GAP_ROW`, …) are **`metrics.layout` values and class rules** of the editor's live style
-sheet, and the bare names no longer exist in `chrome.rs`:
+`WORKBENCH_FLOOR_H`, `PAD`, `GAP_ROW`, …) are **`metrics.layout` values and class rules** of the editor's chrome sheet,
+live only in an `editor_dev` build, and no person and no project lays a layer over it, and the bare names no longer exist in `chrome.rs`:
 `crates/bevy_dark_factory/src/style/editor.yaml` ([data files](../guide/data-files.md#the-editors-style-sheet)). **§2.2's fixed
 list is read from that sheet and `metrics.layout` by `tests/the_documents_state_the_codes_own_counts.rs`**, so it cannot drift;
 every other number here is as measured at the time.

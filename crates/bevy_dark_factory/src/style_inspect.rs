@@ -5,11 +5,9 @@
 //! an agent's pointer is inspected the same way): its classes, each style sheet rule that matches it in
 //! cascade order with the layer and the line that wrote it, and what the rules add up to.
 //!
-//! A click on a rule opens its file at that line in the Files workspace when the file is the project's
-//! (`editor_style.yaml`); a rule in another layer (the checkout's `src/style/editor.yaml`, a theme, the
-//! person's `style.yaml`) is outside the project the file editor holds, so its `path:line` goes to the
-//! clipboard instead. `blueprint/ui_style_inspect` answers the same question for an agent, at a point it
-//! names.
+//! A click on a rule copies its `path:line` to the clipboard: every rule is written in a chrome file of the editor's checkout
+//! (`src/style/editor.yaml` or a theme), which is outside the project the file editor holds, and a project and a person never
+//! restyle the editor. `blueprint/ui_style_inspect` answers the same question for an agent, at a point it names.
 //!
 //! **Under the words** (UX-37): once the pointer has rested on a node with words for [`crate::art_under::DWELL_FRAMES`], the
 //! overlay adds the art behind the text block, read from one frame taken with the node hidden ([`crate::art_under`]):
@@ -19,7 +17,7 @@
 //! While the pointer is over the overlay itself, the overlay keeps showing what it showed, so a rule can be
 //! reached and clicked.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiGlobalTransform};
@@ -103,7 +101,7 @@ pub struct InspectorRuleRow(pub InspectedRule);
 pub struct InspectedRule {
     /// The selector as written, `.chrome-panel`.
     pub selector: String,
-    /// The layer it was read from: `style/editor.yaml`, a theme's file, the person's `style.yaml`, the project's.
+    /// The layer it was read from: `src/style/editor.yaml` or a theme's file.
     pub layer: String,
     /// The layer's file on disk, when it has one (a compiled layer has none).
     pub path: Option<PathBuf>,
@@ -322,34 +320,19 @@ fn spawn_the_overlay(world: &mut World, answer: &Result<Inspection, String>, art
     });
 }
 
-/// **A click on a rule row**: open the project's layer at the rule in the Files workspace, or put another layer's
-/// `path:line` on the clipboard, and say which in the status line.
+/// **A click on a rule row**: put the rule's `path:line` on the clipboard, and say so in the status line.
 fn open_the_rule(click: On<bevy::picking::events::PointerClick>, rows: Query<&InspectorRuleRow>, mut commands: Commands) {
     let Ok(row) = rows.get(click.entity) else { return };
     let rule = row.0.clone();
     commands.queue(move |world: &mut World| {
-        let said = match project_relative(world, &rule) {
-            Some(rel) => {
-                let target = crate::files_panel::Target { rel, line: rule.line.map_or(0, |line| line.saturating_sub(1)), col: 0, len: 0 };
-                crate::files_panel::open_at(world, &target);
-                None
-            }
-            None => Some(copy_the_place(&rule)),
-        };
-        if let (Some(said), Some(mut state)) = (said, world.get_resource_mut::<crate::editor::EditorState>()) {
+        let said = copy_the_place(&rule);
+        if let Some(mut state) = world.get_resource_mut::<crate::editor::EditorState>() {
             match said {
-                Ok(place) => state.status.note(format!("COPIED {place}: that layer is outside the project's files")),
+                Ok(place) => state.status.note(format!("COPIED {place}")),
                 Err(why) => state.status.problem(format!("NOT COPIED: {why}")),
             }
         }
     });
-}
-
-/// The rule's file relative to the open project's root, when it is one of the project's.
-fn project_relative(world: &World, rule: &InspectedRule) -> Option<String> {
-    let root = world.get_resource::<crate::project::Project>().map(|project| project.root.clone())?;
-    let path: &Path = rule.path.as_deref()?;
-    path.strip_prefix(&root).ok().map(|rel| rel.to_string_lossy().replace('\\', "/"))
 }
 
 /// Put the rule's `path:line` on the clipboard, and return it.

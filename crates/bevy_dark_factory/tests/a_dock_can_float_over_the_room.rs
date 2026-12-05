@@ -333,37 +333,32 @@ fn a_floating_docks_fill_is_the_sheets_and_never_under_half() {
 /// **Acceptance: a style that would make a dock see-through is refused by the field's name, and the sheet keeps its last good value.**
 #[test]
 fn a_style_under_half_opaque_is_refused_by_name_and_the_last_good_value_stays() {
-    use bevy_dark_factory::live::EditorReloads;
+    use bevy_dark_factory::chrome_files::{ChromeOutcome, ChromeVerdicts};
     use bevy_dark_factory::style;
-    use blueprint_model::live::Outcome;
-    let root = fixtures::Fixture::new(&format!("float_style_{}", std::process::id())).descriptor("site/wall", "alpha").build("m");
-    let checkout = root.join("checkout");
-    let style_dir = checkout.join("crates/bevy_dark_factory/src/style");
-    std::fs::create_dir_all(&style_dir).expect("a style folder");
-    std::fs::write(checkout.join("crates/bevy_dark_factory/Cargo.toml"), "[package]\nname = \"bevy_dark_factory\"\n").expect("a manifest");
-    std::fs::write(style_dir.join("editor.yaml"), include_str!("../src/style/editor.yaml")).expect("the base sheet");
-    let config = root.join("user_config");
-    std::fs::create_dir_all(&config).expect("a config folder");
-    std::fs::write(config.join("settings.yaml"), format!("version: 1\neditor_source: {}\n", checkout.display())).expect("a settings file");
-    let user_style = config.join("style.yaml");
-    let mut app = harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
-    app.insert_resource(UserSettingsFile(config.join("settings.yaml")));
-    app.insert_resource(style::UserStyleFile(user_style.clone()));
-    crate::settle_support::settle(&mut app);
+    const BASE: &str = "src/style/editor.yaml";
+    let mut editor = crate::chrome_checkout_support::editor(&format!("float_style_{}", std::process::id()), true, None);
+    let sheet = crate::chrome_checkout_support::base_sheet(&editor.checkout);
+    let app = &mut editor.app;
     assert!((style::metrics().layout.float_alpha - SHEET_ALPHA).abs() < 1.0e-6, "the sheet ships {SHEET_ALPHA}");
-
-    let refused = |app: &App| {
-        app.world().resource::<EditorReloads>().kinds().iter().find(|k| k.kind == style::KIND && k.outcome == Outcome::Refused).cloned()
+    let shipped = std::fs::read_to_string(&sheet).expect("the base sheet");
+    let with_alpha = |alpha: &str| {
+        let line = shipped.lines().find(|l| l.trim_start().starts_with("float_alpha:")).expect("the sheet states float_alpha");
+        shipped.replacen(line, &format!("    float_alpha: {alpha}"), 1)
     };
-    std::fs::write(&user_style, "version: 1\nmetrics:\n  layout:\n    float_alpha: 0.4\n").expect("the person's layer");
-    let seen = crate::index_waits::pump_until(&mut app, crate::index_waits::SHOWN_WITHIN, |app| refused(app).is_some());
+
+    let refused = |app: &App| match app.world().resource::<ChromeVerdicts>().latest(BASE).map(|v| v.outcome.clone()) {
+        Some(ChromeOutcome::Refused { reason, .. }) => Some(reason),
+        _ => None,
+    };
+    std::fs::write(&sheet, with_alpha("0.4")).expect("the edited sheet");
+    let seen = crate::index_waits::pump_until(app, crate::index_waits::SHOWN_WITHIN, |app| refused(app).is_some());
     assert!(seen.is_some(), "a float_alpha of 0.4 is refused");
-    let verdict = refused(&app).expect("a verdict");
-    assert!(verdict.reason.contains("float_alpha"), "**the refusal names the field**: {}", verdict.reason);
+    let reason = refused(app).expect("a verdict");
+    assert!(reason.contains("float_alpha"), "**the refusal names the field**: {reason}");
     assert!((style::metrics().layout.float_alpha - SHEET_ALPHA).abs() < 1.0e-6, "**the sheet keeps its last good value**: {}", style::metrics().layout.float_alpha);
 
-    std::fs::write(&user_style, "version: 1\nmetrics:\n  layout:\n    float_alpha: 0.7\n").expect("the person's layer");
-    let seen = crate::index_waits::pump_until(&mut app, crate::index_waits::SHOWN_WITHIN, |_| (style::metrics().layout.float_alpha - 0.7).abs() < 1.0e-6);
+    std::fs::write(&sheet, with_alpha("0.7")).expect("the edited sheet");
+    let seen = crate::index_waits::pump_until(app, crate::index_waits::SHOWN_WITHIN, |_| (style::metrics().layout.float_alpha - 0.7).abs() < 1.0e-6);
     assert!(seen.is_some(), "a float_alpha of 0.7 is a style and is drawn");
 }
 

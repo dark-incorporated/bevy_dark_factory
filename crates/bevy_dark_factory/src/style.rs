@@ -4,12 +4,14 @@
 //!
 //! # The layers
 //!
-//! Four files, a later one winning key by key:
+//! Two files, the theme winning key by key:
 //!
 //! 1. **base** — `src/style/editor.yaml`, the editor's own sheet;
-//! 2. **theme** — `src/style/theme_<name>.yaml` when the settings' `theme` is not Tool dark: colours only;
-//! 3. **user** — `<config_dir>/Blueprint/style.yaml` ([`UserStyleFile`]);
-//! 4. **project** — the open project's `assets/blueprint/editor_style.yaml` ([`PROJECT_FILE`]).
+//! 2. **theme** — `src/style/theme_<name>.yaml` when the settings' `theme` is not Tool dark: colours only.
+//!
+//! **A person and a project never restyle the editor** (owner, 2026-12-04; HC-05, #772). A person's
+//! `<config_dir>/Blueprint/style.yaml` and a project's `assets/blueprint/editor_style.yaml` are not read: each one that is on
+//! disk stays there untouched and is said once ([`retired_person_style`] for the person's, a system of [`StylePlugin`] for the project's).
 //!
 //! **Base and theme are chrome files** ([`crate::chrome_files`]): read from [`ChromeFiles`], the bytes this binary was built
 //! with. A release draws those compiled copies and nothing can change them. **Only a build with the `editor_dev` feature
@@ -17,9 +19,9 @@
 //! soon as the follower sees the save (about a quarter of a second at [`crate::chrome_files::CHROME_SWEEP`]). Both feed the
 //! same read, the same check and the same merge, so there is one path.
 //!
-//! **Nothing is polled** (#501): the checkout's chrome folders and the person's config folder are followed by
-//! [`crate::project_index::OutsideFiles`] for the layer files' names, the project's layer by the project's
-//! [`crate::project_index::ProjectIndex`], and a layer is read when its index says it moved.
+//! **Nothing is polled** (#501): in development mode the checkout's chrome folders are followed by
+//! [`crate::project_index::OutsideFiles`] ([`crate::chrome_files::ChromeFollowPlugin`]), and a layer is read when its file's
+//! revision moved.
 //!
 //! # The merge
 //!
@@ -34,12 +36,11 @@
 //!
 //! [`StylePlugin`] writes the merged skin into gooey's `GooeySkin` (keeping the person's `text_scale`), the
 //! metrics into [`metrics`] (read by code that measures, as [`crate::chrome::ink`] is), and the rules into
-//! gooey's `StyleSheet`, whose cascade styles every node carrying a `StyleClass`. A file that does not read
-//! keeps the last good one and is refused in `blueprint_state.reloads` (kind `editor_style`); the base and the theme, which are
-//! chrome files, are refused in [`crate::chrome_files::ChromeVerdicts`] instead.
+//! gooey's `StyleSheet`, whose cascade styles every node carrying a `StyleClass`. A layer that does not read keeps the last good
+//! one and is refused in [`crate::chrome_files::ChromeVerdicts`].
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, PoisonError, RwLock};
 
 use bevy::ecs::system::SystemParam;
@@ -53,21 +54,26 @@ use serde_json::{Map, Value};
 use crate::chrome_files::{
     self, CRATE_DIR, ChromeFiles, ChromeOutcome, ChromeSource, ChromeVerdict, ChromeVerdicts, refusal_sentence,
 };
-use crate::project_index::{self, OutsideFiles, OutsideFileChanged, ProjectFileChanged, ProjectIndex};
-use crate::settings::{Feed, Theme};
+use crate::project_index::{self, ProjectIndex};
+use crate::settings::Theme;
 
 /// The one version of a style layer this build reads.
 pub const STYLE_VERSION: u32 = 1;
 
-/// The reload registry's kind for every style layer (`blueprint_model::reload::KINDS`).
-pub const KIND: &str = "editor_style";
+/// The kind a refused style layer carries in its [`Refusal`]. It is no registry kind: no project file is a style layer.
+const REFUSAL_KIND: &str = "chrome_style";
 
 /// **The least opaque a floating dock may be** (UX-43, #765): half. Harrison et al. 1995 (`10.1145/215585.215669`)
 /// found 50 per cent and fully opaque about equally good and 90 per cent transparent unusable.
 pub const FLOAT_ALPHA_FLOOR: f32 = 0.5;
 
-/// **A project's style layer**, under the project's blueprint directory, beside its `editor.yaml` settings.
-pub const PROJECT_FILE: &str = "editor_style.yaml";
+/// **A project's retired style layer**, under the project's blueprint directory beside its `editor.yaml` settings. It is not read;
+/// [`say_a_retired_project_style`] says so.
+const RETIRED_PROJECT_FILE: &str = "editor_style.yaml";
+
+/// The kind of the verdict a retired project file gets in [`crate::live::EditorReloads`]: the `project` entry, the one that names
+/// files the editor refuses and no registry kind owns (`blueprint_model::project_data`).
+const PROJECT_VERDICT_KIND: &str = "project";
 
 /// The base sheet's chrome path (`chrome_files::CHROME_DIRS`'s `src/style`).
 const BASE_FILE: &str = "src/style/editor.yaml";
@@ -553,7 +559,7 @@ fn read_seed(value: &Value) -> Result<SeedColours, Refusal> {
 
 /// A refusal about a layer's own `skin` section, before the layer's name is known.
 fn refused(field: Option<String>, reason: String) -> Refusal {
-    Refusal { kind: KIND, file: String::new(), field, reason }
+    Refusal { kind: REFUSAL_KIND, file: String::new(), field, reason }
 }
 
 /// **One layer that read**: the keys it states, its rules and the line each rule stands on.
@@ -577,8 +583,8 @@ pub struct StyleLayer {
 /// another version.
 pub fn read_layer(name: &str, text: &str) -> Result<StyleLayer, Refusal> {
     let check: StyleLayerCheck =
-        reload_check::read(KIND, name, text, |t| blueprint_model::yaml::from_str(t, "style").map_err(|p| p.line()))?;
-    let refuse = |field: Option<&str>, reason: String| Refusal { kind: KIND, file: name.to_owned(), field: field.map(str::to_owned), reason };
+        reload_check::read(REFUSAL_KIND, name, text, |t| blueprint_model::yaml::from_str(t, "style").map_err(|p| p.line()))?;
+    let refuse = |field: Option<&str>, reason: String| Refusal { kind: REFUSAL_KIND, file: name.to_owned(), field: field.map(str::to_owned), reason };
     if check.version != STYLE_VERSION {
         return Err(refuse(Some("version"), format!("version {} is not the {STYLE_VERSION} this build reads", check.version)));
     }
@@ -816,13 +822,31 @@ pub fn shipped_rule(selector: &str) -> Option<bevy_gooey::StyleDecl> {
 
 // ── watching ─────────────────────────────────────────────────────────────────────────────────────
 
-/// Names the person's style layer. Inserted by `main`; absent in a test, so no test reads the real one.
-#[derive(Resource, Clone, Debug)]
-pub struct UserStyleFile(pub PathBuf);
+/// **What the person's retired `style.yaml` is owed**, carried from `main` and said on the status line once.
+///
+/// Inserted by `main` only when the file is there, so no test reads the real one.
+#[derive(Resource, Clone, Debug, PartialEq, Eq)]
+pub struct RetiredPersonStyle(pub String);
 
-/// `<config_dir>/Blueprint/style.yaml`, or `None` on a platform with no config directory.
-pub fn user_file() -> Option<PathBuf> {
-    blueprint_model::user_dirs::style_file()
+/// **The notice a person's old `<config_dir>/Blueprint/style.yaml` is owed**, or `None` when there is no such file.
+///
+/// `config_dir` is the editor's own folder under the platform's config directory
+/// ([`blueprint_model::user_dirs::config_dir`]), `None` on a platform with none. The file is only looked for: it stays where it is,
+/// unread (owner, 2026-12-04: the editor's look is its own).
+pub fn retired_person_style(config_dir: Option<&Path>) -> Option<String> {
+    let file = config_dir?.join(blueprint_model::user_dirs::STYLE_FILE);
+    file.exists().then(|| format!("{} is no longer read: the editor's look is its own", file.display()))
+}
+
+/// **Say the person's notice on the status line**, once, and let it go.
+fn say_the_retired_person_style(
+    notice: Res<RetiredPersonStyle>,
+    state: Option<ResMut<crate::editor::EditorState>>,
+    mut commands: Commands,
+) {
+    let Some(mut state) = state else { return };
+    state.status.problem(notice.0.clone());
+    commands.remove_resource::<RetiredPersonStyle>();
 }
 
 /// **What moves with each application of the sheet**, so a system that keeps something derived from the
@@ -843,49 +867,20 @@ pub struct StyleLines {
     pub paths: BTreeMap<String, PathBuf>,
 }
 
-/// One layer, as last looked at.
+/// One chrome layer, as last looked at.
 #[derive(Default)]
 struct Look {
-    /// The file looked at, or `None` for a layer that is a chrome file (read from [`ChromeFiles`]).
-    path: Option<PathBuf>,
-    /// The name its verdicts and rules carry: the file's path for a file on disk, the chrome path for a chrome layer.
+    /// The chrome path its verdicts and rules carry; empty before the first look.
     name: String,
-    /// What this layer has heard of its file's index: when it must be read again.
-    feed: Feed,
-    /// The text last decided, so the same bytes are decided once.
-    text: Option<String>,
     /// The layer as it last read.
     good: Option<StyleLayer>,
-    /// For a chrome layer, the revision of its file last decided.
+    /// The revision of its file last decided.
     revision: u64,
-    /// For a chrome layer, the SHA-256 of the text that `good` was read from: the content in use.
+    /// The SHA-256 of the text that `good` was read from: the content in use.
     live_sha: String,
 }
 
-/// What one look found.
-enum Found {
-    /// The layer read; it is the good one now.
-    Applied,
-    /// The file did not read: the last good layer stays.
-    Refused(Refusal),
-    /// The file is gone: its layer is dropped.
-    Gone,
-}
-
 impl Look {
-    /// Aim at a file; reset whenever it changes, and decided at once then: a file is read when it is first aimed at, and
-    /// again only when its index says it moved.
-    fn aim(&mut self, path: Option<PathBuf>, name: String) -> Option<Found> {
-        if self.path == path && self.name == name {
-            return None;
-        }
-        *self = Look { path, name, ..Look::default() };
-        match &self.path {
-            None => None,
-            Some(_) => self.look(),
-        }
-    }
-
     /// **Read this chrome layer from `files` when its revision moved** (or when it was never read), and say what became of it.
     /// A refused revision leaves the last good layer in use. `None` when the revision is the one already decided.
     fn chrome(&mut self, key: &str, files: &ChromeFiles) -> Option<ChromeOutcome> {
@@ -902,10 +897,13 @@ impl Look {
             Err(reason) => return Some(ChromeOutcome::Refused { reason, line: None, waiting_on: None }),
         };
         let before = self.good.clone();
-        match self.decide(text.to_owned()) {
-            Found::Applied if before.is_some() && before == self.good => Some(ChromeOutcome::Unchanged),
-            Found::Applied => Some(ChromeOutcome::Applied),
-            Found::Refused(refusal) => {
+        match read_layer(&self.name, text) {
+            Ok(layer) => {
+                self.good = Some(layer);
+                self.live_sha = chrome_files::sha256_hex(text.as_bytes());
+                if before.is_some() && before == self.good { Some(ChromeOutcome::Unchanged) } else { Some(ChromeOutcome::Applied) }
+            }
+            Err(refusal) => {
                 let line = chrome_files::line_of_reason(&refusal.reason);
                 let reason = match &refusal.field {
                     Some(field) => format!("({field}) {}", refusal.reason),
@@ -913,108 +911,75 @@ impl Look {
                 };
                 Some(ChromeOutcome::Refused { reason, line, waiting_on: None })
             }
-            Found::Gone => None,
         }
     }
+}
 
-    /// Reads the file; `None` when its text is the one last decided, or it is still absent.
-    fn look(&mut self) -> Option<Found> {
-        let path = self.path.clone()?;
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let had = self.text.is_some() || self.good.is_some();
-                self.text = None;
-                self.good = None;
-                return had.then_some(Found::Gone);
-            }
-            Err(e) => return Some(Found::Refused(Refusal { kind: KIND, file: self.name.clone(), field: None, reason: e.to_string() })),
-        };
-        if self.text.as_ref() == Some(&text) {
-            return None;
+/// What [`say_a_retired_project_style`] last saw.
+#[derive(Default)]
+struct RetiredProject {
+    /// The project's index's news of the retired file.
+    file: crate::world_lists::Follow,
+    /// The retired file a notice stands for, so it is said once while the file stands and taken back when the file or the project goes.
+    said: Option<PathBuf>,
+}
+
+/// **A project that still holds `assets/blueprint/editor_style.yaml` draws the compiled sheet, and is told so** (owner, 2026-12-04:
+/// a project cannot restyle the editor). The file stays on disk unread; the notice is a refused verdict on the `project` entry of
+/// [`crate::live::EditorReloads`], where the project's other refused files are listed, and one line on the status band.
+///
+/// The file is looked at through the project's index (#501): the system reads no file and polls nothing.
+fn say_a_retired_project_style(
+    project: Option<Res<crate::project::Project>>,
+    index: Res<ProjectIndex>,
+    mut reloads: Option<ResMut<crate::live::EditorReloads>>,
+    mut state: Option<ResMut<crate::editor::EditorState>>,
+    mut seen: Local<RetiredProject>,
+) {
+    let Some(project) = project else {
+        seen.file = crate::world_lists::Follow::default();
+        if seen.said.take().is_some()
+            && let Some(reloads) = reloads.as_deref_mut()
+        {
+            reloads.forget_file(PROJECT_VERDICT_KIND, RETIRED_PROJECT_FILE);
         }
-        Some(self.decide(text))
-    }
-
-    fn decide(&mut self, text: String) -> Found {
-        let found = match read_layer(&self.name, &text) {
-            Ok(layer) => {
-                self.good = Some(layer);
-                self.live_sha = chrome_files::sha256_hex(text.as_bytes());
-                Found::Applied
-            }
-            Err(refusal) => Found::Refused(refusal),
-        };
-        self.text = Some(text);
-        found
-    }
-}
-
-/// **What the file indexes said this frame about the layers' files** (#501): the project's layer moves with the project's index, the
-/// others with the folders [`follow_the_style_files`] follows. Two message readers and a few atomic loads; no filesystem.
-#[derive(SystemParam)]
-pub struct StyleNews<'w, 's> {
-    project_changed: MessageReader<'w, 's, ProjectFileChanged>,
-    outside_changed: MessageReader<'w, 's, OutsideFileChanged>,
-    project_index: Res<'w, ProjectIndex>,
-    outside: Res<'w, OutsideFiles>,
-}
-
-/// This frame's news, read once and asked per layer.
-struct Heard {
-    /// Project-relative paths the project's index said changed.
-    project: Vec<String>,
-    /// `(folder, name)` pairs an outside folder's index said changed.
-    outside: Vec<(PathBuf, String)>,
-}
-
-impl StyleNews<'_, '_> {
-    fn heard(&mut self) -> Heard {
-        Heard {
-            project: self.project_changed.read().map(|e| e.rel.clone()).collect(),
-            outside: self.outside_changed.read().map(|e| (e.root.clone(), e.rel.clone())).collect(),
+        return;
+    };
+    let path = match seen.file.moved(&index, Some(&project), project.is_changed(), |p| Some(p.project_dir.join(RETIRED_PROJECT_FILE))) {
+        None => return,
+        Some(Err(why)) => {
+            warn!("{why}");
+            return;
         }
-    }
-
-    /// **Whether `look`'s file must be read now**: its index said it changed, had its first listing, or started or stopped failing.
-    fn moved(&self, heard: &Heard, look: &mut Look) -> bool {
-        let Some(path) = look.path.clone() else { return false };
-        let under_project = self.project_index.root().and_then(|root| path.strip_prefix(root).ok()).map(|rel| rel.to_string_lossy().replace('\\', "/"));
-        let (listing_in, failure, changed) = match under_project {
-            Some(rel) => (self.project_index.generation() != 0, self.project_index.failure(), heard.project.contains(&rel)),
-            None => match project_index::split_file(&path) {
-                Some((dir, name)) => (
-                    self.outside.generation(&dir) != 0,
-                    self.outside.failure(&dir),
-                    heard.outside.iter().any(|(root, rel)| *root == dir && *rel == name),
-                ),
-                None => (false, None, false),
-            },
-        };
-        look.feed.moved(Some(&path), listing_in, failure, changed)
-    }
-}
-
-/// **Follow the person's config folder for `style.yaml`**, for that file's name and no other. The base and theme sheets are chrome
-/// files and are followed by [`crate::chrome_files::ChromeFollowPlugin`] in development mode only. The person's folder is never
-/// unfollowed, because it is also the folder `settings::follow_the_user_file` follows for `settings.yaml`, and an unfollow ends the
-/// folder's thread for every name in it.
-pub fn follow_the_style_files(user_file: Option<Res<UserStyleFile>>, mut outside: ResMut<OutsideFiles>) {
-    if let Some(user) = user_file
-        && user.is_changed()
-        && let Some((dir, name)) = project_index::split_file(&user.0)
+        Some(Ok(path)) => path,
+    };
+    let rel = path.strip_prefix(&project.root).ok().map(|rel| rel.to_string_lossy().replace('\\', "/"));
+    let there = rel.as_deref().is_some_and(|rel| index.snapshot().is_some_and(|snapshot| snapshot.stamp(rel).is_some()));
+    let (Some(rel), true) = (rel, there) else {
+        if seen.said.take().is_some()
+            && let Some(reloads) = reloads.as_deref_mut()
+        {
+            reloads.forget_file(PROJECT_VERDICT_KIND, RETIRED_PROJECT_FILE);
+        }
+        return;
+    };
+    let sentence = format!("{rel} is no longer read: a project cannot restyle the editor");
+    if seen.said.as_ref() != Some(&path)
+        && let Some(state) = state.as_deref_mut()
     {
-        outside.follow(&dir, &[name.as_str()]);
+        state.status.problem(sentence.clone());
     }
+    if let Some(reloads) = reloads.as_deref_mut() {
+        reloads.decide(vec![KindVerdict::refused(PROJECT_VERDICT_KIND, RETIRED_PROJECT_FILE, None, sentence)]);
+    }
+    seen.said = Some(path);
 }
 
-/// **The four layers' looks** and what the sheet last applied.
+/// **The two layers' looks** and what the sheet last applied.
 #[derive(Resource, Default)]
 pub struct StyleWatch {
     base: Look,
     theme: Look,
-    user: Look,
-    project: Look,
     /// The theme the layers were last aimed for.
     theme_now: Option<Theme>,
     /// The merged style last applied, so an unchanged sum writes nothing.
@@ -1044,20 +1009,15 @@ pub struct StyleTargets<'w> {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct RebuildPanels;
 
-/// **Read the layers their indexes say moved, decide what changed, and keep the skin, the metrics and the rules
-/// the layers' sum.** A file that does not read is refused and its layer stays as it last read; a file that is
-/// gone has no layer. The person's `text_scale` is the skin's whatever the sheet says.
-#[allow(clippy::too_many_arguments)]
+/// **Read the chrome layers whose revision moved, decide what changed, and keep the skin, the metrics and the rules the layers'
+/// sum.** A layer that does not read is refused and stays as it last read. The person's `text_scale` is the skin's whatever the
+/// sheet says.
 pub fn apply_style(
-    mut news: StyleNews,
     settings: Option<Res<crate::settings::EditorSettings>>,
-    project: Option<Res<crate::project::Project>>,
-    user_file: Option<Res<UserStyleFile>>,
     chrome: Res<ChromeFiles>,
     mut chrome_verdicts: ResMut<ChromeVerdicts>,
     mut watch: ResMut<StyleWatch>,
     mut targets: StyleTargets,
-    mut reloads: Option<ResMut<crate::live::EditorReloads>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
     mut commands: Commands,
 ) {
@@ -1077,41 +1037,11 @@ pub fn apply_style(
         }
         None => watch.theme = Look::default(),
     }
-    // Aim the person's and the project's layers at their files; a layer aimed somewhere new is decided at once.
-    let mut found: Vec<(String, Found)> = Vec::new();
-    let user_path = user_file.as_ref().map(|f| f.0.clone());
-    let user_name = user_path.as_ref().map_or_else(String::new, |p| p.to_string_lossy().replace('\\', "/"));
-    let project_path = project.as_ref().map(|p| p.project_dir.join(PROJECT_FILE));
-    let project_name = match (&project, &project_path) {
-        (Some(project), Some(path)) => crate::map_files::file_name(project, path),
-        _ => String::new(),
-    };
-    let aims: [(&mut Look, Option<PathBuf>, String); 2] = [(&mut watch.user, user_path, user_name), (&mut watch.project, project_path, project_name)];
-    for (look, path, name) in aims {
-        let was_named = !look.name.is_empty();
-        let old_name = look.name.clone();
-        if let Some(f) = look.aim(path, name) {
-            found.push((look.name.clone(), f));
-        }
-        // A layer that names another file now: the old one's verdict is not this file's.
-        if look.name != old_name
-            && was_named
-            && let Some(reloads) = reloads.as_deref_mut()
-        {
-            reloads.forget_file(KIND, &old_name);
-        }
-    }
-    let heard = news.heard();
-    for look in [&mut watch.user, &mut watch.project] {
-        if news.moved(&heard, look)
-            && let Some(f) = look.look()
-        {
-            found.push((look.name.clone(), f));
-        }
-    }
     let theme_moved = watch.theme_now != Some(theme);
     watch.theme_now = Some(theme);
     let mut chrome_moved = false;
+    // The chrome layers that applied this frame, so a sum that does not read refuses them by name.
+    let mut applied_now: Vec<(String, u64, String)> = Vec::new();
     for (key, revision, outcome) in chrome_found {
         let live_sha = if key == BASE_FILE { watch.base.live_sha.clone() } else { watch.theme.live_sha.clone() };
         match &outcome {
@@ -1120,32 +1050,11 @@ pub fn apply_style(
                     state.status.problem(refusal_sentence(&key, *line, reason));
                 }
             }
-            ChromeOutcome::Applied | ChromeOutcome::Unchanged => {}
+            ChromeOutcome::Applied => applied_now.push((key.clone(), revision, live_sha.clone())),
+            ChromeOutcome::Unchanged => {}
         }
         chrome_moved |= !matches!(outcome, ChromeOutcome::Unchanged);
         chrome_verdicts.record(&key, ChromeVerdict::new(revision, outcome, live_sha));
-    }
-    for (name, f) in &found {
-        let verdict = match f {
-            Found::Applied => KindVerdict::applied(KIND, name.clone()),
-            Found::Gone => {
-                if let Some(reloads) = reloads.as_deref_mut() {
-                    reloads.forget_file(KIND, name);
-                }
-                continue;
-            }
-            Found::Refused(refusal) => {
-                KindVerdict::refused(KIND, name.clone(), refusal.field.clone(), format!("{}; the last good style stays", refusal.reason))
-            }
-        };
-        if verdict.outcome != blueprint_model::live::Outcome::Applied
-            && let Some(state) = state.as_deref_mut()
-        {
-            state.status.problem(format!("{}: refused", verdict.sentence()));
-        }
-        if let Some(reloads) = reloads.as_deref_mut() {
-            reloads.decide(vec![verdict]);
-        }
     }
     // **The person's text size is the skin's on every path**, settled or not: the sheet's own `text_scale` is
     // only where a layer would put it, never what is drawn.
@@ -1165,7 +1074,7 @@ pub fn apply_style(
     {
         targets.skin.syntax_theme = chosen.theme();
     }
-    if found.is_empty() && !chrome_moved && !theme_moved && watch.applied.is_some() {
+    if !chrome_moved && !theme_moved && watch.applied.is_some() {
         return;
     }
     // **No base, no sum**: a base sheet that has never read (a checkout's file broken before the editor
@@ -1174,25 +1083,26 @@ pub fn apply_style(
     if watch.base.good.is_none() {
         return;
     }
-    let layers: Vec<&StyleLayer> =
-        [&watch.base, &watch.theme, &watch.user, &watch.project].into_iter().filter_map(|look| look.good.as_ref()).collect();
+    let layers: Vec<&StyleLayer> = [&watch.base, &watch.theme].into_iter().filter_map(|look| look.good.as_ref()).collect();
     let style = match merge(&layers) {
         Ok(style) => style,
         Err(reason) => {
             // **A seed's failure is named by the pairs it failed on** (UX-33, #754), in
-            // `blueprint_state.skin.refused`, as well as on the layer's own verdict below.
+            // `blueprint_state.skin.refused`, as well as on the chrome layers' own verdicts below.
             if let Some(pairs) = seed_pairs(&reason)
                 && let Some(seed) = targets.seed.as_deref_mut()
                 && seed.refused != pairs
             {
                 seed.refused = pairs;
             }
-            let verdict = KindVerdict::refused(KIND, "merged", None, format!("{reason}; the last good style stays"));
-            if let Some(state) = state.as_deref_mut() {
-                state.status.problem(format!("{}: refused", verdict.sentence()));
+            let refused = format!("{reason}; the last good style stays");
+            // **The layers that read but did not add up are refused**, each at the revision it was decided at.
+            for (key, revision, live_sha) in applied_now {
+                let outcome = ChromeOutcome::Refused { reason: refused.clone(), line: None, waiting_on: None };
+                chrome_verdicts.record(&key, ChromeVerdict::new(revision, outcome, live_sha));
             }
-            if let Some(reloads) = reloads.as_deref_mut() {
-                reloads.decide(vec![verdict]);
+            if let Some(state) = state.as_deref_mut() {
+                state.status.problem(format!("the style sheet is refused: {refused}"));
             }
             return;
         }
@@ -1246,8 +1156,7 @@ pub fn apply_style(
             }
         }
     }
-    let mut paths: BTreeMap<String, PathBuf> =
-        [&watch.user, &watch.project].into_iter().filter_map(|look| look.path.clone().map(|path| (look.name.clone(), path))).collect();
+    let mut paths: BTreeMap<String, PathBuf> = BTreeMap::new();
     // A chrome layer has a file on disk only while the table is read from a checkout; a release draws the compiled copy.
     if let ChromeSource::Checkout(root) = chrome.source() {
         for look in [&watch.base, &watch.theme].into_iter().filter(|look| !look.name.is_empty()) {
@@ -1269,12 +1178,11 @@ pub fn apply_style(
     watch.applied = Some(style);
 }
 
-/// **The rules' own problems** (a tone, a host paint or a surface step that is not there), as one
-/// `editor_style` verdict on the file `rules` and a line on the status band each, said when they change.
+/// **The rules' own problems** (a tone, a host paint or a surface step that is not there), as a line on the status band each, said
+/// when they change.
 pub fn report_rule_problems(
     problems: Option<Res<StyleSheetProblems>>,
     mut watch: ResMut<StyleWatch>,
-    mut reloads: Option<ResMut<crate::live::EditorReloads>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
 ) {
     let Some(problems) = problems else { return };
@@ -1282,18 +1190,10 @@ pub fn report_rule_problems(
         return;
     }
     watch.problems = problems.0.clone();
-    let verdict = if problems.0.is_empty() {
-        KindVerdict::applied(KIND, "rules")
-    } else {
-        if let Some(state) = state.as_deref_mut() {
-            for problem in &problems.0 {
-                state.status.problem(format!("style rule {problem}"));
-            }
+    if let Some(state) = state.as_deref_mut() {
+        for problem in &problems.0 {
+            state.status.problem(format!("style rule {problem}; those properties keep the node's own value"));
         }
-        KindVerdict::refused(KIND, "rules", None, format!("{}; those properties keep the node's own value", problems.0.join("; ")))
-    };
-    if let Some(reloads) = reloads.as_deref_mut() {
-        reloads.decide(vec![verdict]);
     }
 }
 
@@ -1429,12 +1329,13 @@ impl Plugin for StylePlugin {
             .insert_resource(StyleSheet { rules: style.rules, revision: 0 })
             .add_systems(
                 Update,
-                (follow_the_style_files, apply_style, publish_host_paints, report_rule_problems)
+                (apply_style, publish_host_paints, report_rule_problems)
                     .chain()
                     .after(crate::settings::sync_settings)
                     .after(crate::ui_skin::skin_scope)
                     .before(bevy_gooey::GooeySystems::Cascade),
             )
+            .add_systems(Update, (say_a_retired_project_style, say_the_retired_person_style.run_if(resource_exists::<RetiredPersonStyle>)))
             // **Every control is at least the target floor tall, whatever gooey wrote.** gooey sizes a
             // button, a chip, a tab and a row from `skin.target()`, which `Density::Compact` caps at the floor
             // itself, and writes it straight into `Node.min_height` — a length taffy's whole-pixel edge

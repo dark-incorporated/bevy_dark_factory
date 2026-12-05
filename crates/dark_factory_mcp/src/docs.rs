@@ -323,8 +323,8 @@ pub const TOOLS: &[ToolDoc] = &[
                        note card, toast layer, journal and the rest; one that is hidden is not listed) and \
                        fixed_chrome_px (the window's height less the viewport's, 0 in Look, null before the \
                        first layout). blueprint_capture_still captions its picture with the same words. \
-                       skin says where the running skin comes from: seed is the three colours a person's \
-                       style layer derived it from ({background, text, accent} in hex), or null while the \
+                       skin says where the running skin comes from: seed is the three colours the editor's \
+                       sheet derived it from ({background, text, accent} in hex), or null while the \
                        editor's own sheet's literal colours are drawn; refused lists every pair a seed \
                        failed with (text on surface 3.9:1), which is why that seed was not drawn and the \
                        last good skin stayed. \
