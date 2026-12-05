@@ -1,7 +1,7 @@
 //! **The project surface has no `editor_*` tool** (HC-06, #773; `docs/design/hot-chrome.md` C7).
 //!
-//! The tools aimed at the editor's own interface (`editor_inspect`, `editor_relaunch`, `editor_reports`, `editor_report_file_issue`)
-//! are the editor development agent's. `dark_factory_mcp --surface project|editor_dev` says which agent a server is for: `project`, the
+//! The tools aimed at the editor's own interface (every tool named `editor_*`) are the editor development agent's. The server's own lists
+//! say which they are: no test here names one. `dark_factory_mcp --surface project|editor_dev` says which agent a server is for: `project`, the
 //! default, hides every tool named `editor_*` (absent from the list and refused if called), and `editor_dev` serves every tool. Any
 //! other word exits 2 naming the two. And when an editor built without development mode answers "method not found" to an `editor/*`
 //! command, the server says how to build one with it.
@@ -17,8 +17,15 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-/// The four tools that exist only on the `editor_dev` surface.
-const EDITOR_TOOLS: [&str; 4] = ["editor_inspect", "editor_relaunch", "editor_reports", "editor_report_file_issue"];
+/// **The tools only the `editor_dev` surface serves**, as the server itself lists them: what its `editor_dev` list has that its `project`
+/// list has not. No name is written here, so a row that adds an editor tool does not break the test.
+fn editor_only_tools() -> Vec<String> {
+    let project = Server::start(&[], closed_port(), &[]).tools();
+    let mut dev = Server::start(&["--surface", "editor_dev"], closed_port(), &[]).tools();
+    dev.retain(|name| !project.contains(name));
+    dev.sort_unstable();
+    dev
+}
 
 /// A local port with nothing listening on it: bind an ephemeral port, then let it go.
 fn closed_port() -> u16 {
@@ -102,12 +109,14 @@ fn editor_tools_in(tools: &[String]) -> Vec<&str> {
 /// **The default surface, and `--surface project`, serve no `editor_*` tool**, and a call to one is refused as an unknown tool is.
 #[test]
 fn the_project_surface_has_no_editor_tools() {
+    let editor_only = editor_only_tools();
+    assert!(!editor_only.is_empty(), "the `editor_dev` surface serves tools the project surface does not");
     for args in [&[][..], &["--surface", "project"][..]] {
         let mut server = Server::start(args, closed_port(), &[]);
         let tools = server.tools();
         assert!(tools.iter().any(|name| name == "blueprint_state"), "the project tools are served with {args:?}: {tools:?}");
         assert_eq!(editor_tools_in(&tools), Vec::<&str>::new(), "no editor_* tool is listed with {args:?}");
-        for name in EDITOR_TOOLS {
+        for name in &editor_only {
             let answered = server.request("tools/call", json!({"name": name, "arguments": {}}));
             let refused = answered.get("error").is_some() || answered["result"]["isError"] == json!(true);
             assert!(refused, "`{name}` is refused on the project surface with {args:?}: {answered}");
@@ -115,19 +124,21 @@ fn the_project_surface_has_no_editor_tools() {
     }
 }
 
-/// **`--surface editor_dev` serves every tool**: the project's and the four `editor_*`.
+/// **`--surface editor_dev` serves every tool**: the project's and every `editor_*` one, and the tools it serves are the ones the server
+/// documents.
 #[test]
 fn the_editor_dev_surface_serves_every_tool() {
-    let mut project = Server::start(&[], closed_port(), &[]);
-    let project_tools = project.tools();
-    let mut dev = Server::start(&["--surface", "editor_dev"], closed_port(), &[]);
-    let dev_tools = dev.tools();
-    let mut editor = editor_tools_in(&dev_tools);
-    editor.sort_unstable();
-    let mut wanted = EDITOR_TOOLS.to_vec();
-    wanted.sort_unstable();
-    assert_eq!(editor, wanted, "the editor development agent is served the four editor_* tools");
-    assert_eq!(dev_tools.len(), project_tools.len() + EDITOR_TOOLS.len(), "and every tool the project surface has besides");
+    let mut project_tools = Server::start(&[], closed_port(), &[]).tools();
+    let mut dev_tools = Server::start(&["--surface", "editor_dev"], closed_port(), &[]).tools();
+    project_tools.sort_unstable();
+    dev_tools.sort_unstable();
+    let added: Vec<&str> = dev_tools.iter().map(String::as_str).filter(|name| !project_tools.iter().any(|p| p == name)).collect();
+    assert!(!added.is_empty(), "the editor development agent is served tools the project surface lacks");
+    assert_eq!(added, editor_tools_in(&dev_tools), "what the `editor_dev` surface adds to the project surface is exactly its `editor_*` tools");
+    assert!(project_tools.iter().all(|name| dev_tools.contains(name)), "and every tool the project surface has besides");
+    let mut documented: Vec<&str> = dark_factory_mcp::docs::TOOLS.iter().map(|tool| tool.name).collect();
+    documented.sort_unstable();
+    assert_eq!(dev_tools.iter().map(String::as_str).collect::<Vec<_>>(), documented, "the `editor_dev` surface serves every tool the reference documents");
 }
 
 /// **Any other surface exits 2 and names the two there are.**

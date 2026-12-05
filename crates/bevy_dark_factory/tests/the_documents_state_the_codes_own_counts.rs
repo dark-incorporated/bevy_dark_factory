@@ -742,7 +742,7 @@ fn as_the_page_spells_it(chord: bevy_gooey::Shortcut, built_from_the_primary: bo
     // **Whether a chord is the platform's primary is a fact about how it was BUILT, and it cannot be read back off
     // the value**: on the gate's Linux host `Modifiers::PRIMARY` IS `Modifiers::CTRL`, so `session.previous_tab`
     // (declared `CTRL | SHIFT` because it is Ctrl on every platform) equals a `primary_shift` chord. The caller
-    // reads the declaration from `chords.rs`'s source instead (see `built_from_the_primary`).
+    // reads the declaration from the compiled keys file instead (see `declared_with_the_primary`).
     if built_from_the_primary && Platform::current() != Platform::Mac {
         // A primary chord keeps its other modifiers (Alt on the editor-dev agent) and changes only the primary one.
         let mut for_the_mac = chord;
@@ -753,17 +753,39 @@ fn as_the_page_spells_it(chord: bevy_gooey::Shortcut, built_from_the_primary: bo
     chord
 }
 
-/// **Whether the entry's `default` builds the platform's primary** (it names `primary` or `Modifiers::PRIMARY`), read from
-/// `chords.rs`'s own source at `id`, because the value cannot say (see [`as_the_page_spells_it`]).
-fn built_from_the_primary(id: &str, source: &str) -> bool {
-    let at = source.find(&format!("id: \"{id}\"")).unwrap_or_else(|| panic!("no chord `{id}` in chords.rs"));
-    let rest = &source[at..];
-    let end = rest.find('}').map(|i| i + 1).unwrap_or(rest.len());
-    let entry = &rest[..end];
-    // Any `default` that names `primary` — `primary(..)`, `primary_shift(..)`, or `Modifiers::PRIMARY | ALT` — is the
-    // host's primary modifier; one that names `Modifiers::CTRL` explicitly is not (the tab chords).
-    entry.contains("|| primary") || entry.contains("Modifiers::PRIMARY")
+#[derive(serde::Deserialize)]
+struct DeclaredChord {
+    id: String,
+    #[serde(default)]
+    modifiers: Vec<String>,
 }
+
+#[derive(serde::Deserialize)]
+struct DeclaredChords {
+    chords: Vec<DeclaredChord>,
+}
+
+/// **The modifiers each fixed chord's row of the compiled `keys.yaml` names**, by chord id — the one record of whether a chord was
+/// declared `primary` (the platform's own) or `ctrl` (Ctrl everywhere), which the compiled [`Shortcut`] cannot say (see
+/// [`as_the_page_spells_it`]). The file is the one the census was built from (`chrome_files::compiled_text`), read as data.
+fn declared_chord_modifiers() -> Vec<DeclaredChord> {
+    use bevy_dark_factory::{chrome_files, chrome_keys};
+    blueprint_model::yaml::from_str::<DeclaredChords>(chrome_files::compiled_text(chrome_keys::KEYS_FILE), chrome_keys::KEYS_FILE)
+        .unwrap_or_else(|p| panic!("the compiled keys file reads as chord rows: {p:?}"))
+        .chords
+}
+
+/// **Whether the chord `id` is declared with the platform's `primary` modifier** in the compiled keys file.
+fn declared_with_the_primary(id: &str, declared: &[DeclaredChord]) -> bool {
+    declared
+        .iter()
+        .find(|row| row.id == id)
+        .unwrap_or_else(|| panic!("no chord `{id}` in the compiled keys file"))
+        .modifiers
+        .iter()
+        .any(|name| name == "primary")
+}
+
 /// **Every fixed chord a person can press is on `docs/guide/keys.md`, spelled the way the editor spells
 /// it.**
 ///
@@ -777,7 +799,10 @@ fn the_keys_page_names_every_fixed_chord() {
     use bevy_gooey::{ChordGlyphs, Platform};
 
     let keys = read("docs/guide/keys.md");
-    let chords_rs = read("crates/bevy_dark_factory/src/chords.rs");
+    // **The census, as the binary carries it**: every fixed chord's default in `chords::CHORDS`' order, from the compiled
+    // `src/defaults/keys.yaml` (`chords:`). No chord is read off the source text of `chords.rs`.
+    let census = bevy_dark_factory::chrome_keys::compiled_chords();
+    let declared = declared_chord_modifiers();
     // **The chords a person cannot press from the page's audience.** The page is the editor's own key list,
     // and there is one chord whose action is not "press this to do a thing": none today. A chord that must
     // be left out is listed here with its reason.
@@ -788,12 +813,12 @@ fn the_keys_page_names_every_fixed_chord() {
         if NOT_A_PERSON_KEY.iter().any(|(id, _)| *id == named.id) {
             continue;
         }
-        let chord = (named.default)();
-        // **The chord is spelled for the mac, and its modifiers are the mac's too.** `chords::primary` builds
+        let chord = census[named.fixed as usize];
+        // **The chord is spelled for the mac, and its modifiers are the mac's too.** The census builds `primary` as
         // `Modifiers::PRIMARY`, which is `primary_on(Platform::current())` — `ctrl` when the gate compiles on
         // Linux (the 2026-11-23 gate read `Ctrl+Q` for a page that says `Cmd+Q`). So the modifiers are rebuilt
         // for the mac here rather than the host, which is the platform the page is written for.
-        let chord = as_the_page_spells_it(chord, built_from_the_primary(named.id, &chords_rs));
+        let chord = as_the_page_spells_it(chord, declared_with_the_primary(named.id, &declared));
         // **The spelling the page uses** is gooey's `Words` on a mac, the one `ui.rs` sets as the host's
         // `ChordGlyphs`.
         let label = chord.label_with(Platform::Mac, ChordGlyphs::Words);

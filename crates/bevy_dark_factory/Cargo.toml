@@ -203,6 +203,9 @@ bevy_debugger_bevy = { package = "bevy_fairy", git = "https://github.com/dark-in
 # `bevy_gooey::testing` finds a widget by its label and clicks it (UI-06, #214). A test dependency only:
 # the editor itself ships none of it.
 [dev-dependencies]
+# The MCP server's own library, so a test asks it which tools only the `editor_dev` surface serves (`Surface::hidden`) instead of
+# naming them: a row that adds an editor tool then breaks no test (`tests/operations_have_two_front_ends.rs`). Test-only.
+dark_factory_mcp = { path = "../dark_factory_mcp" }
 bevy_gooey = { git = "https://github.com/dark-incorporated/bevy_gooey", rev = "e7909e4866d531a4df3599169882ef6942176e45", features = ["serde", "reflect", "testing", "views"] }
 # Reads a face's own character map, so a test can say the terminal's face has the icons a prompt draws
 # (#323). Already in the lock through Bevy's text stack; a test dependency only.
