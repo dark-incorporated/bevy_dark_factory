@@ -91,8 +91,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("files_menu.rs", 7),
     // HC-33
     ("files_panel.rs", 18),
-    // HC-36
-    ("filter.rs", 1),
     // HC-28
     ("follow.rs", 9),
     // HC-31
@@ -187,7 +185,7 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-35
     ("terminal_view.rs", 4),
     // HC-21
-    ("tiles.rs", 176),
+    ("tiles.rs", 150),
     // HC-23
     ("token_prompt.rs", 5),
     // HC-27

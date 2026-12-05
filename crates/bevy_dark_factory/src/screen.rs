@@ -506,6 +506,7 @@ door_state![
     crate::tiles::LibraryCursor,
     crate::tiles::AutoScanned,
     crate::tiles::DrawnRows,
+    crate::tiles::ShelfStrip,
     crate::compose::ComposeState,
     crate::compose::Budget,
     crate::compose::StagedCarousel,
@@ -1207,6 +1208,8 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // skipped — the `badges::ShowingFor` hazard, one panel over.
     ("bevy_dark_factory::tiles::AutoScanned", Ownership::Workspace),
     ("bevy_dark_factory::tiles::DrawnRows", Ownership::Workspace),
+    // What the shelf strip says: counts of this kit's own rows, so a second kit would draw the first one's until its rows were drawn.
+    ("bevy_dark_factory::tiles::ShelfStrip", Ownership::Workspace),
     ("bevy_dark_factory::compose::ComposeState", Ownership::Workspace),
     ("bevy_dark_factory::compose::Budget", Ownership::Workspace),
     (

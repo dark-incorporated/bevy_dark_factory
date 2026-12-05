@@ -27,6 +27,7 @@ use crate::command_run::Chords;
 use crate::keys::Live;
 
 pub mod project_page;
+pub mod tiles;
 
 /// **Why a widget is written in Rust and not as a view** (C5): one of these closed reasons, or it is a view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +53,8 @@ pub fn register(app: &mut App) {
         furniture(&mut registry);
         // The project page's own host widgets and marks (HC-22, #789).
         project_page::register(&mut registry);
+        // The Tiles and Meshes tabs' own host widget (HC-21, #788).
+        tiles::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);
@@ -152,7 +155,11 @@ enum InkName {
     Danger,
     Muted,
     RowBg,
+    /// The fill of a chip or a row that is the one chosen (`Ink::row_selected`).
+    RowSelected,
     PanelBg,
+    /// No colour at all: a transparent border or fill.
+    Clear,
 }
 
 impl InkName {
@@ -167,7 +174,9 @@ impl InkName {
             InkName::Danger => ink.danger,
             InkName::Muted => ink.muted,
             InkName::RowBg => ink.row_bg,
+            InkName::RowSelected => ink.row_selected,
             InkName::PanelBg => ink.panel_bg,
+            InkName::Clear => Color::NONE,
         }
     }
 }
@@ -207,8 +216,6 @@ struct TextProps {
     ink: InkName,
     #[serde(default)]
     role: RoleName,
-    #[serde(default)]
-    margin: Sides<Space>,
 }
 
 /// How a text breaks its lines: between words, or at a letter when one word is wider than its column (what `chrome::title` says, #692).
