@@ -1312,7 +1312,8 @@ fn spawn_row_menu(mut commands: Commands) {
                            mut open: Option<ResMut<OpenMap>>,
                            mut state: Option<ResMut<crate::editor::EditorState>>,
                            mut eyes: ResMut<Eyes>,
-                           mut locks: ResMut<Locks>| {
+                           mut locks: ResMut<Locks>,
+                           words: Res<crate::words::Words>| {
                 let Some(row) = bevy_gooey::ContextTarget::of(activate.entity, &parents, &targets) else { return };
                 let Ok(table_row) = rows.get(row) else { return };
                 let Ok(outliner) = outliners.single() else { return };
@@ -1322,7 +1323,7 @@ fn spawn_row_menu(mut commands: Commands) {
                 match verb {
                     RowVerb::Pin => {
                         let (Some(project), Some(open), Some(state)) = (project.as_deref_mut(), open.as_deref_mut(), state.as_deref_mut()) else { return };
-                        crate::editor::pin_or_unpin(project, open, state, &id);
+                        crate::editor::pin_or_unpin(project, open, state, &id, &words);
                     }
                     RowVerb::Hide => {
                         let params = serde_json::json!({ "id": id, "hidden": !eyes.is_hidden(&id) });

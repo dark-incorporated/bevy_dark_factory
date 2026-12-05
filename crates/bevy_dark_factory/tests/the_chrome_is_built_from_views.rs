@@ -73,8 +73,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("design_view.rs", 30),
     // HC-27
     ("dock_float.rs", 5),
-    // HC-19
-    ("editor.rs", 208),
     // HC-36
     ("empty_state.rs", 4),
     // HC-31

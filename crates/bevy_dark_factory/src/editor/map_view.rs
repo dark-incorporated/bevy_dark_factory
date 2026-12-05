@@ -17,7 +17,7 @@ use bevy_gooey::{ViewApp as _, ViewCall, ViewSet};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::words::{Word, Words, WordsAppExt as _};
+use crate::words::{Word, Words};
 
 /// The views' ids: the file stems of `src/views/`.
 pub(super) const MAP_VIEW: &str = "map";

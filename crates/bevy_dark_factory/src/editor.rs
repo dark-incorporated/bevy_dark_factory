@@ -26,6 +26,9 @@ use blueprint_model::stack::{descriptor_of, descriptor_with};
 use crate::keys::{self, Action};
 use crate::project::{OpenMap, Project};
 use crate::view::{MainCamera, cursor_ground};
+use crate::words::{Words, WordsAppExt as _};
+
+mod words;
 
 mod map_marks;
 pub(crate) mod map_view;
@@ -620,8 +623,8 @@ impl EditorState {
     /// **One line naming the operation and what it did.** The receipt row is where a person looks
     /// after an edit. A receipt left from their own last edit says nothing happened while the map
     /// says it did, so the agent's change replaces it.
-    pub(crate) fn receipt_agent_change(&mut self, operation: &str, summary: &str) {
-        self.status.note(format!("agent: {operation}: {summary}"));
+    pub(crate) fn receipt_agent_change(&mut self, operation: &str, summary: &str, words: &Words) {
+        self.status.note(words.format(words::AGENT_RECEIPT, &[("operation", operation), ("summary", summary)]));
     }
 
     /// **An agent's refusal, in the journal (B-020).** A refusal is an alarm, so it is a problem and
@@ -2380,8 +2383,9 @@ pub(crate) fn note_pick_piece(
     note_box: &mut NoteBox,
     id: String,
     toggle: bool,
+    words: &Words,
 ) {
-    note_pick_subject(state, note_box, blueprint_model::notes::Subject::Placement(id), toggle);
+    note_pick_subject(state, note_box, blueprint_model::notes::Subject::Placement(id), toggle, words);
 }
 
 /// **A thing becomes (part of) a note's Change anchor** (#732), whichever kind of thing it is: the map
@@ -2394,9 +2398,10 @@ pub(crate) fn note_pick_subject(
     note_box: &mut NoteBox,
     subject: blueprint_model::notes::Subject,
     toggle: bool,
+    words: &Words,
 ) {
     if note_box.draft.as_ref().is_some_and(|d| d.editing.is_some() || d.anchors.is_empty()) {
-        state.status.note("finish or cancel the open note first (Enter saves, Esc cancels)");
+        state.status.note(words.text(words::NOTE_FINISH_FIRST));
         return;
     }
     let mut draft = note_box.draft.take().unwrap_or(NoteDraft {
@@ -2416,14 +2421,11 @@ pub(crate) fn note_pick_subject(
         (None, _) => draft.anchors.push(blueprint_model::notes::Anchor::change(subject)),
     }
     if draft.anchors.is_empty() {
-        state.status.note("note: nothing picked");
+        state.status.note(words.text(words::NOTE_NOTHING_PICKED));
         return;
     }
     let what = draft.anchors.last().map(blueprint_model::notes::Anchor::said).unwrap_or_default();
-    state.status.note(format!(
-        "note on {what}: Shift+{} another, a chip click flips Change/Like, type it, Enter saves, Esc cancels",
-        keys::ALT_NAME,
-    ));
+    state.status.note(words.format(words::NOTE_ON_SUBJECT, &[("what", what.as_str()), ("alt", keys::ALT_NAME)]));
     note_box.draft = Some(draft);
 }
 
@@ -2477,6 +2479,7 @@ fn drive_note_gesture(
     // **The Inspector's rows** (#732): the panel shows the selected thing's properties, so a pick there
     // is a pick of that thing — which is a placement, because that is what has a pose to inspect.
     pose: Query<(&ComputedNode, &UiGlobalTransform), With<crate::inspector_view::PoseWidget>>,
+    words: Res<Words>,
 ) {
     // **The note box owns the pointer until it is shut**: while it is open the modifier does nothing,
     // so a mistimed press cannot throw away what the person has written.
@@ -2529,7 +2532,7 @@ fn drive_note_gesture(
             outliners.iter().next(),
             project.as_deref(),
         ) {
-            note_pick_subject(&mut state, &mut note_box, subject, keys::shift_held(&keyboard));
+            note_pick_subject(&mut state, &mut note_box, subject, keys::shift_held(&keyboard), &words);
             return;
         }
         // **An Inspector row is the selected thing** (#732): its POSE fields are where a person reads
@@ -2548,6 +2551,7 @@ fn drive_note_gesture(
                 &mut note_box,
                 blueprint_model::notes::Subject::Placement(id.to_owned()),
                 keys::shift_held(&keyboard),
+                &words,
             );
             return;
         }
@@ -2582,7 +2586,7 @@ fn drive_note_gesture(
             blueprint_model::stack::covers(&descriptor, placed.at, placed.yaw, at).then_some(id.to_owned())
         });
         if let Some(id) = locked {
-            note_pick_piece(&mut state, &mut note_box, id, keys::shift_held(&keyboard));
+            note_pick_piece(&mut state, &mut note_box, id, keys::shift_held(&keyboard), &words);
             return;
         }
         let picked = project.as_deref().and_then(|project| {
@@ -2597,7 +2601,7 @@ fn drive_note_gesture(
             if note_box.draft.is_some() && !toggle {
                 note_box.add_anchor(blueprint_model::notes::Anchor::change(blueprint_model::notes::Subject::Placement(id.clone())));
             } else {
-                note_pick_piece(&mut state, &mut note_box, id, toggle);
+                note_pick_piece(&mut state, &mut note_box, id, toggle, &words);
             }
             return;
         }
@@ -2636,7 +2640,7 @@ fn drive_note_gesture(
                 text: n.text.clone(),
                 auto: n.auto,
             });
-            state.status.note(format!("note {}: edit, Enter saves, an emptied note is removed, Esc leaves it", n.id));
+            state.status.note(words.format(words::NOTE_EDIT, &[("id", n.id.as_str())]));
             return;
         }
     }
@@ -2654,14 +2658,9 @@ fn drive_note_gesture(
     // **The ground the box claims, in cells**, which is what the receipt names and what an agent's
     // fence measures: `NoteDraft::area` is the one reading of the Change anchors' ground.
     let cells = draft.area();
-    state.status.note(format!(
-        "note on {}x{} cells ({:.1} x {:.1} m): Shift+{} clicks add a piece, a chip click flips Change/Like, type it, Enter saves, Esc cancels",
-        cells[2] - cells[0] + 1,
-        cells[3] - cells[1] + 1,
-        rect[2] - rect[0],
-        rect[3] - rect[1],
-        keys::ALT_NAME,
-    ));
+    let (rw, rh) = (format!("{:.1}", rect[2] - rect[0]), format!("{:.1}", rect[3] - rect[1]));
+    let (cw, ch) = ((cells[2] - cells[0] + 1).to_string(), (cells[3] - cells[1] + 1).to_string());
+    state.status.note(words.format(words::NOTE_ON_CELLS, &[("w", cw.as_str()), ("h", ch.as_str()), ("rw", rw.as_str()), ("rh", rh.as_str()), ("alt", keys::ALT_NAME)]));
     note_box.draft = Some(draft);
 }
 
@@ -2797,6 +2796,7 @@ fn type_note(
     mut open: ResMut<OpenMap>,
     mut state: ResMut<EditorState>,
     mut note_box: ResMut<NoteBox>,
+    words: Res<Words>,
 ) {
     if note_box.draft.is_none() {
         // **With no box open the keyboard is the editor's**, so every key is drained here and no
@@ -2832,7 +2832,7 @@ fn type_note(
             }
             Key::Escape => {
                 note_box.draft = None;
-                state.status.note("note not saved");
+                state.status.note(words.text(words::NOTE_NOT_SAVED));
             }
             Key::Backspace => {
                 draft.text.pop();
@@ -2844,7 +2844,7 @@ fn type_note(
         }
         if let Some(d) = note_box.draft.as_ref() {
             let auto = if d.auto { " [auto: decides for itself]" } else { "" };
-            state.status.note(format!("note: {}\u{258f}{auto} — Tab toggles auto, Enter saves, Esc cancels", d.text));
+            state.status.note(words.format(words::NOTE_TYPING, &[("text", d.text.as_str()), ("auto", auto)]));
         }
     }
 }
@@ -2897,7 +2897,7 @@ pub fn send_notes(project: Option<&mut Project>, open: &mut OpenMap, state: &mut
     };
     let launched = AgentSettings::load(&root).map_err(LaunchError::Failed).and_then(|s| s.launch(&root, &trust));
     match launched {
-        Ok(Some(pid)) => state.status.note(format!("started the notes agent (pid {pid})")),
+        Ok(Some(pid)) => state.status.note_in_words(words::NOTES_AGENT_STARTED, &[("pid", &pid.to_string())]),
         Ok(None) => {}
         Err(LaunchError::Untrusted(spec)) => {
             // Nothing was started. The refusal is where a person looks, and the question is raised.
@@ -3072,6 +3072,8 @@ pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
+        crate::words::ensure(app);
+        app.require_words(words::REQUIRED);
         app.add_systems(OnEnter(crate::screen::Screen::Editor), crate::terrain_view::warm_volume_pipeline);
         #[cfg(feature = "bevy_elements")]
         app.add_systems(OnEnter(crate::screen::Screen::Editor), crate::environment::warm_weathered_pipeline);
@@ -3461,6 +3463,7 @@ impl Plugin for EditorPlugin {
                         // Before the fields, so the frame a tab changes on is the frame the prompt
                         // goes down, rather than one where it is invisible and still eating keys.
                         leaving_a_tab_puts_the_name_prompt_down.in_set(keys::Phase::Sense),
+                        say_what_is_owed.in_set(keys::Phase::Sense).after(leaving_a_tab_puts_the_name_prompt_down),
                     ),
                     (size_edit_keys, family_edit_keys, data_edit_keys, crowd_edit_keys, drop_to_board).in_set(keys::Phase::Text),
                     // No `not_typing`, no `in_map_mode`: `keys::just_pressed` now refuses on both
@@ -3761,6 +3764,7 @@ pub fn save_and_leave(
     project: Option<&Project>,
     state: &mut EditorState,
     next: &mut NextState<crate::screen::Screen>,
+    words: &Words,
 ) {
     // **Both `Option`, because two of the three doors have no map** — the Kit and Rigs doors carry
     // no `OpenMap` at all (`args::Opened::insert_into` removes it). Nothing open is nothing to
@@ -3770,7 +3774,7 @@ pub fn save_and_leave(
     {
         match open.save(project) {
             // Through `Project::save`, the same door `Cmd+S` uses: validate, then an atomic write.
-            Ok(()) => state.status.note("saved".to_owned()),
+            Ok(()) => state.status.note(words.text(words::SAVED)),
             Err(e) => {
                 state
                     .status
@@ -3803,6 +3807,7 @@ fn back_to_the_menu(
     project: Option<Res<Project>>,
     mut state: ResMut<EditorState>,
     mut next: ResMut<NextState<crate::screen::Screen>>,
+    words: Res<Words>,
 ) {
     // **An `Esc` prompt still owns the keyboard while it is up.** Answering it is
     // `answer_the_leaving_prompt`'s job, and a chord that reached past it would answer a question
@@ -3817,6 +3822,7 @@ fn back_to_the_menu(
             project.as_deref(),
             &mut state,
             &mut next,
+            &words,
         );
     }
 }
@@ -3907,13 +3913,14 @@ fn answer_the_leaving_prompt(
     mut next: ResMut<NextState<crate::screen::Screen>>,
     mut confirm: ResMut<crate::confirm::Confirm>,
     mut files: Option<ResMut<crate::files::Files>>,
+    words: Res<Words>,
 ) {
     let Some(choice) = confirm.answer_choice(crate::confirm::Asked::LeaveMap) else {
         return;
     };
     state.leaving = false;
     if choice == crate::confirm::Choice::No {
-        state.status.note("staying on this map".to_owned());
+        state.status.note(words.text(words::STAYING_ON_THIS_MAP));
         return;
     }
     // **The files go the way the map goes**: saved with it, or let go with it; a file that will not save keeps the person here.
@@ -3942,6 +3949,7 @@ fn answer_the_leaving_prompt(
         project.as_deref(),
         &mut state,
         &mut next,
+        &words,
     );
 }
 
@@ -3966,10 +3974,8 @@ fn answer_the_switch_prompt(world: &mut World) {
     let map_request = world.resource_mut::<EditorState>().map_request.take();
     world.resource_mut::<EditorState>().leaving = false;
     if !agreed {
-        world
-            .resource_mut::<EditorState>()
-            .status
-            .note("staying on this map".to_owned());
+        let staying = world.resource::<Words>().text(words::STAYING_ON_THIS_MAP).to_owned();
+        world.resource_mut::<EditorState>().status.note(staying);
         return;
     }
     // **Save first, and only cross if the save worked.** A refused save must not cross — the
@@ -4168,10 +4174,8 @@ fn enter_door(world: &mut World, request: DoorRequest) {
         match crate::screen::cross(world, request.workspace) {
             Ok(()) => {
                 crossed = true;
-                world
-                    .resource_mut::<EditorState>()
-                    .status
-                    .note(format!("the {} workspace", request.workspace.title().to_lowercase()));
+                let entered = world.resource::<Words>().format(words::WORKSPACE_ENTERED, &[("name", &request.workspace.title().to_lowercase())]);
+                world.resource_mut::<EditorState>().status.note(entered);
             }
             Err(e) => {
                 world
@@ -4219,6 +4223,7 @@ fn back_button_clicked(
     project: Option<Res<Project>>,
     mut state: ResMut<EditorState>,
     mut next: ResMut<NextState<crate::screen::Screen>>,
+    words: Res<Words>,
 ) {
     // **The same door the chord uses.** A click on `‹ kits & maps` is as deliberate as `Cmd+O`, so
     // it saves and goes rather than asking — see [`save_and_leave`] for why the question went away.
@@ -4228,6 +4233,7 @@ fn back_button_clicked(
         project.as_deref(),
         &mut state,
         &mut next,
+        &words,
     );
 }
 
@@ -4679,10 +4685,7 @@ pub fn select_piece_as(import: &mut crate::tiles::ImportState, project: &Project
     match crate::ops::dispatch(&mut ctx, "piece_select", &params) {
         Ok(crate::ops::Applied::Done { outcome, .. }) => {
             apply_selected(import, outcome.after.as_ref());
-            import.status.note(format!(
-                "`{id}` selected — {} removes it",
-                keys::chord(Action::RemoveTile)
-            ));
+            import.status.note_in_words(words::PIECE_SELECTED, &[("id", id), ("remove", &keys::chord(Action::RemoveTile))]);
         }
         Ok(crate::ops::Applied::Refused(e)) | Err(e) => import.status.problem(e.0),
     }
@@ -5064,6 +5067,7 @@ fn on_size_field_click(
     fields: Query<&SizeField>,
     edit: Option<ResMut<SizeEdit>>,
     state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in
     // the application, and in Bevy 0.20 a missing resource panics at param validation rather
@@ -5083,10 +5087,7 @@ fn on_size_field_click(
     // same trap and the same answer: a field with no selection model starts blank, and the value it
     // is replacing is still on screen until Enter.
     edit.active = Some((field.0, String::new()));
-    state.status.note(format!(
-        "{} size: type a whole number of metres, Enter to keep it, Esc to leave it alone",
-        field.0.label()
-    ));
+    state.status.note(words.format(words::SIZE_TYPE_PROMPT, &[("axis", &field.0.label())]));
 }
 
 /// Digits, and nothing else.
@@ -5101,6 +5102,7 @@ fn size_edit_keys(
     mut open: ResMut<OpenMap>,
     project: Option<ResMut<Project>>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
 ) {
     if edit.active.is_none() {
         return;
@@ -5115,9 +5117,7 @@ fn size_edit_keys(
                     return;
                 };
                 if raw.is_empty() {
-                    state
-                        .status
-                        .note("nothing typed; the size is unchanged".to_owned());
+                    state.status.note(words.text(words::SIZE_NOTHING_TYPED));
                     return;
                 }
                 // **Metres, not whole metres.** The old +/- nudges stepped Y by 0.5 m; the field that
@@ -5195,7 +5195,7 @@ fn size_edit_keys(
             }
             Key::Escape => {
                 edit.active = None;
-                state.status.note("size unchanged".to_owned());
+                state.status.note(words.text(words::SIZE_UNCHANGED));
             }
             Key::Backspace => {
                 if let Some((_, raw)) = edit.active.as_mut() {
@@ -5224,6 +5224,7 @@ fn on_family_field_click(
     fields: Query<&FamilyField>,
     edit: Option<ResMut<FamilyEdit>>,
     state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     // `Option`, because this is a GLOBAL observer: see [`on_size_field_click`].
     let (Some(mut edit), Some(mut state)) = (edit, state) else {
@@ -5233,9 +5234,7 @@ fn on_family_field_click(
         return;
     }
     edit.active = Some(String::new());
-    state.status.note(
-        "family setting: `<crate> <field> <value>`, Enter to write it, Esc to leave it alone".to_owned(),
-    );
+    state.status.note(words.text(words::FAMILY_SETTING_PROMPT));
 }
 
 #[cfg(feature = "bevy_elements")]
@@ -5351,6 +5350,7 @@ fn family_edit_keys(
     mut open: Option<ResMut<OpenMap>>,
     mut state: ResMut<EditorState>,
     mut balloon: ResMut<crate::balloon::BalloonPreview>,
+    words: Res<Words>,
 ) {
     if edit.active.is_none() {
         return;
@@ -5363,7 +5363,7 @@ fn family_edit_keys(
             Key::Enter => {
                 let raw = edit.active.take().unwrap_or_default();
                 if raw.trim_start().starts_with("dialogue ") {
-                    preview_dialogue(project.as_deref(), open.as_deref().map(|o| &o.map), &mut state, &mut balloon, &raw);
+                    preview_dialogue(project.as_deref(), open.as_deref().map(|o| &o.map), &mut state, &mut balloon, &raw, &words);
                 } else if raw.trim_start().starts_with('@') {
                     set_piece_family(project.as_deref(), open.as_deref_mut(), &mut state, &raw);
                 } else {
@@ -5373,7 +5373,7 @@ fn family_edit_keys(
             }
             Key::Escape => {
                 edit.active = None;
-                state.status.note("family setting unchanged".to_owned());
+                state.status.note(words.text(words::FAMILY_UNCHANGED));
                 return;
             }
             Key::Backspace => {
@@ -5429,13 +5429,14 @@ fn preview_dialogue(
     state: &mut EditorState,
     balloon: &mut crate::balloon::BalloonPreview,
     raw: &str,
+    words: &Words,
 ) {
-    let mut words = raw.split_whitespace().skip(1);
-    let Some(name) = words.next() else {
+    let mut tokens = raw.split_whitespace().skip(1);
+    let Some(name) = tokens.next() else {
         state.status.problem("`dialogue` needs a conversation name: `dialogue <conversation> [option numbers]`".to_owned());
         return;
     };
-    let Ok(choices) = words.map(str::parse::<usize>).collect::<Result<Vec<_>, _>>() else {
+    let Ok(choices) = tokens.map(str::parse::<usize>).collect::<Result<Vec<_>, _>>() else {
         state.status.problem(format!("`{}` has an option that is not a number, so nothing was walked", raw.trim()));
         return;
     };
@@ -5453,7 +5454,7 @@ fn preview_dialogue(
             let said = outcome.after.as_ref().and_then(|a| a["lines"].as_array()).map(|l| {
                 l.iter().map(|x| format!("{}: {}", x["speaker"].as_str().unwrap_or(""), x["text"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(" / ")
             });
-            state.status.note(format!("{} — {}", outcome.summary, said.unwrap_or_default()));
+            state.status.note(words.format(words::PREVIEW_SAID, &[("summary", &outcome.summary), ("said", &said.unwrap_or_default())]));
         }
         Ok(crate::ops::Applied::Refused(e)) | Err(e) => state.status.problem(e.0),
     }
@@ -5466,6 +5467,7 @@ fn preview_dialogue(
     state: &mut EditorState,
     _balloon: &mut crate::balloon::BalloonPreview,
     _raw: &str,
+    _words: &Words,
 ) {
     state.status.problem("this editor was built without bevy_speech_bubbles, so there is no dialogue to preview".to_owned());
 }
@@ -5543,6 +5545,7 @@ fn on_terrain_field_click(
     fields: Query<&TerrainField>,
     edit: Option<ResMut<TerrainEdit>>,
     state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     // `Option`, because this is a GLOBAL observer: see [`on_size_field_click`].
     let (Some(mut edit), Some(mut state)) = (edit, state) else {
@@ -5552,9 +5555,7 @@ fn on_terrain_field_click(
         return;
     }
     edit.active = Some(String::new());
-    state.status.note(
-        "terrain stroke: `<raise|lower|smooth|flatten:H|noise:SEED:SCALE> <x> <z> <radius_m> <strength>`, Enter to sculpt, Esc to leave it".to_owned(),
-    );
+    state.status.note(words.text(words::TERRAIN_STROKE_PROMPT));
 }
 
 fn terrain_edit_keys(
@@ -5564,6 +5565,7 @@ fn terrain_edit_keys(
     mut open: Option<ResMut<OpenMap>>,
     mut state: ResMut<EditorState>,
     due: Option<ResMut<crate::watch::Due>>,
+    words: Res<Words>,
 ) {
     if edit.active.is_none() {
         return;
@@ -5607,7 +5609,7 @@ fn terrain_edit_keys(
                 } else if raw.trim_start().starts_with("trigger ") {
                     set_trigger(project.as_deref(), open.as_deref(), &mut state, &raw);
                 } else if raw.trim_start().starts_with("ref ") {
-                    set_board(project.as_deref(), open.as_deref(), &mut state, &raw);
+                    set_board(project.as_deref(), open.as_deref(), &mut state, &raw, &words);
                 } else if raw.trim_start().starts_with("area ") {
                     set_area(project.as_deref(), open.as_deref(), &mut state, &raw);
                 } else if raw.trim_start().starts_with("person ") {
@@ -5619,7 +5621,7 @@ fn terrain_edit_keys(
             }
             Key::Escape => {
                 edit.active = None;
-                state.status.note("terrain unchanged".to_owned());
+                state.status.note(words.text(words::TERRAIN_UNCHANGED));
                 return;
             }
             Key::Backspace => {
@@ -5678,25 +5680,25 @@ fn sculpt_terrain(project: Option<&Project>, open: Option<&OpenMap>, state: &mut
 /// **Add a picture to the level's board, say again what to take from one, or remove one**, through the registry as `board_set`,
 /// from the terrain line `ref <path> <caption>` or `ref <path> remove` (SG-03, #402). A path the board already has is
 /// re-captioned; any other is added, and the caption is required.
-fn set_board(project: Option<&Project>, open: Option<&OpenMap>, state: &mut EditorState, raw: &str) {
-    let words: Vec<&str> = raw.split_whitespace().collect();
-    let (Some(project), Some(open), Some(path)) = (project, open, words.get(1)) else {
+fn set_board(project: Option<&Project>, open: Option<&OpenMap>, state: &mut EditorState, raw: &str, words: &Words) {
+    let parts: Vec<&str> = raw.split_whitespace().collect();
+    let (Some(project), Some(open), Some(path)) = (project, open, parts.get(1)) else {
         state.status.problem(format!("`{}` is not `ref <path> <caption>` or `ref <path> remove`, so nothing was changed", raw.trim()));
         return;
     };
-    let params = if words.get(2) == Some(&"remove") && words.len() == 3 {
+    let params = if parts.get(2) == Some(&"remove") && parts.len() == 3 {
         serde_json::json!({"action": "remove", "path": path})
     } else {
         let level = blueprint_model::board::level_place(&project.root, &open.map.name);
         let on_board = blueprint_model::board::Board::of_place(&project.root, &level).is_ok_and(|b| b.get(path).is_some());
         let action = if on_board { "caption" } else { "add" };
-        serde_json::json!({"action": action, "path": path, "caption": words[2..].join(" ")})
+        serde_json::json!({"action": action, "path": path, "caption": parts[2..].join(" ")})
     };
-    dispatch_board(Some(project), open, state, &params, None);
+    dispatch_board(Some(project), open, state, &params, None, words);
 }
 
 /// One `board_set` as a person made it: a log line and an undo step, and what it said in the status line.
-fn dispatch_board(project: Option<&Project>, open: &OpenMap, state: &mut EditorState, params: &serde_json::Value, then: Option<&str>) {
+fn dispatch_board(project: Option<&Project>, open: &OpenMap, state: &mut EditorState, params: &serde_json::Value, then: Option<&str>, words: &Words) {
     let mut ctx = crate::ops::Ctx {
         project: project.cloned(),
         open: Some(open.clone()),
@@ -5707,7 +5709,7 @@ fn dispatch_board(project: Option<&Project>, open: &OpenMap, state: &mut EditorS
     match crate::ops::dispatch(&mut ctx, "board_set", params) {
         Ok(crate::ops::Applied::Done { outcome, operation_id, .. }) => {
             match then {
-                Some(then) => state.status.note(format!("{}: {then}", outcome.summary)),
+                Some(then) => state.status.note(words.format(words::SUMMARY_THEN, &[("summary", &outcome.summary), ("then", then)])),
                 None => state.status.note(outcome.summary.clone()),
             }
             state.record(Undo::Logged { line: operation_id, phrase: outcome.summary, agent: false });
@@ -5730,6 +5732,7 @@ fn drop_to_board(
     open: Option<Res<OpenMap>>,
     mut state: ResMut<EditorState>,
     workspace: Option<Res<crate::workspace::Workspace>>,
+    words: Res<Words>,
 ) {
     // **The Design workspace's drop goes on the selected place's board** (SG-05, #404), which is `design_view`'s; this one is the open map's level.
     if workspace.is_some_and(|w| *w == crate::workspace::Workspace::Design) {
@@ -5752,7 +5755,7 @@ fn drop_to_board(
             continue;
         };
         let params = serde_json::json!({"action": "add", "path": path, "caption": blueprint_model::board::PENDING_CAPTION});
-        dispatch_board(Some(project), open, &mut state, &params, Some("say what to take from it with `ref <path> <caption>`"));
+        dispatch_board(Some(project), open, &mut state, &params, Some("say what to take from it with `ref <path> <caption>`"), &words);
     }
 }
 
@@ -6379,6 +6382,7 @@ fn on_crowd_field_click(
     fields: Query<&CrowdField>,
     edit: Option<ResMut<CrowdEdit>>,
     state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     // `Option`, because this is a GLOBAL observer: see [`on_size_field_click`].
     let (Some(mut edit), Some(mut state)) = (edit, state) else {
@@ -6388,7 +6392,7 @@ fn on_crowd_field_click(
         return;
     }
     edit.active = Some(String::new());
-    state.status.note("crowd: `<from_x> <from_z> <to_x> <to_z> <walkers>`, Enter to run, Esc to leave it".to_owned());
+    state.status.note(words.text(words::CROWD_PROMPT));
 }
 
 fn crowd_edit_keys(
@@ -6397,6 +6401,7 @@ fn crowd_edit_keys(
     project: Option<Res<Project>>,
     open: Option<Res<OpenMap>>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
 ) {
     if edit.active.is_none() {
         return;
@@ -6415,7 +6420,7 @@ fn crowd_edit_keys(
             }
             Key::Escape => {
                 edit.active = None;
-                state.status.note("crowd preview left".to_owned());
+                state.status.note(words.text(words::CROWD_LEFT));
                 return;
             }
             Key::Backspace => {
@@ -6562,6 +6567,7 @@ fn on_data_field_click(
     fields: Query<&DataField>,
     edit: Option<ResMut<DataEdit>>,
     state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     // `Option`, because this is a GLOBAL observer: see [`on_size_field_click`].
     let (Some(mut edit), Some(mut state)) = (edit, state) else {
@@ -6571,9 +6577,7 @@ fn on_data_field_click(
         return;
     }
     edit.active = Some(String::new());
-    state.status.note(
-        "data setting: `<file> <path> <value>`, Enter to write it, Esc to leave it alone".to_owned(),
-    );
+    state.status.note(words.text(words::DATA_PROMPT));
 }
 
 /// A row of [`ScriptsList`]: one trigger of the open map, carrying the terrain line that rewrites it.
@@ -6593,6 +6597,7 @@ fn on_script_row_click(
     rows: Query<&ScriptRow>,
     edit: Option<ResMut<TerrainEdit>>,
     state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     let (Some(mut edit), Some(mut state)) = (edit, state) else {
         return;
@@ -6601,7 +6606,7 @@ fn on_script_row_click(
         return;
     };
     edit.active = Some(row.line.clone());
-    state.status.note("Enter writes the trigger (`trigger <id> remove` deletes it), Esc leaves it alone".to_owned());
+    state.status.note(words.text(words::TRIGGER_PROMPT));
 }
 
 
@@ -6877,6 +6882,7 @@ fn data_edit_keys(
     mut edit: ResMut<DataEdit>,
     project: Option<ResMut<Project>>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
 ) {
     if edit.active.is_none() {
         return;
@@ -6893,7 +6899,7 @@ fn data_edit_keys(
             }
             Key::Escape => {
                 edit.active = None;
-                state.status.note("data setting unchanged".to_owned());
+                state.status.note(words.text(words::DATA_UNCHANGED));
                 return;
             }
             Key::Backspace => {
@@ -7261,6 +7267,7 @@ fn cycle_grid(
     project: Res<Project>,
     mut rung: ResMut<Rung>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
 ) {
     if !keys::just_pressed(&keyboard, *live, Action::CycleGrid) {
         return;
@@ -7282,10 +7289,9 @@ fn cycle_grid(
     let divisor = project.lattice.snap_divisor;
     match outcome {
         Ok(crate::ops::Applied::Done { outcome, .. }) => {
-            state.status.note(format!(
-                "{} — Shift nudges at {:.3} m",
-                outcome.summary,
-                rung.0.finer().pitch(divisor),
+            state.status.note(words.format(
+                words::CYCLE_GRID,
+                &[("summary", &outcome.summary), ("step", &format!("{:.3}", rung.0.finer().pitch(divisor)))],
             ));
         }
         Ok(crate::ops::Applied::Refused(e)) | Err(e) => state.status.problem(e.0),
@@ -7772,6 +7778,7 @@ fn frame_on_home(
     cameras: Query<&Camera, With<MainCamera>>,
     mut state: ResMut<EditorState>,
     cover: Option<Res<crate::dock_float::RoomCover>>,
+    words: Res<Words>,
 ) {
     if !keys::just_pressed(&keyboard, *live, keys::Action::FrameView) {
         return;
@@ -7802,10 +7809,7 @@ fn frame_on_home(
         return;
     };
     apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
-    state.status.note(format!(
-        "framed {} ({:.0} x {:.0} m)",
-        frame.what, frame.size.x, frame.size.z,
-    ));
+    state.status.note(words.format(words::FRAMED, &[("what", &frame.what), ("w", &format!("{:.0}", frame.size.x)), ("d", &format!("{:.0}", frame.size.z))]));
 }
 
 fn draw_bounds(
@@ -8152,6 +8156,7 @@ fn history_row_clicked(
     rows: Query<&bevy_gooey::TableRow>,
     trees: Query<(), With<HistoryTree>>,
     mut jump_to: HistoryJump,
+    words: Res<Words>,
 ) {
     if click.button != bevy::picking::pointer::PointerButton::Primary {
         return;
@@ -8192,10 +8197,10 @@ fn history_row_clicked(
         picked.0 = None;
     }
     let Some(asked) = asked.as_mut() else {
-        jump(commands, assets, project, open, state, placed, transforms, position);
+        jump(commands, assets, project, open, state, placed, transforms, position, &words);
         return;
     };
-    jump_showing_its_price(commands, assets, project, open, state, asked, placed, transforms, position);
+    jump_showing_its_price(commands, assets, project, open, state, asked, placed, transforms, position, &words);
 }
 
 /// **"Undo step" pressed: the picked step's changes are taken back, or the press says what stands in the way**
@@ -8209,6 +8214,7 @@ fn on_undo_step_pressed(
     activate: On<bevy::ui_widgets::Activate>,
     buttons: Query<(), With<crate::history_blockers::UndoStepButton>>,
     mut jump_to: HistoryJump,
+    words: Res<Words>,
 ) {
     if !buttons.contains(activate.entity) {
         return;
@@ -8228,7 +8234,7 @@ fn on_undo_step_pressed(
         return;
     }
     let Some(pick) = picked.0.clone() else { return };
-    answer_the_picked_step(commands, assets, project, open, state, asked, picked, placed, transforms, &pick);
+    answer_the_picked_step(commands, assets, project, open, state, asked, picked, placed, transforms, &pick, &words);
 }
 
 /// **Take the picked step back and say what came of it** — the body of the button, so a test presses the same path.
@@ -8244,8 +8250,9 @@ fn answer_the_picked_step(
     placed: &Query<(Entity, &Placement)>,
     transforms: &Query<&Transform>,
     pick: &crate::history_blockers::PickedStep,
+    words: &Words,
 ) {
-    match undo_step(commands, assets, project, open, state, placed, transforms, pick.position, pick.step) {
+    match undo_step(commands, assets, project, open, state, placed, transforms, pick.position, pick.step, words) {
         StepOutcome::Taken => {
             asked.clear();
             picked.0 = None;
@@ -9314,6 +9321,7 @@ fn rule_seed_keys(
     mut project: Option<ResMut<Project>>,
     mut open: ResMut<OpenMap>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
 ) {
     if state.rule_seed.is_none() {
         if keys::just_pressed(&keyboard, *live, Action::SetRule) {
@@ -9330,10 +9338,7 @@ fn rule_seed_keys(
                 ));
             } else {
                 state.rule_seed = Some(String::new());
-                state.status.note(format!(
-                    "type a seed for the rule on `{}` — Enter to set it, Esc to leave it alone",
-                    open.map.name
-                ));
+                state.status.note(words.format(words::RULE_SEED_PROMPT, &[("map", &open.map.name)]));
             }
         }
         events.clear();
@@ -9346,11 +9351,11 @@ fn rule_seed_keys(
         match &event.logical_key {
             Key::Enter => {
                 let raw = state.rule_seed.take().unwrap_or_default();
-                set_rule_seed(project.as_deref_mut(), &mut open, &mut state, &raw);
+                set_rule_seed(project.as_deref_mut(), &mut open, &mut state, &raw, &words);
             }
             Key::Escape => {
                 state.rule_seed = None;
-                state.status.note("seed unchanged".to_owned());
+                state.status.note(words.text(words::SEED_UNCHANGED));
             }
             Key::Backspace => {
                 if let Some(raw) = state.rule_seed.as_mut() {
@@ -9375,6 +9380,7 @@ fn set_rule_seed(
     open: &mut OpenMap,
     state: &mut EditorState,
     raw: &str,
+    words: &Words,
 ) {
     let Ok(seed) = raw.parse::<u64>() else {
         state
@@ -9411,7 +9417,7 @@ fn set_rule_seed(
             operation_id,
             ..
         }) => {
-            state.status.note(format!("{}; seed {seed}", outcome.summary));
+            state.status.note(words.format(words::SUMMARY_SEED, &[("summary", &outcome.summary), ("seed", &seed.to_string())]));
             // **On the undo stack**, so Cmd+Z puts the old seed back and writes it.
             state.record(Undo::Logged {
                 line: operation_id,
@@ -9433,6 +9439,7 @@ fn rename_keys(
 
     mut open: ResMut<OpenMap>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
 ) {
     if state.renaming.is_none() {
         // `N` starts a rename. The comment here used to claim reading from the buffered events was
@@ -9447,10 +9454,7 @@ fn rename_keys(
             // typing replaces it; there is no selection model here, so the honest equivalent is to
             // start blank. The old name is still on screen the moment you press Esc.
             state.renaming = Some(String::new());
-            state.status.note(format!(
-                "type a new name for `{}` — Enter to keep it, Esc to leave it alone",
-                open.map.name
-            ));
+            state.status.note(words.format(words::RENAME_PROMPT, &[("map", &open.map.name)]));
         }
         // Drain before leaving, so the `N` that opened the field is not read as its first character
         // next frame. Same invariant as `tiles::cell_keys`.
@@ -9465,11 +9469,11 @@ fn rename_keys(
         match &event.logical_key {
             Key::Enter => {
                 let raw = state.renaming.take().unwrap_or_default();
-                rename_map(project.as_deref_mut(), &mut open, &mut state, &raw);
+                rename_map(project.as_deref_mut(), &mut open, &mut state, &raw, &words);
             }
             Key::Escape => {
                 state.renaming = None;
-                state.status.note("name unchanged".to_owned());
+                state.status.note(words.text(words::NAME_UNCHANGED));
             }
             Key::Backspace => {
                 if let Some(raw) = state.renaming.as_mut() {
@@ -9995,6 +9999,7 @@ fn box_fill_between(
     pitch: f32,
     // **What a click may not replace** (UI-51, #237): asked of the blockers the fill would take out of the way.
     guard: &ReplaceGuard<'_>,
+    words: &Words,
 ) {
     let MapEdit { project, open, state } = edit;
     let mut n = state.next_id;
@@ -10092,7 +10097,7 @@ fn box_fill_between(
             crate::fill::CAP_ROUTE
         ));
     } else {
-        state.status.note(format!("filled {count}{over}"));
+        state.status.note(words.format(words::FILLED, &[("count", &count.to_string()), ("over", &over)]));
     }
 }
 
@@ -10241,7 +10246,8 @@ pub fn run_for_test(world: &mut World, descriptor: &str, from: (f32, f32), to: (
                   assets: Res<AssetServer>,
                   mut project: ResMut<Project>,
                   mut open: ResMut<OpenMap>,
-                  mut state: ResMut<EditorState>| {
+                  mut state: ResMut<EditorState>,
+                  words: Res<Words>| {
                 let Some(d) = project.library.get(&descriptor).cloned() else {
                     panic!("run_for_test: no descriptor `{descriptor}` in the library");
                 };
@@ -10254,6 +10260,7 @@ pub fn run_for_test(world: &mut World, descriptor: &str, from: (f32, f32), to: (
                     &d,
                     from,
                     to,
+                    &words,
                 );
             },
         )
@@ -10312,6 +10319,7 @@ fn drive_run(
     placed: Query<(Entity, &Placement)>,
     sight: crate::outliner::Sight,
     mut due: ResMut<crate::watch::Due>,
+    words: Res<Words>,
 ) {
     if state.tool != Tool::Run {
         // Read, never write, unless something happened — `rebuild_palette` watches `EditorState`
@@ -10353,9 +10361,7 @@ fn drive_run(
             drag.from = None;
         }
         if mouse.just_released(MouseButton::Left) {
-            state
-                .status
-                .note("nothing armed to run with — pick a piece from the palette".to_owned());
+            state.status.note(words.text(words::NOTHING_ARMED_TO_RUN));
         }
         return;
     };
@@ -10434,6 +10440,7 @@ fn drive_run(
             &d,
             at,
             free,
+            &words,
         );
         return;
     }
@@ -10457,6 +10464,7 @@ fn drive_run(
         &d,
         from,
         at,
+        &words,
     );
 }
 
@@ -10477,6 +10485,7 @@ fn run_between(
     brush: &blueprint_model::descriptor::Descriptor,
     from: (f32, f32),
     to: (f32, f32),
+    words: &Words,
 ) {
     let MapEdit { project, open, state } = edit;
     let run = blueprint_model::run::Run {
@@ -10520,7 +10529,7 @@ fn run_between(
     // **One entry for the whole run**, the rule `RemovedMany` states: one act the author performed
     // is one act to take back.
     state.record(record_added(posts.len(), Vec::new()));
-    state.status.note(format!("ran {} piece(s) along the line", posts.len()));
+    state.status.note(words.format(words::RAN, &[("n", &posts.len().to_string())]));
 }
 
 /// **Lay the dragged line as a run the map holds** (`run_add`): a row for the whole line, not for
@@ -10664,8 +10673,7 @@ fn drive_clone(
     rung: Res<Rung>,
     over_ui: Res<crate::view::OverUi>,
     pointer: Res<crate::view::Pointer>,
-    snip: Res<crate::snip::SnipEdit>,
-    report: Res<crate::report::ReportEdit>,
+    snip_and_report: (Res<crate::snip::SnipEdit>, Res<crate::report::ReportEdit>),
     camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
     mut marker: Query<(&mut Transform, &mut Visibility), With<CloneTile>>,
     mut drag: ResMut<CloneDrag>,
@@ -10673,7 +10681,9 @@ fn drive_clone(
     mut open: ResMut<OpenMap>,
     mut state: ResMut<EditorState>,
     picture: Res<StampPicture>,
+    words: Res<Words>,
 ) {
+    let (snip, report) = &snip_and_report;
     // Read, never write, unless something happened — `rebuild_palette` watches `state`.
     if state.tool != Tool::Clone {
         if drag.from.is_some() || drag.held.is_some() {
@@ -10769,6 +10779,7 @@ fn drive_clone(
             &mut state,
             &set,
             anchor_at,
+            &words,
         );
         // Back in hand whatever happened: a refusal's fix is usually "two cells to the left".
         drag.held = Some(set);
@@ -10779,9 +10790,7 @@ fn drive_clone(
         return;
     };
     if (from.0 - at.0).abs() <= CLICK_EPS && (from.1 - at.1).abs() <= CLICK_EPS {
-        state
-            .status
-            .note("drag a box to take a copy of what is inside it".to_owned());
+        state.status.note(words.text(words::DRAG_BOX_TO_CLONE));
         return;
     }
 
@@ -10813,7 +10822,7 @@ fn drive_clone(
         v
     };
     if caught.is_empty() && caught_stamps.is_empty() {
-        state.status.note("nothing in that box to clone".to_owned());
+        state.status.note(words.text(words::NOTHING_IN_BOX_TO_CLONE));
         return;
     }
 
@@ -10881,12 +10890,12 @@ fn drive_clone(
     // Shift+B, M` collapsed onto one row to stay under the Map context's twelve-row ceiling — but
     // that row lives behind `K`, and "how do I keep this as a composition" was asked twice by an
     // author holding a set. A just-in-time line costs nothing and is read where the census is not.
-    state.status.note(format!(
-        "{count} piece(s) in hand — click stamps the set, {}/{} turn it, {} keeps it as a \
-         composition, Esc puts it away",
-        keys::binding(Action::TurnPieceLeft).chord,
-        keys::binding(Action::TurnPieceRight).chord,
-        keys::chord_text(keys::binding(Action::GroupFromSet)),
+    let turn_left = keys::binding(Action::TurnPieceLeft).chord.to_string();
+    let turn_right = keys::binding(Action::TurnPieceRight).chord.to_string();
+    let keep = keys::chord_text(keys::binding(Action::GroupFromSet));
+    state.status.note(words.format(
+        words::IN_HAND_COUNT,
+        &[("count", &count.to_string()), ("turn_left", &turn_left), ("turn_right", &turn_right), ("keep", &keep)],
     ));
 }
 
@@ -10904,6 +10913,7 @@ fn stamp_set(
     state: &mut EditorState,
     set: &CloneSet,
     target: (f32, f32),
+    words: &Words,
 ) {
     let ys = match heights(project, &*open) {
         Ok(ys) => ys,
@@ -11051,13 +11061,11 @@ fn stamp_set(
     };
     state.record(op);
     let what = match (count, stamped) {
-        (c, 0) => format!("{c} piece(s)"),
-        (0, t) => format!("{t} stamp(s)"),
-        (c, t) => format!("{c} piece(s) and {t} stamp(s)"),
+        (c, 0) => words.format(words::PIECES, &[("n", &c.to_string())]),
+        (0, t) => words.format(words::STAMPS, &[("n", &t.to_string())]),
+        (c, t) => words.format(words::PIECES_AND_STAMPS, &[("c", &c.to_string()), ("t", &t.to_string())]),
     };
-    state
-        .status
-        .note(format!("stamped {what} — click again stamps another"));
+    state.status.note(words.format(words::STAMPED_WHAT, &[("what", &what)]));
 }
 
 /// **The cell fine placement is confined to** — captured when the platform modifier goes down.
@@ -11272,6 +11280,7 @@ fn drive_removal(
     // The removal box had no idea a grid existed; `J` is what sets which one.
     keyboard: Res<ButtonInput<KeyCode>>,
     rung: Res<Rung>,
+    words: Res<Words>,
 ) {
     let Claim { over_ui, pointer, snip, report } = claim;
     // Read, never write, unless something actually happened: `state` is watched by
@@ -11384,7 +11393,7 @@ fn drive_removal(
                     state.status.problem(format!("{} is locked, so a click will not remove it — unlock it in the outliner", locked.id));
                     return;
                 }
-                delete_index(&mut commands, &project, i, &mut open, &mut state, &placed)
+                delete_index(&mut commands, &project, i, &mut open, &mut state, &placed, &words)
             }
             // **The instance, whole.** A click landed on one member of it; removing that member is
             // reaching *through* the stamp, which is the thing `composition.rs`'s encapsulation rule
@@ -11394,7 +11403,7 @@ fn drive_removal(
                 // **The run, whole**: a click on one post is reaching through the run, which is the
                 // rule a stamp follows, so the run and every row it lays go together.
                 Some(id) => remove_run(Some(&mut project), &mut open, &mut state, &id),
-                None => state.status.note("nothing here to remove"),
+                None => state.status.note(words.text(words::NOTHING_HERE_TO_REMOVE)),
             },
         }
         return;
@@ -11443,9 +11452,9 @@ fn drive_removal(
 
     if doomed.is_empty() && stamps.is_empty() {
         if skipped_locked > 0 {
-            state.status.note(format!("{skipped_locked} locked piece(s) in that box stayed — unlock them in the outliner to remove them by click"));
+            state.status.note(words.format(words::LOCKED_STAYED, &[("n", &skipped_locked.to_string())]));
         } else {
-            state.status.note("nothing inside that box");
+            state.status.note(words.text(words::NOTHING_INSIDE_BOX));
         }
         return;
     }
@@ -11517,14 +11526,12 @@ fn drive_removal(
     // The whole chord, rendered by the census — naming just the modifier told the author to press
     // `Cmd`, which is not a thing anyone can do.
     let what = match (n, m) {
-        (n, 0) => format!("{n} placement(s)"),
-        (0, m) => format!("{m} stamp(s)"),
-        (n, m) => format!("{n} placement(s) and {m} stamp(s)"),
+        (n, 0) => words.format(words::PLACEMENTS, &[("n", &n.to_string())]),
+        (0, m) => words.format(words::STAMPS, &[("n", &m.to_string())]),
+        (n, m) => words.format(words::PLACEMENTS_AND_STAMPS, &[("n", &n.to_string()), ("m", &m.to_string())]),
     };
-    state.status.note(format!(
-        "removed {what} — {} puts them back",
-        keys::chord_text(keys::binding(Action::Undo))
-    ));
+    let undo = keys::chord_text(keys::binding(Action::Undo));
+    state.status.note(words.format(words::REMOVED, &[("what", &what), ("undo", &undo)]));
 }
 
 /// **Take a stamp off the map, whole, through the operation registry** (`stamp_remove`), so it is
@@ -11539,10 +11546,7 @@ fn delete_stamp(id: &str, project: &Project, open: &mut OpenMap, state: &mut Edi
     let Some((line, summary, _)) = remove_stamp(project, open, state, id) else {
         return;
     };
-    state.status.note(format!(
-        "{summary} — the whole stamp, not a piece of it. {} puts it back",
-        keys::chord_text(keys::binding(Action::Undo))
-    ));
+    state.status.note_in_words(words::STAMP_REMOVED, &[("summary", &summary), ("undo", &keys::chord_text(keys::binding(Action::Undo)))]);
     state.record_logged(line, summary, false);
 }
 
@@ -11618,6 +11622,7 @@ fn drop_a_piece_on_the_map(
     state: Option<ResMut<EditorState>>,
     placed: Query<(Entity, &Placement)>,
     sight: crate::outliner::Sight,
+    words: Res<Words>,
 ) {
     let (Some(camera), Some(project), Some(mut open), Some(mut state)) = (camera, project, open, state) else { return };
     let Some(d) = project.library.get(&dropped.payload.0).cloned() else {
@@ -11631,7 +11636,7 @@ fn drop_a_piece_on_the_map(
         state.status.problem(e);
         return;
     }
-    place_one(&mut commands, &assets, &placed, &project, &mut open, &mut state, &d, at, keys::alt_held(&keyboard));
+    place_one(&mut commands, &assets, &placed, &project, &mut open, &mut state, &d, at, keys::alt_held(&keyboard), &words);
 }
 
 /// **A click may not replace what is locked, or what it cannot see** (UI-51, #237): the placement the click would make is
@@ -11675,7 +11680,7 @@ fn drive_place(
     mut project: ResMut<Project>,
     mut open: ResMut<OpenMap>,
     mut state: ResMut<EditorState>,
-    anchor: Res<FineAnchor>,
+    anchor_and_words: (Res<FineAnchor>, Res<Words>),
     mut drag: ResMut<PlaceDrag>,
     mut gizmos: Gizmos,
     // **The arm is its own resource** — see `compose::Armed`. It is the author's intent and it
@@ -11687,6 +11692,7 @@ fn drive_place(
     placed: Query<(Entity, &Placement)>,
     sight: crate::outliner::Sight,
 ) {
+    let (anchor, words) = &anchor_and_words;
     // Placing is one tool among three, and a click belongs to whichever is armed. While removal is
     // armed a click removes and must not also place, or a box dragged over a crowded corner would
     // delete what was there and leave a new piece behind it; while move is armed a click picks a
@@ -11864,6 +11870,7 @@ fn drive_place(
             (from, at),
             pitch,
             &|library, map, blockers| sight.refuse_replacing(library, map, blockers),
+            words,
         );
         return;
     }
@@ -11871,7 +11878,7 @@ fn drive_place(
         state.status.problem(e);
         return;
     }
-    place_one(&mut commands, &assets, &placed, &project, &mut open, &mut state, &d, at, free);
+    place_one(&mut commands, &assets, &placed, &project, &mut open, &mut state, &d, at, free, words);
 }
 
 /// **One click: put `d` down at `at`**, replacing what is in its way. Split out of [`drive_place`]
@@ -11888,6 +11895,7 @@ fn place_one(
     d: &blueprint_model::descriptor::Descriptor,
     at: (f32, f32),
     free: bool,
+    words: &Words,
 ) {
     // **The click is the operation's own reasoning, called with the click's own numbers.** Everything
     // up to the write is `plan_placement`; what follows is the entity work an operation does not own.
@@ -11941,12 +11949,13 @@ fn place_one(
     // row to it would be the second census this crate keeps deleting. Naming it at the moment it
     // happens is the honest alternative: an author who did it by accident finds out immediately, and
     // one who wanted it sees that it worked.
-    let how = if free { " free" } else { "" };
-    state.status.note(match (on, replaced.is_empty()) {
-        (_, false) => format!("replaced {} with {id}{how}", ticked(&replaced)),
-        (Some(host), true) => format!("placed {id} on {host}{how}"),
-        (None, true) => format!("placed {id} at ({:.2}, {:.2}){how}", at.0, at.1),
-    });
+    let how = if free { words.text(words::FREE_SUFFIX) } else { "" };
+    let note = match (on, replaced.is_empty()) {
+        (_, false) => words.format(words::REPLACED_WITH, &[("ticked", &ticked(&replaced)), ("id", &id), ("how", how)]),
+        (Some(host), true) => words.format(words::PLACED_ON, &[("id", &id), ("host", &host), ("how", how)]),
+        (None, true) => words.format(words::PLACED_AT, &[("id", &id), ("x", &format!("{:.2}", at.0)), ("y", &format!("{:.2}", at.1)), ("how", how)]),
+    };
+    state.status.note(note);
 }
 
 /// **What a placement would be, before anything is written** — the click's own reasoning, split out
@@ -12139,7 +12148,7 @@ fn stamp_here(project: &mut Project,
     let id = stamped.id.clone();
     open.map.stamps.push(stamped);
     state.record(Undo::Stamped { count: 1 });
-    state.status.note(format!("stamped `{of}` as {id}"));
+    state.status.note_in_words(words::STAMPED_AS, &[("of", &of), ("id", &id)]);
 }
 
 /// **The heights stamped rows sit at** — answered parallel to `expanded.placements`.
@@ -12532,8 +12541,9 @@ pub fn undo_for_test(world: &mut World) {
              mut open: ResMut<OpenMap>,
              mut state: ResMut<EditorState>,
              placed: Query<(Entity, &Placement)>,
-             transforms: Query<&Transform>| {
-                undo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, &transforms);
+             transforms: Query<&Transform>,
+             words: Res<Words>| {
+                undo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, &transforms, &words);
             },
         )
         .unwrap_or_else(|e| panic!("undo_for_test: {e}"));
@@ -12549,8 +12559,9 @@ pub fn redo_for_test(world: &mut World) {
              mut open: ResMut<OpenMap>,
              mut state: ResMut<EditorState>,
              placed: Query<(Entity, &Placement)>,
-             transforms: Query<&Transform>| {
-                redo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, &transforms);
+             transforms: Query<&Transform>,
+             words: Res<Words>| {
+                redo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, &transforms, &words);
             },
         )
         .unwrap_or_else(|e| panic!("redo_for_test: {e}"));
@@ -12567,7 +12578,8 @@ pub fn jump_for_test(world: &mut World, position: usize) {
                   mut open: ResMut<OpenMap>,
                   mut state: ResMut<EditorState>,
                   placed: Query<(Entity, &Placement)>,
-                  transforms: Query<&Transform>| {
+                  transforms: Query<&Transform>,
+                  words: Res<Words>| {
                 jump(
                     &mut commands,
                     &assets,
@@ -12577,6 +12589,7 @@ pub fn jump_for_test(world: &mut World, position: usize) {
                     &placed,
                     &transforms,
                     position,
+                    &words,
                 );
             },
         )
@@ -12740,13 +12753,14 @@ pub fn place_for_test(world: &mut World, descriptor: &str, at: (f32, f32)) {
                   project: Res<Project>,
                   mut open: ResMut<OpenMap>,
                   mut state: ResMut<EditorState>,
-                  placed: Query<(Entity, &Placement)>| {
+                  placed: Query<(Entity, &Placement)>,
+                  words: Res<Words>| {
                 let Some(d) = project.library.get(&descriptor).cloned() else {
                     panic!("place_for_test: no descriptor `{descriptor}` in the library");
                 };
                 state.brush_yaw = 0.0;
                 state.brush_tip = (0, 0);
-                place_one(&mut commands, &assets, &placed, &project, &mut open, &mut state, &d, at, false);
+                place_one(&mut commands, &assets, &placed, &project, &mut open, &mut state, &d, at, false, &words);
             },
         )
         .unwrap_or_else(|e| panic!("place_for_test: {e}"));
@@ -12764,13 +12778,14 @@ pub fn fill_for_test(world: &mut World, descriptor: &str, corners: ((f32, f32), 
                   mut project: ResMut<Project>,
                   mut open: ResMut<OpenMap>,
                   mut state: ResMut<EditorState>,
-                  placed: Query<(Entity, &Placement)>| {
+                  placed: Query<(Entity, &Placement)>,
+                  words: Res<Words>| {
                 let Some(d) = project.library.get(&descriptor).cloned() else {
                     panic!("fill_for_test: no descriptor `{descriptor}` in the library");
                 };
                 state.brush_yaw = 0.0;
                 state.brush_tip = (0, 0);
-                box_fill_between(&mut commands, &assets, &placed, MapEdit { project: &mut project, open: &mut open, state: &mut state }, &d, corners, pitch, &|_, _, _| Ok(()));
+                box_fill_between(&mut commands, &assets, &placed, MapEdit { project: &mut project, open: &mut open, state: &mut state }, &d, corners, pitch, &|_, _, _| Ok(()), &words);
             },
         )
         .unwrap_or_else(|e| panic!("fill_for_test: {e}"));
@@ -12789,12 +12804,13 @@ pub fn drop_for_test(world: &mut World, id: &str, at: (f32, f32)) {
                   mut open: ResMut<OpenMap>,
                   mut state: ResMut<EditorState>,
                   mut drag: ResMut<MoveDrag>,
-                  placed: Query<(Entity, &Placement)>| {
+                  placed: Query<(Entity, &Placement)>,
+                  words: Res<Words>| {
                 let Some(index) = open.map.placements.iter().position(|p| p.id == id) else {
                     panic!("drop_for_test: no placement `{id}` in the map");
                 };
                 drag.held = Some(Held::Piece(id.clone()));
-                drop_piece(&mut commands, &assets, &placed, &mut project, &mut open, &mut state, &mut drag, index, at, false);
+                drop_piece(&mut commands, &assets, &placed, &mut project, &mut open, &mut state, &mut drag, index, at, false, &words);
             },
         )
         .unwrap_or_else(|e| panic!("drop_for_test: {e}"));
@@ -12907,6 +12923,8 @@ type ToolsParam<'w> = (
     // **The map's picture rides here too**, and for the same reason: `save_map` runs inside this system
     // and cannot reach the world, so what it writes the capture to has to be a parameter already in hand.
     ResMut<'w, crate::map_thumbs::PaintAfterSave>,
+    // **The status line's words**, which ride in this tuple: the parameter list is full.
+    Res<'w, Words>,
 );
 
 /// The Tiles tab's state as one `keys` param.
@@ -12981,7 +12999,7 @@ fn keys(
         return;
     }
     let (mode, import, confirm, transforms) = &mut tiles;
-    let (move_drag, clone_drag, target, proposal, compose, clock, paint_after_save) = &mut tools;
+    let (move_drag, clone_drag, target, proposal, compose, clock, paint_after_save, words) = &mut tools;
     // `proposal` is a `&mut ResMut<Proposal>` here; the two layout helpers take a plain
     // `&mut Proposal`, so the deref happens at the call rather than at the binding.
     let proposal: &mut Proposal = &mut *proposal;
@@ -13001,12 +13019,12 @@ fn keys(
     );
 
     if keys::just_pressed(&keyboard, *live, Action::Undo) {
-        undo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, transforms);
+        undo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, transforms, words);
         return;
     }
 
     if keys::just_pressed(&keyboard, *live, Action::Redo) {
-        redo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, transforms);
+        redo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, transforms, words);
         return;
     }
 
@@ -13111,32 +13129,30 @@ fn keys(
         }
         if move_drag.held.is_some() {
             move_drag.held = None;
-            state.status.note("put back".to_owned());
+            state.status.note(words.text(words::PUT_BACK));
             return;
         }
         if clone_drag.holding() {
             clone_drag.held = None;
-            state
-                .status
-                .note("set put away — the originals never moved".to_owned());
+            state.status.note(words.text(words::SET_PUT_AWAY));
             return;
         }
         if target.0.is_some() {
             target.0 = None;
-            state.status.note("target released".to_owned());
+            state.status.note(words.text(words::TARGET_RELEASED));
             return;
         }
         if state.tool != Tool::Place {
             let leaving = state.tool.label();
             state.tool = Tool::Place;
-            state.status.note(format!("{leaving} off"));
+            state.status.note(words.format(words::OFF, &[("what", leaving)]));
             return;
         }
         // **Clearing the selection is a real state**, not a no-op: with nothing armed the ghost goes,
         // a click places nothing, and the palette shows no highlighted row — so the cursor can be over
         // the map without a piece following it.
         if state.brush.take().is_some() {
-            state.status.note("selection cleared".to_owned());
+            state.status.note(words.text(words::SELECTION_CLEARED));
             return;
         }
         // **And the map itself is the last layer.**
@@ -13167,14 +13183,9 @@ fn keys(
     if keys::just_pressed(&keyboard, *live, Action::GroupFromSet) {
         if clone_drag.holding() {
             state.grouping = Some(String::new());
-            state
-                .status
-                .note("name the composition — Enter to keep it, Esc to leave it alone");
+            state.status.note(words.text(words::NAME_COMPOSITION));
         } else {
-            state.status.note(format!(
-                "nothing in hand to keep. {} drags a box round what should go in the composition first.",
-                keys::chord_text(keys::binding(Action::CloneMode))
-            ));
+            state.status.note(words.format(words::NOTHING_IN_HAND_TO_KEEP, &[("chord", &keys::chord_text(keys::binding(Action::CloneMode)))]));
         }
         return;
     }
@@ -13215,7 +13226,8 @@ fn keys(
         // would be aiming something that is not going anywhere — the rule `drive_ghost` follows to
         // decide what to preview, kept here rather than split into a second binding.
         if let Some(now) = turn_held_set(step, clone_drag) {
-            state.status.note(format!("set turned to {now:.0} deg"));
+            let now = format!("{now:.0}");
+            state.status.note(words.format(words::SET_TURNED_TO, &[("now", &now)]));
             return;
         }
         // **Then the ghost, if one is armed** — the thing being steered, and the thing on screen
@@ -13234,6 +13246,7 @@ fn keys(
                 &placed,
                 target.as_mut(),
                 step,
+                words,
             );
         }
         return;
@@ -13241,7 +13254,7 @@ fn keys(
 
     // **`H` targets the stack** — see `cycle_target`; the verbs below act on its pick.
     if keys::just_pressed(&keyboard, *live, Action::CycleTarget) && !on_ui {
-        cycle_target(*pointer, camera, &project, &open, &mut state, target.as_mut());
+        cycle_target(*pointer, camera, &project, &open, &mut state, target.as_mut(), words);
         return;
     }
 
@@ -13262,9 +13275,8 @@ fn keys(
                 tip.1 = (tip.1 + 1) % 4;
             }
             let (x, z) = *tip;
-            state
-                .status
-                .note(format!("brush tipped — x {x}, z {z} quarter(s)"));
+            let (x, z) = (x.to_string(), z.to_string());
+            state.status.note(words.format(words::BRUSH_TIPPED, &[("x", x.as_str()), ("z", z.as_str())]));
             return;
         }
         if !on_ui {
@@ -13278,6 +13290,7 @@ fn keys(
                 &placed,
                 target.as_mut(),
                 about_x,
+                words,
             );
         }
         return;
@@ -13300,6 +13313,7 @@ fn keys(
                 // The rung the author is holding, so a lift and a nudge across move by the same
                 // distance — one ladder, asked at the moment of the act.
                 snap_level(&keyboard, rung.0),
+                words,
             );
             return;
         }
@@ -13307,7 +13321,7 @@ fn keys(
 
     // **O pins or unpins the piece under the cursor.** A pin is what the solver routes around.
     if keys::just_pressed(&keyboard, *live, Action::OwnToggle) && !on_ui {
-        toggle_pin(*pointer, camera, &mut project, &mut open, &mut state, target.as_mut());
+        toggle_pin(*pointer, camera, &mut project, &mut open, &mut state, target.as_mut(), words);
         return;
     }
 
@@ -13339,6 +13353,7 @@ fn keys(
             camera,
             MapEdit { project: &mut project, open: &mut open, state: &mut state },
             pitch,
+            words,
         );
         return;
     }
@@ -13351,7 +13366,7 @@ fn keys(
         if ghost_is_armed(state.tool, state.brush, compose.0.is_some()) {
             state.brush_yaw = 0.0;
             state.brush_tip = (0, 0);
-            state.status.note("brush straight again".to_owned());
+            state.status.note(words.text(words::BRUSH_STRAIGHT_AGAIN));
         } else if !on_ui {
             straighten_under_cursor(
                 &mut commands,
@@ -13362,6 +13377,7 @@ fn keys(
                 &mut state,
                 &placed,
                 target.as_mut(),
+                words,
             );
         }
     }
@@ -13456,9 +13472,10 @@ fn delete_index(
     open: &mut OpenMap,
     state: &mut EditorState,
     placed: &Query<(Entity, &Placement)>,
+    words: &Words,
 ) {
     if index >= open.map.placements.len() {
-        state.status.note("nothing here to remove".to_owned());
+        state.status.note(words.text(words::NOTHING_HERE_TO_REMOVE));
         return;
     }
     let id = open.map.placements[index].id.clone();
@@ -13487,16 +13504,17 @@ fn undo(
     state: &mut EditorState,
     placed: &Query<(Entity, &Placement)>,
     transforms: &Query<&Transform>,
+    words: &Words,
 ) {
     let Some(op) = state.undo.pop() else {
-        state.status.note("nothing to undo".to_owned());
+        state.status.note(words.text(words::NOTHING_TO_UNDO));
         return;
     };
     // **Kept until it is known to have applied.** A refusal puts the entry back where it was: a
     // refused undo is a refusal, not a spent one, so the author sees why and the stack is as it was
     // (B-026). Only a stranded entry is dropped, because the map moved and there is nothing to put back.
     let kept = op.clone();
-    match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::CMD_Z) {
+    match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::CMD_Z, words) {
         Reversal::Done(inverse) => {
             state.settle();
             state.redo.push(inverse);
@@ -13516,9 +13534,10 @@ fn redo(
     state: &mut EditorState,
     placed: &Query<(Entity, &Placement)>,
     transforms: &Query<&Transform>,
+    words: &Words,
 ) {
     let Some(op) = state.redo.pop() else {
-        state.status.note("nothing to redo".to_owned());
+        state.status.note(words.text(words::NOTHING_TO_REDO));
         return;
     };
     // **`undo.push`, not `record`.** `record` clears the redo stack, which is right for a *new* edit
@@ -13526,7 +13545,7 @@ fn redo(
     // so a redo could never be repeated. Redo moves an entry between the stacks; it does not author
     // anything.
     let kept = op.clone();
-    match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::CMD_SHIFT_Z) {
+    match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::CMD_SHIFT_Z, words) {
         Reversal::Done(inverse) => {
             state.settle();
             state.undo.push(inverse);
@@ -13565,6 +13584,7 @@ fn jump(
     placed: &Query<(Entity, &Placement)>,
     transforms: &Query<&Transform>,
     position: usize,
+    words: &Words,
 ) {
     let depth = state.undo.len();
     let redo_side = position > depth;
@@ -13578,7 +13598,7 @@ fn jump(
         };
         let Some(op) = op else { break };
         let kept = op.clone();
-        match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::HISTORY_STRIP) {
+        match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::HISTORY_STRIP, words) {
             Reversal::Done(inverse) => {
                 state.settle();
                 applied.push(inverse);
@@ -13656,6 +13676,7 @@ fn jump_showing_its_price(
     placed: &Query<(Entity, &Placement)>,
     transforms: &Query<&Transform>,
     position: usize,
+    words: &Words,
 ) {
     let depth = (state.undo_depth(), state.redo_depth());
     let target = state.undo_depth();
@@ -13663,12 +13684,12 @@ fn jump_showing_its_price(
     // took anything away silently, so it runs at once — the rule the list had before this.
     if position >= target {
         asked.clear();
-        jump(commands, assets, project, open, state, placed, transforms, position);
+        jump(commands, assets, project, open, state, placed, transforms, position, words);
         return;
     }
     if asked.jump_asked(position, depth) {
         asked.clear();
-        jump(commands, assets, project, open, state, placed, transforms, position);
+        jump(commands, assets, project, open, state, placed, transforms, position, words);
         return;
     }
     let rows = jump_price(state, position);
@@ -13730,6 +13751,7 @@ fn undo_step(
     transforms: &Query<&Transform>,
     position: usize,
     step: Option<usize>,
+    words: &Words,
 ) -> StepOutcome {
     let Some(turn) = state.turn_at(position) else {
         return StepOutcome::nothing("that line of the history is not a turn, so it has no steps");
@@ -13808,7 +13830,7 @@ fn undo_step(
     redo_lines.reverse();
     let undone: Vec<&str> = walked.iter().map(String::as_str).collect();
     state.record_step_undone(&undone, redo_lines);
-    state.status.note(format!("took back the step `{what_the_step_was}`"));
+    state.status.note(words.format(words::TOOK_BACK_STEP, &[("step", &what_the_step_was)]));
     if let Err(e) = draw_every_placement(commands, assets, project, open, placed, transforms) {
         state.status.problem(format!("the step was taken back, but the map cannot be drawn: {e}"));
     }
@@ -13833,7 +13855,8 @@ pub(crate) fn undo_the_blocker_in(world: &mut World, line: &str) {
               mut open: ResMut<OpenMap>,
               mut state: ResMut<EditorState>,
               placed: Query<(Entity, &Placement)>,
-              transforms: Query<&Transform>| {
+              transforms: Query<&Transform>,
+              words: Res<Words>| {
             let mut ctx = step_ctx(&project, &mut open);
             let undone = crate::ops::undo_under_its_own_guard_by(&mut ctx, &line, crate::ops::route::REFUSAL_TOAST);
             put_the_map_back(&mut open, &mut project, &mut ctx);
@@ -13841,7 +13864,7 @@ pub(crate) fn undo_the_blocker_in(world: &mut World, line: &str) {
                 Ok((taken, crate::ops::Applied::Done { operation_id, .. })) => {
                     let phrase = taken.line.result.clone().unwrap_or_else(|| taken.line.op.clone());
                     state.record_step_undone(&[line.as_str()], vec![(operation_id, phrase)]);
-                    state.status.note(format!("took back `{line}`, which stood in the way"));
+                    state.status.note(words.format(words::TOOK_BACK_BLOCKER, &[("line", line.as_str())]));
                     if let Err(e) = draw_every_placement(&mut commands, &assets, &project, &open, &placed, &transforms) {
                         state.status.problem(format!("`{line}` was taken back, but the map cannot be drawn: {e}"));
                     }
@@ -13900,6 +13923,7 @@ fn apply(
     transforms: &Query<&Transform>,
     op: Undo,
     undo_route: &str,
+    words: &Words,
 ) -> Reversal {
     let inverse = match op {
         Undo::Added { count } => {
@@ -13918,9 +13942,8 @@ fn apply(
                 }
             }
             persist(open, project, state);
-            state
-                .status
-                .note(format!("undid {} placement(s)", gone.len()));
+            let n = gone.len().to_string();
+            state.status.note(words.format(words::UNDID_PLACEMENTS, &[("n", n.as_str())]));
             Undo::RemovedMany { items: taken }
         }
         Undo::RemovedMany { items } => {
@@ -13959,7 +13982,8 @@ fn apply(
                             commands.entity(e).insert(Placement(id));
                         }
                     }
-                    state.status.note(format!("restored {n} placement(s)"));
+                    let n_text = n.to_string();
+                    state.status.note(words.format(words::RESTORED_PLACEMENTS, &[("n", n_text.as_str())]));
                 }
                 Err(e) => {
                     state
@@ -13991,9 +14015,8 @@ fn apply(
                 items.push((*i, Box::new(removed)));
             }
             items.reverse();
-            state
-                .status
-                .note(format!("removed {} placement(s) again", items.len()));
+            let n = items.len().to_string();
+            state.status.note(words.format(words::REMOVED_AGAIN, &[("n", n.as_str())]));
             Undo::RemovedMany { items }
         }
         Undo::Group { ops, .. } => {
@@ -14004,7 +14027,7 @@ fn apply(
             let mut inverses = Vec::with_capacity(ops.len());
             let mut stranded = false;
             for op in ops {
-                match apply(commands, assets, project, &mut *open, state, placed, transforms, op, undo_route) {
+                match apply(commands, assets, project, &mut *open, state, placed, transforms, op, undo_route, words) {
                     Reversal::Done(inv) => inverses.push(inv),
                     Reversal::Refused => {}
                     // A sub-op that moved the map and could not draw it still moved it.
@@ -14041,9 +14064,8 @@ fn apply(
                     .problem("cannot take back those stamps: none are on the map");
                 return Reversal::Refused;
             }
-            state
-                .status
-                .note(format!("took back {} stamp(s)", items.len()));
+            let n = items.len().to_string();
+            state.status.note(words.format(words::TOOK_BACK_STAMPS, &[("n", n.as_str())]));
             Undo::UnstampedMany { items }
         }
         Undo::UnstampedMany { items } => {
@@ -14055,7 +14077,8 @@ fn apply(
                 open.map.stamps.insert(at, *st);
                 at_indices.push(at);
             }
-            state.status.note(format!("put {count} stamp(s) back"));
+            let count_text = count.to_string();
+            state.status.note(words.format(words::PUT_STAMPS_BACK, &[("count", count_text.as_str())]));
             // Where they actually landed, not where they were asked to — the clamp above can move
             // one, and an inverse naming the unclamped index would take a different stamp off.
             Undo::UnstampAt {
@@ -14084,9 +14107,8 @@ fn apply(
                 return Reversal::Refused;
             }
             items.reverse();
-            state
-                .status
-                .note(format!("took back {} stamp(s)", items.len()));
+            let n = items.len().to_string();
+            state.status.note(words.format(words::TOOK_BACK_STAMPS, &[("n", n.as_str())]));
             Undo::UnstampedMany { items }
         }
         Undo::MovedStamp { id, from } => {
@@ -14098,9 +14120,8 @@ fn apply(
             };
             let now = st.at;
             st.at = from;
-            state
-                .status
-                .note(format!("`{id}` back at ({:.1}, {:.1})", from.0, from.1));
+            let (x, y) = (format!("{:.1}", from.0), format!("{:.1}", from.1));
+            state.status.note(words.format(words::STAMP_BACK_AT, &[("id", id.as_str()), ("x", x.as_str()), ("y", y.as_str())]));
             // The entities are not touched: `redraw_stamps` rebuilds the whole stamped set from the
             // list, so there is one place that turns stamps into pictures — the same argument every
             // other stamp arm here makes.
@@ -14198,7 +14219,7 @@ fn apply(
                         ..
                     },
                 )) => {
-                    state.status.note(format!("size back: {}", outcome.summary));
+                    state.status.note(words.format(words::SIZE_BACK, &[("summary", outcome.summary.as_str())]));
                     Undo::Settings {
                         line: operation_id,
                         bounds: was_bounds,
@@ -14309,15 +14330,16 @@ fn toggle_pin(
     open: &mut OpenMap,
     state: &mut EditorState,
     lock: &mut TargetLock,
+    words: &Words,
 ) {
     let Some(index) = under_cursor_target(lock, pointer, camera, project, &*open) else {
-        state.status.note("nothing here to pin".to_owned());
+        state.status.note(words.text(words::NOTHING_HERE_TO_PIN));
         return;
     };
     let Some(p) = open.map.placements.get(index) else {
         return;
     };
-    pin_or_unpin(project, open, state, &p.id.clone());
+    pin_or_unpin(project, open, state, &p.id.clone(), words);
 }
 
 /// **Pin the piece `id`, or unpin it**, for every entry that offers the toggle: the `O` key on the piece under
@@ -14327,7 +14349,13 @@ fn toggle_pin(
 /// putting the id in `EditorState::pinning` — the field the reason is typed into and the only reader of that
 /// field — because `Placed::owned_because` is *a reason, never a bool*: a canned reason supplied by the editor
 /// would be that bool wearing a sentence (`editor.rs`, `EditorState::pinning`).
-pub(crate) fn pin_or_unpin(project: &Project, open: &mut OpenMap, state: &mut EditorState, id: &str) {
+pub(crate) fn pin_or_unpin(
+    project: &Project,
+    open: &mut OpenMap,
+    state: &mut EditorState,
+    id: &str,
+    words: &Words,
+) {
     let Some(p) = open.map.placements.iter().find(|p| p.id == id) else {
         state.status.problem(format!("{id} is no longer on the map, so it cannot be pinned."));
         return;
@@ -14336,7 +14364,7 @@ pub(crate) fn pin_or_unpin(project: &Project, open: &mut OpenMap, state: &mut Ed
         set_pin(project, open, state, id, false, None);
     } else {
         state.pinning = Some((id.to_owned(), String::new()));
-        state.status.note(format!("why is {id} pinned? Enter to keep it, Esc to cancel"));
+        state.status.note(words.format(words::WHY_PINNED, &[("id", id)]));
     }
 }
 
@@ -14428,11 +14456,12 @@ fn rename_map(
     open: &mut OpenMap,
     state: &mut EditorState,
     raw: &str,
+    words: &Words,
 ) {
     // **The same name is nothing to do.** The operation would refuse it as a problem, but the author
     // asked for no change, so the answer is the Escape answer.
     if blueprint_model::naming::to_snake_case(raw) == open.map.name {
-        state.status.note("name unchanged".to_owned());
+        state.status.note(words.text(words::NAME_UNCHANGED));
         return;
     }
     let mut ctx = crate::ops::Ctx {
@@ -14464,10 +14493,7 @@ fn rename_map(
             ..
         }) => {
             // **The game reads this map by name**, so the receipt says the new file is the one it needs.
-            state.status.note(format!(
-                "{} — the game reads this map by name, so it needs the new one.",
-                outcome.summary
-            ));
+            state.status.note(words.format(words::RENAME_RECEIPT, &[("summary", outcome.summary.as_str())]));
             // **On the undo stack**, so Cmd+Z puts the old name back and the file with it.
             state.record(Undo::Logged {
                 line: operation_id,
@@ -14689,9 +14715,10 @@ fn straighten_under_cursor(
     state: &mut EditorState,
     placed: &Query<(Entity, &Placement)>,
     lock: &mut TargetLock,
+    words: &Words,
 ) {
     let Some(index) = under_cursor_target(lock, pointer, camera, project, &*open) else {
-        state.status.note("nothing here to straighten".to_owned());
+        state.status.note(words.text(words::NOTHING_HERE_TO_STRAIGHTEN));
         return;
     };
     let Some(p) = open.map.placements.get(index) else {
@@ -14699,7 +14726,7 @@ fn straighten_under_cursor(
     };
     if p.yaw == 0.0 && p.tip == (0, 0) {
         // Already straight: a note rather than an undo entry that would take nothing back.
-        state.status.note("already straight".to_owned());
+        state.status.note(words.text(words::ALREADY_STRAIGHT));
         return;
     }
     let id = p.id.clone();
@@ -14710,7 +14737,7 @@ fn straighten_under_cursor(
     // The shared redraw, so a piece standing on this one keeps the height it had — the same call
     // `tip_under_cursor` makes, rather than a second copy of it.
     match redraw_placements(commands, assets, project, &*open, placed, &[index]) {
-        Ok(()) => state.status.note(format!("{id} straight again")),
+        Ok(()) => state.status.note(words.format(words::STRAIGHT_AGAIN, &[("id", id.as_str())])),
         Err(e) => {
             state
                 .status
@@ -14734,14 +14761,15 @@ fn turn_under_cursor(
     placed: &Query<(Entity, &Placement)>,
     lock: &mut TargetLock,
     step: f32,
+    words: &Words,
 ) {
     let (pointer, camera) = aim;
     let MapEdit { project, open, state } = edit;
     let Some(index) = under_cursor_target(lock, pointer, camera, project, &*open) else {
-        state.status.note("nothing here to turn".to_owned());
+        state.status.note(words.text(words::NOTHING_HERE_TO_TURN));
         return;
     };
-    turn_at(commands, assets, project, open, state, placed, index, step);
+    turn_at(commands, assets, project, open, state, placed, index, step, words);
 }
 
 /// **Turn the placement at `index` by `step` degrees**, through the registry. The half of a turn that
@@ -14757,6 +14785,7 @@ fn turn_at(
     placed: &Query<(Entity, &Placement)>,
     index: usize,
     step: f32,
+    words: &Words,
 ) {
     let Some(p) = open.map.placements.get(index) else {
         return;
@@ -14803,7 +14832,8 @@ fn turn_at(
             return;
         }
     }
-    state.status.note(format!("{id} now at {yaw:.0} deg"));
+    let yaw = format!("{yaw:.0}");
+    state.status.note(words.format(words::TURNED_TO, &[("id", id.as_str()), ("yaw", yaw.as_str())]));
 }
 
 /// Despawn and redraw the placements at `indices` from the finished map — the shared tail of the
@@ -15861,9 +15891,10 @@ fn lift_under_cursor(
     lock: &mut TargetLock,
     sign: f32,
     level: SnapLevel,
+    words: &Words,
 ) {
     let Some(index) = under_cursor_target(lock, pointer, camera, project, &*open) else {
-        state.status.note("nothing here to lift".to_owned());
+        state.status.note(words.text(words::NOTHING_HERE_TO_LIFT));
         return;
     };
     let delta = sign * lift_step(project, level);
@@ -15922,9 +15953,10 @@ fn tip_under_cursor(
     placed: &Query<(Entity, &Placement)>,
     lock: &mut TargetLock,
     about_x: bool,
+    words: &Words,
 ) {
     let Some(index) = under_cursor_target(lock, pointer, camera, project, &*open) else {
-        state.status.note("nothing here to tip".to_owned());
+        state.status.note(words.text(words::NOTHING_HERE_TO_TIP));
         return;
     };
     tip_at(commands, assets, project, open, state, placed, index, about_x);
@@ -15994,15 +16026,16 @@ pub(crate) fn piece_verb(
     id: &str,
     verb: PieceVerb,
     level: SnapLevel,
+    words: &Words,
 ) {
     let Some(index) = open.map.placements.iter().position(|p| p.id == id) else {
-        state.status.note(format!("{id} is no longer on the map"));
+        state.status.note(words.format(words::NO_LONGER_ON_MAP, &[("id", id)]));
         return;
     };
     let yaw_step = crate::view::tunables().yaw_step_deg;
     match verb {
-        PieceVerb::TurnLeft => turn_at(commands, assets, project, open, state, placed, index, -yaw_step),
-        PieceVerb::TurnRight => turn_at(commands, assets, project, open, state, placed, index, yaw_step),
+        PieceVerb::TurnLeft => turn_at(commands, assets, project, open, state, placed, index, -yaw_step, words),
+        PieceVerb::TurnRight => turn_at(commands, assets, project, open, state, placed, index, yaw_step, words),
         PieceVerb::TipX => tip_at(commands, assets, project, open, state, placed, index, true),
         PieceVerb::TipZ => tip_at(commands, assets, project, open, state, placed, index, false),
         PieceVerb::Lift => {
@@ -16011,7 +16044,7 @@ pub(crate) fn piece_verb(
         PieceVerb::Lower => {
             lift_at(commands, assets, project, open, state, placed, index, -lift_step(project, level))
         }
-        PieceVerb::Remove => delete_index(commands, project, index, open, state, placed),
+        PieceVerb::Remove => delete_index(commands, project, index, open, state, placed, words),
     }
 }
 
@@ -16025,15 +16058,16 @@ pub(crate) fn carry_piece(
     move_drag: &mut MoveDrag,
     clone_drag: &mut CloneDrag,
     id: &str,
+    words: &Words,
 ) {
     if !open.map.placements.iter().any(|p| p.id == id) {
-        state.status.note(format!("{id} is no longer on the map"));
+        state.status.note(words.format(words::NO_LONGER_ON_MAP, &[("id", id)]));
         return;
     }
     state.tool = Tool::Move;
     clone_drag.held = None;
     move_drag.held = Some(Held::Piece(id.to_owned()));
-    state.status.note(format!("{id} in hand — click to put it down, Esc to put it back"));
+    state.status.note(words.format(words::CARRY_IN_HAND, &[("id", id)]));
 }
 
 /// **Take a copy of the placement `id` into hand**, as the clone tool's box would have, for a pie that
@@ -16048,6 +16082,7 @@ pub(crate) fn copy_piece(
     move_drag: &mut MoveDrag,
     clone_drag: &mut CloneDrag,
     id: &str,
+    words: &Words,
 ) {
     match set_of_placements(project, &open.map, &[id.to_owned()]) {
         Ok(set) => {
@@ -16055,7 +16090,7 @@ pub(crate) fn copy_piece(
             state.brush = None;
             move_drag.held = None;
             clone_drag.held = Some(set);
-            state.status.note(format!("a copy of {id} in hand — click to stamp it, Esc to put it away"));
+            state.status.note(words.format(words::COPY_IN_HAND, &[("id", id)]));
         }
         Err(why) => state.status.problem(why),
     }
@@ -16254,7 +16289,7 @@ pub(crate) fn take_edit(
     import.selected_library_id = Some(id.to_owned());
     // "from the map" was true of the only subject there used to be, and is a lie about the other one. The tab an author lands on
     // says what they are editing; where it came from is the thing they just did.
-    import.status.note(format!("editing `{id}`"));
+    import.status.note_in_words(words::EDITING_PIECE, &[("id", id)]);
     *mode = crate::tiles::Mode::Meshes;
     state.status.note(said.to_owned());
 }
@@ -16489,6 +16524,7 @@ fn drive_move(
     input: MoveInput,
     aim: Aim,
     map: MapWrite,
+    words: Res<Words>,
 ) {
     let MoveInput {
         mouse,
@@ -16578,7 +16614,7 @@ fn drive_move(
                 }
                 Some(Subject::Stamp(id)) => Held::Stamp(id),
                 None => {
-                    state.status.note("nothing here to move".to_owned());
+                    state.status.note(words.text(words::NOTHING_HERE_TO_MOVE));
                     return;
                 }
             };
@@ -16586,9 +16622,7 @@ fn drive_move(
                 Held::Piece(id) => id.clone(),
                 Held::Stamp(id) => format!("`{id}`, whole"),
             };
-            state.status.note(format!(
-                "{what} in hand — click to put it down, Esc to put it back"
-            ));
+            state.status.note(words.format(words::IN_HAND, &[("what", what.as_str())]));
             drag.held = Some(held);
         }
         // **Drop.** Snapped like a placement, and free with the modifier held, so a move lands on the
@@ -16617,7 +16651,7 @@ fn drive_move(
                 // Put down where it was picked up: not an edit, and recording one would put an
                 // undo step on the stack that does nothing when taken.
                 drag.held = None;
-                state.status.note(format!("`{id}` put back where it was"));
+                state.status.note(words.format(words::PUT_BACK_WHERE_IT_WAS, &[("id", id.as_str())]));
                 return;
             }
             st.at = at;
@@ -16626,10 +16660,12 @@ fn drive_move(
                 id: id.clone(),
                 from,
             });
-            let how = if free { " free" } else { "" };
-            state
-                .status
-                .note(format!("moved `{id}` to ({:.1}, {:.1}){how}", at.0, at.1));
+            let how = if free { words.text(words::FREE_SUFFIX) } else { "" };
+            let (x, y) = (format!("{:.1}", at.0), format!("{:.1}", at.1));
+            state.status.note(words.format(
+                words::MOVED_TO,
+                &[("id", id.as_str()), ("x", x.as_str()), ("y", y.as_str()), ("how", how)],
+            ));
         }
         Some(Held::Piece(id)) => {
             // Resolved now, not at grab: an undo or a fill between the two clicks may have moved this
@@ -16660,6 +16696,7 @@ fn drive_move(
                 index,
                 at,
                 free,
+                &words,
             );
         }
     }
@@ -16680,6 +16717,7 @@ fn drop_piece(
     index: usize,
     at: (f32, f32),
     free: bool,
+    words: &Words,
 ) {
     let Some(row) = open.map.placements.get(index) else {
         drag.held = None;
@@ -16690,7 +16728,7 @@ fn drop_piece(
     if row.at == at {
         let id = row.id.clone();
         drag.held = None;
-        state.status.note(format!("`{id}` put back where it was"));
+        state.status.note(words.format(words::PUT_BACK_WHERE_IT_WAS, &[("id", id.as_str())]));
         return;
     }
     let id = row.id.clone();
@@ -16722,12 +16760,14 @@ fn drop_piece(
         }
     }
 
-    let how = if free { " free" } else { "" };
-    state.status.note(if carried > 1 {
-        format!("moved {id} and {} riding on it{how}", carried - 1)
+    let how = if free { words.text(words::FREE_SUFFIX) } else { "" };
+    let text = if carried > 1 {
+        let riding = (carried - 1).to_string();
+        words.format(words::MOVED_RIDING, &[("id", id.as_str()), ("count", riding.as_str()), ("how", how)])
     } else {
-        format!("moved {id}{how}")
-    });
+        words.format(words::MOVED, &[("id", id.as_str()), ("how", how)])
+    };
+    state.status.note(text);
 }
 
 /// **Move a placement through the operation registry** (#500), so a drag, a nudge and an agent's call
@@ -17138,6 +17178,7 @@ fn drive_marquee(
     mut state: ResMut<EditorState>,
     mut lock: ResMut<TargetLock>,
     mut selection: ResMut<crate::selection::Selection>,
+    words: Res<Words>,
 ) {
     let Claim { over_ui, pointer, snip, report } = claim;
     // **Shift outranks the brush.** A brush armed with a piece still leaves Shift meaning "select":
@@ -17224,7 +17265,7 @@ fn drive_marquee(
     if !travelled {
         let Some(index) = pick_at_seen(&project, &open, at, &|p| sight.unseen(&project.library, p))
         else {
-            state.status.note("nothing here to select".to_owned());
+            state.status.note(words.text(words::NOTHING_HERE_TO_SELECT));
             return;
         };
         let Some(p) = open.map.placements.get(index) else {
@@ -17233,9 +17274,12 @@ fn drive_marquee(
         let (id, place) = (p.id.clone(), p.at);
         let changed = selection.shift_click(&mut lock, &id, place);
         state.status.note(match (changed, selection.len()) {
-            (false, _) => format!("`{id}` is the primary of the selection already"),
-            (true, 1) => format!("`{id}` selected — Shift-click more to add beside it, Esc releases"),
-            (true, n) => format!("{n} pieces selected — Shift-click one again to leave, Esc releases"),
+            (false, _) => words.format(words::ALREADY_PRIMARY, &[("id", id.as_str())]),
+            (true, 1) => words.format(words::SELECTED_SHIFT_CLICK, &[("id", id.as_str())]),
+            (true, n) => {
+                let n = n.to_string();
+                words.format(words::PIECES_SELECTED_SHIFT_CLICK, &[("n", n.as_str())])
+            }
         });
         return;
     }
@@ -17246,9 +17290,12 @@ fn drive_marquee(
     let places: Vec<(f32, f32)> = caught.iter().map(|(_, at)| *at).collect();
     selection.marquee(&mut lock, ids, &places);
     state.status.note(match selection.len() {
-        0 => "nothing inside that box".to_owned(),
-        1 => "1 piece selected — Shift-drag more to add beside it, Esc releases".to_owned(),
-        n => format!("{n} pieces selected — Shift-drag more to add beside it, Esc releases"),
+        0 => words.text(words::NOTHING_INSIDE_BOX).to_owned(),
+        1 => words.text(words::ONE_PIECE_SELECTED_SHIFT_DRAG).to_owned(),
+        n => {
+            let n = n.to_string();
+            words.format(words::PIECES_SELECTED_SHIFT_DRAG, &[("n", n.as_str())])
+        }
     });
 }
 
@@ -17484,15 +17531,14 @@ fn cycle_target(
     open: &OpenMap,
     state: &mut EditorState,
     lock: &mut TargetLock,
+    words: &Words,
 ) {
     let Some(camera) = camera else {
         return;
     };
     let (cam, cam_tf) = *camera;
     let Some(hit) = cursor_ground(pointer.0, cam, cam_tf) else {
-        state
-            .status
-            .note("nothing under the cursor to target".to_owned());
+        state.status.note(words.text(words::TARGET_NOTHING_UNDER));
         return;
     };
     let at = open.map.to_map_space((hit.x, hit.z));
@@ -17503,7 +17549,7 @@ fn cycle_target(
     let stack = stack_under(project, open, at);
     if stack.is_empty() {
         lock.0 = None;
-        state.status.note("nothing here to target".to_owned());
+        state.status.note(words.text(words::TARGET_NOTHING_HERE));
         return;
     }
     // A press over the held cell steps up the stack; a press anywhere fresh starts at the bottom.
@@ -17517,11 +17563,16 @@ fn cycle_target(
     };
     let index = stack[next];
     let id = open.map.placements[index].id.clone();
-    state.status.note(format!(
-        "targeting `{id}` ({} of {} here) — turn / tip / lift act on it, {} steps up, Esc releases",
-        next + 1,
-        stack.len(),
-        keys::binding(Action::CycleTarget).chord,
+    let step = (next + 1).to_string();
+    let total = stack.len().to_string();
+    state.status.note(words.format(
+        words::TARGETING,
+        &[
+            ("id", id.as_str()),
+            ("step", step.as_str()),
+            ("total", total.as_str()),
+            ("chord", keys::binding(Action::CycleTarget).chord),
+        ],
     ));
     lock.0 = Some((id, cell));
     lock.1 = false;
@@ -17641,19 +17692,24 @@ fn leaving_a_tab_puts_the_name_prompt_down(
     if state.grouping.take().is_some() {
         // An unconfirmed replace is a question about a name that is no longer being asked.
         state.replacing = None;
-        state
-            .status
-            .note("not named — the set is still in hand".to_owned());
+        state.status.note_in_words(words::GROUP_NOT_NAMED, &[]);
     }
     if state.pinning.take().is_some() {
-        state.status.note("nothing pinned".to_owned());
+        state.status.note_in_words(words::NOTHING_PINNED, &[]);
     }
     if state.renaming.take().is_some() {
-        state.status.note("name unchanged".to_owned());
+        state.status.note_in_words(words::NAME_UNCHANGED, &[]);
     }
     if size.active.take().is_some() {
-        state.status.note("size unchanged".to_owned());
+        state.status.note_in_words(words::SIZE_UNCHANGED, &[]);
     }
+}
+
+/// **Says the notes the functions without the words table owed** (HC-19, #787): the Map-leaving guard, the notes agent's start,
+/// the stamp and the selection, on either tab's status.
+fn say_what_is_owed(mut state: ResMut<EditorState>, mut import: ResMut<crate::tiles::ImportState>, words: Res<Words>) {
+    state.status.say_what_is_owed(&words);
+    import.status.say_what_is_owed(&words);
 }
 
 fn group_name_keys(
@@ -17665,6 +17721,7 @@ fn group_name_keys(
     // **The arm is its own resource** — see `compose::Armed`. Capturing a set arms it, and the arm
     // outlives a door change.
     mut armed: ResMut<crate::compose::Armed>,
+    words: Res<Words>,
 ) {
     if state.grouping.is_none() {
         // Drain before leaving, or the keystroke that OPENED this field is read as its first
@@ -17717,12 +17774,13 @@ fn group_name_keys(
                         state.replacing = None;
                         state.status.note(match kept {
                             Kept::Replaced { stamps: 0, .. } => {
-                                format!("`{id}` redefined — armed, so the next click stamps it")
+                                words.format(words::REDEFINED_ARMED, &[("id", id.as_str())])
                             }
-                            Kept::Replaced { stamps, .. } => format!(
-                                "`{id}` redefined — {stamps} stamp(s) here now expand to it, and read as STALE until re-recorded"
-                            ),
-                            _ => format!("`{id}` kept — armed, so the next click stamps it"),
+                            Kept::Replaced { stamps, .. } => {
+                                let stamps = stamps.to_string();
+                                words.format(words::REDEFINED_STALE, &[("id", id.as_str()), ("stamps", stamps.as_str())])
+                            }
+                            _ => words.format(words::KEPT_ARMED, &[("id", id.as_str())]),
                         });
                     }
                     Err(e) => {
@@ -17737,7 +17795,7 @@ fn group_name_keys(
                 state.grouping = None;
                 // Abandoning the name abandons the confirmation with it.
                 state.replacing = None;
-                state.status.note("not kept — the set is still in hand");
+                state.status.note(words.text(words::GROUP_NOT_KEPT));
                 return;
             }
             Key::Backspace => {
@@ -17902,6 +17960,7 @@ fn pin_reason_keys(
     mut open: ResMut<OpenMap>,
     mut state: ResMut<EditorState>,
     project: Option<Res<Project>>,
+    words: Res<Words>,
 ) {
     if state.pinning.is_none() {
         // **Drain before leaving.** The reader's cursor only advances when `read()` is called, so
@@ -17936,7 +17995,7 @@ fn pin_reason_keys(
             }
             Key::Escape => {
                 state.pinning = None;
-                state.status.note("nothing pinned".to_owned());
+                state.status.note(words.text(words::NOTHING_PINNED));
             }
             Key::Backspace => {
                 if let Some((_, r)) = state.pinning.as_mut() {
@@ -18992,6 +19051,7 @@ fn flood_from_cursor(
     camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
     edit: MapEdit,
     pitch: f32,
+    words: &Words,
 ) {
     let MapEdit { project, open, state } = edit;
     let Some(camera) = camera else {
@@ -19004,9 +19064,7 @@ fn flood_from_cursor(
     // or a button that does nothing: the same defect `build.rs` records as *"an arrow that answers
     // nothing at all"*, and the note names the gesture that does work.
     let Some(hit) = cursor_ground(pointer.0, cam, cam_tf) else {
-        state.status.note(
-            "a fill starts from the map: put the pointer over the ground, then press F".to_owned(),
-        );
+        state.status.note(words.text(words::FILL_NEEDS_GROUND));
         return;
     };
     // Said rather than silent: `F` with nothing armed used to be indistinguishable from `F` not being
@@ -19016,9 +19074,7 @@ fn flood_from_cursor(
         .and_then(|ix| project.library.descriptors.get(ix))
         .cloned()
     else {
-        state
-            .status
-            .note("nothing armed to fill with — pick a piece from the palette".to_owned());
+        state.status.note(words.text(words::FILL_NOTHING_ARMED));
         return;
     };
     // **The brush, the facing and the tip are the key's; the flood is the operation's.** One
