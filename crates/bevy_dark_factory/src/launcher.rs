@@ -26,6 +26,7 @@
 //! button's skeleton with an image and two quiet lines, the accent button is [`crate::ui::submit_button`], and the navigation is
 //! three buttons, the chosen one marked [`bevy::ui::Selected`].
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use bevy::asset::RenderAssetUsages;
@@ -33,16 +34,16 @@ use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::Selected;
-use bevy_gooey::{
-    Activate, ContextMenu, ContextTarget, Role, SplitAxis, SplitFraction, SplitMin, TextHint, ToastAction, ValueChange, button, context_menu,
-    fuzzy_score, heading, label, menu_item, observe, screen, separator, split, text_input, toast, toast_alert,
-};
+use bevy_gooey::{ContextMenu, ContextTarget, ToastAction, ViewApp as _, ViewCall, ViewRoot, ViewSet, fuzzy_score, toast, toast_alert};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::chrome_files::{self, ChromeFiles, ChromeOutcome, ChromeVerdict, ChromeVerdicts};
 use crate::picker::{PickFor, PickRequest, Picked};
 use crate::recent::{self, Listed, Recent, RecentProjects};
 use crate::screen::Screen;
-use crate::ui::submit_button;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 
 /// The binary's name, as the copied command line spells it.
@@ -160,14 +161,6 @@ pub enum HomeTab {
 
 impl HomeTab {
     pub const ALL: [HomeTab; 3] = [HomeTab::Projects, HomeTab::Learn, HomeTab::WhatsNew];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            HomeTab::Projects => "Projects",
-            HomeTab::Learn => "Learn",
-            HomeTab::WhatsNew => "What's new",
-        }
-    }
 }
 
 /// **What the Projects home is showing.** Rebuilt every time the screen is entered.
@@ -193,8 +186,6 @@ pub struct Launcher {
     pub new_project_asked: bool,
     /// Create or Cancel was pressed on that form; `new_project.rs` takes it down and clears this.
     pub new_project_done: bool,
-    /// The cards are out of date (a project was removed or located): the next frame draws them again.
-    pub dirty: bool,
 }
 
 /// **Take the tour was pressed**: the example is being opened so the editor can offer its tour. The editor takes this on entering.
@@ -322,7 +313,7 @@ const GUIDE_FILE: &str = "getting-started.md";
 pub const CHANGELOG_URL: &str = "https://github.com/dark-incorporated/bevy_dark_factory/blob/main/CHANGELOG.md";
 
 /// The sidebar's width, in logical pixels.
-const SIDEBAR_PX: f32 = 240.0;
+pub(crate) const SIDEBAR_PX: f32 = 240.0;
 /// **The sidebar's content width**: its width less the panel inset (`STEP_PAD`) it pads every side by.
 ///
 /// The splash is drawn into the sidebar's padded content box, so a width taken from [`SIDEBAR_PX`]
@@ -334,17 +325,16 @@ fn sidebar_content_w() -> f32 {
     SIDEBAR_PX - 2.0 * crate::chrome::space(crate::chrome::STEP_PAD)
 }
 /// The splash in the sidebar: the art is 256 x 80, drawn at the sidebar's content width.
-fn sidebar_splash() -> Vec2 {
+pub(crate) fn sidebar_splash() -> Vec2 {
     let width = sidebar_content_w();
     Vec2::new(width, width * 80.0 / 256.0)
 }
 /// The least the page beside the sidebar may be.
-const PAGE_MIN_PX: f32 = 480.0;
+pub(crate) const PAGE_MIN_PX: f32 = 480.0;
 /// The welcome card's splash is drawn at this many logical pixels per art pixel.
-const WELCOME_SPLASH_SCALE: f32 = 2.0;
-/// A project card's width, and the picture's size inside it.
-const CARD_PX: f32 = 184.0;
-const THUMB: Vec2 = Vec2::new(160.0, 90.0);
+pub(crate) const WELCOME_SPLASH_SCALE: f32 = 2.0;
+/// The picture's size inside a card; the card's own width is the sheet's `.launcher-home-card`.
+pub(crate) const THUMB: Vec2 = Vec2::new(160.0, 90.0);
 /// The longest a folder is shown before its middle is cut.
 const FOLDER_CHARS: usize = 24;
 /// The mark of a cut.
@@ -395,13 +385,9 @@ pub struct SidebarRoot;
 #[derive(Component)]
 pub struct HomePage(pub HomeTab);
 
-/// The body of the Projects page: the welcome or the grid, drawn again when the cards change.
-#[derive(Component)]
-struct ProjectsBody;
-
 /// The scrolling box the cards stand in.
 #[derive(Component)]
-struct ProjectGrid;
+pub(crate) struct ProjectGrid;
 
 /// A sidebar row.
 #[derive(Component)]
@@ -409,31 +395,33 @@ pub struct NavTab(pub HomeTab);
 
 /// The shared menu every card names.
 #[derive(Component)]
-struct CardMenu;
+pub(crate) struct CardMenu;
 
 /// A project's card. `key` is what the filter reads: its name and its folder.
-#[derive(Component)]
+#[derive(Component, Deserialize)]
 pub struct ProjectCard {
     pub path: PathBuf,
 }
 
 /// The card of a project whose folder is gone: it does not open, and offers Locate… and Remove.
-#[derive(Component)]
+#[derive(Component, Deserialize)]
 pub struct MissingCard {
     pub path: PathBuf,
 }
 
 
-/// "3 days ago", for a time in seconds since the epoch.
-pub fn ago(then: u64, now: u64) -> String {
+/// **"3 days ago", for a time in seconds since the epoch**, in the home's words: a plural is one word of two forms (`launcher.ago.one`, `launcher.ago.other`), chosen by the count, so
+/// a language with another rule says it in its own file.
+pub fn ago(words: &Words, then: u64, now: u64) -> String {
     let secs = now.saturating_sub(then);
     let (n, unit) = match secs {
-        0..=59 => return "just now".to_owned(),
-        60..=3599 => (secs / 60, "minute"),
-        3600..=86_399 => (secs / 3600, "hour"),
-        _ => (secs / 86_400, "day"),
+        0..=59 => return words.text(JUST_NOW).to_owned(),
+        60..=3599 => (secs / 60, UNIT_MINUTE),
+        3600..=86_399 => (secs / 3600, UNIT_HOUR),
+        _ => (secs / 86_400, UNIT_DAY),
     };
-    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+    let count = n.to_string();
+    words.format(if n == 1 { AGO_ONE } else { AGO_OTHER }, &[("count", count.as_str()), ("unit", words.text(unit))])
 }
 
 /// A project's name: its folder's last word.
@@ -446,6 +434,7 @@ pub struct LauncherPlugin;
 impl Plugin for LauncherPlugin {
     fn build(&self, app: &mut App) {
         chrome_files::ensure(app);
+        ensure_the_view(app);
         app.add_plugins((crate::new_project::NewProjectPlugin, crate::picker::PickerPlugin, crate::project_page::ProjectPagePlugin))
             .add_message::<OpenRequest>()
             .add_message::<OpenMapRequest>()
@@ -453,21 +442,35 @@ impl Plugin for LauncherPlugin {
             // **`PreUpdate` for a file that changes**; the home's and the page's `OnEnter` follow it first (see [`follow_the_splash`]).
             .add_systems(PreUpdate, follow_the_splash)
             .init_resource::<ProjectPictures>()
+            .init_resource::<HomePictures>()
             .init_resource::<Launcher>()
             .add_observer(on_toast_action)
-            .add_systems(Update, (paint_the_quiet_lines, follow_the_updater))
-            .add_systems(OnEnter(Screen::Launcher), (follow_the_splash, build_launcher, fill_the_home).chain())
+            .add_systems(Update, paint_the_quiet_lines)
+            .add_systems(OnEnter(Screen::Launcher), (follow_the_splash, build_launcher).chain())
+            // **The home is views, mounted from `Update`** (HC-23, #790): a root spawned while `ViewDefs` is empty is refused and never built, and an `OnEnter` of a stepped
+            // editor runs before any view is read. So the spawn only says what to mount, and these put the roots down after the views are read.
+            .add_systems(Update, (mount_the_shell, mount_the_home).chain().after(crate::view_host::sync_views).before(ViewSet::Bind))
+            .add_systems(Update, (move_into_the_content, hide_the_divider, give_the_cards_their_menu, attach_the_pictures).chain().after(ViewSet::Bind).run_if(on_the_home_or_the_page))
+            // The sidebar marks its page on the home and on the project page, which stands in the same shell.
+            .add_systems(Update, show_the_tab.before(bevy_gooey::GooeySystems::Style).run_if(on_the_home_or_the_page))
             .add_systems(
                 Update,
-                (hide_the_divider, say_the_startup_notices, open_requested, on_picked, say_the_problem, redraw_the_cards, apply_filter, show_the_tab.before(bevy_gooey::GooeySystems::Style), mark_the_focus)
-                    .chain()
-                    .run_if(in_state(Screen::Launcher)),
+                (say_the_startup_notices, open_requested, on_picked, say_the_problem, apply_filter, mark_the_focus).chain().run_if(in_state(Screen::Launcher)),
             );
     }
 }
 
+/// **Is the shell on screen**, as the home or as the screen of a project's page?
+fn on_the_home_or_the_page(screen: Option<Res<State<Screen>>>) -> bool {
+    matches!(screen.as_deref().map(State::get), Some(Screen::Launcher | Screen::Project))
+}
+
+/// The sidebar's version line, which the updater's answer moves.
+#[derive(Component)]
+pub struct VersionLine;
+
 /// The sidebar is not a thing to resize, so its divider is not drawn and not reachable.
-pub(crate) fn hide_the_divider(mut dividers: Query<&mut Node, With<bevy_gooey::SplitDivider>>) {
+fn hide_the_divider(mut dividers: Query<&mut Node, With<bevy_gooey::SplitDivider>>) {
     for mut node in &mut dividers {
         if node.display != Display::None {
             node.display = Display::None;
@@ -516,11 +519,6 @@ pub(crate) fn shown_folder(path: &Path) -> String {
     middle_ellipsis(&full, FOLDER_CHARS)
 }
 
-/// A quiet line under a name: the skin's muted ink ([`quiet_ink`], painted by [`paint_the_quiet_lines`]).
-pub(crate) fn quiet(text: impl Into<String>) -> impl Bundle {
-    (Text::new(text), crate::chrome::typed(crate::chrome::text::LABEL), TextColor(crate::chrome::ink().label), Quiet)
-}
-
 /// A line of muted words (a card's folder, a count).
 #[derive(Component)]
 pub struct Quiet;
@@ -539,56 +537,6 @@ fn paint_the_quiet_lines(skin: Option<Res<bevy_gooey::GooeySkin>>, mut lines: Qu
     for mut line in &mut lines {
         line.set_if_neq(TextColor(ink));
     }
-}
-
-/// A card that is a button (#260): gooey's button box in a column, a card wide. The padding is the button skin's (a card was always padded by it: the 12 px its raw node asked for
-/// was overwritten, measured 9 x 3.6 px), and a button's role writes a gap along its row only, so a card's lines stand `STEP_TIGHT` apart by a bottom margin on each line above
-/// the last ([`card_line`]).
-pub(crate) fn card_button() -> impl Bundle {
-    (
-        bevy_gooey::button_box(),
-        bevy_gooey::RowLayout { direction: Some(FlexDirection::Column), align: Some(AlignItems::Stretch), ..default() },
-        bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(CARD_PX)), ..default() },
-    )
-}
-
-/// The room a card's line leaves before the next one (what `row_gap` was when the card was a raw column).
-pub(crate) fn card_line() -> bevy_gooey::Spacing {
-    crate::chrome::spacing(crate::chrome::margin_bottom(crate::chrome::STEP_TIGHT))
-}
-
-/// A card's box on a card that is not a button (G-87): a sized column a card wide, its inset and its lines' gap the sheet's `.launcher-card`. A
-/// `Role::Card` writes only a colour, so the box is gooey's `sized` and the caller `.insert(Role::Card)`s over its role (a bundle cannot carry two).
-pub(crate) fn card_layout() -> impl Bundle {
-    (
-        bevy_gooey::sized(bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(CARD_PX)), ..default() }),
-        bevy_gooey::RowLayout { direction: Some(FlexDirection::Column), ..default() },
-        bevy_gooey::StyleClass::of("launcher-card"),
-    )
-}
-
-/// **The picture's box inside a card**: gooey's `image_box`, so it holds its room while the picture loads. A cropped picture is `.insert(picture)`ed over it:
-/// `project_picture` chose the middle band that fits the box and put it on the `ImageNode`'s `rect`, and `image_box` alone would draw the whole image squeezed
-/// into the box.
-pub(crate) fn thumb_box(image: Handle<Image>) -> impl Bundle {
-    (
-        bevy_gooey::image_box(image, THUMB),
-        // **A picture is as wide as the card it stands in, and never wider** (#515). gooey's
-        // `image_box` is a fixed size with `flex_shrink: 0.0` — right for a dialog, wrong for a card
-        // a wrapping row can narrow: measured at the capture's window (2176 x 1406, `ui_scale` 2.4,
-        // the page's panel 381 physical px), the card came out **282 px** wide and the picture
-        // **384**, so the picture was drawn to `x=550` — **126 px past the card's right edge 424**.
-        //
-        // `max_width: 100%` caps the box at the card's content width, and `height: Auto` lets
-        // Bevy's image measure give the height back at the picture's own shape, so the 16:9 band
-        // `project_picture` cropped is drawn 16:9 rather than stretched. Measured on the same
-        // window after this: the box is **236 x 133**, ending at `x=402` inside the card.
-        bevy_gooey::Sizing {
-            max_width: Some(bevy_gooey::Extent::Percent(100.0)),
-            height: Some(bevy_gooey::Extent::Auto),
-            ..default()
-        },
-    )
 }
 
 /// **Keep the splash the chrome file's** (HC-17, #784): decode `assets/ui/splash.png` into [`SplashArt`], and when the file changes
@@ -650,6 +598,7 @@ fn build_launcher(
     recents: Option<Res<RecentProjects>>,
     changelog: Option<Res<ChangelogText>>,
     before: Res<Launcher>,
+    mut pictures: ResMut<HomePictures>,
 ) {
     let (stored, problem) = match recents.as_deref().map(|r| Recent::load(&r.0)) {
         Some(Ok(r)) => (Some(r), None),
@@ -663,357 +612,425 @@ fn build_launcher(
     // The page the sidebar was on is kept: the project page's sidebar sends a person here to a page, and the editor's File → New
     // project… to the form on it.
     commands.insert_resource(Launcher { rows, problem, example: example_project(), news: for_you(text), whats_new, newest, tab: before.tab, new_project_asked: before.new_project_asked, ..default() });
+    // Each visit looks at the pictures again: a portrait baked since, a still that has arrived.
+    *pictures = HomePictures::default();
     spawn_shell(&mut commands, Screen::Launcher);
 }
 
-/// **The window the home and the project page share**: a split of a fixed sidebar and a page, with the terminal docked across the
-/// bottom (#314). `SplitMin` holds the sidebar at its width and the divider is not drawn ([`hide_the_divider`]): the sidebar is not a
-/// thing to resize. Everything on `screen` is despawned when it is left; the terminal's shells are not (`terminal::Terminal`).
+/// **The window the home and the project page share**: the root the shell's view (`launcher.yaml`) is mounted on, with the terminal docked across the bottom (#314).
+/// Everything on `screen` is despawned when it is left; the terminal's shells are not (`terminal::Terminal`). The root says only that it waits for its view
+/// ([`ShellPending`]): [`mount_the_shell`] puts the view on it once the views are read.
 pub(crate) fn spawn_shell(commands: &mut Commands, screen_of: Screen) -> Entity {
     commands
-        .spawn((screen(), DespawnOnExit(screen_of), LauncherRoot, Name::new("projects home")))
+        .spawn((
+            crate::view_widgets::home::shell_mount(),
+            DespawnOnExit(screen_of),
+            LauncherRoot,
+            ShellPending,
+            Name::new("projects home"),
+            crate::terminal_pane::TerminalDock,
+        ))
+        // `screen()` carries a `Pickable` of its own, which the home narrows: a bundle cannot carry two.
         .insert(Pickable::default())
-        .with_children(|root| {
-            root.spawn((
-                split(
-                    SplitAxis::Horizontal,
-                    (page_surface(1), SidebarRoot),
-                    (page_surface(0), bevy_gooey::Sizing { min_height: Some(bevy_gooey::Extent::Px(0.0)), ..default() }, HomeContent),
-                ),
-                SplitFraction(0.0),
-                SplitMin::new(SIDEBAR_PX, PAGE_MIN_PX),
-            ))
-            // **The split takes what the terminal leaves**, not the whole window: gooey's split is 100% tall, and beside a docked pane that would push the pane off the
-            // bottom. A filling split (G-88): the window wide, as tall as its content asks and growing into what the pane leaves, with no least height.
-            .insert((
-                bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Percent(100.0)), height: Some(bevy_gooey::Extent::Auto), min_height: Some(bevy_gooey::Extent::Px(0.0)), ..default() },
-                bevy_gooey::TextFlow { grow: Some(1.0), ..default() },
-            ));
-        })
-        .insert(crate::terminal_pane::TerminalDock)
         .id()
 }
 
-/// **The sidebar**: the splash, the three pages, Settings, the version and the updater. On the project page a press on a page goes
-/// back to the home on that page.
-pub(crate) fn fill_sidebar(commands: &mut Commands, sidebar: Entity, launcher: &Launcher, splash: &SplashArt, updater: Option<&crate::update::Updater>) {
-    commands.entity(sidebar).with_children(|side| {
-        if let Some((handle, _)) = splash.0.as_ref() {
-            // **The box is the sidebar's content width**, not its outer width, and the height follows
-            // the art's own 256 x 80 so the picture is never stretched (`feedback-1793905798698`).
-            side.spawn((
-                bevy_gooey::image_box(handle.clone(), sidebar_splash()),
-                Name::new("sidebar splash"),
-            ));
-        }
-        for tab in HomeTab::ALL {
-            let badge = if tab == HomeTab::WhatsNew && !launcher.whats_new.is_empty() { format!(" ({})", launcher.whats_new.len()) } else { String::new() };
-            let mut nav = side.spawn((
-                button(format!("{}{badge}", tab.label())),
-                NavTab(tab),
-                observe(move |_: On<Activate>, mut launcher: ResMut<Launcher>, screen: Res<State<Screen>>, mut next: ResMut<NextState<Screen>>| {
-                    launcher.tab = tab;
-                    if *screen.get() != Screen::Launcher {
-                        next.set(Screen::Launcher);
-                    }
-                }),
-            ));
-            if tab == launcher.tab {
-                // **Selection is a shape, not a shade.** `ROW_SELECTED` (L* 25.0) against `ROW_BG`
-                // (15.9) is a few ramp steps, and in the shipped screenshot the selected tab was not
-                // tellable from its neighbours. `ui::paint_marked_buttons` gives a `Selected` button
-                // the accent rail down its leading edge (the sheet's `layout.select_rail_w`), the same vocabulary
-                // the kit's rows use — so the tab strip and a kit's list say "this one" the same way.
-                nav.insert(Selected);
-            }
-        }
-        side.spawn(bevy_gooey::spacer());
-        side.spawn((
-            button("Settings"),
-            observe(|_: On<Activate>, mut out: MessageWriter<crate::settings_screen::OpenSettings>| {
-                out.write(crate::settings_screen::OpenSettings);
-            }),
-        ));
-        // **One version line, and a button only when there is something to do** (design review,
-        // 2026-11-05). It used to be `Version 0.2.4` *and* an always-present `Up to date — v0.2.4`
-        // button: the same fact twice, the second dressed in a page tab's skin and inviting a press
-        // that does nothing. The line is drawn here; what it says, and the button under it, are
-        // [`follow_the_updater`]'s, because the launch check answers after this sidebar is built.
-        side.spawn((quiet(version_line(updater)), VersionLine));
-    });
-}
+/// The view of the shell: a fixed sidebar and the page beside it.
+const SHELL_VIEW: &str = "launcher";
+/// The view of the home's three pages, mounted in the shell's content on the Projects screen.
+const HOME_VIEW: &str = "launcher_home";
+/// The view of a card's context menu.
+const CARD_MENU_VIEW: &str = "launcher_card_menu";
 
-/// The sidebar's version line, which `follow_the_updater` keeps saying what the updater knows.
+/// **A shell root whose view is not mounted yet.**
 #[derive(Component)]
-pub struct VersionLine;
+struct ShellPending;
 
-/// **What the version line says**: the running version, and `up to date` only once a check has found
-/// nothing newer. A check still running, one that failed and a blocked updater have not found that.
-fn version_line(updater: Option<&crate::update::Updater>) -> String {
-    let version = env!("CARGO_PKG_VERSION");
-    match updater.map(|u| &u.state) {
-        Some(crate::update::UpdateState::UpToDate) => format!("v{version} · up to date"),
-        _ => format!("v{version}"),
+/// **Put the shell's view on each root that waits for it**, and on the home the card menu's overlay beside it. Run after the views are read (`view_host::sync_views`) and
+/// before they are bound, as the project page's mounts are (C4); the menu stands under the window's root, where the hand-built one did, and takes no room.
+fn mount_the_shell(mut commands: Commands, shells: Query<Entity, With<ShellPending>>, screen: Res<State<Screen>>) {
+    for shell in &shells {
+        commands.entity(shell).remove::<ShellPending>().insert(ViewRoot { view: SHELL_VIEW.to_owned() });
+        if *screen.get() == Screen::Launcher {
+            commands.spawn((ViewRoot { view: CARD_MENU_VIEW.to_owned() }, crate::view_widgets::home::menu_mount(), ChildOf(shell)));
+        }
     }
 }
 
-/// **The sidebar says what the updater knows now, not what it knew when the sidebar was built.**
-///
-/// The launch check answers from a thread about half a second after the window opens
-/// (`update::start_the_first_check`), and the home's sidebar is built in `OnEnter(Screen::Launcher)`,
-/// before that. The sidebar used to be drawn once from the updater as it stood then: `Idle`, printed
-/// as `v0.3.4 · up to date` with no button. The answer that 0.3.5 and 0.3.6 were out never reached
-/// it, so a 0.3.4 home offered nothing (reported at the keyboard on 2026-11-06). The editor's chrome
-/// bar already follows the updater (`update::place_in_the_chrome_bar`); this is the same rule for the
-/// sidebar on both screens that draw one: one [`crate::update::UpdateButton`] after the line while
-/// [`crate::update::Updater::actionable`], none otherwise. `update::relabel` keeps its words.
-fn follow_the_updater(
-    mut commands: Commands,
-    updater: Option<Res<crate::update::Updater>>,
-    mut lines: Query<(&ChildOf, &mut Text, Ref<VersionLine>)>,
-    buttons: Query<(Entity, &ChildOf), With<crate::update::UpdateButton>>,
-    checks: Query<(Entity, &ChildOf), With<crate::update::CheckButton>>,
-    children: Query<&Children>,
-) {
-    let fresh = lines.iter().any(|(_, _, line)| line.is_added());
-    if !fresh && !updater.as_ref().is_some_and(|u| u.is_changed()) {
+/// **The home's pages, mounted under the shell's root on the frame the shell is**: a view is built the frame its root is mounted, and the content column the shell's
+/// view makes is not there until then, so the pages wait under the root and [`move_into_the_content`] takes them to the column. They are mounted again when the
+/// shell's file is saved and the column, and the pages with it, is drawn anew.
+fn mount_the_home(mut commands: Commands, homes: Query<(), With<HomeRoot>>, shells: Query<Entity, With<LauncherRoot>>, screen: Res<State<Screen>>) {
+    if *screen.get() != Screen::Launcher || !homes.is_empty() {
         return;
     }
-    let words = version_line(updater.as_deref());
-    let offer = updater.as_deref().filter(|u| u.actionable());
-    for (sidebar, mut text, _) in &mut lines {
-        if text.0 != words {
-            text.0.clone_from(&words);
-        }
-        let placed: Vec<Entity> = buttons.iter().filter(|(_, p)| p.parent() == sidebar.parent()).map(|(e, _)| e).collect();
-        let check_placed: Vec<Entity> = checks.iter().filter(|(_, p)| p.parent() == sidebar.parent()).map(|(e, _)| e).collect();
-        match offer {
-            Some(updater) if placed.is_empty() => {
-                // Above the quiet control when it is already there: the offer is the primary thing on the home.
-                let new = commands.spawn(crate::update::update_button(updater.label())).id();
-                let at = children.get(sidebar.parent()).ok().and_then(|kids| kids.iter().position(|kid| check_placed.contains(&kid)));
-                match at {
-                    Some(at) => commands.entity(sidebar.parent()).insert_children(at, &[new]),
-                    None => commands.entity(sidebar.parent()).add_child(new),
-                };
-            }
-            Some(_) => {}
-            None => {
-                for button in placed {
-                    commands.entity(button).despawn();
-                }
-            }
-        }
-        // **The quiet control is the sidebar's last row**, under the button that takes an update when there is one: the
-        // offer is the primary thing on the home and the way to look again is not.
-        match updater.as_deref().filter(|u| u.offers_a_check()) {
-            Some(updater) if check_placed.is_empty() => {
-                commands.entity(sidebar.parent()).with_child(crate::update::check_button(updater.check_label()));
-            }
-            Some(_) => {}
-            None => {
-                for button in check_placed {
-                    commands.entity(button).despawn();
-                }
-            }
-        }
+    let Ok(shell) = shells.single() else { return };
+    commands.spawn((ViewRoot { view: HOME_VIEW.to_owned() }, HomeRoot, InTheContent, ChildOf(shell)));
+}
+
+/// **The root of the home's three pages.**
+#[derive(Component)]
+struct HomeRoot;
+
+/// **A view root that stands under the shell's root until the content column exists**, then moves into it ([`move_into_the_content`]).
+#[derive(Component)]
+pub(crate) struct InTheContent;
+
+/// **Take each root that waits to the shell's content column**, the frame the column is built.
+fn move_into_the_content(mut commands: Commands, waiting: Query<Entity, With<InTheContent>>, content: Query<Entity, With<HomeContent>>) {
+    let Ok(content) = content.single() else { return };
+    for root in &waiting {
+        commands.entity(root).remove::<InTheContent>().insert(ChildOf(content));
     }
 }
 
-/// What a card or a page needs to be drawn, bundled so the builders stay within the argument budget.
-struct Art<'a> {
-    splash: Option<(Handle<Image>, Vec2)>,
-    images: &'a mut Assets<Image>,
-    /// The decoded portraits, so a redraw reuses a texture the GPU already has ([`ProjectPictures`]).
-    pictures: &'a mut ProjectPictures,
-    now: u64,
-    menu: Entity,
-}
+// ── the words ────────────────────────────────────────────────────────────────────────────────────
 
-#[allow(clippy::too_many_arguments)]
-fn fill_the_home(
-    mut commands: Commands,
-    launcher: Res<Launcher>,
-    prose: Res<crate::prose::ProseFont>,
-    splash: Res<SplashArt>,
-    updater: Option<Res<crate::update::Updater>>,
-    mut images: ResMut<Assets<Image>>,
-    mut pictures: ResMut<ProjectPictures>,
-    root: Query<Entity, With<LauncherRoot>>,
-    sidebar: Query<Entity, With<SidebarRoot>>,
-    content: Query<Entity, With<HomeContent>>,
-) {
-    let (Ok(root), Ok(sidebar), Ok(content)) = (root.single(), sidebar.single(), content.single()) else { return };
-    let menu = commands.spawn((context_menu(()), CardMenu, ChildOf(root))).id();
-    spawn_card_menu(&mut commands, menu);
+/// The words the home says from Rust, or draws through a `!Format` (which `every_word_is_drawn_somewhere` does not read): `src/words/launcher.yaml`.
+pub(crate) const FILTER_HINT: Word = Word("launcher.filter_hint");
+const TAB_NEWS_BADGED: Word = Word("launcher.tab_news_badged(count)");
+const VERSION: Word = Word("launcher.version(version)");
+const VERSION_UP_TO_DATE: Word = Word("launcher.version_up_to_date(version)");
+const OPENED: Word = Word("launcher.opened(when)");
+const COPIED: Word = Word("launcher.copied(line)");
+const CLIPBOARD_FAILED: Word = Word("launcher.clipboard_failed(error,line)");
+const NO_CLIPBOARD: Word = Word("launcher.no_clipboard");
+const JUST_NOW: Word = Word("launcher.just_now");
+const AGO_ONE: Word = Word("launcher.ago.one(count,unit)");
+const AGO_OTHER: Word = Word("launcher.ago.other(count,unit)");
+const UNIT_MINUTE: Word = Word("launcher.unit_minute");
+const UNIT_HOUR: Word = Word("launcher.unit_hour");
+const UNIT_DAY: Word = Word("launcher.unit_day");
 
-    fill_sidebar(&mut commands, sidebar, &launcher, &splash, updater.as_deref());
-
-    let mut art = Art { splash: splash.0.clone(), images: &mut images, pictures: &mut pictures, now: recent::now(), menu };
-    commands.entity(content).with_children(|content| {
-        content.spawn(bevy_gooey::fill_region()).with_children(|pages| {
-            pages
-                .spawn(((bevy_gooey::fill_region_with(0.0), crate::chrome::Gap::Group.class()), bevy_gooey::Shown(true), HomePage(HomeTab::Projects)))
-                .with_children(|page| {
-                    page.spawn(((bevy_gooey::fill_region_with(0.0), crate::chrome::Gap::Group.class()), ProjectsBody))
-                        .with_children(|body| projects_body(body, &launcher, &mut art));
-                });
-            pages
-                .spawn(((bevy_gooey::column(0.0), crate::chrome::Gap::Group.class()), bevy_gooey::Shown(false), HomePage(HomeTab::Learn)))
-                .with_children(|page| learn_page(page, &launcher, &prose));
-            pages
-                .spawn(((bevy_gooey::fill_region_with(0.0), crate::chrome::Gap::Row.class()), bevy_gooey::Shown(false), HomePage(HomeTab::WhatsNew)))
-                .with_children(|page| {
-                    // FOLLOW-OK: the entries are focusable buttons in a column, not a list with a
-                    // highlight of its own — gooey's focus navigation scrolls a focused entry into
-                    // view and the wheel scrolls the rest, which is what `ProjectGrid` beside this
-                    // page relies on for the same reason. There is no selection here for anything to
-                    // follow: the page exists so its rows can be read to the end, which is the
-                    // capture's complaint (`feedback-1793905912313`).
-                    //
-                    // **The page scrolls, the way the Projects grid does.** Ten entries with their
-                    // pictures are taller than the box a 1280 x 703 window leaves, and before this
-                    // the rows below the third were drawn past the window with nothing to bring them
-                    // in. `scroll_list` is gooey's viewport plus its bar, and the bar shows itself
-                    // only when there is somewhere to go.
-                    crate::chrome::scroll_list(page, NewsScroll).with_children(|scroll| {
-                        scroll.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Row.class()))
-                            .with_children(|body| news_page(body, &launcher, &mut art, &prose));
-                    });
-                });
-        });
-    });
-}
-
-/// The Projects page: the welcome on a first run, else the header, the filter and the cards.
-fn projects_body(body: &mut ChildSpawnerCommands, launcher: &Launcher, art: &mut Art) {
-    if launcher.rows.is_empty() {
-        welcome(body, launcher, art);
-        return;
-    }
-    crate::chrome::gapped_row(body, Some(crate::chrome::Gap::Group), crate::chrome::NO_MARGIN, AlignItems::Center).with_children(|header| {
-        header.spawn(heading("Projects"));
-        header.spawn(bevy_gooey::spacer());
-        // The one accent button of the page: New project, or, with nothing else to start from, nothing.
-        header.spawn((submit_button("New project"), observe(|_: On<Activate>, mut launcher: ResMut<Launcher>| launcher.new_project_asked = true)));
-        header.spawn((button("Open folder…"), observe(|_: On<Activate>, mut out: MessageWriter<PickRequest>| { out.write(PickRequest(PickFor::OpenFolder)); })));
-    });
-    body.spawn((
-        text_input("", launcher.filter.clone()),
-        TextHint("Filter projects".into()),
-        observe(|change: On<ValueChange<String>>, mut launcher: ResMut<Launcher>| launcher.filter = change.value.clone()),
-    ));
-    // FOLLOW-OK: the cards are a grid of focusable buttons, not a list with a highlight of its own: gooey's focus navigation
-    // scrolls a focused card into view, and the wheel scrolls the rest.
-    // **Type-select (UI-R04, #334):** the cards are a group, so typing a project's first letters moves to it, as it does in a list.
-    crate::chrome::scroll_list(body, (ProjectGrid, bevy_gooey::TypeSelectGroup)).with_children(|scroll| {
-        crate::chrome::wrapping_row(scroll, Some(crate::chrome::Gap::Group), crate::chrome::NO_MARGIN, AlignItems::Stretch).with_children(|grid| {
-            for row in &launcher.rows {
-                if row.missing {
-                    missing_card(grid, row);
-                } else {
-                    project_card(grid, row, art);
-                }
-            }
-        });
-    });
-}
-
-/// The first run: what this is, what it does, the one accent action, and how it works in three steps.
-///
-/// # Why it is shaped this way (design review, 2026-11-05)
-///
-/// The shipped 0.2.4 screen was a centred block whose loudest element was the splash and whose title was
-/// **the same 10 px as the sentence under it** (`chrome::text::HEADING` and `chrome::text::LABEL` are both 10), while the
-/// sidebar's own nav buttons were 13. FiraMono ships one weight, so size is the only lever a title has — and
-/// it was not being used. Four changes, each a finding:
-///
-/// - **The type was already sane, and the review's first pass said otherwise.** A whole-line band made the
-///   title and the prose look identical; a single glyph against a known baseline (`src/style/editor.yaml`'s
-///   `text_size: 11.0`) measures them at 15 and 11, and the sidebar at 11. So the title and prose stay on
-///   gooey's own `heading`/`label` builders, and the claim is withdrawn rather than "fixed" by a no-op.
-/// - **The copy says what Dark Factory is for.** The old sentence named a blueprint without defining it, and the
-///   screen never said *Bevy* — the one fact that tells a person whether their engine is supported.
-/// - **The column is a column**: 560 px, top-aligned rather than centred in 1160, so the space above the
-///   splash is a margin rather than 102 logical px of void, and the prose has a measure instead of one
-///   508-px line.
-/// - **The three steps answer "then what?"** in the space the centring left empty, and **Take the tour** —
-///   the actual onboarding, which was two clicks away under Learn — is on the screen a first-timer lands on.
-fn welcome(body: &mut ChildSpawnerCommands, launcher: &Launcher, art: &Art) {
-    body.spawn((
-        (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::FlexStart), ..default() }), crate::chrome::Gap::Group.class()),
-        bevy_gooey::Sizing { max_width: Some(bevy_gooey::Extent::Px(WELCOME_COLUMN_PX)), ..default() },
-    ))
-    .with_children(|card| {
-        if let Some((handle, size)) = art.splash.as_ref() {
-            card.spawn((
-                bevy_gooey::aspect_image(handle.clone(), size.x * WELCOME_SPLASH_SCALE, size.x / size.y),
-                Name::new("welcome splash"),
-            ));
-        }
-        card.spawn(heading("Welcome to Dark Factory"));
-        card.spawn((label(WELCOME_PITCH), TextLayout::new(Justify::Left, LineBreak::WordBoundary)));
-        crate::chrome::gapped_row(card, Some(crate::chrome::Gap::Group), crate::chrome::NO_MARGIN, AlignItems::Stretch).with_children(|actions| {
-            let example = launcher.example.is_some();
-            if example {
-                actions.spawn((submit_button("Open the example"), observe(open_the_example)));
-            }
-            let new = observe(|_: On<Activate>, mut launcher: ResMut<Launcher>| launcher.new_project_asked = true);
-            if example {
-                actions.spawn((button("New project"), new));
-            } else {
-                actions.spawn((submit_button("New project"), new));
-            }
-            actions.spawn((button("Open folder…"), observe(|_: On<Activate>, mut out: MessageWriter<PickRequest>| { out.write(PickRequest(PickFor::OpenFolder)); })));
-        });
-        card.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Row.class())).with_children(|steps| {
-            for (number, step) in WELCOME_STEPS.iter().enumerate() {
-                steps.spawn((
-                    Text::new(format!("{}. {step}", number + 1)),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                    TextColor(quiet_ink(None)),
-                    TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-                ));
-            }
-        });
-        if launcher.example.is_some() {
-            card.spawn((button("Take the tour"), observe(|activate: On<Activate>, launcher: ResMut<Launcher>, out: MessageWriter<OpenMapRequest>, plain: MessageWriter<OpenRequest>, mut commands: Commands| {
-                commands.insert_resource(TourRequested);
-                open_the_example(activate, launcher, out, plain);
-            })));
-        }
-        card.spawn(quiet("Open folder… reads an existing project. Nothing on disk changes until you save."));
-    });
-}
-
-/// **What Dark Factory is, in the sentence a first run has room for.**
-///
-/// Named: the engine and its version, the two nouns this editor actually works in (pieces, maps), the
-/// engine, and the one capability that is not in Unity, Tiled or an art tool — an agent that edits the same
-/// map, through the same operations, beside the person. The old sentence named a *blueprint* and defined
-/// nothing, and the screen never said *Bevy*.
-///
-/// **The folder's path is deliberately not here.** The first draft of this sentence named `assets/blueprint`
-/// and `no_internal_words_on_screen` refused it: a path under `assets/` is a word only the editor's makers
-/// know, and a person never types it. What they need to know is that there is **no export step**, which is
-/// the property; where the file lands is the editor's business.
-const WELCOME_PITCH: &str = "A level editor for Bevy 0.20. Put your own meshes on a map and Dark Factory \
-saves it in a form your game reads directly — no export step. An AI agent can edit the same map beside you.";
-
-/// **What happens after the first click**, which the old screen never said. Three steps, in order.
-const WELCOME_STEPS: [&str; 3] = [
-    "Open the example — it is copied to your own folder, so nothing you do is lost.",
-    "Place pieces from the library, or add your own .glb meshes.",
-    "Save the map; your game reads it directly, with nothing to export.",
+const REQUIRED_WORDS: &[Word] = &[
+    FILTER_HINT,
+    TAB_NEWS_BADGED,
+    VERSION,
+    VERSION_UP_TO_DATE,
+    OPENED,
+    COPIED,
+    CLIPBOARD_FAILED,
+    NO_CLIPBOARD,
+    JUST_NOW,
+    AGO_ONE,
+    AGO_OTHER,
+    UNIT_MINUTE,
+    UNIT_HOUR,
+    UNIT_DAY,
 ];
 
-/// The welcome column's measure, in logical px. Wide enough for the pitch on two comfortable lines,
-/// narrow enough that it reads as a column rather than as a page-wide bar — the shipped screen set one
-/// 508 px line in a 1160 px page.
-const WELCOME_COLUMN_PX: f32 = 560.0;
+// ── the pictures ─────────────────────────────────────────────────────────────────────────────────
+
+/// **The folder a thumbnail box shows the picture of**, given by the view's `mark_bind` and read by [`attach_the_pictures`].
+#[derive(Component, Deserialize)]
+pub(crate) struct ThumbOf(PathBuf);
+
+/// **The changelog still a news entry's box shows**, by its path in the repository.
+#[derive(Component, Deserialize)]
+pub(crate) struct StillOf(String);
+
+/// **What the home drew its pictures from**, kept so a card whose view node was made after the picture was (a card a filter showed, a view that was saved and
+/// respawned) still wears it, and so a redraw does not decode a PNG again. Looked at once per visit ([`build_launcher`] clears it).
+#[derive(Resource, Default)]
+pub(crate) struct HomePictures {
+    /// The picture of each project's card, or `None` when it has no portrait and the home no splash.
+    thumbs: HashMap<PathBuf, Option<ImageNode>>,
+    /// The texture of each changelog still, or `None` when this install does not hold it.
+    stills: HashMap<String, Option<Handle<Image>>>,
+}
+
+/// **Put each picture on the box the view made for it.** Run after the view is patched, so a card made this frame has its box and its folder's name; again when
+/// the pictures were drawn again.
+fn attach_the_pictures(
+    mut commands: Commands,
+    pictures: Res<HomePictures>,
+    thumbs: Query<(Entity, &ThumbOf, Option<&ImageNode>)>,
+    stills: Query<(Entity, &StillOf, Option<&ImageNode>)>,
+    fresh: Query<(), Or<(Added<ThumbOf>, Added<StillOf>)>>,
+) {
+    if !pictures.is_changed() && fresh.is_empty() {
+        return;
+    }
+    for (entity, ThumbOf(path), held) in &thumbs {
+        match (pictures.thumbs.get(path).and_then(Option::as_ref), held) {
+            (Some(picture), Some(held)) if held.image == picture.image && held.rect == picture.rect => {}
+            (Some(picture), _) => {
+                commands.entity(entity).insert(picture.clone());
+            }
+            (None, Some(_)) => {
+                commands.entity(entity).remove::<ImageNode>();
+            }
+            (None, None) => {}
+        }
+    }
+    for (entity, StillOf(rel), held) in &stills {
+        match (pictures.stills.get(rel).and_then(Option::as_ref), held) {
+            (Some(handle), Some(held)) if held.image == *handle => {}
+            (Some(handle), _) => {
+                commands.entity(entity).insert(ImageNode { image: handle.clone(), image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() });
+            }
+            (None, Some(_)) => {
+                commands.entity(entity).remove::<ImageNode>();
+            }
+            (None, None) => {}
+        }
+    }
+}
+
+/// **Give each card the context menu**, and a card made after the menu (a project a filter showed again, a card a saved view respawned) the same one.
+fn give_the_cards_their_menu(
+    mut commands: Commands,
+    menu: Query<Entity, With<CardMenu>>,
+    cards: Query<(Entity, Option<&ContextMenu>), With<ProjectCard>>,
+) {
+    let Ok(menu) = menu.single() else { return };
+    for (card, held) in &cards {
+        if held.map(|held| held.0) != Some(menu) {
+            commands.entity(card).insert(ContextMenu(menu));
+        }
+    }
+}
+
+// ── the sources ──────────────────────────────────────────────────────────────────────────────────
+
+/// **What the version line says**: the running version, and `up to date` only once a check has found nothing newer. A check still running, one that failed and a
+/// blocked updater have not found that.
+fn version_line(words: &Words, updater: Option<&crate::update::Updater>) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match updater.map(|u| &u.state) {
+        Some(crate::update::UpdateState::UpToDate) => words.format(VERSION_UP_TO_DATE, &[("version", version)]),
+        _ => words.format(VERSION, &[("version", version)]),
+    }
+}
+
+/// **`launcher_state`**: what the sidebar shows.
+///
+/// ```text
+/// { has_splash, has_news, no_news, news_count, version }
+/// ```
+///
+/// The version line says what the updater knows **now**, not what it knew when the window opened: the launch check answers about half a second after, and
+/// the line used to be drawn once, from the updater as it stood then (reported at the keyboard on 2026-11-06).
+fn shell_state(launcher: Option<Res<Launcher>>, splash: Option<Res<SplashArt>>, updater: Option<Res<crate::update::Updater>>, words: Res<Words>) -> Value {
+    let news = launcher.map_or(0, |launcher| launcher.whats_new.len());
+    json!({
+        "has_splash": splash.is_some_and(|splash| splash.0.is_some()),
+        "has_news": news > 0,
+        "no_news": news == 0,
+        "news_count": news,
+        "version": version_line(&words, updater.as_deref()),
+    })
+}
+
+/// What `launcher_home_state` says with no home open: nothing to show, and every flag its view names.
+fn no_home() -> Value {
+    json!({ "empty": true, "has_rows": false, "has_example": false, "no_example": true, "has_splash": false, "filter": "", "cards": [], "news": [], "has_news": false, "no_news": true })
+}
+
+/// **`launcher_home_state`**: what the three pages show.
+///
+/// ```text
+/// { empty, has_rows, has_example, no_example, has_splash, filter, has_news, no_news,
+///   cards: [{ key, path, card: { path }, is_project, is_missing, has_picture, name, folder, opened }],
+///   news:  [{ key, id, sentence, fresh, has_still, still }] }
+/// ```
+///
+/// A card is kept by its folder, so a redraw keeps the one the person is on. `has_picture` is whether the card has a portrait or the home a splash to crop;
+/// the picture itself is put on the box by [`attach_the_pictures`].
+#[allow(clippy::too_many_arguments)]
+fn home_state(
+    launcher: Option<Res<Launcher>>,
+    splash: Option<Res<SplashArt>>,
+    words: Res<Words>,
+    pictures: Option<ResMut<HomePictures>>,
+    images: Option<ResMut<Assets<Image>>>,
+    project_pictures: Option<ResMut<ProjectPictures>>,
+) -> Value {
+    let (Some(launcher), Some(mut pictures), Some(mut images), Some(mut project_pictures)) = (launcher, pictures, images, project_pictures) else { return no_home() };
+    let now = recent::now();
+    let splash = splash.and_then(|splash| splash.0.clone());
+    let cards: Vec<Value> = launcher
+        .rows
+        .iter()
+        .map(|row| {
+            let path = &row.project.path;
+            let key = path.to_string_lossy().into_owned();
+            if !row.missing && !pictures.thumbs.contains_key(path) {
+                let picture = project_picture(path, &mut images, splash.clone(), &mut project_pictures);
+                pictures.thumbs.insert(path.clone(), picture);
+            }
+            let has_picture = pictures.thumbs.get(path).is_some_and(Option::is_some);
+            json!({
+                "key": key, "path": key, "card": { "path": key },
+                "is_project": !row.missing, "is_missing": row.missing,
+                "has_picture": has_picture,
+                "name": name_of(path), "folder": shown_folder(path),
+                "opened": words.format(OPENED, &[("when", ago(&words, row.project.last_opened, now).as_str())]),
+            })
+        })
+        .collect();
+    let news: Vec<Value> = launcher
+        .news
+        .iter()
+        .take(NEWS_SHOWN)
+        .filter_map(|item| {
+            let sentence = item.user.clone()?;
+            let still = item.still.clone().unwrap_or_default();
+            if !still.is_empty() && !pictures.stills.contains_key(&still) {
+                let handle = still_image(&still).map(|image| images.add(image));
+                pictures.stills.insert(still.clone(), handle);
+            }
+            let has_still = pictures.stills.get(&still).is_some_and(Option::is_some);
+            Some(json!({
+                "key": item.id, "id": item.id, "sentence": sentence,
+                "fresh": launcher.whats_new.iter().any(|n| n.id == item.id),
+                "has_still": has_still, "still": still,
+            }))
+        })
+        .collect();
+    json!({
+        "empty": launcher.rows.is_empty(), "has_rows": !launcher.rows.is_empty(),
+        "has_example": launcher.example.is_some(), "no_example": launcher.example.is_none(),
+        "has_splash": splash.is_some(),
+        "filter": launcher.filter,
+        "has_news": !news.is_empty(), "no_news": news.is_empty(),
+        "cards": cards, "news": news,
+    })
+}
+
+/// **`launcher_card_menu_state`**: which of the two spellings of *Show in …* this system's file manager has.
+fn card_menu_state() -> Value {
+    json!({ "mac": cfg!(target_os = "macos"), "other": !cfg!(target_os = "macos") })
+}
+
+// ── the verbs ────────────────────────────────────────────────────────────────────────────────────
+
+/// What a verb says when the home it acts on is not open.
+const NO_HOME_OPEN: &str = "the Projects home is not open";
+
+/// The home's resource, or the refusal a verb answers with.
+fn home(launcher: Option<ResMut<Launcher>>) -> Result<ResMut<Launcher>, String> {
+    launcher.ok_or_else(|| NO_HOME_OPEN.to_owned())
+}
+
+/// **Register the home's marks, sources, verbs and words.** Added by the editor whether or not the home is, because the views are compiled with the rest and every
+/// compiled view must find its marks, sources and verbs.
+fn register_the_view(app: &mut App) {
+    app.view_data_mark::<ProjectCard>("launcher_home_card")
+        .view_data_mark::<MissingCard>("launcher_home_missing")
+        .view_data_mark::<NewsEntry>("launcher_home_news_entry")
+        .view_data_mark::<ThumbOf>("launcher_home_thumb_of")
+        .view_data_mark::<StillOf>("launcher_home_still_of");
+    app.add_view_source("launcher_state", shell_state);
+    app.add_view_source("launcher_home_state", home_state);
+    app.add_view_source("launcher_card_menu_state", card_menu_state);
+
+    app.add_view_verb("launcher_tab", |call: In<ViewCall>, launcher: Option<ResMut<Launcher>>, screen: Res<State<Screen>>, mut next: ResMut<NextState<Screen>>| {
+        let tab = match crate::project_page::text_arg(&call, "tab")?.as_str() {
+            "projects" => HomeTab::Projects,
+            "learn" => HomeTab::Learn,
+            "news" => HomeTab::WhatsNew,
+            other => return Err(format!("no page of the home is called `{other}`")),
+        };
+        home(launcher)?.tab = tab;
+        if *screen.get() != Screen::Launcher {
+            next.set(Screen::Launcher);
+        }
+        Ok(())
+    });
+    app.add_view_verb("launcher_settings", |_: In<ViewCall>, mut out: MessageWriter<crate::settings_screen::OpenSettings>| {
+        out.write(crate::settings_screen::OpenSettings);
+        Ok(())
+    });
+    app.add_view_verb("launcher_home_new_project", |_: In<ViewCall>, launcher: Option<ResMut<Launcher>>| {
+        home(launcher)?.new_project_asked = true;
+        Ok(())
+    });
+    app.add_view_verb("launcher_home_open_folder", |_: In<ViewCall>, mut out: MessageWriter<PickRequest>| {
+        out.write(PickRequest(PickFor::OpenFolder));
+        Ok(())
+    });
+    app.add_view_verb(
+        "launcher_home_open_example",
+        |_: In<ViewCall>, launcher: Option<ResMut<Launcher>>, mut out: MessageWriter<OpenMapRequest>, mut plain: MessageWriter<OpenRequest>| {
+            open_the_example(&mut *home(launcher)?, &mut out, &mut plain);
+            Ok(())
+        },
+    );
+    app.add_view_verb(
+        "launcher_home_take_tour",
+        |_: In<ViewCall>, mut commands: Commands, launcher: Option<ResMut<Launcher>>, mut out: MessageWriter<OpenMapRequest>, mut plain: MessageWriter<OpenRequest>| {
+            commands.insert_resource(TourRequested);
+            open_the_example(&mut *home(launcher)?, &mut out, &mut plain);
+            Ok(())
+        },
+    );
+    app.add_view_verb("launcher_home_filter", |call: In<ViewCall>, launcher: Option<ResMut<Launcher>>| {
+        home(launcher)?.filter = crate::project_page::value_text(&call)?;
+        Ok(())
+    });
+    // **A card opens its folder** (feedback-1794103491165, #344). It used to take two presses — the first choosing the card and only the rail saying so, the second
+    // opening it — and a person read the second press as the app having ignored the first. Opening is not destructive and the card already shrinks under the press,
+    // so one press is enough; the rail is the keyboard's ([`mark_the_focus`]).
+    app.add_view_verb("launcher_home_open_card", |call: In<ViewCall>, mut out: MessageWriter<OpenRequest>| {
+        out.write(OpenRequest(PathBuf::from(crate::project_page::text_arg(&call, "path")?)));
+        Ok(())
+    });
+    app.add_view_verb("launcher_home_locate", |call: In<ViewCall>, mut out: MessageWriter<PickRequest>| {
+        out.write(PickRequest(PickFor::Locate(PathBuf::from(crate::project_page::text_arg(&call, "path")?))));
+        Ok(())
+    });
+    app.add_view_verb("launcher_home_remove", |call: In<ViewCall>, recents: Option<Res<RecentProjects>>, launcher: Option<ResMut<Launcher>>| {
+        remove_from_list(recents.as_deref(), &mut *home(launcher)?, Path::new(&crate::project_page::text_arg(&call, "path")?));
+        Ok(())
+    });
+    app.add_view_verb("launcher_home_guide", |_: In<ViewCall>, launcher: Option<ResMut<Launcher>>| {
+        if let Err(e) = open_in_os(GUIDE_URL) {
+            home(launcher)?.problem = Some(e);
+        }
+        Ok(())
+    });
+    app.add_view_verb("launcher_home_keys", |_: In<ViewCall>, mut out: MessageWriter<crate::keymap_screen::OpenKeymap>| {
+        out.write(crate::keymap_screen::OpenKeymap);
+        Ok(())
+    });
+    app.add_view_verb("launcher_home_changelog", |_: In<ViewCall>, launcher: Option<ResMut<Launcher>>| {
+        if let Err(e) = open_in_os(CHANGELOG_URL) {
+            home(launcher)?.problem = Some(e);
+        }
+        Ok(())
+    });
+    for (id, verb) in [
+        ("launcher_card_menu_open", Verb::Open),
+        ("launcher_card_menu_show", Verb::Show),
+        ("launcher_card_menu_copy", Verb::CopyLine),
+        ("launcher_card_menu_remove", Verb::Remove),
+    ] {
+        app.add_view_verb(id, on_card_verb(verb));
+    }
+    app.require_words(REQUIRED_WORDS);
+    // The updater's controls are drawn in the sidebar (`common_*`).
+    crate::update::ensure_the_view(app);
+}
+
+/// The registration of [`register_the_view`], once, from whichever plugin comes first.
+pub struct LauncherViewPlugin;
+
+impl Plugin for LauncherViewPlugin {
+    fn build(&self, app: &mut App) {
+        register_the_view(app);
+    }
+}
+
+/// **Add [`LauncherViewPlugin`] once.**
+pub fn ensure_the_view(app: &mut App) {
+    if !app.is_plugin_added::<LauncherViewPlugin>() {
+        app.add_plugins(LauncherViewPlugin);
+    }
+}
 
 /// Opens the example project on its map: the one beside the source, the person's own copy, or the app's copy made theirs first.
-fn open_the_example(_: On<Activate>, mut launcher: ResMut<Launcher>, mut out: MessageWriter<OpenMapRequest>, mut plain: MessageWriter<OpenRequest>) {
+fn open_the_example(launcher: &mut Launcher, out: &mut MessageWriter<OpenMapRequest>, plain: &mut MessageWriter<OpenRequest>) {
     match launcher.example.clone().map(|example| example_to_open(&example)) {
         None => {}
         Some(Ok(root)) => match example_map(&root) {
@@ -1079,73 +1096,7 @@ pub(crate) fn project_picture(root: &Path, images: &mut Assets<Image>, splash: O
 }
 
 /// The scale a project card is drawn at while it is pressed: gooey's `PRESS_SCALE`, named here because the card asks for it.
-const CARD_PRESS_SCALE: f32 = 0.97;
-
-/// A page's ground (G-87): a surface step whose inset and children's gap are the sheet's `.launcher-page`, in a column (a surface writes only a colour).
-fn page_surface(level: u8) -> impl Bundle {
-    (bevy_gooey::surface(level), bevy_gooey::StyleClass::of("launcher-page"))
-}
-
-fn project_card(grid: &mut ChildSpawnerCommands, row: &Listed, art: &mut Art) {
-    let path = row.project.path.clone();
-    let picture = project_picture(&path, art.images, art.splash.clone(), art.pictures);
-    let when = format!("Opened {}", ago(row.project.last_opened, art.now));
-    grid.spawn((
-        // CHROME-OK: a card is none of chrome's three clickables, it is a gooey button's box holding a picture (bevy_gooey#41)
-        // FOCUS-DECISION-REOPENED: a card is a button like gooey's own, reached by Tab and the arrows (`button_box` is a tab stop) on a screen no editor chord routes
-        card_button(),
-        ContextMenu(art.menu),
-        ProjectCard { path: path.clone() },
-        // **A card is drawn a little smaller under the press** (UI-R04, #334), as gooey's own card cells are: a card here is a button
-        // holding a picture, not gooey's `CardCell`, so it asks for the scale itself.
-        bevy_gooey::PressScale(CARD_PRESS_SCALE),
-        observe(on_card),
-    ))
-    .with_children(|card| {
-        if let Some(picture) = picture {
-            card.spawn(thumb_box(picture.image.clone())).insert((picture, card_line()));
-        }
-        card.spawn((Text::new(name_of(&path)), Role::ButtonText, card_line(), Pickable::IGNORE));
-        card.spawn((quiet(shown_folder(&path)), Role::Sized, card_line(), Pickable::IGNORE));
-        card.spawn((quiet(when), Pickable::IGNORE));
-    });
-}
-
-fn missing_card(grid: &mut ChildSpawnerCommands, row: &Listed) {
-    let path = row.project.path.clone();
-    grid.spawn((card_layout(), MissingCard { path: path.clone() }))
-    .insert(Role::Card)
-    .with_children(|card| {
-        card.spawn(quiet(name_of(&path)));
-        card.spawn(label("Folder not found"));
-        card.spawn(quiet(shown_folder(&path)));
-        crate::chrome::gapped_row(card, Some(crate::chrome::Gap::Row), crate::chrome::NO_MARGIN, AlignItems::Stretch).with_children(|actions| {
-            let locate = path.clone();
-            actions.spawn((button("Locate…"), observe(move |_: On<Activate>, mut out: MessageWriter<PickRequest>| { out.write(PickRequest(PickFor::Locate(locate.clone()))); })));
-            let gone = path.clone();
-            actions.spawn((
-                button("Remove"),
-                observe(move |_: On<Activate>, recents: Option<Res<RecentProjects>>, mut launcher: ResMut<Launcher>| remove_from_list(recents.as_deref(), &mut launcher, &gone)),
-            ));
-        });
-    });
-}
-
-/// A card was activated: **it opens that folder** (feedback-1794103491165, #344).
-///
-/// It used to take two presses — the first choosing the card and only the rail saying so, the second
-/// opening it — and a person read the second press as the app having ignored the first. Every other
-/// control on the home (`New project`, `Open folder…`, `Open the example`, `Take the tour`) acts on one
-/// press, and so did a card pressed from the keyboard, which is what says the two-press step was never
-/// a design: it was an invisible mode. Opening is not destructive and the card already shrinks under
-/// the press, so one press is enough.
-///
-/// **The rail is the keyboard's** ([`mark_the_focus`]): it marks the card with input focus or the
-/// pointer, which is a fact about the screen rather than a place a click is remembered.
-fn on_card(activate: On<Activate>, cards: Query<&ProjectCard>, mut out: MessageWriter<OpenRequest>) {
-    let Ok(card) = cards.get(activate.entity) else { return };
-    out.write(OpenRequest(card.path.clone()));
-}
+pub(crate) const CARD_PRESS_SCALE: f32 = 0.97;
 
 /// Takes `path` out of the recent list (the folder is untouched) and draws the cards again.
 fn remove_from_list(recents: Option<&RecentProjects>, launcher: &mut Launcher, path: &Path) {
@@ -1153,10 +1104,7 @@ fn remove_from_list(recents: Option<&RecentProjects>, launcher: &mut Launcher, p
         r.remove(path);
         Ok(())
     }) {
-        Ok(rows) => {
-            launcher.rows = rows;
-            launcher.dirty = true;
-        }
+        Ok(rows) => launcher.rows = rows,
         Err(e) => launcher.problem = Some(e),
     }
 }
@@ -1179,43 +1127,33 @@ enum Verb {
     Remove,
 }
 
-/// "Show in Finder" on a Mac, "Show in Files" elsewhere.
-const SHOW: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in Files" };
-
-fn spawn_card_menu(commands: &mut Commands, menu: Entity) {
-    for (label, verb) in [("Open", Verb::Open), (SHOW, Verb::Show), ("Copy command line", Verb::CopyLine), ("Remove from list", Verb::Remove)] {
-        if matches!(verb, Verb::Remove) {
-            commands.spawn((separator(), ChildOf(menu)));
-        }
-        commands.spawn((menu_item(label), ChildOf(menu))).observe(on_card_verb(verb));
-    }
-}
-
+/// **A card menu's row**: its card is the one the menu was opened for (the context target), as a map card's menu row finds its card.
 #[allow(clippy::type_complexity)]
 fn on_card_verb(
     verb: Verb,
-) -> impl FnMut(On<Activate>, Query<&ChildOf>, Query<&ContextTarget>, Query<&ProjectCard>, Option<Res<RecentProjects>>, Option<Res<ClipboardOff>>, ResMut<Launcher>, MessageWriter<OpenRequest>, Commands) {
-    move |activate, parents, targets, cards, recents, off, mut launcher, mut out, mut commands| {
-        let Some(card) = ContextTarget::of(activate.entity, &parents, &targets).and_then(|e| cards.get(e).ok()) else { return };
+) -> impl FnMut(In<ViewCall>, Query<&ChildOf>, Query<&ContextTarget>, Query<&ProjectCard>, Option<Res<RecentProjects>>, Option<Res<ClipboardOff>>, Option<ResMut<Launcher>>, MessageWriter<OpenRequest>, Commands, Res<Words>) -> Result<(), String> {
+    move |call, parents, targets, cards, recents, off, launcher, mut out, mut commands, words| {
+        let Some(card) = ContextTarget::of(call.node, &parents, &targets).and_then(|e| cards.get(e).ok()) else { return Ok(()) };
         match verb {
             Verb::Open => {
                 out.write(OpenRequest(card.path.clone()));
             }
             Verb::Show => {
                 if let Err(e) = open_in_os(&card.path.to_string_lossy()) {
-                    launcher.problem = Some(e);
+                    home(launcher)?.problem = Some(e);
                 }
             }
             Verb::CopyLine => {
                 let line = command_line(&card.path, None, None);
-                let copied = if off.is_some() { Err("no clipboard in this run".to_owned()) } else { copy_to_clipboard(&line) };
+                let copied = if off.is_some() { Err(words.text(NO_CLIPBOARD).to_owned()) } else { copy_to_clipboard(&line) };
                 match copied {
-                    Ok(()) => commands.spawn(toast(format!("Copied: {line}"))),
-                    Err(e) => commands.spawn(toast_alert(format!("The clipboard did not take it ({e}). The line is: {line}")).sticky()),
+                    Ok(()) => commands.spawn(toast(words.format(COPIED, &[("line", line.as_str())]))),
+                    Err(e) => commands.spawn(toast_alert(words.format(CLIPBOARD_FAILED, &[("error", e.as_str()), ("line", line.as_str())])).sticky()),
                 };
             }
-            Verb::Remove => remove_from_list(recents.as_deref(), &mut launcher, &card.path),
+            Verb::Remove => remove_from_list(recents.as_deref(), &mut *home(launcher)?, &card.path),
         }
+        Ok(())
     }
 }
 
@@ -1239,33 +1177,6 @@ pub fn open_in_os(target: &str) -> Result<(), String> {
 /// Puts `text` on the OS clipboard, as `notice.rs`'s Cmd+C does.
 fn copy_to_clipboard(text: &str) -> Result<(), String> {
     arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).map_err(|e| e.to_string())
-}
-
-/// The Learn page: the tour, the example, the written guide and the keys.
-fn learn_page(page: &mut ChildSpawnerCommands, launcher: &Launcher, prose: &crate::prose::ProseFont) {
-    page.spawn(heading("Learn"));
-    let example = launcher.example.is_some();
-    page.spawn((
-        label("Start with a two-minute tour of the example, or read the guide."),
-        crate::prose::Prose,
-        crate::prose::face(prose),
-    ));
-    if example {
-        page.spawn((
-            button("Take the tour"),
-            observe(|activate: On<Activate>, mut commands: Commands, launcher: ResMut<Launcher>, out: MessageWriter<OpenMapRequest>, plain: MessageWriter<OpenRequest>| {
-                commands.insert_resource(TourRequested);
-                open_the_example(activate, launcher, out, plain);
-            }),
-        ));
-        page.spawn((button("Open the example"), observe(open_the_example)));
-    }
-    page.spawn((button("Getting started guide"), observe(|_: On<Activate>, mut launcher: ResMut<Launcher>| {
-        if let Err(e) = open_in_os(GUIDE_URL) {
-            launcher.problem = Some(e);
-        }
-    })));
-    page.spawn((button("Keyboard shortcuts"), observe(|_: On<Activate>, mut out: MessageWriter<crate::keymap_screen::OpenKeymap>| { out.write(crate::keymap_screen::OpenKeymap); })));
 }
 
 /// How many entries the What's new page lists; the rest are one press away on "See every change".
@@ -1294,60 +1205,8 @@ fn still_image(rel: &str) -> Option<Image> {
     Image::from_buffer(&bytes, ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::Default, RenderAssetUsages::default()).ok()
 }
 
-/// The What's new page: every change worth telling a person about, in a sentence and with the picture of its clip. A press opens the
-/// changelog on GitHub. The ones added since a project was last opened here are marked, and counted on the sidebar.
-fn news_page(page: &mut ChildSpawnerCommands, launcher: &Launcher, art: &mut Art, prose: &crate::prose::ProseFont) {
-    page.spawn(heading("What's new"));
-    if launcher.news.is_empty() {
-        page.spawn((label("Nothing to tell you about yet."), crate::prose::Prose, crate::prose::face(prose)));
-    }
-    for item in launcher.news.iter().take(NEWS_SHOWN) {
-        let Some(sentence) = item.user.clone() else { continue };
-        let fresh = launcher.whats_new.iter().any(|n| n.id == item.id);
-        let picture = item.still.as_deref().and_then(still_image).map(|image| art.images.add(image));
-        page.spawn((
-            // CHROME-OK: an entry is none of chrome's three clickables, it is a gooey button's box holding a picture (bevy_gooey#41): the button's skin pads it and puts its half gap between
-            // its parts, as it did the raw node (the 16 px gap and 12 px padding the node asked for were overwritten).
-            bevy_gooey::button_box(),
-            bevy_gooey::RowLayout { align: Some(AlignItems::Center), ..default() },
-            NewsEntry(item.id.clone()),
-            observe(|_: On<Activate>, mut launcher: ResMut<Launcher>| {
-                if let Err(e) = open_in_os(CHANGELOG_URL) {
-                    launcher.problem = Some(e);
-                }
-            }),
-        ))
-        .with_children(|entry| {
-            if let Some(handle) = picture {
-                entry.spawn(thumb_box(handle));
-            }
-            // **The prose keeps a measure, and it has the room to.** `flex_shrink` alone let the column
-            // take whatever the window gave it — 118 characters a line at the capture's own width —
-            // so it is bounded to `NEWS_MEASURE_PX` and the row's leftover is margin
-            // (`feedback-1793905698793`).
-            entry.spawn((
-                (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(1.0), ..default() }), crate::chrome::Gap::Tight.class()),
-                bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(NEWS_MEASURE_PX)), max_width: Some(bevy_gooey::Extent::Px(NEWS_MEASURE_PX)), ..default() },
-            ))
-            .with_children(|words| {
-                if fresh {
-                    words.spawn((Text::new("New"), Role::Label, Pickable::IGNORE));
-                }
-                // **Prose** (#469): a sentence is read, so it is drawn in the proportional face through its own `TextFace`, which gooey
-                // honours where it writes the role's face; its ink still follows the entry's button state (#559).
-                words.spawn((Text::new(sentence), Role::ButtonText, Pickable::IGNORE, crate::prose::Prose, crate::prose::face(prose)));
-            });
-        });
-    }
-    page.spawn((button("See every change"), observe(|_: On<Activate>, mut launcher: ResMut<Launcher>| {
-        if let Err(e) = open_in_os(CHANGELOG_URL) {
-            launcher.problem = Some(e);
-        }
-    })));
-}
-
 /// A What's new entry, by the changelog id it came from.
-#[derive(Component)]
+#[derive(Component, Deserialize)]
 pub struct NewsEntry(pub String);
 
 /// **The What's new page's scroll area** (`feedback-1793905912313`): the viewport `chrome::scroll_list`
@@ -1415,10 +1274,7 @@ fn on_picked(mut picked: MessageReader<Picked>, recents: Option<Res<RecentProjec
                 out.write(OpenRequest(path.clone()));
             }
             PickFor::Locate(old) => match edit_recent(recents.as_deref(), |r| r.locate(old, path)) {
-                Ok(rows) => {
-                    launcher.rows = rows;
-                    launcher.dirty = true;
-                }
+                Ok(rows) => launcher.rows = rows,
                 Err(e) => launcher.problem = Some(e),
             },
             // The new-project form's Location and the editor's Add meshes… take their own answers.
@@ -1453,26 +1309,6 @@ fn say_the_problem(mut commands: Commands, launcher: Res<Launcher>, mut said: Lo
         }
         said.clone_from(&launcher.problem);
     }
-}
-
-/// Draws the Projects body again after the cards changed.
-fn redraw_the_cards(
-    mut commands: Commands,
-    mut launcher: ResMut<Launcher>,
-    splash: Res<SplashArt>,
-    mut images: ResMut<Assets<Image>>,
-    mut pictures: ResMut<ProjectPictures>,
-    body: Query<Entity, With<ProjectsBody>>,
-    menu: Query<Entity, With<CardMenu>>,
-) {
-    if !launcher.dirty {
-        return;
-    }
-    launcher.dirty = false;
-    let (Ok(body), Ok(menu)) = (body.single(), menu.single()) else { return };
-    let mut art = Art { splash: splash.0.clone(), images: &mut images, pictures: &mut pictures, now: recent::now(), menu };
-    commands.entity(body).despawn_children();
-    commands.entity(body).with_children(|body| projects_body(body, &launcher, &mut art));
 }
 
 /// Hides the cards the filter does not match, by [`fuzzy_score`] over the folder's **name first**

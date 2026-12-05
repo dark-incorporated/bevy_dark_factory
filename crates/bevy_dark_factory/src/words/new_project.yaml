@@ -1,0 +1,16 @@
+version: 1
+words:
+  title: "New project"
+  name_label: "Name"
+  name_hint: "project name"
+  folder_unnamed: "Folder: named after the project"
+  folder_named: "Folder: {folder}"
+  location_label: "Location"
+  choose: "Choose…"
+  template_label: "Template"
+  template_starter: "Starter"
+  template_empty: "Empty"
+  note_starter: "Prototype pieces you can place right away"
+  note_empty: "No pieces yet: add your own .glb meshes"
+  cancel: "Cancel"
+  create: "Create"

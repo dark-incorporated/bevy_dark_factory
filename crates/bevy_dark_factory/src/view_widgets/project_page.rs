@@ -148,7 +148,7 @@ pub fn register(r: &mut ViewRegistry) {
         .mark::<ButtonTextLine>("project_page_button_text");
     r.widget("project_page_picture", |e, _: &NoProps, _| {
         // The picture's box with no picture on it yet: `image_box` draws a handle, and the page has not said which one.
-        e.insert(crate::launcher::thumb_box(Handle::default()));
+        e.insert(super::home::thumb_box(Handle::default()));
         e.remove::<ImageNode>();
     });
     r.widget("project_page_menu", |e, _: &NoProps, _| {

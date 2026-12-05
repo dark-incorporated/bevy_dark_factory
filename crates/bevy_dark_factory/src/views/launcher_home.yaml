@@ -1,0 +1,183 @@
+version: 1
+# The Projects home's three pages (HC-23, #790), in the shell's content (`launcher.yaml`): Projects (the welcome on a first run, else the header, the
+# filter and the cards), Learn and What's new. Only the sidebar's choice is shown (`launcher::show_the_tab`). What the home holds is the resource
+# `Launcher`; the source `launcher_home_state` says what each page shows, and a card is kept by its folder so a redraw keeps the one the person is on.
+#
+# The first run is a column 560 px wide (`.launcher-home-welcome`), top-aligned rather than centred, so the space above the splash is a margin and the
+# prose has a measure (design review, 2026-11-05).
+root:
+  widget: fill_region
+  id: pages
+  children:
+    - widget: fill_region_with
+      id: projects_page
+      class: chrome-gap-group
+      mark: [launcher_page_projects]
+      props: {gap: 0.0}
+      children:
+        - widget: fill_region_with
+          id: projects_body
+          class: chrome-gap-group launcher-home-body
+          props: {gap: 0.0}
+          children:
+            - widget: column_with
+              id: welcome
+              when: launcher_home_state.empty
+              class: chrome-gap-group launcher-home-welcome
+              props: {gap: 0.0, align: FlexStart}
+              children:
+                - {widget: launcher_picture, id: welcome_splash, when: launcher_home_state.has_splash, props: {kind: welcome_splash}}
+                - {widget: heading, id: welcome_title, text: !Word launcher.welcome_title}
+                - {widget: label, id: welcome_pitch, mark: [launcher_breaks_at_words], text: !Word launcher.welcome_pitch}
+                - widget: chrome_gapped_row
+                  id: welcome_actions
+                  props: {gap: group, align: stretch}
+                  children:
+                    - {widget: button, id: example_open, when: launcher_home_state.has_example, mark: [project_page_submit], text: !Word launcher.open_example, on_press: {verb: launcher_home_open_example}}
+                    - {widget: button, id: example_new, when: launcher_home_state.has_example, text: !Word launcher.new_project, on_press: {verb: launcher_home_new_project}}
+                    - {widget: button, id: only_new, when: launcher_home_state.no_example, mark: [project_page_submit], text: !Word launcher.new_project, on_press: {verb: launcher_home_new_project}}
+                    - {widget: button, id: welcome_open_folder, text: !Word launcher.open_folder, on_press: {verb: launcher_home_open_folder}}
+                - widget: column
+                  id: steps
+                  class: chrome-gap-row
+                  props: {gap: 0.0}
+                  children:
+                    - {widget: chrome_typed, id: step_1, mark: [launcher_breaks_at_words], props: {role: label, ink: label}, text: !Word launcher.welcome_step_1}
+                    - {widget: chrome_typed, id: step_2, mark: [launcher_breaks_at_words], props: {role: label, ink: label}, text: !Word launcher.welcome_step_2}
+                    - {widget: chrome_typed, id: step_3, mark: [launcher_breaks_at_words], props: {role: label, ink: label}, text: !Word launcher.welcome_step_3}
+                - {widget: button, id: welcome_tour, when: launcher_home_state.has_example, text: !Word launcher.take_tour, on_press: {verb: launcher_home_take_tour}}
+                - {widget: chrome_typed, id: welcome_note, mark: [project_page_quiet], props: {role: label, ink: label}, text: !Word launcher.welcome_note}
+            - widget: chrome_gapped_row
+              id: header
+              when: launcher_home_state.has_rows
+              props: {gap: group, align: center}
+              children:
+                - {widget: heading, id: title, text: !Word launcher.projects_title}
+                - {widget: spacer, id: spacer}
+                # The one accent button of the page: New project.
+                - {widget: button, id: new_project, mark: [project_page_submit], text: !Word launcher.new_project, on_press: {verb: launcher_home_new_project}}
+                - {widget: button, id: open_folder, text: !Word launcher.open_folder, on_press: {verb: launcher_home_open_folder}}
+            - widget: text_input
+              id: filter
+              when: launcher_home_state.has_rows
+              text: !Glyph ""
+              props: {hint: launcher.filter_hint}
+              value: launcher_home_state.filter
+              on_change: {verb: launcher_home_filter}
+            - widget: chrome_scroll_list
+              id: grid_scroll
+              when: launcher_home_state.has_rows
+              mark: [launcher_grid]
+              children:
+                - widget: chrome_wrapping_row
+                  id: grid
+                  props: {gap: group, align: stretch}
+                  for: launcher_home_state.cards
+                  key: item.key
+                  children:
+                    # A card that opens its project: its picture, name, folder and when it was opened. It is a button like gooey's own, reached by Tab and the
+                    # arrows, and a press opens the folder (feedback-1794103491165, #344).
+                    - widget: button_box_with
+                      id: card
+                      when: item.is_project
+                      class: launcher-home-card
+                      props: {gap: 0.0, direction: Column, align: Stretch}
+                      mark: [launcher_card_press]
+                      mark_bind: {launcher_home_card: item.card}
+                      on_press: {verb: launcher_home_open_card, bind: {path: item.path}}
+                      children:
+                        - widget: launcher_picture
+                          id: picture
+                          when: item.has_picture
+                          class: launcher-home-card-line
+                          props: {kind: thumb}
+                          mark_bind: {launcher_home_thumb_of: item.path}
+                        - widget: label
+                          id: name
+                          class: launcher-home-card-line
+                          props: {role: ButtonText}
+                          mark: [project_page_no_pick]
+                          text: !Bind item.name
+                        - widget: chrome_typed
+                          id: folder
+                          class: launcher-home-card-line
+                          mark: [project_page_quiet, project_page_sized, project_page_no_pick]
+                          props: {role: label, ink: label}
+                          text: !Bind item.folder
+                        - widget: chrome_typed
+                          id: opened
+                          mark: [project_page_quiet, project_page_no_pick]
+                          props: {role: label, ink: label}
+                          text: !Format {word: launcher.opened, args: {when: item.opened}}
+                    # A project whose folder is gone does not open, and offers Locate… and Remove.
+                    - widget: sized
+                      id: missing
+                      when: item.is_missing
+                      class: launcher-home-card-plain
+                      mark: [project_page_card_box]
+                      mark_bind: {launcher_home_missing: item.card}
+                      children:
+                        - {widget: chrome_typed, id: missing_name, mark: [project_page_quiet], props: {role: label, ink: label}, text: !Bind item.name}
+                        - {widget: label, id: missing_label, text: !Word launcher.folder_missing}
+                        - {widget: chrome_typed, id: missing_folder, mark: [project_page_quiet], props: {role: label, ink: label}, text: !Bind item.folder}
+                        - widget: chrome_gapped_row
+                          id: missing_actions
+                          props: {gap: row, align: stretch}
+                          children:
+                            - {widget: button, id: locate, text: !Word launcher.locate, on_press: {verb: launcher_home_locate, bind: {path: item.path}}}
+                            - {widget: button, id: forget, text: !Word launcher.remove, on_press: {verb: launcher_home_remove, bind: {path: item.path}}}
+    - widget: column_with
+      id: learn_page
+      class: chrome-gap-group
+      mark: [launcher_page_learn]
+      props: {gap: 0.0}
+      children:
+        - {widget: heading, id: learn_title, text: !Word launcher.learn_title}
+        - {widget: label, id: learn_intro, mark: [launcher_prose], text: !Word launcher.learn_intro}
+        - {widget: button, id: learn_tour, when: launcher_home_state.has_example, text: !Word launcher.take_tour, on_press: {verb: launcher_home_take_tour}}
+        - {widget: button, id: learn_example, when: launcher_home_state.has_example, text: !Word launcher.open_example, on_press: {verb: launcher_home_open_example}}
+        - {widget: button, id: learn_guide, text: !Word launcher.guide, on_press: {verb: launcher_home_guide}}
+        - {widget: button, id: learn_keys, text: !Word launcher.keys, on_press: {verb: launcher_home_keys}}
+    - widget: fill_region_with
+      id: news_page
+      class: chrome-gap-row
+      mark: [launcher_page_news]
+      props: {gap: 0.0}
+      children:
+        # The page scrolls, the way the Projects grid does: ten entries with their pictures are taller than the box a small window leaves.
+        - widget: chrome_scroll_list
+          id: news_scroll
+          mark: [launcher_news_scroll]
+          children:
+            - widget: column
+              id: news_body
+              class: chrome-gap-row
+              props: {gap: 0.0}
+              children:
+                - {widget: heading, id: news_title, text: !Word launcher.news_title}
+                - {widget: label, id: news_empty, when: launcher_home_state.no_news, mark: [launcher_prose], text: !Word launcher.news_empty}
+                - widget: column
+                  id: entries
+                  when: launcher_home_state.has_news
+                  class: chrome-gap-row
+                  props: {gap: 0.0}
+                  for: launcher_home_state.news
+                  key: item.key
+                  children:
+                    # An entry is a button's box holding a picture, and a press opens the changelog on GitHub.
+                    - widget: button_box_with
+                      id: entry
+                      props: {align: Center}
+                      mark_bind: {launcher_home_news_entry: item.id}
+                      on_press: {verb: launcher_home_changelog}
+                      children:
+                        - {widget: launcher_picture, id: still, when: item.has_still, props: {kind: thumb}, mark_bind: {launcher_home_still_of: item.still}}
+                        # The prose keeps a measure of `NEWS_MEASURE_PX`, and the row's leftover is margin (`feedback-1793905698793`).
+                        - widget: column_with
+                          id: words
+                          class: chrome-gap-tight launcher-home-measure
+                          props: {gap: 0.0, shrink: 1.0}
+                          children:
+                            - {widget: label, id: fresh, when: item.fresh, mark: [project_page_no_pick], text: !Word launcher.news_new}
+                            - {widget: label, id: sentence, props: {role: ButtonText}, mark: [project_page_no_pick, launcher_prose], text: !Bind item.sentence}
+                - {widget: button, id: news_all, text: !Word launcher.news_all, on_press: {verb: launcher_home_changelog}}

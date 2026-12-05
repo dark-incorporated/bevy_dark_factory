@@ -1,0 +1,40 @@
+version: 1
+# The shell the Projects home and the project page share (HC-23, #790): a fixed sidebar and the page beside it. The sidebar holds the splash, the three
+# pages, Settings, the version and the updater's controls; a page's own view is mounted in `content` (`launcher_home.yaml`, `project_page.yaml`). On the
+# project page a press on a page goes back to the home on that page (`launcher_tab`). The sidebar says what the updater knows now (`common_updater`),
+# not what it knew when the window opened: the launch check answers about half a second after.
+root:
+  widget: split
+  id: shell
+  mark: [launcher_split]
+  props: {axis: Horizontal}
+  children:
+    - widget: surface
+      id: sidebar
+      class: launcher-page
+      mark: [launcher_sidebar]
+      props: {level: 1}
+      children:
+        - {widget: launcher_picture, id: splash, when: launcher_state.has_splash, props: {kind: sidebar_splash}}
+        - {widget: button, id: tab_projects, mark: [launcher_tab_projects], text: !Word tab_projects, on_press: {verb: launcher_tab, with: {tab: projects}}}
+        - {widget: button, id: tab_learn, mark: [launcher_tab_learn], text: !Word tab_learn, on_press: {verb: launcher_tab, with: {tab: learn}}}
+        - {widget: button, id: tab_news, when: launcher_state.no_news, mark: [launcher_tab_news], text: !Word tab_news, on_press: {verb: launcher_tab, with: {tab: news}}}
+        - widget: button
+          id: tab_news_badged
+          when: launcher_state.has_news
+          mark: [launcher_tab_news]
+          text: !Format {word: tab_news_badged, args: {count: launcher_state.news_count}}
+          on_press: {verb: launcher_tab, with: {tab: news}}
+        - {widget: spacer, id: spacer}
+        - {widget: button, id: settings, text: !Word settings, on_press: {verb: launcher_settings}}
+        # One version line, and a button only when there is something to do (design review, 2026-11-05): the line says what the updater knows, and the
+        # button under it is the update when there is one and the way to look again otherwise.
+        - {widget: chrome_typed, id: version, mark: [project_page_quiet, launcher_version_line], props: {role: label, ink: label}, text: !Bind launcher_state.version}
+        - {widget: button, id: update, when: common_updater.offer, mark: [update_button], text: !Bind common_updater.label, on_press: {verb: common_update_activate}}
+        - {widget: button, id: check, when: common_updater.check, mark: [update_check_button], text: !Bind common_updater.check_label, on_press: {verb: common_update_check}}
+        - {widget: meter, id: bar, when: common_updater.downloading, mark: [update_bar], props: {value: 0.0, max: 0.0}}
+    - widget: surface
+      id: content
+      class: launcher-page
+      mark: [launcher_content]
+      props: {level: 0}

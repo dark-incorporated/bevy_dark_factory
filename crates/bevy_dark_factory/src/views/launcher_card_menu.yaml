@@ -1,0 +1,14 @@
+version: 1
+# A project card's context menu on the Projects home (HC-23, #790): an overlay of its own, taking no room. The cards are given it by
+# `launcher::give_the_cards_their_menu`, and a row names its card through the context target the menu was opened for.
+root:
+  widget: context_menu
+  id: menu
+  mark: [launcher_card_menu_root]
+  children:
+    - {widget: menu_item, id: open, text: !Word launcher.menu_open, on_press: {verb: launcher_card_menu_open}}
+    - {widget: menu_item, id: show_finder, when: launcher_card_menu_state.mac, text: !Word launcher.menu_show_finder, on_press: {verb: launcher_card_menu_show}}
+    - {widget: menu_item, id: show_files, when: launcher_card_menu_state.other, text: !Word launcher.menu_show_files, on_press: {verb: launcher_card_menu_show}}
+    - {widget: menu_item, id: copy, text: !Word launcher.menu_copy, on_press: {verb: launcher_card_menu_copy}}
+    - {widget: separator, id: rule}
+    - {widget: menu_item, id: remove, text: !Word launcher.menu_remove, on_press: {verb: launcher_card_menu_remove}}

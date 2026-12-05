@@ -1,0 +1,8 @@
+version: 1
+words:
+  title: "ADD A VOCABULARY TOKEN"
+  axis_line: "axis  {axis}   ← → cycles"
+  name_line: "name  {text}{caret}"
+  note_line: "note  {text}{caret}"
+  hint: "Enter on note keeps it    Esc cancels"
+  added: "added `{name}` to {axis}"

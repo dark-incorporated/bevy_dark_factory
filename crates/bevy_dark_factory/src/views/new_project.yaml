@@ -1,0 +1,59 @@
+version: 1
+# The new-project form on the Projects home (HC-23, #790): a modal over the home, one card. What the form holds is the resource `NewProjectForm`; the source
+# `new_project_state` says what each field shows and the lines under them, and the verbs write it back. Create stays dimmed for as long as
+# `new_project::check` says why it cannot (a system, not a binding: a dimmed button can still be activated by a script, and Create checks again).
+# The card is `DIALOG_CARD_TEXT_SIZES` text sizes wide, the number `launcher::DIALOG_CARD_TEXT_SIZES` names.
+root:
+  widget: dialog
+  id: dialog
+  mark: [new_project_card]
+  children:
+    - widget: sized_panel
+      id: card
+      props: {width: {Text: 36.0}}
+      children:
+        - {widget: heading, id: title, text: !Word title}
+        - widget: text_input
+          id: name
+          mark: [new_project_name_field, new_project_name_start]
+          text: !Word name_label
+          props: {hint: new_project.name_hint}
+          value: new_project_state.name
+          on_change: {verb: new_project_set_name}
+        - widget: chrome_typed
+          id: folder
+          mark: [project_page_quiet, new_project_folder_line]
+          props: {role: label, ink: label}
+          text: !Bind new_project_state.folder
+        - widget: chrome_gapped_row
+          id: place
+          props: {gap: group, align: end}
+          children:
+            - widget: text_input
+              id: location
+              mark: [new_project_location_field]
+              text: !Word location_label
+              value: new_project_state.location
+              on_change: {verb: new_project_set_location}
+            - {widget: button, id: choose, mark: [new_project_choose], text: !Word choose, on_press: {verb: new_project_choose}}
+        # The options are the templates' words, bound from the source (`new_project_state.templates`), so the dialog holds no host widget.
+        - widget: choice
+          id: template
+          mark: [new_project_template_choice]
+          text: !Word template_label
+          options: new_project_state.templates
+          value: new_project_state.template
+          on_change: {verb: new_project_set_template}
+        - widget: chrome_typed
+          id: note
+          mark: [project_page_quiet, new_project_template_note]
+          props: {role: label, ink: label}
+          text: !Bind new_project_state.note
+        - {widget: label, id: reason, mark: [new_project_reason_line], text: !Bind new_project_state.reason}
+        - widget: chrome_end_row
+          id: actions
+          props: {gap: group}
+          children:
+            - {widget: button, id: cancel, text: !Word cancel, on_press: {verb: new_project_cancel}}
+            # Return presses it from the name field (UI-R03, #333): a dialog with a text field names its main action.
+            - {widget: button, id: create, mark: [project_page_submit, new_project_create, new_project_create_is_default], text: !Word create, on_press: {verb: new_project_create}}

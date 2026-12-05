@@ -1,0 +1,19 @@
+version: 1
+# The vocabulary prompt (HC-23, #790): a centred dialog asking for a token's name and note. The keys are the editor's (`token_prompt::token_keys`), not a field's,
+# so the three lines that are the draft come from the source `token_prompt_state`, and the refusal under them is its `problem`. The scrim stands at the sheet's
+# `z.modal` and the card answers `Hovered`, both by marks, because gooey's dialog is neither.
+root:
+  widget: dialog
+  id: dialog
+  mark: [token_prompt_scrim]
+  children:
+    - widget: panel
+      id: card
+      mark: [token_prompt_card]
+      children:
+        - {widget: heading, id: title, text: !Word title}
+        - {widget: label, id: axis, text: !Bind token_prompt_state.axis}
+        - {widget: label, id: name, text: !Bind token_prompt_state.name}
+        - {widget: label, id: note, text: !Bind token_prompt_state.note}
+        - {widget: label, id: problem, text: !Bind token_prompt_state.problem}
+        - {widget: label, id: hint, text: !Word hint}

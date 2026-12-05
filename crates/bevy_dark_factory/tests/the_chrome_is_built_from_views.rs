@@ -113,8 +113,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("keymap_screen.rs", 18),
     // HC-32
     ("labels.rs", 6),
-    // HC-23
-    ("launcher.rs", 54),
     // HC-36
     ("layout_arrangements.rs", 4),
     // HC-32
@@ -129,8 +127,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("marks.rs", 1),
     // HC-27
     ("menu_bar.rs", 25),
-    // HC-23
-    ("new_project.rs", 12),
     // HC-25
     ("night_shift.rs", 28),
     // HC-28
@@ -188,8 +184,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("terminal_view.rs", 4),
     // HC-21
     ("tiles.rs", 176),
-    // HC-23
-    ("token_prompt.rs", 5),
     // HC-27
     ("toolbar.rs", 9),
     // HC-36

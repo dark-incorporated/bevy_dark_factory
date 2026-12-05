@@ -32,10 +32,14 @@
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy_gooey::{dialog, heading, label, panel};
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
+use bevy_gooey::{ViewApp as _, ViewRoot};
+use serde_json::{Value, json};
 
 use crate::keys;
 use crate::project::Project;
+use crate::words::{Word, Words};
 
 /// **The four axes the tag block draws.** `capabilities`, `edge` and `slot` are drawn by no UI and
 /// stay hand-authored, which is why they are not here.
@@ -131,87 +135,105 @@ pub fn open(prompt: &mut TokenPrompt, axis: Axis) {
 // The modal
 // ---------------------------------------------------------------------------------------------
 
-/// The dialog on screen while the prompt is open: gooey's `dialog`, built when the prompt opens and
-/// taken down when it closes (UI-40, #234).
+/// **The words of the dialog the view does not name**: the three lines that are the draft. The title and the hint are `!Word`s of
+/// `src/views/token_prompt.yaml`; these are filled from the draft and so are named here.
+const AXIS_LINE: Word = Word("token_prompt.axis_line(axis)");
+const NAME_LINE: Word = Word("token_prompt.name_line(text,caret)");
+/// The status line that says a token was added: what the chip appearing in the detail list is the repaint of.
+const ADDED_NOTE: Word = Word("token_prompt.added(name,axis)");
+const NOTE_LINE: Word = Word("token_prompt.note_line(text,caret)");
+
+/// The words this module draws through Rust.
+const REQUIRED_WORDS: &[Word] = &[AXIS_LINE, NAME_LINE, NOTE_LINE, ADDED_NOTE];
+
+/// The view the prompt is drawn from, `src/views/token_prompt.yaml`.
+const PROMPT_VIEW: &str = "token_prompt";
+
+/// The caret a field that has the keyboard shows after its text.
+const CARET: &str = "_";
+
+/// The mount of the dialog's view while the prompt is open: gooey's `dialog`, mounted when the prompt opens and taken down when it closes
+/// (UI-40, #234).
 #[derive(Component)]
 struct TokenPromptRoot;
 
-/// Which line of the dialog a `Text` is, so one query can fill all of them.
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
-enum Line {
-    Title,
-    Axis,
-    Name,
-    Note,
-    Problem,
-    Hint,
+/// **The dialog's scrim stands at the sheet's `z.modal`**, in front of every panel (gooey's own is 100, behind the editor's panels' overlays).
+#[derive(Component, Default)]
+#[component(on_add = stand_at_modal_height)]
+struct Scrim;
+
+fn stand_at_modal_height(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(GlobalZIndex(crate::style::metrics().z.modal));
 }
 
-/// The words of one line of the dialog, for the draft as it stands.
-fn line_text(line: Line, draft: &Draft) -> String {
-    match line {
-        Line::Title => "ADD A VOCABULARY TOKEN".to_owned(),
-        Line::Axis => format!("axis  {}   ← → cycles", draft.axis.label()),
-        Line::Name => {
-            let caret = if draft.field == Field::Name { "_" } else { "" };
-            format!("name  {}{caret}", draft.name)
-        }
-        Line::Note => {
-            let caret = if draft.field == Field::Note { "_" } else { "" };
-            format!("note  {}{caret}", draft.note)
-        }
-        Line::Problem => draft.problem.clone().unwrap_or_default(),
-        Line::Hint => "Enter on note keeps it    Esc cancels".to_owned(),
-    }
+/// **The card carries `Hovered`**, so "is the pointer over UI" still answers yes over an open dialog; without it, scrolling on a visible prompt
+/// zoomed the world behind it.
+#[derive(Component, Default)]
+#[component(on_add = answer_hovered)]
+struct Card;
+
+fn answer_hovered(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(Hovered::default());
 }
 
-/// **One dialog while the prompt is open, none otherwise, and its lines are the draft.** Guarded,
-/// because it runs every frame.
+/// **`token_prompt_state`**: the three lines of the dialog that are the draft as it stands, and the refusal under them.
+fn prompt_state(prompt: Option<Res<TokenPrompt>>, words: Res<Words>) -> Value {
+    let Some(draft) = prompt.as_deref().and_then(|prompt| prompt.open.as_ref()) else {
+        return json!({"axis": "", "name": "", "note": "", "problem": ""});
+    };
+    let caret = |field: Field| if draft.field == field { CARET } else { "" };
+    json!({
+        "axis": words.format(AXIS_LINE, &[("axis", draft.axis.label())]),
+        "name": words.format(NAME_LINE, &[("text", draft.name.as_str()), ("caret", caret(Field::Name))]),
+        "note": words.format(NOTE_LINE, &[("text", draft.note.as_str()), ("caret", caret(Field::Note))]),
+        "problem": draft.problem.clone().unwrap_or_default(),
+    })
+}
+
+/// **One dialog while the prompt is open, none otherwise**; its lines are the view's, read from [`prompt_state`]. Guarded, because it runs every
+/// frame. The view is mounted here, in `Update` after the views are read: a root spawned while the definitions are empty is refused.
 ///
-/// The card is gooey's `dialog` and its `panel`, in the skin's colours, where this prompt used to
-/// carry its own scrim, padding and fills on the old `chrome::modal_card`. What stays the editor's own is what
-/// made it a question rather than a floating box:
+/// What stays the editor's own is what made it a question rather than a floating box:
 ///
-/// - **The scrim eats the click.** A click reaching the map underneath and placing a piece nobody
-///   asked for, in the one moment the keyboard is captured, is precisely the bug the typing guard
-///   (`editor::not_typing`) exists to prevent, and gooey's scrim is pickable.
-/// - **The card carries `Hovered`**, so "is the pointer over UI" still answers yes over an open
-///   dialog; without it, scrolling on a visible prompt zoomed the world behind it.
-/// - **The z-order is the sheet's `z.modal`**, in front of every panel.
+/// - **The scrim eats the click.** A click reaching the map underneath and placing a piece nobody asked for, in the one moment the keyboard is
+///   captured, is precisely the bug the typing guard (`editor::not_typing`) exists to prevent, and gooey's scrim is pickable.
+/// - **The card carries `Hovered`** ([`Card`]), so "is the pointer over UI" still answers yes over an open dialog.
+/// - **The z-order is the sheet's `z.modal`** ([`Scrim`]), in front of every panel.
 ///
-/// The keys are not gooey's: this editor owns the arrows, `Enter` and `Esc` ([`token_keys`]), and
-/// gooey's `Cancel` on `Esc` is not observed.
-fn sync_token_prompt(
-    mut commands: Commands,
-    prompt: Res<TokenPrompt>,
-    standing: Query<Entity, With<TokenPromptRoot>>,
-    mut lines: Query<(&Line, &mut Text)>,
-) {
-    let Some(draft) = &prompt.open else {
+/// The keys are not gooey's: this editor owns the arrows, `Enter` and `Esc` ([`token_keys`]), and gooey's `Cancel` on `Esc` is not observed.
+fn mount_the_prompt(mut commands: Commands, prompt: Res<TokenPrompt>, standing: Query<Entity, With<TokenPromptRoot>>) {
+    if prompt.open.is_none() {
         for entity in &standing {
             commands.entity(entity).try_despawn();
         }
-        return;
-    };
-    if standing.is_empty() {
-        commands
-            .spawn((dialog(), TokenPromptRoot))
-            .insert(GlobalZIndex(crate::style::metrics().z.modal))
-            .with_children(|scrim| {
-                scrim.spawn((panel(), Hovered::default())).with_children(|card| {
-                    card.spawn((heading(line_text(Line::Title, draft)), Line::Title));
-                    for line in [Line::Axis, Line::Name, Line::Note, Line::Problem, Line::Hint] {
-                        card.spawn((label(line_text(line, draft)), line));
-                    }
-                });
-            });
-        return;
+    } else if standing.is_empty() {
+        commands.spawn((ViewRoot { view: PROMPT_VIEW.to_owned() }, TokenPromptRoot, crate::project_page::dialog_mount()));
     }
-    for (line, mut text) in &mut lines {
-        let want = line_text(*line, draft);
-        if text.0 != want {
-            text.0 = want;
-        }
+}
+
+/// **Register the prompt's marks, its source and its words.** Added by the editor whether or not the prompt's keys are, because the view is
+/// compiled with the rest and every compiled view must find its marks and sources.
+fn register_the_view(app: &mut App) {
+    use crate::view_host::ViewHostAppExt as _;
+    use crate::words::WordsAppExt as _;
+    app.view_mark::<Scrim>("token_prompt_scrim").view_mark::<Card>("token_prompt_card");
+    app.add_view_source("token_prompt_state", prompt_state);
+    app.require_words(REQUIRED_WORDS);
+}
+
+/// The registration of [`register_the_view`], once, from whichever plugin comes first.
+pub struct TokenPromptViewPlugin;
+
+impl Plugin for TokenPromptViewPlugin {
+    fn build(&self, app: &mut App) {
+        register_the_view(app);
+    }
+}
+
+/// **Add [`TokenPromptViewPlugin`] once.**
+pub fn ensure_the_view(app: &mut App) {
+    if !app.is_plugin_added::<TokenPromptViewPlugin>() {
+        app.add_plugins(TokenPromptViewPlugin);
     }
 }
 
@@ -232,6 +254,7 @@ fn token_keys(
     mut prompt: ResMut<TokenPrompt>,
     mut project: ResMut<Project>,
     mut state: ResMut<crate::tiles::ImportState>,
+    words: Res<Words>,
 ) {
     if prompt.open.is_none() {
         events.clear();
@@ -264,7 +287,7 @@ fn token_keys(
                         // **The status write is the repaint.** `rebuild_detail` is gated on
                         // `resource_changed::<ImportState>`, and `state.status` is a field of
                         // it — so this one line is what makes the new chip appear.
-                        state.status.note(format!("added `{name}` to {}", draft.axis.label()));
+                        state.status.note(words.format(ADDED_NOTE, &[("name", name.as_str()), ("axis", draft.axis.label())]));
                         prompt.open = None;
                     }
                     Err(e) => {
@@ -340,6 +363,7 @@ pub struct TokenPromptPlugin;
 
 impl Plugin for TokenPromptPlugin {
     fn build(&self, app: &mut App) {
+        ensure_the_view(app);
         app.init_resource::<TokenPrompt>()
             .add_systems(
                 Update,
@@ -355,7 +379,7 @@ impl Plugin for TokenPromptPlugin {
             // is filled in — the same ordering `chrome::paint_name_box` states.
             .add_systems(
                 Update,
-                (sync_token_prompt.after(keys::Phase::Text))
+                (mount_the_prompt.after(keys::Phase::Text).after(crate::view_host::sync_views).before(bevy_gooey::ViewSet::Bind))
                     .run_if(in_state(crate::screen::Screen::Editor)),
             );
     }
