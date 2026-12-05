@@ -276,6 +276,54 @@ pub const TOOLS: &[ToolDoc] = &[
         idempotent: true,
     },
     ToolDoc {
+        name: "editor_patch",
+        description: "Change the editor's own chrome files (style sheets in src/style, views in src/views, words in src/words, \
+                       defaults in src/defaults, relative to crates/bevy_dark_factory/) and see the editor change about a second \
+                       later. Each edit is `op` at `at`: set (one scalar, keeping its kind), replace (one value of any shape), \
+                       add_item, remove_item, add_entry, set_entry, remove_entry, or create (a new file under src/views/ or \
+                       src/words/ only). `at` is the walk's path as editor_inspect and editor_tree name it (`root.children[2].class`, \
+                       `words.title`); a key with a `.` is bracket-quoted (`rules['.chrome-chip'].fill`); `#<id>.<field>` is the view \
+                       node with that id, which an earlier add_item cannot shift. `expect` {id, widget} refuses the edit when the \
+                       node at `at` is another. Before a byte is written the whole new text is read by its file kind's own reader and \
+                       checks: a refusal answers {verdict: refused, written: false, kind, file, path, line, reason, candidates (at \
+                       most 5 nearest valid names), file_sha256, next}, and `next` says the call to make; kind is one of parse, \
+                       unknown_widget, unknown_prop, unknown_source, unknown_verb, unknown_word, literal_text, class_scope, \
+                       path_not_found, stale_expect, binary_file, compiled_source, needs_rust (a source, verb or widget that only \
+                       Rust can add: add it in the area's plugin, build with --features bevy_dark_factory/editor_dev, run \
+                       editor_relaunch, send the edit again). `changes` [{file, edits}] writes several files all or none with one \
+                       patch_id (a new label needs a words file and a view file); a byte-equal edit answers unchanged; dry_run \
+                       answers the verdict without writing. The answer is {patch_id, verdict: applied|unchanged|pending|refused, \
+                       file, line, files [{file, revision, outcome}], diff, drawn}: `applied` is the reader's verdict of the \
+                       revision written, and `pending` means no reader had decided it within 2 s (read editor_state). Undo with \
+                       editor_undo. Refused with `development mode reads no checkout` when the editor has no source checkout.",
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+    },
+    ToolDoc {
+        name: "editor_undo",
+        description: "Put the files of an editor_patch back as they were before it (the newest patch, or `patch_id`). Refused, \
+                       saying which path, when the value the patch wrote is no longer the value at that path (someone edited it \
+                       since: the guard is the value, not the whole file), or when `if_revision` is not the file's revision. The \
+                       journal is a file, so an undo survives editor_relaunch. A file a patch created is removed by hand, not by \
+                       undo. Answers {restored: file, files, undone, verdict} with the readers' verdict of the restored revision.",
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+    },
+    ToolDoc {
+        name: "editor_state",
+        description: "What the editor made of each chrome file it reads: {source (`checkout` or `compiled`), digest, files [{path, \
+                       revision, current_revision, outcome (applied|unchanged|refused), reason?, line?, at_ms}], relaunch \
+                       {binary_newer, binary_age_s}, open_report?}. A refused file keeps its last good content in use, and the \
+                       line is where its reader stopped. With `list` (widgets, verbs, sources, marks or words) the registry's names \
+                       with the argument names of a widget and the placeholders of a word, for one `area` when given: the names a \
+                       view or an editor_patch may use. A read.",
+        read_only: true,
+        destructive: false,
+        idempotent: true,
+    },
+    ToolDoc {
         name: "editor_relaunch",
         description: "Relaunch the editor on the build you just made. Call only after \
                       `cargo build -p bevy_dark_factory --features bevy_dark_factory/editor_dev` \
@@ -1215,6 +1263,58 @@ pub fn schemas() -> Value {
                         "file": {"type": ["string", "null"], "description": "A part of the view file's path."}
                     }, "description": "Look for nodes instead of listing a subtree: every field given must match; at most 20 matches, each with its path from the root."},
                     "after": {"type": ["string", "null"], "description": "The next of a truncated answer: continue after that node, with the same other parameters."}
+                }
+            }),
+        );
+        map.insert(
+            "editor_patch".to_owned(),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "file": {"type": ["string", "null"], "description": "One chrome file, relative to crates/bevy_dark_factory/: `src/words/reload.yaml`. With `edits`."},
+                    "edits": {"type": ["array", "null"], "items": {"$ref": "#/$defs/edit"}, "description": "The file's edits, applied in order to one text that is checked as a whole."},
+                    "changes": {"type": ["array", "null"], "items": {"type": "object", "additionalProperties": false, "required": ["file", "edits"], "properties": {
+                        "file": {"type": "string", "description": "A chrome file."},
+                        "edits": {"type": "array", "items": {"$ref": "#/$defs/edit"}},
+                        "if_revision": {"type": ["integer", "null"], "minimum": 0, "description": "The file's revision as editor_state gave it."}
+                    }}, "description": "Several files, written all or none with one patch_id and one undo. Instead of file and edits."},
+                    "dry_run": {"type": ["boolean", "null"], "default": false, "description": "Answer the verdict without writing."},
+                    "if_revision": {"type": ["integer", "null"], "minimum": 0, "description": "With file: the file's revision as editor_state gave it; refused when the file moved since."}
+                },
+                "$defs": {"edit": {"type": "object", "additionalProperties": false, "required": ["op"], "properties": {
+                    "op": {"type": "string", "enum": ["set", "replace", "add_item", "remove_item", "add_entry", "set_entry", "remove_entry", "create"]},
+                    "at": {"type": ["string", "null"], "description": "The walk's path (`root.children[2].class`, `words.title`, `rules['.chrome-chip'].fill`), or `#<id>.<field>`. Not used by create."},
+                    "value": {"description": "The value set writes, or the JSON of the value replace, add_item, add_entry and set_entry write."},
+                    "index": {"type": ["integer", "null"], "minimum": 0, "description": "The item remove_item takes out."},
+                    "key": {"type": ["string", "null"], "description": "The key of the entry add_entry, set_entry or remove_entry names."},
+                    "text": {"type": ["string", "null"], "description": "YAML: the item, the entry (`key: value`), the value, or the whole new file."},
+                    "expect": {"type": ["object", "null"], "additionalProperties": false, "properties": {
+                        "id": {"type": ["string", "null"]},
+                        "widget": {"type": ["string", "null"]}
+                    }, "description": "What the view node at `at` must be."}
+                }}}
+            }),
+        );
+        map.insert(
+            "editor_undo".to_owned(),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "patch_id": {"type": ["integer", "null"], "minimum": 1, "description": "The patch to undo; the newest when absent."},
+                    "if_revision": {"type": ["integer", "null"], "minimum": 0, "description": "The patch's file revision as editor_state gave it; refused when the file moved since."}
+                }
+            }),
+        );
+        map.insert(
+            "editor_state".to_owned(),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "list": {"type": ["string", "null"], "enum": ["widgets", "verbs", "sources", "marks", "words", null], "description": "The registry's names with their argument names. Absent: the files' verdicts."},
+                    "area": {"type": ["string", "null"], "description": "With list: only the names of this area (`reload`)."}
                 }
             }),
         );

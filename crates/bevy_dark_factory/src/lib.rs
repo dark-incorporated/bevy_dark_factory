@@ -62,6 +62,8 @@ pub mod console;
 pub mod chrome;
 // **The chrome files, read from one table** (HC-04, #771).
 pub mod chrome_files;
+// **A checked patch of the chrome files, with undo and a state to read the verdict from** (HC-11, #778).
+pub mod chrome_patch;
 // **The defaults, settings and dock layouts, read as chrome files** (HC-16, #783).
 pub mod chrome_defaults;
 // **The editor's faces, read as chrome files** (HC-17, #784).
