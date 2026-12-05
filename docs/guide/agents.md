@@ -249,6 +249,15 @@ The editor answers a written patch `pending`, and the tool waits up to two secon
 
 `editor_relaunch` is the editor development agent's (the `editor dev` tab `Option+Cmd+D` opens, which runs `.omp/commands/editor-dev.md`; the chord and the tab exist only in an `editor_dev` build): after `cargo build -p bevy_dark_factory --features bevy_dark_factory/editor_dev`, it saves as `Cmd+S` does, starts the new build on the same arguments and quits, and the new editor restores the agent's omp session in its terminal (`--restore-dev-agent`). It is served on the `editor_dev` surface only. It is refused, saying why, for any other agent, before the agent has said its session, and when there is no new build (`no new build: ...`).
 
+**A relaunch brings back the person's place.**
+Before it queues the save, `editor_relaunch` writes `<data dir>/agents/editor_dev/restore-view.yaml` (`version: 1`, `workspace`, `map`, `camera`, `view_height_m` and `selection`).
+`camera` is where the map camera stood and looked (`translation` and `forward`) and `view_height_m` is the zoom, which the pose has no field for.
+`selection` is the placement ids, the primary first.
+The new editor reads the file at start-up, crosses to the saved workspace, waits for the map to open, puts the camera and the selection back once and deletes the file.
+A placement the new build does not find is dropped and the status line names it.
+A file that does not read, or a map that does not open within a minute, is said in the log and the file is deleted, so it is never applied to a later session.
+A relaunch is refused, saying why, when the editor has no agents folder to keep the file in.
+
 A snip is a note with a picture of its region. Press Cmd+\ in the editor, drag a rectangle, type a line, and press Enter. Press Escape to cancel. The rectangle is one `Region` anchor on a `note_add` draft in the open map, and the crop of the window inside it is the note's `picture`, written beside the notes file as `note-picture-<ms>.png`. **Nothing is written under `target/loop/captures/snips/`**, and there is no `blueprint_list_snips`: an agent reads the rectangle and the picture's path from `blueprint_state note=<id>`. The note is logged and undoable like any other.
 
 `blueprint_snip` is a different tool. The agent gives it a `label` and a `rect` in window pixels, and it writes one crop of the editor's picture. The crop is not logged and not undoable.
