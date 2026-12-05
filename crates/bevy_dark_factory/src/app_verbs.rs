@@ -230,7 +230,8 @@ fn reset_the_layout(world: &mut World) {
         .get_resource::<crate::workspace::Workspace>()
         .copied()
         .unwrap_or_default();
-    let default = crate::ui::shell_layout(workspace);
+    // **The default the running editor holds** (HC-16, #783): in development mode that is the checkout's file, which is what Reset shows.
+    let default = crate::chrome_defaults::shown_layout(world.get_resource::<crate::chrome_defaults::ChromeDefaults>(), workspace, None);
     // **The folds go back to the layout the editor opens in** (UX-42, #764), the bottom dock's own ask left as it was:
     // Compact in the binary, so the same row that undoes a drag undoes a Classic the person asked for.
     let opening = world.get_resource::<crate::shell_view::OpeningView>().copied().unwrap_or_default();

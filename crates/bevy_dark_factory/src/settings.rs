@@ -394,7 +394,8 @@ pub struct DockFloats {
 
 /// **What the running editor uses**: the defaults with the user's file and then the project's laid over
 /// them, key by key.
-#[derive(Resource, Clone, Debug, PartialEq)]
+#[derive(Resource, Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EditorSettings {
     pub theme: Theme,
     /// **The code editor's syntax-highlighting hues** (#525): gooey derives every `Role::CodeSyntax` colour from
@@ -533,6 +534,7 @@ pub struct EditorSettings {
     /// **How often the map and the open buffers are saved, in seconds** (#508). `0.0` is off, which is the shipped default:
     /// the draft ([`crate::draft`]) is the part worth having unconditionally, and a timer that writes a project is a
     /// behaviour a person should ask for. The screen offers [`crate::setting_catalogue::AUTO_SAVE_CHOICES`].
+    #[serde(rename = "auto_save_interval")]
     pub auto_save_interval_s: f64,
     /// **The checkout that receives captures** (#495), or empty for "captures stay local".
     pub capture_issue_repo: String,
@@ -546,11 +548,14 @@ pub struct EditorSettings {
 }
 
 /// **The Map camera's tunables**, every one a person may set in `view:` of a settings file.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ViewSettings {
     /// The nearest the rig comes, metres of height: low enough that a 12 cm mug can be looked at.
+    #[serde(rename = "zoom_min")]
     pub zoom_min_m: f32,
     /// The furthest out it goes on an ordinary map, metres; a map too big to see whole from there raises it.
+    #[serde(rename = "zoom_max")]
     pub zoom_max_m: f32,
     /// One wheel notch's factor on the height: above 1, so a notch in is the inverse of a notch out.
     pub zoom_step: f32,
@@ -562,7 +567,7 @@ pub struct ViewSettings {
 
 impl Default for ViewSettings {
     fn default() -> Self {
-        ViewSettings { zoom_min_m: 0.25, zoom_max_m: 80.0, zoom_step: 1.2, pan_speed: 16.0 / 18.0, yaw_step_deg: 15.0 }
+        crate::chrome_defaults::compiled().settings().view
     }
 }
 
@@ -606,7 +611,14 @@ impl ViewLayer {
     /// **What a camera with these keys could not do**, as the field and the reason: judged laid over the defaults, so a
     /// file that sets `zoom_max` alone is held to the default `zoom_min`.
     fn problem(&self) -> Option<(&'static str, String)> {
-        let view = self.over(ViewSettings::default());
+        self.over(ViewSettings::default()).problem()
+    }
+}
+
+impl ViewSettings {
+    /// **What a camera with these tunables could not do**, as the field and the reason.
+    pub fn problem(&self) -> Option<(&'static str, String)> {
+        let view = self;
         if view.zoom_min_m.is_nan() || view.zoom_min_m <= 0.0 {
             return Some(("view.zoom_min", format!("{} m: the nearest the camera comes must be above 0 m", view.zoom_min_m)));
         }
@@ -626,44 +638,11 @@ impl ViewLayer {
     }
 }
 
+/// **The defaults are `src/defaults/settings.yaml`** (HC-16, #783), the compiled copy: this reads no resource, so a caller
+/// with no world gets what the binary was built with. The running editor resolves over [`crate::chrome_defaults::ChromeDefaults`].
 impl Default for EditorSettings {
     fn default() -> Self {
-        EditorSettings {
-            theme: Theme::default(),
-            syntax_theme: SyntaxTheme::default(),
-            text_scale: 1.0,
-            interface_scale: 1.0,
-            reduced_motion: false,
-            follow_agent: true,
-            mark_agent_changes: true,
-            inspector_follows: true,
-            show_grid: true,
-            grid_strength: 1.0,
-            show_statistics: false,
-            show_activity_bar: true,
-            collect_labels: true,
-            keymap: BTreeMap::new(),
-            terminal_text_scale: 1.0,
-            terminal_cursor: TerminalCursor::default(),
-            terminal_cursor_blink: true,
-            terminal_scrollback: crate::terminal::SCROLLBACK,
-            terminal_agent: TerminalAgent::default(),
-            terminal_agent_command: None,
-            terminal_agent_model: None,
-            terminal_collapsed: None,
-            terminal_shell: None,
-            terminal_shell_args: Vec::new(),
-            workspace_layout: BTreeMap::new(),
-            arrangements: BTreeMap::new(),
-            dock_floats: BTreeMap::new(),
-            decision_model: DecisionModel::default(),
-            capture_issue: false,
-            capture_issue_repo: String::new(),
-            external_edits: ExternalEdits::default(),
-            auto_save_interval_s: 0.0,
-            editor_source: None,
-            view: ViewSettings::default(),
-        }
+        crate::chrome_defaults::compiled().settings().clone()
     }
 }
 
@@ -927,7 +906,18 @@ impl EditorSettings {
         project: Option<&SettingsLayer>,
         machine: TerminalAgent,
     ) -> EditorSettings {
-        EditorSettings::resolve_with(user, project, EditorSettings { terminal_agent: machine, ..EditorSettings::default() })
+        EditorSettings::resolve_over(&EditorSettings::default(), user, project, machine)
+    }
+
+    /// **The same, over `defaults`** (#783): what the running editor's [`crate::chrome_defaults::ChromeDefaults`] holds, which in
+    /// development mode is the checkout's `src/defaults/settings.yaml` and otherwise the compiled one.
+    pub fn resolve_over(
+        defaults: &EditorSettings,
+        user: Option<&SettingsLayer>,
+        project: Option<&SettingsLayer>,
+        machine: TerminalAgent,
+    ) -> EditorSettings {
+        EditorSettings::resolve_with(user, project, EditorSettings { terminal_agent: machine, ..defaults.clone() })
     }
 
     /// **The one resolution**, from `base`. Every caller goes through here, so a key added to the
@@ -1285,6 +1275,8 @@ pub struct SettingsSources<'w, 's> {
     /// **What this machine has** (#341), asked once at start-up by the binary. Absent in a test, whose
     /// editor resolves from the built-in default alone and so opens the shell it always did.
     machine: Option<Res<'w, MachineAgent>>,
+    /// **The defaults files' content** (`crate::chrome_defaults`, #783).
+    defaults: Option<Res<'w, crate::chrome_defaults::ChromeDefaults>>,
     /// Which of the two files moved ([`FileNews`]).
     news: FileNews<'w, 's>,
 }
@@ -1293,6 +1285,12 @@ impl SettingsSources<'_, '_> {
     /// The agent this machine's terminal starts with when no file states one.
     fn machine_agent(&self) -> TerminalAgent {
         MachineAgent::resolved(self.machine.as_deref())
+    }
+
+    /// **What the settings are before a file is laid over them** (#783): the running editor's defaults, which development mode
+    /// reads from the checkout; a harness that never added them has the compiled ones.
+    fn defaults(&self) -> &EditorSettings {
+        self.defaults.as_deref().unwrap_or_else(|| crate::chrome_defaults::compiled()).settings()
     }
 }
 
@@ -1440,7 +1438,8 @@ pub fn sync_settings(
             }
         }
     }
-    let resolved = EditorSettings::resolve_on_this_machine(
+    let resolved = EditorSettings::resolve_over(
+        sources.defaults(),
         view.user.good.as_ref(),
         view.project.good.as_ref(),
         sources.machine_agent(),

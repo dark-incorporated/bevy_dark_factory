@@ -1,0 +1,56 @@
+# What the editor's settings are before a settings file lays anything over them (docs/design/hot-chrome.md C2, HC-16, #783).
+#
+# Every field of `EditorSettings` is stated, so a field that is added to the type and not to this file is refused by its name.
+# A person's file (`settings.yaml` in the config folder) and the open project's (`editor.yaml`) are laid over these, key by key.
+# A key with no value (`~`) is one that has no default: nothing is chosen until a file chooses it.
+version: 1
+settings:
+  theme: ToolDark
+  syntax_theme: skin
+  # Text size and interface size as a multiple of the skin's: 1.0 is as designed.
+  text_scale: 1.0
+  interface_scale: 1.0
+  reduced_motion: false
+  # On, because an agent works faster than a person reads: a view that stayed put would mean the person never saw the work (AF-04, #360).
+  follow_agent: true
+  # On, because with the chrome receded a marked piece is the only standing statement of whose hands made what is on screen (UX-31, #752).
+  mark_agent_changes: true
+  inspector_follows: true
+  show_grid: true
+  grid_strength: 1.0
+  # Off until asked for: a number for someone tuning a scene, and the first thing a newcomer reads at the top of the window (#302).
+  show_statistics: false
+  show_activity_bar: true
+  # On (owner, #459): the labels come from using the editor, so there is no separate labelling session (DL-01, #460).
+  collect_labels: true
+  keymap: {}
+  terminal_text_scale: 1.0
+  terminal_cursor: Block
+  terminal_cursor_blink: true
+  # Lines of output each terminal keeps above its screen (#324); `terminal::SCROLLBACK` is the grid's own capacity and is the same number.
+  terminal_scrollback: 5000
+  # A pure value with no machine behind it: the resolved settings ask this machine once at start-up (`MachineAgent`, #341), and a
+  # machine whose login shell finds `omp` resolves to `OhMyPi`. A `terminal_agent` key in either settings file wins over both.
+  terminal_agent: Off
+  terminal_agent_command: ~
+  terminal_agent_model: ~
+  terminal_collapsed: ~
+  terminal_shell: ~
+  terminal_shell_args: []
+  # A workspace with no entry opens on its `src/defaults/layouts/<workspace id>.yaml`, so a person who never moved anything has no key.
+  workspace_layout: {}
+  arrangements: {}
+  dock_floats: {}
+  decision_model: local
+  capture_issue: false
+  capture_issue_repo: ''
+  external_edits: prompt
+  # Seconds between saves of the map and the open buffers; 0 is off, which is the shipped default (#508).
+  auto_save_interval: 0.0
+  editor_source: ~
+  view:
+    zoom_min: 0.25
+    zoom_max: 80.0
+    zoom_step: 1.2
+    pan_speed: 0.8888889
+    yaw_step_deg: 15.0

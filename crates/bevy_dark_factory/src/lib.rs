@@ -62,6 +62,8 @@ pub mod console;
 pub mod chrome;
 // **The chrome files, read from one table** (HC-04, #771).
 pub mod chrome_files;
+// **The defaults, settings and dock layouts, read as chrome files** (HC-16, #783).
+pub mod chrome_defaults;
 // **Monokai, Solarized and GitHub as gooey syntax themes**, for the Code colours row (#610).
 pub mod code_palette;
 pub mod command_palette;

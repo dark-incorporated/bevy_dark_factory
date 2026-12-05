@@ -23,7 +23,7 @@
 //! other verb.
 
 use bevy::prelude::*;
-use bevy_gooey::{DockLayout, SplitAxis};
+use bevy_gooey::DockLayout;
 
 use crate::tiles::Mode;
 
@@ -353,52 +353,12 @@ impl Workspace {
     /// because its job is choosing pieces, the Animation bench gives the inspector more — so that a
     /// person who moves a divider in one workspace and finds it where they left it in the next has
     /// proof the layouts are per workspace rather than one shared one.
+    ///
+    /// **It is the chrome file `src/defaults/layouts/<id>.yaml`** (HC-16, #783), as the binary was built with it: this reads no
+    /// resource, so a caller with no world gets the compiled copy. The running editor shows
+    /// [`crate::chrome_defaults::ChromeDefaults::shown_layout`], which in development mode follows the checkout's file.
     pub fn default_layout(self) -> DockLayout {
-        let horizontal = SplitAxis::Horizontal;
-        match self {
-            // **The page beside the view** (NV-08, #385): the project's maps, kits and guide in the left dock, like the Sound workspace's table.
-            Workspace::Project => DockLayout::split(horizontal, 0.34, DockLayout::group([INSPECTOR]), DockLayout::group([VIEWPORT])),
-            Workspace::Map => DockLayout::split(
-                horizontal,
-                0.22,
-                DockLayout::group([INSPECTOR]),
-                DockLayout::split(horizontal, 0.78, DockLayout::group([VIEWPORT]), DockLayout::group([PLACE])),
-            ),
-            // **The world's panels beside the view, and the inspector under them** (NV-08 moves
-            // them here).
-            Workspace::World => DockLayout::split(
-                SplitAxis::Vertical,
-                0.70,
-                DockLayout::group([VIEWPORT]),
-                DockLayout::group([INSPECTOR]),
-            ),
-            // **More room for the library**: making a kit is choosing pieces, and the inspector is
-            // read in bursts.
-            Workspace::Kit => DockLayout::split(
-                horizontal,
-                0.30,
-                DockLayout::group([INSPECTOR]),
-                DockLayout::split(horizontal, 0.72, DockLayout::group([VIEWPORT]), DockLayout::group([PLACE])),
-            ),
-            // **A little more for the inspector**: the bench's slots and its clip list are dense.
-            Workspace::Animation => DockLayout::split(
-                horizontal,
-                0.28,
-                DockLayout::group([INSPECTOR]),
-                DockLayout::split(horizontal, 0.74, DockLayout::group([VIEWPORT]), DockLayout::group([PLACE])),
-            ),
-            Workspace::Sound => DockLayout::split(horizontal, 0.30, DockLayout::group([INSPECTOR]), DockLayout::group([VIEWPORT])),
-            Workspace::Files => DockLayout::split(horizontal, 0.24, DockLayout::group([INSPECTOR]), DockLayout::group([VIEWPORT])),
-            Workspace::Game => DockLayout::split(horizontal, 0.34, DockLayout::group([VIEWPORT]), DockLayout::group([INSPECTOR])),
-            Workspace::Agent => DockLayout::split(horizontal, 0.30, DockLayout::group([INSPECTOR]), DockLayout::group([VIEWPORT])),
-            // **The tree, the page and the board** (SG-05, #404): the tree beside the page, and the place's board at the right.
-            Workspace::Design => DockLayout::split(
-                horizontal,
-                0.22,
-                DockLayout::group([INSPECTOR]),
-                DockLayout::split(horizontal, 0.68, DockLayout::group([VIEWPORT]), DockLayout::group([PLACE])),
-            ),
-        }
+        crate::chrome_defaults::compiled().layout(self).clone()
     }
 }
 
