@@ -792,6 +792,12 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // from the same files.
     ("bevy_dark_factory::chrome_files::ChromeFiles", Ownership::Session),
     ("bevy_dark_factory::chrome_files::ChromeVerdicts", Ownership::Session),
+    // **`Session`: the reports handed to the editor development agent's tabs** (`crate::report_inbox`, HC-13, #780): which report each tab was handed
+    // and has not acknowledged. The tabs are the terminal's, which outlives a door, so a door change must not hand the same report again.
+    ("bevy_dark_factory::report_inbox::ReportInbox", Ownership::Session),
+    // **`Session`: the agent's chrome writes waiting for the editor's verdict** (`crate::loop_clock`, HC-14, #781): each is timed from the write to the
+    // verdict on its own revision, which the chrome files (`Session`) hold whichever door is open.
+    ("bevy_dark_factory::loop_clock::PendingWrites", Ownership::Session),
     // **`Session`: the defaults the editor opens on** (`crate::chrome_defaults`, HC-16, #783): the settings and the dock layouts as the
     // defaults files say them, and the defaults they replaced this session. The files are the process's, whichever door is open.
     ("bevy_dark_factory::chrome_defaults::ChromeDefaults", Ownership::Session),
@@ -802,6 +808,12 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // **`Session`: what the view host decided about each view file** (`crate::view_host`, HC-09, #776): the revision each verdict was
     // made on and the file in use, the same kind of fact as the chrome verdicts, so the process's whichever door is open.
     ("bevy_dark_factory::view_host::ViewHost", Ownership::Session),
+    // **`Session`: the project page's drawn pictures** (`crate::project_page`, HC-22, #789): the textures each map card wears, drawn again
+    // from the same caches whenever the page redraws, so a door change has nothing to put back.
+    ("bevy_dark_factory::project_page::PagePictures", Ownership::Session),
+    // **`Session`: the project configuration screen's lines** (`crate::project_config`, HC-22, #789): read from `family.yaml` and the
+    // policy while the screen is open and dropped by the screen's own refresh the frame none is, so a door change leaves nothing stale.
+    ("bevy_dark_factory::project_config::ConfigShown", Ownership::Session),
     // **`Session`: the lines the Reload panel's view draws** (`crate::editor`, HC-09, #776): decided from `EditorReloads`, which is
     // `Session`, and redecided every frame the panel is open.
     ("bevy_dark_factory::editor::ReloadLines", Ownership::Session),
