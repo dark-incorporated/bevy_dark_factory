@@ -1,0 +1,10 @@
+version: 1
+# The TERRAIN section (#99, NV-08 #385): one line, `<brush> <x> <z> <radius_m> <strength>`, in the World workspace's panel (HC-19, #786).
+root:
+  widget: column
+  id: terrain
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  children:
+    - {widget: chrome_section, id: title, text: !Word title}
+    - {widget: chrome_text_field, id: field, mark: [map_terrain_field], props: {width: fill, role: body, ink: text}, text: !Word idle}

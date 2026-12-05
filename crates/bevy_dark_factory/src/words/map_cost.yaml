@@ -1,0 +1,4 @@
+version: 1
+# The triangle count in the chrome bar (HC-19, #786).
+words:
+  drawn: "{count} tris drawn"

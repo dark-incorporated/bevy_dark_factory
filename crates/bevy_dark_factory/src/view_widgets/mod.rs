@@ -26,6 +26,7 @@ use crate::chrome::{self, FieldWidth, Gap, text};
 use crate::command_run::Chords;
 use crate::keys::Live;
 
+pub mod map;
 pub mod project_page;
 
 /// **Why a widget is written in Rust and not as a view** (C5): one of these closed reasons, or it is a view.
@@ -52,6 +53,8 @@ pub fn register(app: &mut App) {
         furniture(&mut registry);
         // The project page's own host widgets and marks (HC-22, #789).
         project_page::register(&mut registry);
+        // The Map's host widgets (HC-19, #786).
+        map::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);
@@ -153,6 +156,8 @@ enum InkName {
     Muted,
     RowBg,
     PanelBg,
+    Suggest,
+    EdgeStrong,
 }
 
 impl InkName {
@@ -168,6 +173,8 @@ impl InkName {
             InkName::Muted => ink.muted,
             InkName::RowBg => ink.row_bg,
             InkName::PanelBg => ink.panel_bg,
+            InkName::Suggest => ink.suggest,
+            InkName::EdgeStrong => ink.edge_strong,
         }
     }
 }
@@ -296,15 +303,77 @@ struct RailProps {
     tint: InkName,
 }
 
+/// **A panel's width stated by the sheet's layout**, by the name of the metric: every left dock is `controls_w` wide and every right
+/// one `list_w` (B-014), so a view that says which one it is follows the sheet and a person's edit of it.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WidthMetric {
+    Controls,
+    List,
+}
+
+impl WidthMetric {
+    fn px(self) -> f32 {
+        let layout = crate::style::metrics().layout;
+        match self {
+            WidthMetric::Controls => layout.controls_w,
+            WidthMetric::List => layout.list_w,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PanelProps {
+struct RawPanelProps {
     side: SideName,
-    width_px: f32,
+    #[serde(default)]
+    width_px: Option<f32>,
+    #[serde(default)]
+    width_metric: Option<WidthMetric>,
     #[serde(default)]
     full_height: bool,
     #[serde(default)]
     hidden: bool,
+}
+
+/// **The props of `chrome_panel_root`**: which side, how wide (`width_px`, or `width_metric` to follow the sheet, and exactly one of them),
+/// whether it takes the dock's height and whether it starts closed.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "RawPanelProps")]
+struct PanelProps {
+    side: SideName,
+    width: PanelWidthSpec,
+    full_height: bool,
+    hidden: bool,
+}
+
+/// How a panel's width was stated.
+#[derive(Clone, Copy, Debug)]
+enum PanelWidthSpec {
+    Px(f32),
+    Metric(WidthMetric),
+}
+
+impl PanelWidthSpec {
+    fn px(self) -> f32 {
+        match self {
+            PanelWidthSpec::Px(px) => px,
+            PanelWidthSpec::Metric(metric) => metric.px(),
+        }
+    }
+}
+
+impl TryFrom<RawPanelProps> for PanelProps {
+    type Error = String;
+
+    fn try_from(raw: RawPanelProps) -> Result<Self, String> {
+        let width = match (raw.width_px, raw.width_metric) {
+            (Some(px), None) => PanelWidthSpec::Px(px),
+            (None, Some(metric)) => PanelWidthSpec::Metric(metric),
+            _ => return Err("a panel states its width by `width_px` or by `width_metric`, one of the two".to_owned()),
+        };
+        Ok(PanelProps { side: raw.side, width, full_height: raw.full_height, hidden: raw.hidden })
+    }
 }
 
 /// **A text node**: its words in `ink` at `role`'s size, with whatever flow `flow` adds.
@@ -375,7 +444,7 @@ fn furniture(r: &mut ViewRegistry) {
         e.insert(chrome::scroll_list_bundle());
     });
     r.widget("chrome_small_box", |e, p: &SmallBoxProps, _| {
-        e.insert(chrome::small_box(&p.class, p.border, p.edge.color(), p.shrink));
+        e.insert((chrome::small_box(&p.class, p.border, p.edge.color(), p.shrink), BorderColor::all(p.edge.color())));
     });
     r.widget("chrome_list_row", |e, p: &SelectedProps, _| {
         e.insert(chrome::list_row_bundle());
@@ -403,7 +472,7 @@ fn furniture(r: &mut ViewRegistry) {
             SideName::Left => chrome::Side::Left,
             SideName::Right => chrome::Side::Right,
         };
-        e.insert(chrome::panel_bundle(side, p.width_px, p.full_height, ctx.text()));
+        e.insert(chrome::panel_bundle(side, p.width.px(), p.full_height, ctx.text()));
         if p.hidden {
             e.insert(bevy_gooey::ShownFollow::closed());
         } else {

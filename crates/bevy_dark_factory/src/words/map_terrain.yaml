@@ -1,0 +1,5 @@
+version: 1
+# The TERRAIN section of the World workspace (HC-19, #786): its heading and what the field says while nothing is typed into it.
+words:
+  title: "TERRAIN"
+  idle: "brush x z radius strength"

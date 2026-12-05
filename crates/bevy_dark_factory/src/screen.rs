@@ -804,6 +804,8 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // **`Session`: the lines the Reload panel's view draws** (`crate::editor`, HC-09, #776): decided from `EditorReloads`, which is
     // `Session`, and redecided every frame the panel is open.
     ("bevy_dark_factory::editor::ReloadLines", Ownership::Session),
+    // **`Project`: what the Map's DATA list last read of the registered files** (`crate::editor::map_view`, HC-19, #786): read off disk twice a second.
+    ("bevy_dark_factory::editor::map_view::DataListed", Ownership::Project),
     // **`Session`: the timings the editor reads** (`crate::style`, HC-08, #775): named by the modules that read a delay, so they are the
     // process's, whichever door is open.
     ("bevy_dark_factory::style::RequiredTimings", Ownership::Session),

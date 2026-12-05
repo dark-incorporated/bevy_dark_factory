@@ -1,0 +1,6 @@
+version: 1
+# The Map's PLACE palette (HC-19, #786): its heading, the sentence that says what arms a row, and the filter box's placeholder.
+words:
+  panel_title: "PLACE"
+  rule: "A click on a row arms that piece ({mark}), and the next click on the map places it."
+  filter: "filter"

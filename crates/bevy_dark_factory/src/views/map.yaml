@@ -1,0 +1,449 @@
+version: 1
+# The Map's INSPECTOR (HC-19, #786): the panel in the left dock, drawn from its words (`src/words/map.yaml`) and its sources.
+#
+# The readout block is thirteen `LABEL  value` rows; the history list stands under REDO (the one host widget of this panel, `map_history`);
+# then the sections: map size, family settings, crowd (only where the crowd crates are built), data, scripts, notes, plan, problems and the
+# composition picker. A section whose rows come and go is a column a source fills: `map_scripts`, `map_data`, `map_notes`, `map_plan`, `map_chips`.
+# What the panel's systems look for is a mark (`src/editor/map_marks.rs`), so the nodes keep the components the systems query.
+root:
+  widget: chrome_panel_root
+  id: panel
+  props: {side: left, width_metric: controls, full_height: true}
+  text: !Word panel_title
+  children:
+    - widget: chrome_spaced
+      id: title
+      mark: [map_wraps_at_a_letter]
+      props: {role: title, ink: text, margin: {bottom: {Step: 1}}}
+      text: !Word panel_title
+    # FOLLOW-OK: a readout and a field block, not a list. Nothing in here is walked by the arrows, so there is no selection to keep on screen: the scroll exists for HEIGHT.
+    - widget: chrome_scroll_list
+      id: scroll
+      mark: [map_controls_pane]
+      children:
+        - widget: column
+          id: readout
+          class: chrome-gap-tight
+          mark: [map_status_block]
+          props: {gap: 0.0}
+          children:
+            - widget: sized
+              id: row_name
+              mark: [map_readout_row]
+              props: {}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: label_name
+                  class: chrome-row-label chrome-readout-label
+                  mark: [map_no_wrap]
+                  props: {role: label, ink: label}
+                  text: !Word field_name
+                - widget: chrome_typed
+                  id: value_name
+                  mark: [map_wraps_at_a_letter, map_field_name]
+                  props: {role: body, ink: text}
+                  text: !Glyph ""
+            - widget: sized
+              id: row_rule
+              mark: [map_readout_row]
+              props: {}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: label_rule
+                  class: chrome-row-label chrome-readout-label
+                  mark: [map_no_wrap]
+                  props: {role: label, ink: label}
+                  text: !Word field_rule
+                - widget: chrome_typed
+                  id: value_rule
+                  mark: [map_wraps_at_a_letter, map_field_rule]
+                  props: {role: body, ink: text}
+                  text: !Glyph ""
+            - widget: sized
+              id: row_brush
+              mark: [map_readout_row]
+              props: {}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: label_brush
+                  class: chrome-row-label chrome-readout-label
+                  mark: [map_no_wrap]
+                  props: {role: label, ink: label}
+                  text: !Word field_brush
+                - widget: chrome_typed
+                  id: value_brush
+                  mark: [map_wraps_at_a_letter, map_field_brush]
+                  props: {role: body, ink: text}
+                  text: !Glyph ""
+            - widget: sized
+              id: row_yaw
+              mark: [map_readout_row, map_control_yaw]
+              props: {}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: label_yaw
+                  class: chrome-row-label chrome-readout-label
+                  mark: [map_no_wrap]
+                  props: {role: label, ink: label}
+                  text: !Word field_yaw
+                - widget: chrome_typed
+                  id: value_yaw
+                  mark: [map_wraps_at_a_letter, map_field_yaw]
+                  props: {role: body, ink: text}
+                  text: !Glyph ""
+            - widget: sized
+              id: row_map
+              mark: [map_readout_row]
+              props: {}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: label_map
+                  class: chrome-row-label chrome-readout-label
+                  mark: [map_no_wrap]
+                  props: {role: label, ink: label}
+                  text: !Word field_map
+                - widget: chrome_typed
+                  id: value_map
+                  mark: [map_wraps_at_a_letter, map_field_map]
+                  props: {role: body, ink: text}
+                  text: !Glyph ""
+            - widget: sized
+              id: row_under
+              mark: [map_readout_row, map_control_under]
+              props: {}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: label_under
+                  class: chrome-row-label chrome-col-wrapping chrome-readout-label
+                  mark: [map_wraps_at_a_word]
+                  props: {role: label, ink: label}
+                  text: !Word field_under
+                - widget: chrome_typed
+                  id: value_under
+                  mark: [map_wraps_at_a_letter, map_field_under]
+                  props: {role: body, ink: text}
+                  text: !Glyph ""
+            - widget: sized
+              id: row_last
+              mark: [map_receipt_row]
+              props: {min_height: {LinesCeil: 2.0}}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: label_last
+                  class: chrome-row-label chrome-readout-label
+                  mark: [map_no_wrap, map_receipt_label]
+                  props: {role: label, ink: label}
+                  text: !Word field_last
+                - widget: fill_column
+                  id: receipt
+                  props: {gap: 0.0}
+                  children:
+                    - widget: chrome_typed
+                      id: value_last
+                      mark: [map_wraps_at_a_letter, map_field_last]
+                      props: {role: body, ink: text}
+                      text: !Glyph ""
+            - widget: sized
+              id: row_undo
+              mark: [map_readout_row]
+              props: {}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: label_undo
+                  class: chrome-row-label chrome-readout-label
+                  mark: [map_no_wrap]
+                  props: {role: label, ink: label}
+                  text: !Word field_undo
+                - widget: chrome_typed
+                  id: value_undo
+                  mark: [map_wraps_at_a_letter, map_field_undo]
+                  props: {role: body, ink: text}
+                  text: !Glyph ""
+            - widget: sized
+              id: row_redo
+              mark: [map_readout_row]
+              props: {}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: label_redo
+                  class: chrome-row-label chrome-readout-label
+                  mark: [map_no_wrap]
+                  props: {role: label, ink: label}
+                  text: !Word field_redo
+                - widget: chrome_typed
+                  id: value_redo
+                  mark: [map_wraps_at_a_letter, map_field_redo]
+                  props: {role: body, ink: text}
+                  text: !Glyph ""
+            - {widget: map_history, id: history, text: !Word history_title}
+            - widget: sized
+              id: row_edges
+              mark: [map_readout_row]
+              props: {}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: label_edges
+                  class: chrome-row-label chrome-readout-label
+                  mark: [map_no_wrap]
+                  props: {role: label, ink: label}
+                  text: !Word field_edges
+                - widget: chrome_typed
+                  id: value_edges
+                  mark: [map_wraps_at_a_letter, map_field_edges]
+                  props: {role: body, ink: text}
+                  text: !Glyph ""
+            - widget: sized
+              id: row_repeats
+              mark: [map_readout_row]
+              props: {}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: label_repeats
+                  class: chrome-row-label chrome-readout-label
+                  mark: [map_no_wrap]
+                  props: {role: label, ink: label}
+                  text: !Word field_repeats
+                - widget: chrome_typed
+                  id: value_repeats
+                  mark: [map_wraps_at_a_letter, map_field_repeats]
+                  props: {role: body, ink: text}
+                  text: !Glyph ""
+            - widget: sized
+              id: row_relations
+              mark: [map_readout_row]
+              props: {}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: label_relations
+                  class: chrome-row-label chrome-readout-label
+                  mark: [map_no_wrap]
+                  props: {role: label, ink: label}
+                  text: !Word field_relations
+                - widget: chrome_typed
+                  id: value_relations
+                  mark: [map_wraps_at_a_letter, map_field_relations]
+                  props: {role: body, ink: text}
+                  text: !Glyph ""
+            - widget: sized
+              id: row_auto_save
+              mark: [map_readout_row]
+              props: {}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: label_auto_save
+                  class: chrome-row-label chrome-readout-label
+                  mark: [map_no_wrap]
+                  props: {role: label, ink: label}
+                  text: !Word field_auto_save
+                - widget: chrome_typed
+                  id: value_auto_save
+                  mark: [map_wraps_at_a_letter, map_field_auto_save]
+                  props: {role: body, ink: text}
+                  text: !Glyph ""
+
+
+        # The open note's anchor chips (#709), under the receipt and inside the same body, so the chips scroll with it. An empty slot draws nothing and takes no height.
+        - widget: column
+          id: chips
+          mark: [map_anchor_chip_slot]
+          props: {gap: 0.0}
+          children:
+            - widget: chrome_wrapping_row
+              id: chip_row
+              when: map_chips.shown
+              for: map_chips.chips
+              key: item.at
+              mark: [map_anchor_chip_row]
+              props: {gap: tight, align: center}
+              children:
+                - widget: chrome_chip
+                  id: chip
+                  mark_bind: {map_anchor_chip: item.at}
+                  on_press: {verb: map_anchor_chip, bind: {at: item.at}}
+                  props: {role: label, ink: text, fill: row_bg, border: edge_strong}
+                  text: !Bind item.words
+        # Map size: stated, adjustable, and drawn in the world.
+        - widget: column
+          id: size
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: size_title, text: !Word size_title}
+            - widget: chrome_gapped_row
+              id: size_row_x
+              props: {gap: tight, align: center}
+              children:
+                - {widget: chrome_text_keeps_its_width, id: size_axis_x, class: chrome-row-label chrome-col-tight, mark: [map_no_wrap], props: {role: label, ink: label}, text: !Word axis_x}
+                - {widget: chrome_text_field, id: size_field_x, mark: [map_size_field_x], props: {width: number, role: body, ink: text}, text: !Glyph ""}
+            - widget: chrome_gapped_row
+              id: size_row_y
+              props: {gap: tight, align: center}
+              children:
+                - {widget: chrome_text_keeps_its_width, id: size_axis_y, class: chrome-row-label chrome-col-tight, mark: [map_no_wrap], props: {role: label, ink: label}, text: !Word axis_y}
+                - {widget: chrome_text_field, id: size_field_y, mark: [map_size_field_y], props: {width: number, role: body, ink: text}, text: !Glyph ""}
+            - widget: chrome_gapped_row
+              id: size_row_z
+              props: {gap: tight, align: center}
+              children:
+                - {widget: chrome_text_keeps_its_width, id: size_axis_z, class: chrome-row-label chrome-col-tight, mark: [map_no_wrap], props: {role: label, ink: label}, text: !Word axis_z}
+                - {widget: chrome_text_field, id: size_field_z, mark: [map_size_field_z], props: {width: number, role: body, ink: text}, text: !Glyph ""}
+        # Family settings (#96): one line, `<crate> <field> <value>`.
+        - widget: column
+          id: family
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: family_title, mark: [map_section_family], text: !Word family_title}
+            - {widget: chrome_text_field, id: family_field, mark: [map_family_field], props: {width: fill, role: body, ink: text}, text: !Word family_idle}
+        # Crowd (#107): only where the crowd crates are built.
+        - widget: column
+          id: crowd
+          when: map_features.crowd
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: crowd_title, text: !Word crowd_title}
+            - {widget: chrome_text_field, id: crowd_field, mark: [map_crowd_field], props: {width: fill, role: body, ink: text}, text: !Word crowd_idle}
+        # Data files (#86): `<file> <path> <value>`, and the table of the registered files' leaves.
+        - widget: column
+          id: data
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: data_title, mark: [map_section_data], text: !Word data_title}
+            - {widget: chrome_text_field, id: data_field, mark: [map_data_field], props: {width: fill, role: body, ink: text}, text: !Word data_idle}
+            - widget: column
+              id: data_list
+              class: chrome-gap-tight
+              mark: [map_data_list]
+              props: {gap: 0.0}
+              children:
+                - {widget: chrome_typed, id: data_none, when: map_data.none, props: {role: label, ink: dim}, text: !Word no_data_files}
+                - {widget: chrome_typed, id: data_refused, when: map_data.refused, props: {role: label, ink: danger}, text: !Bind map_data.refusal}
+                - {widget: column, id: data_table_slot, when: map_data.rows, mark: [map_data_table_slot], props: {gap: 0.0}}
+            - {widget: column, id: data_cell_editor, mark: [map_data_cell_editor], props: {gap: 0.0}}
+        # Scripts (#105): every trigger of the open map; a row opens the terrain line to edit it.
+        - widget: column
+          id: scripts
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: scripts_title, text: !Word scripts_title}
+            - widget: column
+              id: scripts_list
+              class: chrome-gap-tight
+              mark: [map_scripts_list]
+              for: map_scripts.items
+              key: item.key
+              props: {gap: 0.0}
+              children:
+                - {widget: chrome_typed, id: scripts_none, when: item.none, props: {role: label, ink: dim}, text: !Word no_triggers}
+                - widget: chrome_list_row
+                  id: script_row
+                  when: item.row
+                  mark_bind: {map_script_row: item.edit}
+                  props: {}
+                  children:
+                    - {widget: chrome_typed, id: script_line, props: {role: body, ink: text}, text: !Bind item.line}
+        # Notes (#90): every note of the open map, newest first; a row flies to it.
+        - widget: column
+          id: notes
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: notes_title, mark: [map_section_notes], text: !Word notes_title}
+            - widget: column
+              id: notes_list
+              class: chrome-gap-tight
+              mark: [map_notes_list]
+              for: map_notes.items
+              key: item.key
+              props: {gap: 0.0}
+              children:
+                # The row wraps rather than pushing its second button out of the pane (#482).
+                - widget: row_with
+                  id: notes_bar
+                  when: item.bar
+                  class: chrome-gap-tight
+                  props: {gap: 0.0, wrap: Wrap}
+                  children:
+                    - {widget: button, id: notes_filter, mark: [map_notes_filter_button], text: !Bind item.filter}
+                    - {widget: button, id: notes_send, mark: [map_submit_button, map_notes_send_all], text: !Word notes_send_all}
+                - {widget: chrome_typed, id: notes_none, when: item.none, props: {role: label, ink: dim}, text: !Word no_notes}
+                - widget: chrome_list_row
+                  id: note_row
+                  when: item.note
+                  mark_bind: {map_note_row: item.id}
+                  props: {}
+                  children:
+                    - {widget: chrome_typed, id: note_line, props: {role: body, ink: text}, text: !Bind item.line}
+                    - widget: chrome_small_box
+                      id: note_auto
+                      when: item.auto
+                      props: {class: chrome-chip, border: {top: 1.0, right: 1.0, bottom: 1.0, left: 1.0}, edge: suggest, shrink: 0.0}
+                      children:
+                        - {widget: chrome_typed, id: note_auto_word, props: {role: label, ink: suggest}, text: !Word note_auto}
+                - {widget: chrome_typed, id: note_review, when: item.review, props: {role: label, ink: dim}, text: !Bind item.text}
+                - widget: row
+                  id: note_pictures
+                  when: item.pictures_row
+                  for: item.pictures
+                  key: item.n
+                  class: chrome-gap-tight
+                  props: {gap: 0.0}
+                  children:
+                    - {widget: sized, id: note_picture, mark_bind: {map_review_picture: item.path}, props: {width: {Px: 160.0}, height: {Px: 120.0}}}
+                - widget: chrome_wrapping_row
+                  id: note_ops
+                  when: item.ops_row
+                  for: item.ops
+                  key: item.n
+                  props: {gap: tight, align: stretch}
+                  children:
+                    - {widget: button, id: note_op, mark_bind: {map_note_op: item.op}, text: !Bind item.op}
+                - widget: row
+                  id: note_buttons
+                  when: item.buttons_row
+                  for: item.buttons
+                  key: item.n
+                  class: chrome-gap-tight
+                  props: {gap: 0.0}
+                  children:
+                    - {widget: button, id: note_edit, when: item.is_edit, mark_bind: {map_note_edit: item.id}, text: !Word note_edit}
+                    - {widget: button, id: note_lease, when: item.is_lease, mark_bind: {map_note_lease: item.lease}, text: !Bind item.label}
+            - {widget: column, id: notes_editor, mark: [map_notes_editor], props: {gap: 0.0}}
+        # Plan (E-069): what the agent means to do on this map and how far it has got.
+        - widget: column
+          id: plan
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: plan_title, text: !Word plan_title}
+            - widget: column
+              id: plan_list
+              class: chrome-gap-tight
+              mark: [map_plan_list]
+              for: map_plan.items
+              key: item.key
+              props: {gap: 0.0}
+              children:
+                - {widget: chrome_typed, id: plan_head, when: item.head, props: {role: label, ink: dim}, text: !Bind item.line}
+                - {widget: chrome_typed, id: plan_pending, when: item.pending, props: {role: body, ink: text}, text: !Bind item.line}
+                - {widget: chrome_typed, id: plan_doing, when: item.doing, props: {role: body, ink: accent}, text: !Bind item.line}
+                - {widget: chrome_typed, id: plan_done, when: item.done, props: {role: body, ink: dim}, text: !Bind item.line}
+        # Problems (UI-54): each relation the open map breaks.
+        - widget: column
+          id: problems
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: problems_title, mark: [map_section_problems], text: !Word problems_title}
+            - {widget: column, id: problems_list, class: chrome-gap-tight, mark: [map_problems_list], props: {gap: 0.0}}
+        # The composition picker: the Map door's own way to arm a composition.
+        - widget: column
+          id: compositions
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: compositions_title, text: !Word compositions_title}
+            - {widget: column, id: compositions_body, class: chrome-gap-tight, mark: [map_picker_body], props: {gap: 0.0}}

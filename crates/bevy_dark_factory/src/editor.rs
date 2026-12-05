@@ -19,13 +19,17 @@ use crate::filter::FilterTexts;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, Button as UiButton};
+use bevy::ui_widgets::Activate;
 use blueprint_model::map::Placed;
 use blueprint_model::stack::{descriptor_of, descriptor_with};
 
 use crate::keys::{self, Action};
 use crate::project::{OpenMap, Project};
 use crate::view::{MainCamera, cursor_ground};
+
+mod map_marks;
+mod map_view;
+pub(crate) use map_view::spawn_terrain_section;
 
 /// **The authoring grid, from the one place that defines it.**
 ///
@@ -42,7 +46,7 @@ const UNSORTED: &str = "unsorted";
 /// A review thumbnail's box: a fixed 4:3 picture, in logical px. **One constant**, shared by the
 /// Inspector's NOTES row and the note's card (#708), so the same review is the same size wherever it
 /// is drawn.
-pub(crate) const REVIEW_THUMBNAIL_PX: Vec2 = Vec2::new(160.0, 120.0);
+pub const REVIEW_THUMBNAIL_PX: Vec2 = Vec2::new(160.0, 120.0);
 // The bounds wireframe and the grid lines are `chrome::{BOUNDS_LINE, GRID_LINE}` — world ink two
 // tabs state, so the values live with the palette rather than drifting here and in `tiles`.
 
@@ -1700,7 +1704,7 @@ struct SizeReadout(Axis);
 
 /// **The family settings field** (#96): one line, `<crate> <field> <value>`, whose Enter dispatches
 /// `family_set` through [`set_family_field`].
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct FamilyField;
 
 /// The text of the family field, refreshed as it is typed into.
@@ -1716,7 +1720,7 @@ pub struct FamilyEdit {
 
 /// **The data field** (#86): one line, `<file> <path> <value>`, whose Enter dispatches `data_set`
 /// through [`set_data_leaf`].
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct DataField;
 
 /// The text of the data field, refreshed as it is typed into.
@@ -1725,7 +1729,7 @@ struct DataReadout;
 
 /// **The terrain field** (#99): one line, `<brush> <x> <z> <radius_m> <strength>`, whose Enter
 /// dispatches `terrain_stroke` through [`sculpt_terrain`].
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct TerrainField;
 
 /// The text of the terrain field, refreshed as it is typed into.
@@ -1734,7 +1738,7 @@ struct TerrainReadout;
 
 /// **The crowd field** (#107): one line, `<from_x> <from_z> <to_x> <to_z> <walkers>`, whose Enter
 /// dispatches `crowd_preview` through [`run_crowd_preview`].
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct CrowdField;
 
 /// The text of the crowd field, refreshed as it is typed into.
@@ -1742,8 +1746,8 @@ struct CrowdField;
 struct CrowdReadout;
 
 /// **The Data panel's list** (#86): one row per leaf of every registered file. Rebuilt by
-/// [`refresh_data_list`] when the leaves change on disk or by an edit.
-#[derive(Component, Clone, Copy)]
+/// [`map_view::map_data`] when the leaves change on disk or by an edit.
+#[derive(Component, Clone, Copy, Default)]
 struct DataList;
 
 /// **The DATA panel's table** (UI-56, #242): it exists only while a `data.yaml` lists leaves, which keeps its header cells (gooey
@@ -1751,8 +1755,13 @@ struct DataList;
 #[derive(Component, Clone, Copy)]
 struct DataTable;
 
+/// **Where the DATA table is drawn**: a column of the view that exists only while a `data.yaml` lists leaves (`when: map_data.rows`), so the table is spawned into it
+/// by `fill_the_data_table` and goes with it.
+#[derive(Component, Clone, Copy, Default)]
+struct DataTableSlot;
+
 /// **Where the DATA panel's cell editor opens**: a sibling after [`DataList`], so the list's rebuild cannot take the field away.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct DataCellEditor;
 
 /// The text field open over one leaf's value: which leaf, and its value when the field opened.
@@ -1802,11 +1811,11 @@ impl bevy_gooey::RowSource for DataRows {
 
 /// **The Plan panel's list** (E-069): the agent's plan for the open map, one numbered row per step
 /// with its status, under a count of how many are done.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct PlanList;
 
 /// **The Notes panel's list** (#90): a header of two buttons, then one row per note.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct NotesList;
 
 /// **The Reload panel's list** (#203): whether a game is connected, then a line per file with news.
@@ -1875,19 +1884,12 @@ impl NoteLeaseButton {
     }
 }
 
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct NotesFilterButton;
 
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct NotesSendAll;
 
-/// What the Notes list last drew: the filter, the rows, and **which note was selected** — the
-/// selection is in the key so a reveal that moves it redraws the rows it colours (review of #359).
-type NotesShown = (
-    Option<&'static str>,
-    Vec<(String, &'static str, String, bool, NoteReview, bool)>,
-    Option<String>,
-);
 
 /// What a done note shows for review (#93): its summary, assumptions, the before and after captures
 /// and the operations it ran. Empty for every other status.
@@ -1913,7 +1915,7 @@ pub struct NoteEditButton {
 
 /// **Where the Notes panel's text area opens**: a sibling after `NotesList`, never inside it, so the list's rebuild twice a second
 /// cannot take the field out from under a person typing in it.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct NotesEditor;
 
 /// The text area open on one note: which note, and what its text was when the area opened.
@@ -1995,7 +1997,7 @@ impl CrowdHeat {
 /// to ask "which box are these rows in", and there is no other answer — the palette and the inspector
 /// are the same shape, so finding it by size found the wrong one three times. Naming the node costs a
 /// keyword and settles it.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct PaletteList;
 
 /// A category header. Clicking it folds the group away.
@@ -2016,11 +2018,11 @@ pub struct PaletteRow(pub usize);
 /// **The marker is on the column rather than on the words inside it**: an unarmed row's `Text` is empty, and an empty
 /// `Text` has no width, so a column measured on the words would be zero wide on every row but the armed one — the
 /// misalignment this column exists to prevent.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct PaletteArmedMark;
 
 /// The words inside a palette row's [`PaletteArmedMark`] column: [`crate::marks::ARMED_MARK`], or nothing.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct PaletteArmedWords;
 
 /// **The piece's name's cell of a palette row** (#486): the one cell that grows, so the count beside it ends in one column
@@ -2187,29 +2189,50 @@ struct GhostOf(usize, bool);
 struct Ghosted;
 
 /// The readout block, so the whole thing can be found in one query.
-#[derive(Component)]
+#[derive(Component, Default)]
 struct StatusBlock;
+
+/// **The readout block of the INSPECTOR's view** (`map_status_block`): the node the whole readout is found by, the pane `Cmd+C` copies the Map's text from, and the
+/// Detail control's badge home. Here and not in `map_marks`, because the census of controls reads the panels' own files for what attaches `chrome::Control`.
+#[derive(Component, Default)]
+#[require(StatusBlock, crate::notice::CopyPane = crate::notice::CopyPane(&[crate::tiles::Mode::Map]), crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Detail))]
+struct MapStatusBlock;
+
+/// A row that is a badge home: `YAW` carries the turn cluster (`map_control_yaw`).
+#[derive(Component, Default)]
+#[require(crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Yaw))]
+struct MapControlYaw;
+
+/// A row that is a badge home: `UNDER CURSOR` carries the piece-verbs (`map_control_under`).
+#[derive(Component, Default)]
+#[require(crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Under))]
+struct MapControlUnder;
+
+/// **The palette's list** (`map_palette_list`): where the keyboard walks, and the badge home of the Palette control.
+#[derive(Component, Default)]
+#[require(PaletteList, crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Palette))]
+struct MapPaletteList;
 
 /// **Lines the receipt row (`Field::Last`) keeps even when empty**, so a receipt arriving does not
 /// push the blocks below it down. Two covers 165 of the 174 receipt sites (B-009).
-const RECEIPT_LINES: f32 = 2.0;
+pub const RECEIPT_LINES: f32 = 2.0;
 
 /// The receipt row's label. It reads `LAST` while the receipt speaks and `HINT` while a hint does,
 /// so the words in the slot always name what they are.
-#[derive(Component)]
+#[derive(Component, Default)]
 struct ReceiptLabel;
 
 /// The live cost readout. In the chrome bar, in a reserved column — see [`cost_col`], and
 /// `the_triangle_count_does_not_shove_the_maps_name` for what happens without one. `pub` so that
 /// test can drive it.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct TriangleTotal;
 
 /// **The label column of the readout block, as the style-sheet class that sizes it** (`.editor-readout-label`):
 /// `RELATIONS`, its longest single word, is 9 glyphs of the 10 px label face (6 px each, 54 px), and the column is
 /// that and 4 px of air. Wider than the `Label` column by exactly what that word needs: a column the width of `Wide`
 /// costs the value column the room the two-line receipt and hint slots are measured against.
-pub(crate) const READOUT_LABEL: &str = "editor-readout-label";
+pub(crate) const READOUT_LABEL: &str = "chrome-readout-label";
 
 /// One labelled row of the readout. A field per line, rather than one string with separators in it,
 /// because a separator is a thing the reader has to parse and a column is not.
@@ -2261,37 +2284,6 @@ enum Field {
     /// drawn all the time is a row a person stops seeing; the words come from [`crate::autosave::band_text`], so the row and
     /// its test read one function.
     AutoSave,
-}
-
-impl Field {
-    /// The rows that are badge homes — YAW carries the turn cluster, UNDER the piece-verbs. A
-    /// mapping rather than a literal at each spawn, the `CellVerb::control()` shape, so the row
-    /// loop stays one loop.
-    fn control(self) -> Option<crate::keys::ControlId> {
-        match self {
-            Field::Yaw => Some(crate::keys::ControlId::Yaw),
-            Field::Under => Some(crate::keys::ControlId::Under),
-            _ => None,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Field::Edges => "EDGES",
-            Field::Name => "NAME",
-            Field::Rule => "RULE",
-            Field::Brush => "BRUSH",
-            Field::Yaw => "YAW",
-            Field::Map => "MAP",
-            Field::Under => "UNDER CURSOR",
-            Field::Undo => "UNDO",
-            Field::Redo => "REDO",
-            Field::Last => "LAST",
-            Field::Repeats => "REPEATS",
-            Field::Relations => "RELATIONS",
-            Field::AutoSave => "AUTO SAVE",
-        }
-    }
 }
 
 /// **What the note box holds while it is open** (#89, #705): the anchors the note points at, the note
@@ -2699,67 +2691,14 @@ pub struct AnchorChip(pub usize);
 /// **Where the chips are spawned**: a column in the INSPECTOR's body, under the receipt. It is there
 /// whether or not a note box is open, so the row has a parent to join and the panel's layout places it;
 /// an empty slot draws nothing and takes no height.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AnchorChipSlot;
 
-/// The chips' row, and **what it drew**: the note's id and the anchors, so a keystroke rebuilds nothing
-/// and a flipped role redraws at once. It is a child of [`AnchorChipSlot`], so it lays out under the
+/// The chips' row: the node the open box's chips stand in (`map_chips`), one while the box holds an anchor, as a child of [`AnchorChipSlot`], so it lays out under the
 /// receipt rather than as a root at the window's origin.
-#[derive(Component)]
-pub struct AnchorChipRow {
-    drawn: (Option<String>, Vec<blueprint_model::notes::Anchor>),
-}
+#[derive(Component, Default)]
+pub struct AnchorChipRow;
 
-/// **Draws the anchor chips** under the note box's receipt: one per anchor, showing its role. The row
-/// holds the anchors it drew, so a frame that changed nothing costs one comparison.
-fn draw_anchor_chips(
-    mut commands: Commands,
-    note_box: Res<NoteBox>,
-    slots: Query<Entity, With<AnchorChipSlot>>,
-    mut rows: Query<(Entity, &mut AnchorChipRow)>,
-) {
-    let shown = note_box
-        .draft
-        .as_ref()
-        .map(|d| (d.editing.clone(), d.anchors.clone()))
-        .filter(|(_, anchors)| !anchors.is_empty());
-    if let Some((entity, drawn)) = rows.iter_mut().next() {
-        if shown.as_ref() == Some(&drawn.drawn) {
-            return;
-        }
-        commands.entity(entity).despawn();
-    } else if shown.is_none() {
-        return;
-    }
-    let Some((editing, anchors)) = shown else { return };
-    // **Into the slot the panel built**, never as a root: a root row lays out at the window's origin,
-    // over the viewport, instead of under the receipt it belongs to.
-    let Ok(slot) = slots.single() else { return };
-    commands.entity(slot).with_children(|parent| {
-        parent.spawn(AnchorChipRow { drawn: (editing, anchors.clone()) }).with_children(|outer| {
-        crate::chrome::wrapping_row(outer, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center)
-            .with_children(|row| {
-                for (at, anchor) in anchors.iter().enumerate() {
-                    let word = match anchor.role {
-                        blueprint_model::notes::Role::Change => "Change",
-                        blueprint_model::notes::Role::Like => "Like",
-                    };
-                    let label = anchor.said();
-                    crate::chrome::chip(
-                        row,
-                        AnchorChip(at),
-                        &format!("{word}: {label}"),
-                        crate::chrome::text::LABEL,
-                        crate::chrome::ink().text,
-                        crate::chrome::ink().row_bg,
-                        crate::chrome::ink().edge_strong,
-                    )
-                    .observe(on_anchor_chip);
-                }
-            });
-        });
-    });
-}
 
 /// **Whether a row's own rect holds the pointer**, in the physical pixels [`crate::view::Pointer`] carries.
 ///
@@ -2813,28 +2752,6 @@ fn row_subject_under(
     })
 }
 
-/// **An anchor's chip was pressed**: flip its role, and say so. A chip whose index no longer names an
-/// anchor (the box changed under the click) does nothing rather than flipping its neighbour.
-fn on_anchor_chip(
-    activate: On<bevy::ui_widgets::Activate>,
-    chips: Query<&AnchorChip>,
-    note_box: Option<ResMut<NoteBox>>,
-    state: Option<ResMut<EditorState>>,
-) {
-    // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in the
-    // application, and in Bevy 0.20 a missing resource panics at param validation rather than
-    // skipping. The ratchet is `every_resource_says_what_a_door_does_to_it.rs`.
-    let (Some(mut note_box), Some(mut state)) = (note_box, state) else {
-        return;
-    };
-    let Ok(chip) = chips.get(activate.entity) else { return };
-    let Some(draft) = note_box.draft.as_mut() else { return };
-    if !draft.flip_role(chip.0) {
-        return;
-    }
-    let said = draft.anchors.get(chip.0).map(blueprint_model::notes::Anchor::said).unwrap_or_default();
-    state.status.note(format!("{said}: Enter saves, Esc cancels"));
-}
 
 /// **The sign over every standing note, and the rectangle being dragged for a new one** (#89).
 ///
@@ -3348,6 +3265,7 @@ impl Plugin for EditorPlugin {
             .register_type::<crate::chrome::ViewportSlot>();
         // The notes view reads the project index (#501).
         crate::project_index::ensure(app);
+        map_view::register(app);
         app.init_resource::<EditorState>()
             .init_resource::<MapFraming>()
             .init_resource::<RemovalDrag>()
@@ -3530,9 +3448,7 @@ impl Plugin for EditorPlugin {
                 (
                     arm_the_first_shown_piece,
                     crate::thumbs::setup,
-                    spawn_panel,
-                    spawn_palette_panel,
-                    spawn_cost_readout,
+                    map_view::spawn_the_map_views,
                     spawn_removal_tile,
                     spawn_marquee_tile,
                     spawn_bounds_floor,
@@ -3588,7 +3504,7 @@ impl Plugin for EditorPlugin {
                     // exactly while the note box holds them.
                     type_note.run_if(in_map_mode),
                     // **One chip per anchor in the open note box** (#709), beside the sign it belongs to.
-                    (draw_notes, draw_anchor_chips).run_if(in_map_mode),
+                    draw_notes.run_if(in_map_mode),
                     // Nested for the same reason the pair below is: the tuple is at 20.
                     // `sense_under_cursor` is gated on the mode for `drive_target_marker`'s reason —
                     // it reads the MOUSE, which the census does not model, so context is not its
@@ -3653,34 +3569,6 @@ impl Plugin for EditorPlugin {
                     // Nested — the tuple is at its twenty-system cap, and these are one rule: what
                     // the keys move must be on screen (the palette's row, the note box's text).
                     (
-                        rebuild_palette.run_if(
-                            // **`or_eager` on the last rung, because `run_once` holds a `Local`.**
-                            // `bevy_ecs-0.20.0/src/schedule/condition.rs:648` is
-                            // `pub fn run_once(mut has_run: Local<bool>) -> bool`, and `or_else`
-                            // combines with `||` (same file, line 1576) — so on the very first
-                            // frame, where `Project` was just inserted and answers true, `run_once`
-                            // never ran and never spent its flag. It then fired on the first *later*
-                            // frame where nothing else had changed, rebuilding the palette for
-                            // nothing some frames after startup. `or_eager` (`|`, line 1598) runs it.
-                            //
-                            // The chain rungs above are stateless `resource_changed` conditions, so
-                            // they keep `or_else` and its skip is free.
-                            resource_exists_and_changed::<Project>
-                                .or_else(resource_changed::<Folded>)
-                                // **A change that only moved the keyboard does not change what the
-                                // list shows** (#278, measured 2026-11-03). `on_row_click` blurs the
-                                // filter after arming, and `blur` writes `Filters` — so with a plain
-                                // `resource_changed` the click that armed a row also rebuilt every
-                                // row, and the row it had just armed was despawned in the same frame.
-                                // Measured: the first tap after typing cost exactly **1** rebuild and
-                                // armed nothing, the second cost **0** and armed the piece.
-                                .or_else(the_filter_text_changed)
-                                // A newly created portrait handle has to be bound, and binding
-                                // happens when the row is built. See `thumbs::ThumbGeneration` for
-                                // why this is not `resource_changed::<Thumbnails>`.
-                                .or_else(resource_changed::<crate::thumbs::ThumbGeneration>)
-                                .or_eager(run_once),
-                        ),
                         keep_palette_selection_on_screen.run_if(in_map_mode),
                         keep_note_box_on_screen.run_if(in_map_mode),
                     ),
@@ -3689,13 +3577,8 @@ impl Plugin for EditorPlugin {
                         refresh_family,
                         refresh_data,
                         refresh_crowd,
-                        refresh_data_list,
-                        refresh_notes_list,
-                        refresh_scripts_list,
                         refresh_reload_list,
-                        refresh_plan_list,
                     ),
-                    refresh_triangle_total,
                     // Nested: the tuple is at 20. The wireframe edge and the slab inside it are
                     // one idea, and the slab only moves when the map's size does.
                     (
@@ -3800,45 +3683,6 @@ impl Plugin for EditorPlugin {
 
 // ── chrome ───────────────────────────────────────────────────────────────────────────────────────
 
-/// **The triangle count, in the chrome bar with everything else that belongs to the window.**
-///
-/// It was a second absolute root at `right: MARGIN, top: MARGIN` on `PANEL_Z`, and it collided
-/// twice. First it was painted over on Anim and painted over the Tiles candidate list's bottom row
-/// (captured, 2026-08-17 audit), because z-order between two roots on one layer is spawn order.
-/// Dodging left of the list collided with the 380 px controls panel the moment the window narrowed —
-/// measured, not guessed. It was then moved to a top band no panel claimed, which held until the
-/// frame gave that band a job: it landed on top of the chrome bar's `MAP · test`.
-///
-/// The frame is the answer to all three: it is a child in a row now, so nothing can overlap it and
-/// nothing has to reason about what claims which strip of window. It carries `MapRoot` so
-/// `tiles::apply_mode` hides it with the rest of the Map tab — a triangle count is a fact about the
-/// map, not about the application.
-fn spawn_cost_readout(mut commands: Commands, frame: Res<crate::chrome::Frame>) {
-    commands.entity(frame.chrome_bar).with_children(|bar| {
-        bar.spawn((
-            crate::tiles::MapRoot,
-            // **A reserved column, and the number grows leftwards into it** (see `COST_COL`): at least that wide, the digits flush right so `tris drawn` holds still, and
-            // the bar's inset either side. A literal 8 px (not a step of the scale), and a tight step above and below.
-            bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { justify: Some(JustifyContent::FlexEnd), ..default() }),
-            bevy_gooey::Sizing { min_width: Some(bevy_gooey::Extent::Px(cost_col())), ..default() },
-            bevy_gooey::Spacing {
-                padding: bevy_gooey::Sides { top: Some(crate::chrome::STEP_TIGHT), right: Some(bevy_gooey::Space::Px(COST_PAD_X)), bottom: Some(crate::chrome::STEP_TIGHT), left: Some(bevy_gooey::Space::Px(COST_PAD_X)) },
-                ..default()
-            },
-            // Nothing here is clickable, and a readout that eats clicks is a readout that steals
-            // whatever is underneath it.
-            Pickable::IGNORE,
-        ))
-        .with_children(|p| {
-            p.spawn((
-                Text::new(""),
-                TextColor(crate::chrome::ink().dim),
-                crate::chrome::typed(crate::chrome::BAR_READOUT),
-                TriangleTotal,
-            ));
-        });
-    });
-}
 
 /// **Leave for the chooser — the whole decision, in one place.**
 ///
@@ -4409,391 +4253,8 @@ fn back_button_clicked(
 ///
 /// `pub` because a test has to name it: ten scroll areas exist in the editor, and "the leftmost one" is
 /// a guess that picks a different pane on another tab (#272).
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct MapControlsPane;
-
-/// Build the panel's fixed furniture. The palette itself is `rebuild_palette`'s, which is why neither
-/// the project nor the thumbnails are read here — they were parameters that had stopped being used.
-fn spawn_panel(mut commands: Commands, frame: Res<crate::chrome::Frame>) {
-    let _timed = crate::profile::door_span("editor::spawn_panel");
-    let root = crate::chrome::panel_root(
-        &mut commands,
-        &frame,
-        crate::chrome::Side::Left,
-        crate::style::metrics().layout.controls_w,
-        // **`true`, where the Map alone passed `false`.** It was the only content-sized panel in
-        // the editor, which is half of why it could not scroll — a `max_height` inside a panel that
-        // is not pinned to the bottom is never reached, the same failure the palette was fixed out
-        // of. One left width and every panel scrollable is the 2026-09-03 decision (F15, D8).
-        true,
-        false,
-        // What a screen reader calls this panel (UI-30, #224): the heading it draws.
-        "INSPECTOR",
-    )
-    .insert(crate::tiles::MapRoot)
-    .id();
-
-    commands.entity(root).with_children(|p| {
-        // **`INSPECTOR`, not `BLUEPRINT MAPPER`.**
-        //
-        // This slot held the application's own name while every other panel in the editor named a
-        // job — the 2026-09-03 audit's F12, answered by D9: a panel is named for what it holds,
-        // **left = the thing being inspected, right = the list**. The window says which application
-        // this is twice already (its title and the chrome bar), so the name here was the one word
-        // on screen that told the author nothing about what was under it.
-        //
-        // `title` rather than `list_heading`, which is the other half of the same rule — `title`
-        // for every left dock, `list_heading` for every right dock. The argument is written out
-        // once, at `tiles::spawn_tiles_panel`.
-        crate::chrome::title(p, "INSPECTOR");
-
-        // **The body scrolls, through the shared builder.**
-        //
-        // Nothing in this panel could scroll, so the readout, the map-size fields and anything ever
-        // added below them simply ran off the bottom of the window. `chrome::scroll_list` is the
-        // only way to get one — it carries the `ScrollArea` the wheel handler reads and the bar
-        // with its own right gutter, which is what `nobody_spawns_their_own_scroll_container`
-        // exists to enforce.
-        //
-        // FOLLOW-OK: a readout and a field block, not a list. Nothing in here is walked by the
-        // arrows, so there is no selection to keep on screen — the scroll exists for HEIGHT. The
-        // Map's one walked list is `PaletteList`, in the panel across the screen, and that one has
-        // `keep_palette_selection_on_screen`. The one thing here that does move under the keys is
-        // the note box's text in LAST, and `keep_note_box_on_screen` scrolls that row back (#177).
-        crate::chrome::scroll_list(p, MapControlsPane).with_children(|p| {
-            // The readout, in the same two columns as the keys so the whole panel shares one left
-            // edge.
-            p.spawn((
-                // The rows of one block belong to each other: `STEP_TIGHT` between them, and `chrome::title` carries the gap below itself.
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                StatusBlock,
-                crate::notice::CopyPane(&[crate::tiles::Mode::Map]),
-                // The Map's own text pane — where `Cmd+C` copies from, and so where its badge goes.
-                crate::chrome::Control(crate::keys::ControlId::Detail),
-            ))
-            .with_children(|s| {
-                for field in [
-                    Field::Name,
-                    // **The rule seed (E-081) sits under the name**, because both are one value the
-                    // author types about the whole map: what it is called, and what generates it.
-                    Field::Rule,
-                    Field::Brush,
-                    Field::Yaw,
-                    Field::Map,
-                    Field::Under,
-                    // **The hint is the receipt's second line** (B-013), not a row of its own. The
-                    // receipt's row already reserves two lines, so a hint takes a line that is
-                    // there and nothing below it moves while no hint shows.
-                    Field::Last,
-                    // **After the receipt, not above it.** The receipt carries its own LAST label now,
-                    // so it no longer needs the row above to lend it one. The pair still reads as what
-                    // happened (the receipt) and then what Cmd+Z / Cmd+Shift+Z would do about it.
-                    Field::Undo,
-                    Field::Redo,
-                    Field::Edges,
-                    // **Under EDGES**: both are standing readouts of the map as a whole.
-                    Field::Repeats,
-                    Field::Relations,
-                    // **Under RELATIONS**: what the timer is about to do, when it is about to do it.
-                    Field::AutoSave,
-                ] {
-                    // **The history list sits under REDO and above EDGES (E-018).** Its rows are
-                    // fixed in number, so the block keeps one height whatever the history holds.
-                    if field == Field::Edges {
-                        history_block(s);
-                    }
-                    // A row of a gooey `sized` box (it keeps its automatic least width). **The receipt starts under the row above it**, not floating mid-box when it is one line inside
-                    // its two-line room (`FlexStart`). **The receipt row keeps its room when it is empty** (B-009): it was zero tall until a note arrived and then grew to the note, so every
-                    // receipt moved MAP SIZE, the size fields and the composition list down two lines and back, often under the pointer that had just typed into a field. Two lines,
-                    // because 165 of the editor's 174 receipt sites are 80 characters or fewer and the value column holds about 42 per line. A longer receipt still grows rather than
-                    // being cut short. `LinesCeil` is rounded up to a whole pixel (an exact reserve laid out one pixel short of a two-line receipt) and follows the text size.
-                    let mut spawned = s.spawn((
-                        bevy_gooey::sized(bevy_gooey::Sizing {
-                            min_height: (field == Field::Last).then_some(bevy_gooey::Extent::LinesCeil(RECEIPT_LINES)),
-                            ..default()
-                        }),
-                        bevy_gooey::RowLayout {
-                            direction: Some(FlexDirection::Row),
-                            align: Some(if field == Field::Last { AlignItems::FlexStart } else { AlignItems::Center }),
-                            ..default()
-                        },
-                    ));
-                    if let Some(id) = field.control() {
-                        spawned.insert(crate::chrome::Control(id));
-                    }
-                    spawned.with_children(|row| {
-                        if field == Field::Last {
-                            // **The hint takes the receipt's slot while it speaks** (B-013). The label
-                            // is the one that changes with it: `LAST` for a receipt, `HINT` for a hint.
-                            crate::chrome::row_label_with(
-                                row,
-                                READOUT_LABEL,
-                                field.label(),
-                                ReceiptLabel,
-                            );
-                            row.spawn(bevy_gooey::fill_column(0.0))
-                            .with_children(|col| {
-                                crate::chrome::row_value(col, "", crate::chrome::ink().text, Field::Last);
-                            });
-                        } else {
-                            // `READOUT_LABEL`'s column holds the longest single word here (`RELATIONS`), and
-                            // `UNDER CURSOR` stands on two lines inside it, so every value starts at
-                            // the same place and none touches its label (#302).
-                            if field == Field::Under {
-                                crate::chrome::row_label_wrapping(row, READOUT_LABEL, field.label());
-                            } else {
-                                crate::chrome::row_label(row, READOUT_LABEL, field.label());
-                            }
-                            crate::chrome::row_value(row, "", crate::chrome::ink().text, field);
-                        }
-                    });
-                }
-            });
-
-            // **The open note's anchor chips** (#709): one chip per anchor, under the receipt that says
-            // what the box holds and inside the same body, so the chips scroll with it and the panel's
-            // own layout places them. `draw_anchor_chips` fills this slot and empties it when the box
-            // closes; an empty slot draws nothing and takes no height.
-            p.spawn((bevy_gooey::column(0.0), AnchorChipSlot));
-
-            // **Map size.** Stated, adjustable, and drawn in the world — an edge nothing shows is an
-            // edge nobody believes. It is also what gives the flood fill somewhere to stop.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                // A real `section`, not a hand-rolled 10 px twin — the block's separation now comes
-                // from the heading's own margins (the 2026-08-17 type-role decision).
-                crate::chrome::section(s, "MAP SIZE  (m)");
-                for axis in [Axis::X, Axis::Y, Axis::Z] {
-                    crate::chrome::gapped_row(s, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center)
-                    .with_children(|row| {
-                        // `Col::Tight`'s column (`chrome-col-tight`): the label is a single axis
-                        // letter, which is exactly what that column is for. It was a bare 14.
-                        crate::chrome::row_label(row, crate::chrome::Col::Tight.name(), axis.label());
-                        // **A field, not a pair of nudges.** Stepping to 48 m from 32 was four
-                        // clicks and no way to say the number; the author knows the size they want,
-                        // so the control should let them state it. Click to focus, type digits,
-                        // Enter to keep.
-                        //
-                        // `chrome::NUM_FIELD_W`, where this was a bare 56 against the Tiles tab's
-                        // bare 62 — one idea, two numbers, one per file.
-                        crate::chrome::text_field(
-                            row,
-                            crate::chrome::FieldWidth::Number,
-                            SizeField(axis),
-                            crate::chrome::text::BODY,
-                            (String::new(), crate::chrome::ink().text),
-                            SizeReadout(axis),
-                        );
-                    });
-                }
-            });
-
-            // **Family settings (#96).** One line: `<crate> <field> <value>`, e.g.
-            // `bevy_elements sun.hour 6.5`. Enter writes it through `family_set`.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "FAMILY SETTINGS")
-                    .insert(crate::reveal::Section(crate::reveal::InspectorSection::Family));
-                crate::chrome::text_field(
-                    s,
-                    crate::chrome::FieldWidth::Fill,
-                    FamilyField,
-                    crate::chrome::text::BODY,
-                    ("crate field value".to_owned(), crate::chrome::ink().text),
-                    FamilyReadout,
-                );
-            });
-
-            // **Play and Build have moved to the Game workspace** (NV-09, #386): the same two sections, the same
-            // buttons and observers, spawned in `game_view::spawn_game_panel` — there is no second launcher.
-
-            // **Crowd (#107).** One line: `<from_x> <from_z> <to_x> <to_z> <walkers>`, e.g. `-8 -8 8 8 40`.
-            // Enter walks that many people between two 2 m squares round the open map's solid pieces.
-            #[cfg(all(feature = "bevy_orca", feature = "bevy_stigmergy"))]
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "CROWD");
-                crate::chrome::text_field(
-                    s,
-                    crate::chrome::FieldWidth::Fill,
-                    CrowdField,
-                    crate::chrome::text::BODY,
-                    ("from_x from_z to_x to_z walkers".to_owned(), crate::chrome::ink().text),
-                    CrowdReadout,
-                );
-            });
-
-            // **Data files (#86).** One line: `<file> <path> <value>`, e.g. `tuning/mob speed 2.5`.
-            // Enter writes it through `data_set`.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "DATA")
-                    .insert(crate::reveal::Section(crate::reveal::InspectorSection::Data));
-                crate::chrome::text_field(
-                    s,
-                    crate::chrome::FieldWidth::Fill,
-                    DataField,
-                    crate::chrome::text::BODY,
-                    ("file path value".to_owned(), crate::chrome::ink().text),
-                    DataReadout,
-                );
-                s.spawn((
-                    DataList,
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                ));
-                s.spawn((DataCellEditor, bevy_gooey::column(0.0)));
-            });
-
-            // **Scripts (#105).** Every trigger of the open map; a row opens the terrain line to edit it.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "SCRIPTS");
-                s.spawn((
-                    ScriptsList,
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                ));
-            });
-
-            // **Notes (#90).** Every note of the open map, newest first; a row flies to it.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "NOTES")
-                    .insert(crate::reveal::Section(crate::reveal::InspectorSection::Notes));
-                s.spawn((
-                    NotesList,
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                ));
-                s.spawn((NotesEditor, bevy_gooey::column(0.0)));
-            });
-
-            // **Reload (#203) has moved to the bottom dock** (UI-61, #247): the panel is
-            // `ui::register_the_shell_panels`' `reload` entry now, a `bevy_gooey` dock panel across the
-            // foot of the workbench. Its heading is the dock tab's and its column is the panel's own, so
-            // nothing of it is left here — a second copy would be two panels for one question.
-
-            // **Plan (E-069).** What the agent means to do on this map and how far it has got: the
-            // `.plan.yaml` that `plan_set` writes, read like the notes are.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "PLAN");
-                s.spawn((
-                    PlanList,
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                ));
-            });
-
-            // **Problems (UI-54).** Each relation the open map breaks, from `<map>.relations.yaml`, with a Go to that selects the
-            // pieces it names.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                // **Named for the reveal** (NV-11, #397): the show-problems chord scrolls this heading on screen, where it was six wheel notches down.
-                crate::chrome::section(s, "PROBLEMS").insert(crate::reveal::Section(crate::reveal::InspectorSection::Problems));
-                s.spawn((
-                    crate::problems_view::ProblemsList,
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                ));
-            });
-
-            // **The composition picker** — the Map door's own way to arm a composition.
-            //
-            // It is here, in the INSPECTOR panel, because the INSPECTOR is the panel that says
-            // *what is in hand* — the brush, the yaw, the thing under the cursor — and the arm is
-            // exactly that: what the next click will put down. Before this, the arm was reachable
-            // only from the COMPOSE tab, which is on the Kit door, while the click that stamps is
-            // on the Map door; the two never met. See `compose::picker` for the measurement.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "COMPOSITIONS");
-                // **No scroll list of its own.** The panel's own body is already a scroll area, and
-                // a scroll inside a scroll is two wheels fighting over one gesture — the author
-                // scrolls the picker and the panel does not move, which reads as a stuck panel.
-                // The picker's rows are part of the panel's flow, and the panel scrolls them.
-                //
-                // **No `ControlId` of its own, and that is the ratchet's doing.** The panel's
-                // status block already claims `ControlId::Detail`, and
-                // `every_control_the_census_homes_a_verb_at_is_on_screen` fails on *two* visible
-                // nodes claiming one id — so a second `Detail` here would take the badge away from
-                // the block that has it. The picker's verbs are the panel's verbs; one control, one
-                // badge, one answer to "what can I do here".
-                s.spawn((
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                    crate::compose::picker::PickerBody,
-                ));
-            });
-        });
-    });
-}
-
-/// **The TERRAIN section** (#99, NV-08 #385): one line, `<brush> <x> <z> <radius_m> <strength>`, e.g.
-/// `raise 12 8 6 2`; Enter sculpts the open map's ground through `terrain_stroke`.
-///
-/// **In the World workspace now, not in the Map's INSPECTOR.** Terrain is the ground under the level, and the
-/// world's panels are one job (`docs/ui/vision.md` §4); the field is the same node with the same observers, so
-/// only where it is spawned moved. Its function is here because [`TerrainField`] and [`TerrainReadout`] are
-/// this module's.
-pub(crate) fn spawn_terrain_section(p: &mut ChildSpawnerCommands) {
-    p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-    .with_children(|s| {
-        crate::chrome::section(s, "TERRAIN");
-        crate::chrome::text_field(
-            s,
-            crate::chrome::FieldWidth::Fill,
-            TerrainField,
-            crate::chrome::text::BODY,
-            ("brush x z radius strength".to_owned(), crate::chrome::ink().text),
-            TerrainReadout,
-        );
-    });
-}
-
-/// **The palette, in its own panel against the right edge.**
-///
-/// It used to be the last child of the panel above, which meant it was handed whatever vertical space
-/// the keys, the status block and the map-size rows had not already taken. At `UiScale(1.2)` on a
-/// 1280×802 logical screen that is 668 UI px of budget against ~447 px of everything else — so the
-/// list rendered *two* rows and the rest ran off the bottom of the screen. The `max_height` it carried
-/// was never reached and never did anything.
-///
-/// A panel pinned to BOTH insets cannot have that failure: `top` and `bottom` together give the node a
-/// height taken from the viewport rather than from its content, so the list has a bottom to stop at
-/// and the scroll area is bounded by construction. Nothing above it can push it off-screen, because
-/// there is no longer anything above it.
-///
-/// Right edge rather than a second column beside the keys: the left panel keeps its width, and the map
-/// stays visible in the band between them, which is the thing being authored.
-fn spawn_palette_panel(
-    mut commands: Commands,
-    frame: Res<crate::chrome::Frame>,
-    // **A list heading's ink, from the editor's skin** (UI-02, #210).
-    skin: Option<Res<bevy_gooey::GooeySkin>>,
-) {
-    let _timed = crate::profile::door_span("editor::spawn_palette_panel");
-    let heading = crate::chrome::ListHeadingInk::of(skin.as_deref());
-    crate::chrome::panel_root(
-        &mut commands,
-        &frame,
-        crate::chrome::Side::Right,
-        crate::style::metrics().layout.list_w,
-        // Pinned top AND bottom — the whole point of this panel.
-        true,
-        false,
-        // What a screen reader calls this panel (UI-30, #224): the heading it draws.
-        "PLACE",
-    )
-    // Tagged like the panel above so `tiles::apply_mode` hides it with the rest of the map tab — it
-    // iterates every `MapRoot`, so a second one needs no change there. Without this the palette would
-    // sit over the tiles tab offering pieces that tab cannot place.
-    .insert(crate::tiles::MapRoot)
-    .with_children(|p| {
-        crate::chrome::list_heading_in(p, "PLACE", heading);
-        // **What arms a row, before the list it is about** (#486). The panel marked the armed row with an accent rail and
-        // a tint and said nowhere what either meant; in a project whose library is empty every row is in the same state,
-        // so "is this row chosen or is it the only one" had no answer on screen.
-        crate::chrome::palette_rule(p, &crate::chrome::place_rule());
-        crate::filter::spawn(p, crate::filter::Pane::Palette, None);
-        crate::chrome::scroll_list(p, (PaletteList, crate::chrome::Control(crate::keys::ControlId::Palette)));
-    });
-}
 
 /// What the Map palette is built from, read as one param so the palette systems stay within Bevy's
 /// parameter ceiling. `palette_indices` and `palette_categories` take these four resources.
@@ -4805,24 +4266,6 @@ struct PaletteSource<'w> {
     fold: Res<'w, Folded>,
 }
 
-/// **Did the filter's *text* change, or only which box has the keyboard?** (#278)
-///
-/// `on_row_click` blurs the box after arming, and `blur` writes `Filters`. With a plain
-/// `resource_changed` that write rebuilt every row — so the click that armed a row also despawned it.
-/// Measured: the first tap after typing cost exactly **1** rebuild and armed nothing; the second cost
-/// **0** and armed the piece. Comparing the texts instead means a click that only moves the keyboard
-/// leaves the rows standing, which is what `arm_palette_rows` was built to do.
-fn the_filter_text_changed(filters: Res<crate::filter::Filters>, mut last: Local<Option<FilterTexts>>) -> bool {
-    if !filters.is_changed() {
-        return false;
-    }
-    let now = crate::filter::filter_texts(&filters);
-    if last.as_ref() == Some(&now) {
-        return false;
-    }
-    *last = Some(now);
-    true
-}
 
 
 /// **A map opens with the palette's first row armed** (#289).
@@ -4841,218 +4284,6 @@ fn arm_the_first_shown_piece(palette: PaletteSource, mut state: ResMut<EditorSta
     state.brush = palette_indices(&project, &open, &fold, &filters).first().copied();
 }
 
-/// **The palette, grouped.**
-///
-/// Forty-one rows is a list you scroll past; grouped by what a thing IS it becomes a handful of
-/// headings you can skip. The grouping is the `kind` axis of the project's own vocabulary rather than
-/// a second taxonomy invented for the panel — over-informing is the failure
-/// mode, and two competing category systems is the version of that which also makes people wrong.
-///
-/// Categories appear in VOCABULARY order and never in frequency or recency order. Samp 2011:
-/// a menu's cost is paid at first sight, so fix positions permanently — a palette that
-/// reshuffles as a map fills is one nobody builds a memory of.
-fn rebuild_palette(
-    mut commands: Commands,
-    palette: PaletteSource,
-    thumbs: Option<Res<crate::thumbs::Thumbnails>>,
-    // Read for one fact only — which row is armed — so the row spawns already selected rather than
-    // waiting a frame for [`arm_palette_rows`]. It is deliberately NOT in the run condition above:
-    // arming a brush must not respawn a hundred and eighty rows.
-    state: Res<EditorState>,
-    lists: Query<Entity, With<PaletteList>>,
-    order: Option<ResMut<crate::thumbs::ThumbOrder>>,
-) {
-    let PaletteSource {
-        project,
-        open,
-        filters,
-        fold,
-    } = palette;
-    // **The booth bakes what the palette shows, in the order it shows it**, so the rows an author is
-    // looking at fill in before the ones under a folded heading. Written here and only here: this
-    // runs when the palette is rebuilt, which is exactly when that order can have changed.
-    if let Some(mut order) = order {
-        order.0 = palette_indices(&project, &open, &fold, &filters)
-            .into_iter()
-            .filter_map(|ix| project.library.descriptors.get(ix).map(|d| d.id.clone()))
-            .collect();
-    }
-    for list in &lists {
-        commands.entity(list).despawn_related::<Children>();
-        commands.entity(list).with_children(|p| {
-            // **A library with no pieces says so, and where to get some** (#301): the one **Add meshes…** on the map's door, here in the right dock, so the map stays clear (`feedback-1794230462401`).
-            if project.library.descriptors.is_empty() {
-                p.spawn(bevy_gooey::label(crate::add_meshes::NO_PIECES));
-                p.spawn((bevy_gooey::button(crate::add_meshes::ACTION), crate::add_meshes::AddMeshesButton));
-            }
-            for (category, members) in palette_categories(&project, &open, &filters) {
-                let folded = fold.0.contains(&category);
-                p.spawn((
-                    // It keeps `HEADER_BG` because it is a signpost over rows rather than one of
-                    // them, and carries `RowRest` so the five states still come from
-                    // `chrome::style_list_rows`.
-                    // CHROME-OK: a group band, not a list row.
-                    UiButton,
-                    Hovered::default(),
-                    CategoryHeader(category.clone()),
-                    // The band's rest fill, carried so `chrome::style_list_rows` gives it the same
-                    // five states every row and chip has. It sensed `Hovered` and nothing repainted
-                    // it.
-                    crate::chrome::RowRest(crate::chrome::ink().header_bg),
-                    // Its gap, its margin above and its chip-like inset are the sheet's `.editor-category-header`.
-                    bevy_gooey::row(0.0),
-                    bevy_gooey::StyleClass::of("editor-category-header"),
-                    bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Percent(100.0)), ..default() },
-                    BackgroundColor(crate::chrome::ink().header_bg),
-                ))
-                .with_children(|row| {
-                    // **A chevron, not the letters `v` and `>`** (#493, `docs/design/icon-vocabulary.md`): a mark in
-                    // a text run is a character from the shipped face, and the two the face maps are U+25BC `\u{25bc}`
-                    // and U+25BA `\u{25ba}` — its `cmap` was read to choose them, and the half-quadrants `\u{25be}`/
-                    // `\u{25b8}` an editor usually uses are absent. The mark is `Pickable::IGNORE` so the press falls to
-                    // this header, the `Button` that folds: the visible affordance is the hit target, which is the half
-                    // of #493 that gooey's code editor lacks (G-82).
-                    row.spawn((
-                        crate::chrome::text_keeps_its_width(),
-                        // The mark's lane is the sheet's `.editor-fold-mark`.
-                        bevy_gooey::StyleClass::of("editor-fold-mark"),
-                        crate::marks::fold_mark(folded),
-                        TextColor(crate::chrome::ink().label),
-                        crate::chrome::typed(crate::chrome::text::LABEL),
-                    ));
-                    // **A long word in a heading breaks at a letter** (#494), the way `chrome::fill_text` and the rows below do:
-                    // `text_narrows` narrows the box, but with Bevy's word-boundary break a word wider than the column kept its
-                    // whole width and was drawn out past the panel's border (measured: `KIND_TOKEN_WITH_A_VERY_LONG_SPELLING_0`
-                    // was 292 px past the content edge of the PLACE panel at the capture's window).
-                    crate::chrome::fill_text(row, category.to_uppercase(), crate::chrome::ink().label, crate::chrome::text::LABEL);
-                    // The count in a non-wrapping column of its own, through the one builder — F6
-                    // was this same defect on the Kit door's pack headings.
-                    crate::tiles::count_cell(row, format!("{}", members.len()));
-                });
-
-                if folded {
-                    continue;
-                }
-                for ix in members {
-                    let Some(d) = project.library.descriptors.get(ix) else {
-                        continue;
-                    };
-                    // **`chrome::list_row`, where this was a hand-rolled `UiButton` at
-                    // `axes(8, 4)`.**
-                    //
-                    // It carried no `RowRest`, so the shared repainter could not see it and a
-                    // private `style_rows` restated the whole rest/hover/selected priority one file
-                    // away from the four other lists that take it from `chrome` — the 2026-09-03
-                    // audit's F11. `style_rows` is deleted; the fill, the hover, the press and the
-                    // accent selection rail all come from the builder now, and what is left of it
-                    // is [`arm_palette_rows`], which says only *which* row is armed.
-                    //
-                    // **The cells stand at the row's top (`FlexStart`), not its middle** (#486): `Center`
-                    // centres a *box*, so a one-line triangle count beside a name that wrapped to three
-                    // lines landed on the **middle** line — measured, 14.0 px below the name's first.
-                    // `FlexStart` puts the cells' first lines on one line, which is what a reader scans.
-                    // The row says it with gooey's `RowLayout`, which a `ListRow` takes (bevy_gooey#127).
-                    let mut palette_row =
-                        crate::chrome::list_row(p, state.brush == Some(ix), PaletteRow(ix));
-                    palette_row.insert(bevy_gooey::RowLayout { align: Some(AlignItems::FlexStart), ..default() });
-                    // **The id and the count's unit, where a person can find them** (#289): the row
-                    // reads as words, and two kits may each have a `wall` that both read "Wall".
-                    let tris = project.triangles.get(ix).copied().unwrap_or(0);
-                    palette_row.insert(bevy_gooey::Tooltip::new(palette_tooltip(&d.id, tris)));
-                    // **A library piece can be carried to the map** (UI-52, #238): the row is a drag source whose
-                    // payload is the descriptor's id, and a drop on the world places it ([`drop_a_piece_on_the_map`]).
-                    // A press that does not move six pixels is still the click that arms the brush.
-                    palette_row.insert(bevy_gooey::DragPayload(PieceDrag(d.id.clone())));
-                    palette_row.with_children(|row| {
-                            let mut slot = row.spawn((
-                                // A row that never shrinks.
-                                bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }),
-                                bevy_gooey::Sizing {
-                                    width: Some(bevy_gooey::Extent::Px(crate::style::metrics().layout.thumb_slot)),
-                                    height: Some(bevy_gooey::Extent::Px(crate::style::metrics().layout.thumb_slot)),
-                                    ..default()
-                                },
-                                crate::chrome::spacing(crate::chrome::margin_right(crate::chrome::STEP_ROW)),
-                                BackgroundColor(crate::chrome::ink().slot_bg),
-                            ));
-                            // **By id, not by index.** The library grows on Accept and shrinks on
-                            // remove, and an index into a portrait list that was sized at startup
-                            // showed a blank tile in the first case and the neighbour's picture in
-                            // the second.
-                            if let Some(image) = thumbs
-                                .as_ref()
-                                .zip(project.library.descriptors.get(ix))
-                                .and_then(|(t, d)| t.image(&d.id))
-                            {
-                                slot.insert(ImageNode::new(image));
-                            }
-                            // **The armed mark, in a column of its own** (#486). The accent rail and the tint said
-                            // "this is the row" in colour alone — an encoding a person who cannot separate the two
-                            // hues does not read, and one a photograph of the screen shows only as a slightly lighter
-                            // box. A mark says it in a shape, a blank column says "not this one" in the same alphabet,
-                            // and [`paint_the_armed_mark`] keeps the two true without respawning a hundred and eighty
-                            // rows per press.
-                            //
-                            // **It is a box, not a text, and that is the whole reason the box exists**: a palette
-                            // row's own direct children carry the name and the count and nothing else —
-                            // `palette_rows_never_overlap` (#289) reads them as that pair — so a third text beside them
-                            // has to stand one level down. The box holds the column's width whether or not it draws a
-                            // mark, so the name starts at one x on every row.
-                            let mut column = row.spawn((
-                                // **A glyph column, sized in body text sizes** (`chrome::text_cell`'s
-                                // shape), so the lane grows with the person's reading size instead of
-                                // clipping the mark at 200% — a fixed px lane would cut it back over
-                                // the name it stands beside.
-                                bevy_gooey::cell(crate::chrome::MARK_LANE_PX / crate::chrome::text::BODY.px()),
-                                // **The marker is on the column, not on the words.** An unarmed row draws
-                                // nothing, and a `Text` holding nothing has no width — so a mark measured on the
-                                // text would be zero wide on every row but the armed one, which is exactly the
-                                // misalignment the column exists to prevent.
-                                PaletteArmedMark,
-                            ));
-                            column.with_child((
-                                Text::new(crate::marks::armed_mark(state.brush == Some(ix))),
-                                // **The mark reads on the row it marks, in the ink the cost beside it already takes**
-                                // ([`cost_ink`]): the mark stands *only* on the selected fill, and `Ink::accent` on
-                                // `Ink::row_selected` is 4.34:1 in Parchment — measured, and under AA. `Ink::text` is
-                                // the ink a quiet tone takes on that fill for the same reason.
-                                TextColor(crate::chrome::ink().text),
-                                PaletteArmedWords,
-                                // **The mark is the name's type size** (#486): with the row on `FlexStart` the cells
-                                // start at the same line, and what is left is the half-leading of a smaller type.
-                                crate::chrome::typed(crate::chrome::text::BODY),
-                                TextLayout::new(Justify::Left, LineBreak::NoWrap),
-                            ));
-                            row.spawn((
-                                // **The name takes the row's width and never breaks inside a word** (#693, the
-                                // owner's *"count gives way"*): `Fridge` broke as `Fridg` / `e` at 1100 px. A name
-                                // wraps only between its words, so a long one still grows its own row (#486), and
-                                // a single word wider than the column is cut with `…` ([`fit_the_place_names`]).
-                                crate::chrome::a_name_that_never_breaks_inside_a_word(),
-                                Text::new(blueprint_model::naming::display_name(&d.id)),
-                                PlaceNameFit::new(blueprint_model::naming::display_name(&d.id)),
-                                TextColor(crate::chrome::ink().text),
-                                PaletteName,
-                                crate::chrome::typed(crate::chrome::text::BODY),
-                            ));
-                            // **The triangle cost keeps its own ink** (`cost_tint`: the accent past a busy piece, the danger past the
-                            // importer's limit), which gooey's `count_text` would not: the skin writes that text's colour.
-                            // **And it is the cell that gives way** (#693): the count yields before the name it stands beside,
-                            // because the cost is in the row's tooltip and the name is not.
-                            row.spawn((
-                                crate::chrome::a_count_that_gives_way(),
-                                crate::chrome::spacing(crate::chrome::margin_left(crate::chrome::STEP_ROW)),
-                                Text::new(brief_count(tris)),
-                                TextColor(cost_ink(tris, state.brush == Some(ix))),
-                                PaletteCost(tris),
-                                crate::chrome::typed(crate::chrome::text::LABEL),
-                            ));
-                    });
-                }
-            }
-        });
-    }
-}
 
 /// The library grouped by its primary `kind`, in vocabulary order.
 ///
@@ -6294,13 +5525,14 @@ fn set_piece_family(project: Option<&Project>, open: Option<&mut OpenMap>, state
 
 fn refresh_family(
     edit: Res<FamilyEdit>,
+    words: Res<crate::words::Words>,
     mut readouts: Query<(&mut Text, &mut TextColor), With<FamilyReadout>>,
     mut fields: Query<(&Hovered, &mut BackgroundColor), With<FamilyField>>,
 ) {
     for (mut text, mut colour) in &mut readouts {
         let (want, want_colour) = crate::chrome::field_text(
             edit.active.as_deref(),
-            ("crate field value".to_owned(), crate::chrome::ink().text),
+            (words.text(map_view::FAMILY_IDLE).to_owned(), crate::chrome::ink().text),
         );
         if text.0 != want {
             text.0 = want;
@@ -7284,12 +6516,13 @@ fn draw_crowd_heat(edit: Res<CrowdEdit>, open: Res<OpenMap>, project: Res<Projec
 
 fn refresh_crowd(
     edit: Res<CrowdEdit>,
+    words: Res<crate::words::Words>,
     mut readouts: Query<(&mut Text, &mut TextColor), With<CrowdReadout>>,
     mut fields: Query<(&Hovered, &mut BackgroundColor), With<CrowdField>>,
 ) {
     for (mut text, mut colour) in &mut readouts {
         let (want, want_colour) =
-            crate::chrome::field_text(edit.active.as_deref(), ("from_x from_z to_x to_z walkers".to_owned(), crate::chrome::ink().text));
+            crate::chrome::field_text(edit.active.as_deref(), (words.text(map_view::CROWD_IDLE).to_owned(), crate::chrome::ink().text));
         if text.0 != want {
             text.0 = want;
         }
@@ -7313,12 +6546,13 @@ fn refresh_crowd(
 
 fn refresh_terrain(
     edit: Res<TerrainEdit>,
+    words: Res<crate::words::Words>,
     mut readouts: Query<(&mut Text, &mut TextColor), With<TerrainReadout>>,
     mut fields: Query<(&Hovered, &mut BackgroundColor), With<TerrainField>>,
 ) {
     for (mut text, mut colour) in &mut readouts {
         let (want, want_colour) =
-            crate::chrome::field_text(edit.active.as_deref(), ("brush x z radius strength".to_owned(), crate::chrome::ink().text));
+            crate::chrome::field_text(edit.active.as_deref(), (words.text(map_view::TERRAIN_IDLE).to_owned(), crate::chrome::ink().text));
         if text.0 != want {
             text.0 = want;
         }
@@ -7366,7 +6600,7 @@ struct ScriptRow {
 }
 
 /// **The Scripts panel's list** (#105): one row per trigger in `scripts/<map>.yaml`.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct ScriptsList;
 
 /// A row opens the terrain line with that trigger already typed, so a person edits it and presses Enter
@@ -7387,133 +6621,6 @@ fn on_script_row_click(
     state.status.note("Enter writes the trigger (`trigger <id> remove` deletes it), Esc leaves it alone".to_owned());
 }
 
-/// Keep [`ScriptsList`] equal to the open map's saved triggers: read twice a second, rows respawned only when they change.
-fn refresh_scripts_list(
-    mut commands: Commands,
-    time: Res<Time>,
-    project: Option<Res<Project>>,
-    open: Option<Res<OpenMap>>,
-    lists: Query<Entity, With<ScriptsList>>,
-    mut shown: Local<Option<Vec<crate::ops_scripts::Trigger>>>,
-    mut since: Local<f32>,
-) {
-    *since += time.delta_secs();
-    if shown.is_some() && *since < 0.5 {
-        return;
-    }
-    *since = 0.0;
-    let rows = match (project, open) {
-        (Some(p), Some(o)) => crate::ops_scripts::scripts_of(&p, &o.map.name).triggers,
-        _ => Vec::new(),
-    };
-    if shown.as_ref() == Some(&rows) {
-        return;
-    }
-    for list in &lists {
-        commands.entity(list).despawn_related::<Children>();
-        commands.entity(list).with_children(|p| {
-            if rows.is_empty() {
-                p.spawn((
-                    Text::new("no triggers on this map"),
-                    TextColor(crate::chrome::ink().dim),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                ));
-            }
-            for t in &rows {
-                crate::chrome::list_row(p, false, ScriptRow { line: crate::ops_scripts::trigger_line(t) })
-                    .with_children(|row| {
-                        let who = if !t.bind.people.is_empty() {
-                            format!(" · {}", t.bind.people.join(", "))
-                        } else if let Some(f) = &t.bind.faction {
-                            format!(" · {f}")
-                        } else if t.bind.area.is_some() {
-                            " · area".to_owned()
-                        } else {
-                            String::new()
-                        };
-                        row.spawn((
-                            Text::new(format!("{} · {}{}", t.id, t.on, who)),
-                            TextColor(crate::chrome::ink().text),
-                            crate::chrome::typed(crate::chrome::text::BODY),
-                        ));
-                    });
-            }
-        });
-    }
-    *shown = Some(rows);
-}
-
-/// **Keep the DATA panel equal to the registered files' leaves** (UI-56): a gooey table of file, path and value, or the line that
-/// says no file is registered. The files are read twice a second, not every frame; a changed list is handed to the table that is
-/// there (it keeps its scroll and its sort), and the table is spawned only while there are rows.
-#[allow(clippy::too_many_arguments)]
-fn refresh_data_list(
-    mut commands: Commands,
-    time: Res<Time>,
-    project: Option<Res<Project>>,
-    skin: Option<Res<bevy_gooey::GooeySkin>>,
-    lists: Query<(Entity, Has<Children>), With<DataList>>,
-    mut tables: Query<&mut bevy_gooey::Table, With<DataTable>>,
-    // **The refusal is part of what was last drawn**, not only the rows (#631): a registry that was
-    // refused and is then fixed draws the same *empty* list, so comparing rows alone would leave the
-    // refusal's sentence on screen after the fault was gone — the panel would keep telling a person
-    // about a file they had just repaired.
-    mut shown: Local<Option<(Vec<crate::ops_data::LeafRow>, Option<String>)>>,
-    mut since: Local<f32>,
-) {
-    *since += time.delta_secs();
-    if shown.is_some() && *since < 0.5 {
-        return;
-    }
-    *since = 0.0;
-    let (rows, refusal) = project
-        .map(|p| crate::ops_data::listing(&p.blueprint_dir))
-        .unwrap_or_default();
-    // A list with no children is one a door change just respawned: it is filled again even when the files did not change.
-    let drawing = (rows, refusal);
-    if shown.as_ref() == Some(&drawing) && lists.iter().all(|(_, filled)| filled) {
-        return;
-    }
-    let ink = crate::compose::PanelInk::of(skin.as_deref());
-    for (list, _) in &lists {
-        if drawing.0.is_empty() {
-            commands.entity(list).despawn_related::<Children>();
-            commands.entity(list).with_children(|p| {
-                // **A registry the loader refused says so** (#631). The empty state alone could not
-                // tell "no data.yaml" from "a data.yaml this build will not read", and a review
-                // measured a valid registry drawing the same words as an absent one.
-                let words = drawing.1.clone().unwrap_or_else(|| "no data files registered (data.yaml)".to_owned());
-                p.spawn((
-                    Text::new(words),
-                    TextColor(if drawing.1.is_some() { ink.danger } else { ink.quiet }),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                ));
-            });
-        } else if let Ok(mut table) = tables.single_mut() {
-            table.set_source(DataRows(drawing.0.clone()));
-        } else {
-            commands.entity(list).despawn_related::<Children>();
-            commands.entity(list).with_children(|p| {
-                p.spawn((
-                    bevy_gooey::table(
-                        [
-                            // **Every column wraps at its edge** (`bevy_gooey::Column::wrap`, #536): a long path or value
-                            // breaks onto a second line inside its column instead of being drawn past the pane.
-                            bevy_gooey::Column::new("File").width(DATA_COLUMN_FILE_W).wrap(),
-                            bevy_gooey::Column::new("Path").width(DATA_COLUMN_PATH_W).wrap(),
-                            bevy_gooey::Column::new("Value").width(DATA_COLUMN_VALUE_W).wrap(),
-                        ],
-                        DataRows(drawing.0.clone()),
-                    ),
-                    DataTable,
-                    bevy_gooey::TableRows(DATA_TABLE_ROWS),
-                    bevy_gooey::observe(open_the_cell),
-                ));
-            });
-        }
-    }
-    *shown = Some(drawing);
-}
 
 /// **A row opened (Enter, or a double click) puts a text field over its value** (UI-56): the field holds the leaf's value as the file
 /// has it, and its final change writes it through `data_set` ([`write_the_cell`]).
@@ -7521,6 +6628,7 @@ fn open_the_cell(
     activated: On<bevy_gooey::RowActivated>,
     tables: Query<&bevy_gooey::Table, With<DataTable>>,
     editors: Query<Entity, With<DataCellEditor>>,
+    words: Res<crate::words::Words>,
     mut commands: Commands,
 ) {
     use bevy_gooey::RowSource;
@@ -7531,7 +6639,7 @@ fn open_the_cell(
         commands.entity(editor).despawn_related::<Children>();
         commands.entity(editor).with_children(|slot| {
             slot.spawn((
-                bevy_gooey::text_input(format!("{} {}", leaf.file, leaf.path), leaf.value.clone()),
+                crate::view_widgets::map::text_input_box(words.format(map_view::CELL_EDITOR_LABEL, &[("file", &leaf.file), ("path", &leaf.path)]), leaf.value.clone()),
                 DataCellEdit { file: leaf.file.clone(), path: leaf.path.clone(), was: leaf.value.clone() },
                 bevy::input_focus::AutoFocus,
                 bevy_gooey::observe(write_the_cell),
@@ -7584,9 +6692,9 @@ fn on_notes_click(
     // **The note's card, which a row's press opens at the anchor** (#708): the Inspector's list is the
     // index of the map's notes, so a press on a row goes where the note is and shows it there.
     // The cards, and the room the Floating docks leave (UX-43, #765): one parameter, because an observer holds sixteen.
-    cards_and_cover: (Option<ResMut<crate::note_card::NoteCards>>, Option<Res<crate::dock_float::RoomCover>>),
+    cards_and_cover: (Option<ResMut<crate::note_card::NoteCards>>, Option<Res<crate::dock_float::RoomCover>>, Res<crate::words::Words>),
 ) {
-    let (cards, cover) = cards_and_cover;
+    let (cards, cover, words) = cards_and_cover;
     let cover = cover.as_deref().copied().unwrap_or_default();
     let (Some(mut filter), Some(mut open), Some(mut state)) = (filter, open, state) else {
         return;
@@ -7611,14 +6719,14 @@ fn on_notes_click(
             commands.entity(editor).despawn_related::<Children>();
             commands.entity(editor).with_children(|slot| {
                 slot.spawn((
-                    bevy_gooey::text_area(format!("Note {}", note.id), note.text.clone(), NOTE_BODY_ROWS),
+                    crate::view_widgets::map::text_area_box(words.format(map_view::NOTE_EDITOR_LABEL, &[("id", &note.id)]), note.text.clone(), NOTE_BODY_ROWS),
                     NoteBodyEdit { id: note.id.clone(), was: note.text.clone() },
                     bevy::input_focus::AutoFocus,
                     bevy_gooey::observe(save_the_note_body),
                 ));
             });
         }
-        state.status.note(format!("editing note {}: Enter adds a line, Ctrl+Enter saves", note.id));
+        state.status.note(words.format(map_view::NOTE_EDITING, &[("id", &note.id)]));
     } else if let Ok(button) = op_buttons.get(e) {
         let (Some(project), Some(mut rig)) = (project, rig) else {
             return;
@@ -7643,7 +6751,7 @@ fn on_notes_click(
         match resolve_frame(&FrameTarget::Placements(ids.clone()), &project, &open, None) {
             Ok(frame) => {
                 apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
-                state.status.note(format!("framed the {} piece(s) operation {} changed", ids.len(), button.op));
+                state.status.note(words.format(map_view::NOTE_FRAMED_OPS, &[("count", &ids.len().to_string()), ("op", &button.op)]));
             }
             Err(why) => state.status.problem(why),
         }
@@ -7680,7 +6788,7 @@ fn on_notes_click(
         match resolve_frame(&target, &project, &open, None) {
             Ok(frame) => {
                 apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
-                state.status.note(format!("framed note {} ({})", note.id, note.status()));
+                state.status.note(words.format(map_view::NOTE_FRAMED, &[("id", &note.id), ("status", note.status())]));
             }
             Err(why) => state.status.problem(why),
         }
@@ -7854,230 +6962,6 @@ fn refresh_reload_list(
     *drawn = true;
 }
 
-/// Keep [`PlanList`] equal to the open map's plan: a count, then `<n> [<status>] <text>` per step in
-/// the agent's order, or "no plan". Read twice a second, like the notes, so a `plan_set`, its undo
-/// and a hand edit of the file all show; rebuilt only when what it says changed.
-fn refresh_plan_list(
-    mut commands: Commands,
-    time: Res<Time>,
-    open: Option<Res<OpenMap>>,
-    lists: Query<Entity, With<PlanList>>,
-    mut local: Local<(Option<blueprint_model::plan::Plan>, f32)>,
-) {
-    use blueprint_model::plan::{self, Plan, Status};
-    let (shown, since) = &mut *local;
-    *since += time.delta_secs();
-    if shown.is_some() && *since < 0.5 {
-        return;
-    }
-    *since = 0.0;
-    let now = open.and_then(|o| Plan::load(&plan::path_for_map(&o.map_path)).ok()).unwrap_or_default();
-    if shown.as_ref() == Some(&now) {
-        return;
-    }
-    for list in &lists {
-        commands.entity(list).despawn_related::<Children>();
-        commands.entity(list).with_children(|p| {
-            let lines = crate::ops_plan::plan_text(&now);
-            if now.items.is_empty() {
-                p.spawn((Text::new(lines.join("\n")), TextColor(crate::chrome::ink().dim), crate::chrome::typed(crate::chrome::text::LABEL)));
-                return;
-            }
-            let mut lines = lines.into_iter();
-            p.spawn((
-                Text::new(lines.next().unwrap_or_default()),
-                TextColor(crate::chrome::ink().dim),
-                crate::chrome::typed(crate::chrome::text::LABEL),
-            ));
-            for (item, line) in now.items.iter().zip(lines) {
-                let colour = match item.status {
-                    Status::Pending => crate::chrome::ink().text,
-                    Status::Doing => crate::chrome::ink().accent,
-                    Status::Done | Status::Skipped => crate::chrome::ink().dim,
-                };
-                p.spawn((Text::new(line), TextColor(colour), crate::chrome::typed(crate::chrome::text::BODY)));
-            }
-        });
-    }
-    *shown = Some(now);
-}
-
-/// **What the Notes list is built from besides its rows**: the open map's notes and the note a reveal
-/// selected. One bundle because the system is at clippy's argument cap, and these two are the same
-/// subject — what the list draws, and which of it is the person's cursor.
-#[derive(bevy::ecs::system::SystemParam)]
-struct NoteSelection<'w, 's> {
-    view: Res<'w, crate::notes_view::NotesView>,
-    selected: Option<Res<'w, SelectedNote>>,
-    /// Read so the bundle's lifetime parameters are used; nothing walks it.
-    _marker: std::marker::PhantomData<&'s ()>,
-}
-
-/// Keep [`NotesList`] equal to the open map's notes under the current filter: newest first, every
-/// status, resolved notes included. Read twice a second; rebuilt only when what it says changed.
-fn refresh_notes_list(
-    mut commands: Commands,
-    time: Res<Time>,
-    filter: Res<NotesFilter>,
-    inputs: NoteSelection<'_, '_>,
-    lists: Query<Entity, With<NotesList>>,
-    mut local: Local<(Option<NotesShown>, f32)>,
-    mut images: ResMut<Assets<Image>>,
-) {
-    let (shown, since) = &mut *local;
-    *since += time.delta_secs();
-    if shown.is_some() && *since < 0.5 && !filter.is_changed() {
-        return;
-    }
-    *since = 0.0;
-    let all = inputs.view.notes();
-    let rows: Vec<(String, &'static str, String, bool, NoteReview, bool)> = all
-        .listing(filter.0)
-        .iter()
-        .map(|n| {
-            let waiting = n.pending_question();
-            let text = match (n.holder(), waiting) {
-                (Some(by), Some(q)) => format!("{} (held by {by}; waiting for you: {q})", n.text),
-                (Some(by), None) => format!("{} (held by {by})", n.text),
-                (None, _) => n.text.clone(),
-            };
-            let review = match &n.state {
-                blueprint_model::notes::State::Resolved { ops, summary, assumptions, captures } => {
-                    let mut lines = vec![format!("summary: {summary}")];
-                    lines.extend(assumptions.iter().map(|a| format!("assumed: {a}")));
-                    if let [before, after] = captures.as_slice() {
-                        lines.push(format!("before: {before}"));
-                        lines.push(format!("after: {after}"));
-                    }
-                    let pictures = if captures.len() == 2 { captures.clone() } else { Vec::new() };
-                    NoteReview { lines, ops: ops.clone(), pictures }
-                }
-                _ => NoteReview::default(),
-            };
-            (n.id.clone(), n.status(), text, waiting.is_some(), review, n.auto)
-        })
-        .collect();
-    let revealed = inputs.selected.as_deref().and_then(|s| s.0.clone());
-    let key = (filter.0, rows, revealed.clone());
-    if shown.as_ref() == Some(&key) {
-        return;
-    }
-    let (_, rows, _) = &key;
-    for list in &lists {
-        commands.entity(list).despawn_related::<Children>();
-        commands.entity(list).with_children(|p| {
-            // **The row wraps rather than pushing its second button out of the pane** (#482): a
-            // command that split across two lines would be hard to read, so the second button moves
-            // down whole. When the row could not wrap, the divider's leftmost position drew
-            // `Send all drafts` 32 px past the pane's edge.
-            p.spawn((bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { wrap: Some(FlexWrap::Wrap), ..default() }), crate::chrome::Gap::Tight.class()))
-            .with_children(|h| {
-                h.spawn((bevy_gooey::button(format!("Show: {}", filter.0.unwrap_or("all"))), NotesFilterButton));
-                h.spawn((crate::ui::submit_button("Send all drafts"), NotesSendAll));
-            });
-            if rows.is_empty() {
-                p.spawn((
-                    Text::new("no notes"),
-                    TextColor(crate::chrome::ink().dim),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                ));
-            }
-            for (id, status, text, waiting, review, auto) in rows {
-                // **The revealed note is drawn selected** (review of #359, M3/M2): `SelectedNote` is
-                // what a reveal writes, and the row it names is the row a person's eye lands on. The
-                // selection is part of the list's own rebuild key, so a reveal that moves it rebuilds
-                // the rows it colours — the list is rebuilt twice a second anyway, and a selection
-                // arriving alone is one more reason to.
-                let chosen = revealed.as_deref() == Some(id.as_str());
-                crate::chrome::list_row(p, chosen, NoteRow { id: id.clone() }).with_children(|row| {
-                    row.spawn((
-                        Text::new(format!("{id} [{status}] {text}")),
-                        TextColor(crate::chrome::ink().text),
-                        crate::chrome::typed(crate::chrome::text::BODY),
-                    ));
-                    // **An auto note says so on its row** (E-070): the agent decides its minor
-                    // choices itself instead of asking. A label, not a button: Tab in the note box
-                    // and `note_add`'s `auto` are where it is set.
-                    if *auto {
-                        row.spawn((
-                            // A chip's box (a label here, not a button): its inset, a 1 px edge and a row radius.
-                            crate::chrome::small_box("chrome-chip", bevy_gooey::Sides::all(crate::style::metrics().layout.edge_w), crate::chrome::ink().suggest, Some(0.0)),
-                            BorderColor::all(crate::chrome::ink().suggest),
-                        ))
-                        .with_children(|chip| {
-                            chip.spawn((
-                                Text::new("auto"),
-                                TextColor(crate::chrome::ink().suggest),
-                                crate::chrome::typed(crate::chrome::text::LABEL),
-                            ));
-                        });
-                    }
-                });
-                for line in &review.lines {
-                    p.spawn((Text::new(line.clone()), TextColor(crate::chrome::ink().dim), crate::chrome::typed(crate::chrome::text::LABEL)));
-                }
-                let loaded: Vec<Handle<Image>> = review
-                    .pictures
-                    .iter()
-                    .filter_map(|path| {
-                        let bytes = std::fs::read(path).ok()?;
-                        let image = Image::from_buffer(
-                            &bytes,
-                            bevy::image::ImageType::Extension("png"),
-                            bevy::image::CompressedImageFormats::NONE,
-                            true,
-                            bevy::image::ImageSampler::default(),
-                            bevy::asset::RenderAssetUsages::default(),
-                        )
-                        .ok()?;
-                        Some(images.add(image))
-                    })
-                    .collect();
-                if !loaded.is_empty() {
-                    p.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Tight.class())).with_children(|h| {
-                        for handle in loaded {
-                            // A fixed 4:3 review thumbnail: a `sized` box that keeps `ImageNode`'s own mode (gooey's `image_box` would also force no-shrink, a clip and a stretch).
-                            h.spawn((
-                                bevy_gooey::sized(bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(REVIEW_THUMBNAIL_PX.x)), height: Some(bevy_gooey::Extent::Px(REVIEW_THUMBNAIL_PX.y)), ..default() }),
-                                ImageNode::new(handle),
-                            ));
-                        }
-                    });
-                }
-                if !review.ops.is_empty() {
-                    crate::chrome::wrapping_row(p, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Stretch).with_children(|h| {
-                        for op in &review.ops {
-                            h.spawn((bevy_gooey::button(op), NoteOpButton { op: op.clone() }));
-                        }
-                    });
-                }
-                let ops: &[(&'static str, &str, &'static str)] = match (*status, *waiting) {
-                    ("sent", _) => &[("note_claim", "Claim", "")],
-                    ("claimed", true) => &[("note_answer", "Yes", "yes"), ("note_answer", "No", "no"), ("note_stop", "Stop", "")],
-                    ("claimed", false) => &[
-                        ("note_renew", "Renew", ""),
-                        // **Stop, not Release** (#707): a release hands the note back and lifts the
-                        // fence, so an agent that keeps going writes unfenced; a stop ends its work
-                        // where it stands and keeps what was done for review.
-                        ("note_stop", "Stop", ""),
-                        ("note_ask", "Ask", "Is this what you meant me to do?"),
-                        ("note_resolve", "Done", "finished by hand"),
-                    ],
-                    ("done", _) => &[("note_keep", "Keep", ""), ("note_undo_work", "Undo this note", "")],
-                    _ => &[],
-                };
-                // **Edit is on every note**, whatever its status: the text is the person's to correct.
-                p.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Tight.class())).with_children(|h| {
-                    h.spawn((bevy_gooey::button("Edit"), NoteEditButton { id: id.clone() }));
-                    for (op, label, text) in ops {
-                        h.spawn((bevy_gooey::button(*label), NoteLeaseButton::of(id, op, text)));
-                    }
-                });
-            }
-        });
-    }
-    *shown = Some(key);
-}
 
 fn data_edit_keys(
     mut events: MessageReader<KeyboardInput>,
@@ -8161,13 +7045,14 @@ fn write_data_leaf(project: Option<&Project>, state: &mut EditorState, file: &st
 
 fn refresh_data(
     edit: Res<DataEdit>,
+    words: Res<crate::words::Words>,
     mut readouts: Query<(&mut Text, &mut TextColor), With<DataReadout>>,
     mut fields: Query<(&Hovered, &mut BackgroundColor), With<DataField>>,
 ) {
     for (mut text, mut colour) in &mut readouts {
         let (want, want_colour) = crate::chrome::field_text(
             edit.active.as_deref(),
-            ("file path value".to_owned(), crate::chrome::ink().text),
+            (words.text(map_view::DATA_IDLE).to_owned(), crate::chrome::ink().text),
         );
         if text.0 != want {
             text.0 = want;
@@ -9081,12 +7966,12 @@ fn stack_row(next: Option<String>, depth: usize) -> (String, Color) {
 /// person who is not reading the history sees its header and MAP SIZE's Z, FAMILY SETTINGS and everything
 /// below them take the room the list used to hold empty. Opened, the rows are still fixed in number, so the
 /// no-move rule E-018 states is kept exactly as it was.
-const HISTORY_LIST_ROWS: f32 = 6.5;
+pub(crate) const HISTORY_LIST_ROWS: f32 = 6.5;
 
 /// **The history is closed when the inspector is built** (#691, owner's *"collapsible"*): the empty band the
 /// capture measured was this list holding a screenful for rows it did not have, above every row a person was
 /// looking for. A person reading the history opens it; the default is the panel that fits.
-const HISTORY_OPEN_AT_START: bool = false;
+pub(crate) const HISTORY_OPEN_AT_START: bool = false;
 
 /// **One line of the history, as gooey's virtualized `tree` draws it** (E-018, UI-53).
 ///
@@ -9101,47 +7986,13 @@ pub struct HistoryTree;
 /// of a line also moves one of these — every recorded, forgotten, grouped, undone, redone or jumped entry pushes
 /// or pops a stack — so two numbers are the fingerprint, and a settled frame costs two comparisons.
 #[derive(Component, Default)]
-struct HistoryBuilt {
+pub(crate) struct HistoryBuilt {
     seen: Option<(usize, usize)>,
 }
 
-/// **The history list under REDO (E-018, UI-53): gooey's virtualized `tree` over the session's lines.**
-///
-/// Rows run oldest-first, from *before the first change* at the top to the line the editor stands on, and on to
-/// anything undone. `refresh_history` sets the nodes and the selection; `keep_now_in_view` scrolls the list so
-/// the line the person stands on is the one they see.
-fn history_block(s: &mut ChildSpawnerCommands) {
-    // **gooey's own collapsible section** (#691), not a hand-built fold: its header is the same
-    // `Button` + chevron every section in the framework draws, Enter/Space/South and a click toggle
-    // it, and a closed section is laid out and focused not at all — the rows below it move up by
-    // exactly the height the open ones held.
-    //
-    // **The tree is the section's body, so it is spawned into the section's own `SectionBody`** —
-    // `section` lays a `Node` and a `Role` on its body already, and nesting another `Node`+`Role`
-    // pair through `with_children` is a duplicate-component panic. `children![..]` is gooey's own way
-    // to hand a bundle in, and the body's `Node`/`Role` are the section's.
-    s.spawn((
-        bevy_gooey::section(
-            HISTORY_SECTION,
-            HISTORY_OPEN_AT_START,
-            children![(
-                bevy_gooey::tree(Vec::<bevy_gooey::TreeNode>::new()),
-                HistoryTree,
-                HistoryBuilt::default(),
-                bevy_gooey::TableRows(HISTORY_LIST_ROWS),
-                // **The selection stays on the line the editor stands on**, whoever moved it: a click
-                // jumps (`history_row_clicked`), and everything else gooey sends from the table is a look.
-                bevy_gooey::observe(history_selection_moved),
-            ), crate::history_blockers::step_bar()],
-        ),
-        // **The section is named, so a respawn keeps its state** (`SectionStates`): the inspector is
-        // rebuilt on a door change and a person's open history is theirs to keep.
-        bevy_gooey::SectionId::new(HISTORY_SECTION),
-    ));
-}
 
 /// **The history section's id and its header's words.**
-const HISTORY_SECTION: &str = "history";
+pub(crate) const HISTORY_SECTION: &str = "history";
 
 /// **The history header's words are a control's, not a button's** — the retag `menu_bar::read_the_titles_as_controls`
 /// and `empty_state::read_as_a_control` make, for the same reason: gooey's `section` writes `Role::ButtonText` on its
@@ -9509,7 +8360,7 @@ fn answer_the_picked_step(
 /// jumped has just made that row the current line, so there is nothing to undo; any other change — a key walk, or a
 /// click the jump refused — would leave a row lit that the map is not at, which says the click happened and the
 /// history did not. The answer is read when the command runs, after a jump has moved the stacks.
-fn history_selection_moved(picked: On<bevy_gooey::ValueChange<bevy_gooey::TableSelection>>, mut commands: Commands) {
+pub(crate) fn history_selection_moved(picked: On<bevy_gooey::ValueChange<bevy_gooey::TableSelection>>, mut commands: Commands) {
     let tree = picked.source;
     commands.queue(move |world: &mut World| {
         let Some(depth) = world.get_resource::<EditorState>().map(|state| state.undo_depth() as u64) else { return };
@@ -9804,6 +8655,7 @@ struct StatusReads<'w> {
 
 fn refresh_status(
     StatusReads { project, faults, skin, open, state, under }: StatusReads<'_>,
+    words: Res<crate::words::Words>,
     timer: Option<Res<crate::autosave::AutoSave>>,
     // **When the relations file was last read**, on the wall clock: a file on disk changes on it, and
     // virtual time clamps a long frame to 250 ms and can be paused.
@@ -9821,7 +8673,7 @@ fn refresh_status(
         .map_or_else(|| "none".to_owned(), |d| blueprint_model::naming::display_name(&d.id));
 
     // **The label follows the words in the slot** (B-013): `HINT` while a hint speaks, `LAST` otherwise.
-    let label = if state.hint.is_empty() { "LAST" } else { "HINT" };
+    let label = words.text(if state.hint.is_empty() { map_view::FIELD_LAST } else { map_view::FIELD_HINT });
     for mut text in &mut labels {
         if text.0 != label {
             text.0 = label.to_owned();
@@ -10730,61 +9582,6 @@ fn rename_keys(
     }
 }
 
-/// **Triangles actually drawn this frame**, bottom right.
-///
-/// Visible entities, not resident ones — the same distinction `perf_probe` draws in the game, and for
-/// the same reason: a culled mesh costs memory, not frame time, and mixing them is how you end up
-/// optimising the wrong thing. It is here because a flood fill can lay down 1,400 pieces in one
-/// keystroke, and the moment to notice that costs 40 million triangles is while it is happening.
-///
-/// **A mesh the render world took is not counted** (#193): `bevy_elements`' stars, moon and lightning are
-/// `RENDER_WORLD`-only, so after their first frame the main world holds no indices for them and
-/// `Mesh::indices()` panics. Asking with `try_indices_option` skips them instead of aborting the editor.
-fn refresh_triangle_total(
-    drawn: Query<(&ViewVisibility, &Mesh3d)>,
-    meshes: Res<Assets<Mesh>>,
-    settings: Option<Res<crate::settings::EditorSettings>>,
-    mut readout: Query<(&mut Text, &mut TextColor), With<TriangleTotal>>,
-) {
-    // **Behind View → Show statistics** (#302). A count the author did not ask for is the first thing
-    // a newcomer reads at the top of the window, and it says nothing they can act on; so while it is
-    // off the readout says nothing and the sum over every visible mesh is not taken.
-    if !settings.is_some_and(|s| s.show_statistics) {
-        for (mut text, _) in &mut readout {
-            if !text.0.is_empty() {
-                text.0.clear();
-            }
-        }
-        return;
-    }
-    let total: usize = drawn
-        .iter()
-        .filter(|(v, _)| v.get())
-        .filter_map(|(_, m)| meshes.get(&m.0))
-        .filter_map(|m| match m.try_indices_option() {
-            Ok(Some(i)) => Some(i.len() / 3),
-            Ok(None) => Some(m.count_vertices() / 3),
-            Err(_) => None,
-        })
-        .sum();
-
-    let want = format!("{} tris drawn", with_thousands(total));
-    for (mut text, mut colour) in &mut readout {
-        if text.0 != want {
-            text.0 = want.clone();
-        }
-        let tint = if total > HEAVY_SCENE {
-            crate::chrome::ink().danger
-        } else if total > BUSY_SCENE {
-            crate::chrome::ink().accent
-        } else {
-            crate::chrome::ink().dim
-        };
-        if colour.0 != tint {
-            colour.0 = tint;
-        }
-    }
-}
 
 /// A triangle count at a glance: `1.5k`, `70k`, `4.2M`. Exact numbers belong in the total at the
 /// bottom; a palette row needs an order of magnitude.

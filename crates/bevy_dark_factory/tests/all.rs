@@ -973,7 +973,7 @@ mod the_compiled_table_is_the_checkout;
 mod the_editor_dev_feature_is_named_on_one_line;
 mod the_editor_dev_tools_exist_only_in_development_mode;
 mod the_host_widgets_stay_small;
+mod the_map_view_reloads_live;
 mod the_project_view_reloads_live;
 mod the_settings_defaults_are_a_chrome_file;
 mod without_development_mode_the_editor_reads_only_compiled_chrome;
-mod zz_hcmap_dump;

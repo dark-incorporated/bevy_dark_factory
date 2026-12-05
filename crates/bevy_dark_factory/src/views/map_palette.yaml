@@ -1,0 +1,54 @@
+version: 1
+# The Map's PLACE palette (HC-19, #786): the panel in the right dock. The rows are grouped by the kind of the piece; a group is a band over its rows, and a
+# folded group draws its band alone. The source `map_palette_state` is rebuilt only when the library, the folds, the filter's text or the portraits changed, as
+# the hand-built list was. Which row is armed is not in the source: `arm_palette_rows` keeps it, so arming a brush does not draw a hundred and eighty rows again.
+root:
+  widget: chrome_panel_root
+  id: panel
+  props: {side: right, width_metric: list, full_height: true}
+  text: !Word panel_title
+  children:
+    - {widget: chrome_typed, id: heading, props: {role: heading, ink: label}, text: !Word panel_title}
+    # What arms a row, before the list it is about (#486).
+    - {widget: chrome_typed, id: rule, mark: [map_palette_rule_box], mark_bind: {map_palette_rule: map_palette_state.rule}, props: {role: hint, ink: label}, text: !Bind map_palette_state.rule}
+    - {widget: map_palette_filter, id: filter, text: !Word filter}
+    - widget: chrome_scroll_list
+      id: list
+      mark: [map_palette_list]
+      for: map_palette_state.items
+      key: item.key
+      children:
+        # A library with no pieces says so, and where to get some (#301).
+        - {widget: label, id: no_pieces, when: item.empty, text: !Bind item.no_pieces}
+        - {widget: button, id: add_meshes, when: item.empty, mark: [map_add_meshes_button], text: !Bind item.add_meshes}
+        - widget: row
+          id: band
+          when: item.band
+          class: map-palette-header
+          mark: [map_palette_band]
+          mark_bind: {map_palette_category: item.category}
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_text_keeps_its_width, id: fold, class: map-palette-fold-mark, props: {role: label, ink: label}, text: !Bind item.fold_mark}
+            - {widget: chrome_fill_text, id: name, props: {role: label, ink: label}, text: !Bind item.title}
+            - {widget: count_text, id: count, class: map-palette-count, text: !Bind item.count}
+        - widget: chrome_list_row
+          id: row
+          when: item.row
+          mark: [map_palette_row_shape]
+          mark_bind: {map_palette_row: item.index, map_palette_tooltip: item.tooltip, map_palette_drag: item.id}
+          props: {}
+          children:
+            - widget: row_with
+              id: thumb
+              mark: [map_palette_thumb_slot]
+              mark_bind: {map_palette_thumb: item.id}
+              props: {gap: 0.0, shrink: 0.0}
+            - widget: cell
+              id: armed
+              mark: [map_palette_armed_mark]
+              props: {width: 1.4545455}
+              children:
+                - {widget: chrome_typed, id: armed_words, mark: [map_palette_armed_words], props: {role: body, ink: text}, text: !Glyph ""}
+            - {widget: chrome_a_name_that_never_breaks_inside_a_word, id: row_name, mark_bind: {map_place_name: item.name}, props: {role: body, ink: text}, text: !Bind item.name}
+            - {widget: chrome_a_count_that_gives_way, id: cost, mark: [map_palette_cost_margin], mark_bind: {map_palette_cost: item.triangles}, props: {role: label, ink: label}, text: !Bind item.cost}
