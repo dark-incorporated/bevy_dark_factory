@@ -1056,6 +1056,7 @@ pub(crate) fn bake_width(d: &mut Descriptor, want: f32) -> Result<f32, String> {
     Ok(r)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_scale_click(
     activate: On<Activate>,
     fields: Query<&ScaleField>,
@@ -5861,6 +5862,7 @@ fn suggestion_keys(
 ///
 /// One per frame rather than draining: [`apply_suggestion`] may re-photograph a piece it had to
 /// right first, and a loop here would queue those shots faster than the booth can take them.
+#[allow(clippy::too_many_arguments)]
 fn apply_what_arrives(
     queue: Res<crate::labels::LabelQueue>,
     mut project: ResMut<Project>,
@@ -6440,6 +6442,7 @@ pub(crate) fn admit_candidate(
 /// placement is not an error the map can carry — it names a descriptor nothing defines, so the piece
 /// silently fails to appear and the author finds out by counting crates. Saying "12 placements use
 /// this" is the answer; deleting them on their behalf is not.
+#[allow(clippy::too_many_arguments)]
 fn remove_tile(
     keyboard: Res<ButtonInput<KeyCode>>,
     live: Res<crate::keys::Live>,
@@ -7899,6 +7902,7 @@ fn in_tiles_panel(mode: Option<Res<Mode>>) -> bool {
 /// game places it", and showing the mesh as exported answers a different one. A candidate whose origin
 /// is 2 m off its base looks wrong in the file and correct here, which is the importer saying "I have
 /// a fix for that" in the only language that settles it.
+#[allow(clippy::too_many_arguments)]
 fn drive_preview(
     mut commands: Commands,
     mode: Res<Mode>,
