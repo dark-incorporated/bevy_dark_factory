@@ -53,21 +53,6 @@ pub(super) struct MapReadoutRow;
 #[require(bevy_gooey::RowLayout = bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), align: Some(AlignItems::FlexStart), ..default() })]
 pub(super) struct MapReceiptRow;
 
-/// A text that never wraps (a row's label, which keeps its words on one line).
-#[derive(Component, Default)]
-#[require(TextLayout = TextLayout::new(Justify::Left, LineBreak::NoWrap))]
-pub(super) struct MapNoWrap;
-
-/// A text that breaks at a word, and at a letter only for a single word wider than its line (#535).
-#[derive(Component, Default)]
-#[require(TextLayout = TextLayout::new(Justify::Left, LineBreak::WordOrCharacter))]
-pub(super) struct MapWrapsAtALetter;
-
-/// A text that breaks only between its words (`UNDER CURSOR` stands on two lines inside its column, #302).
-#[derive(Component, Default)]
-#[require(TextLayout = TextLayout::new(Justify::Left, LineBreak::WordBoundary))]
-pub(super) struct MapWrapsAtAWord;
-
 /// One axis of the map-size row: the field a click focuses, and the readout inside it (tagged by [`super::map_view::tag_the_readouts`]).
 macro_rules! axis_marks {
     ($($field:ident => $axis:ident),+ $(,)?) => {
@@ -391,7 +376,7 @@ pub(super) struct MapPaletteArmedMark;
 
 /// The words inside the armed column: the mark's size is the name's, so with the row on `FlexStart` the cells start at the same line.
 #[derive(Component, Default)]
-#[require(super::PaletteArmedWords, TextLayout = TextLayout::new(Justify::Left, LineBreak::NoWrap))]
+#[require(super::PaletteArmedWords)]
 pub(super) struct MapPaletteArmedWords;
 
 /// **The name's cell**: the full name a long word is cut from (`fit_the_place_names`).
@@ -467,9 +452,6 @@ pub(super) fn register(app: &mut App) {
         .view_mark::<super::MapControlUnder>("map_control_under")
         .view_mark::<MapReadoutRow>("map_readout_row")
         .view_mark::<MapReceiptRow>("map_receipt_row")
-        .view_mark::<MapNoWrap>("map_no_wrap")
-        .view_mark::<MapWrapsAtALetter>("map_wraps_at_a_letter")
-        .view_mark::<MapWrapsAtAWord>("map_wraps_at_a_word")
         .view_mark::<MapFieldName>("map_field_name")
         .view_mark::<MapFieldRule>("map_field_rule")
         .view_mark::<MapFieldBrush>("map_field_brush")
@@ -515,7 +497,6 @@ pub(super) fn register(app: &mut App) {
         .view_mark::<MapSectionProblems>("map_section_problems")
         .view_mark::<MapCostColumn>("map_cost_column")
         .view_mark::<MapTriangleTotal>("map_triangle_total")
-        .view_mark::<super::MapPaletteList>("map_palette_list")
         .view_mark::<MapPaletteRuleBox>("map_palette_rule_box")
         .view_data_mark::<MapPaletteRule>("map_palette_rule")
         .view_mark::<MapAddMeshesButton>("map_add_meshes_button")

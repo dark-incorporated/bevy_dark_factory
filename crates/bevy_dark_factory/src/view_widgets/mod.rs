@@ -223,6 +223,9 @@ struct TextProps {
     ink: InkName,
     #[serde(default)]
     role: RoleName,
+    /// How the text breaks its lines, when the text is to break them otherwise than the host's own text does; absent, the text keeps that.
+    #[serde(default)]
+    wrap: Option<WrapName>,
 }
 
 /// How a text breaks its lines: between words, or at a letter when one word is wider than its column (what `chrome::title` says, #692).
@@ -232,6 +235,21 @@ enum WrapName {
     #[default]
     Words,
     WordOrCharacter,
+    /// One line, whatever its width: a label keeps its words together.
+    NoWrap,
+}
+
+impl WrapName {
+    fn layout(self) -> TextLayout {
+        TextLayout::new(
+            Justify::Left,
+            match self {
+                WrapName::Words => LineBreak::WordBoundary,
+                WrapName::WordOrCharacter => LineBreak::WordOrCharacter,
+                WrapName::NoWrap => LineBreak::NoWrap,
+            },
+        )
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -408,6 +426,9 @@ impl TryFrom<RawPanelProps> for PanelProps {
 /// **A text node**: its words in `ink` at `role`'s size, with whatever flow `flow` adds.
 fn the_text(e: &mut EntityCommands, words: &str, props: &TextProps) {
     e.insert((Text::new(words.to_owned()), TextColor(props.ink.color()), chrome::typed(props.role.into())));
+    if let Some(wrap) = props.wrap {
+        e.insert(wrap.layout());
+    }
 }
 
 /// **Every `chrome_<fn>` widget.**
@@ -416,7 +437,7 @@ fn furniture(r: &mut ViewRegistry) {
     r.text_widget("chrome_spaced", |e, p: &SpacedProps, ctx| {
         e.insert((Text::new(ctx.text().to_owned()), TextColor(p.ink.color()), chrome::typed(p.role.into())));
         if matches!(p.wrap, WrapName::WordOrCharacter) {
-            e.insert(TextLayout::new(Justify::Left, LineBreak::WordOrCharacter));
+            e.insert(WrapName::WordOrCharacter.layout());
         }
         e.insert(chrome::spaced(p.margin));
     });

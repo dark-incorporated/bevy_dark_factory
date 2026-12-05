@@ -410,6 +410,9 @@ fn note_items(words: &Words, id: &str, status: &'static str, text: &str, waiting
     items
 }
 
+/// What the Notes list last said, under which filter, and how long ago it looked.
+type NotesShown = (Option<(Option<&'static str>, Value)>, f32);
+
 /// **`map_notes`**: the open map's notes under the current filter, newest first, every status, resolved notes included. Read twice a second; answered from memory
 /// while what it says is the same. The first item is the bar of the two buttons, then the line that says there are no notes or each note's items.
 fn map_notes(
@@ -417,7 +420,7 @@ fn map_notes(
     words: Res<Words>,
     filter: Res<NotesFilter>,
     inputs: NoteSelection<'_, '_>,
-    mut local: Local<(Option<(Option<&'static str>, Value)>, f32)>,
+    mut local: Local<NotesShown>,
 ) -> Value {
     let (shown, since) = &mut *local;
     *since += time.delta_secs();

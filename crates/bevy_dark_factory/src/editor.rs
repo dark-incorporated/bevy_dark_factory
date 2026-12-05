@@ -1984,6 +1984,7 @@ impl CrowdHeat {
 /// are the same shape, so finding it by size found the wrong one three times. Naming the node costs a
 /// keyword and settles it.
 #[derive(Component, Default)]
+#[require(crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Palette))]
 pub struct PaletteList;
 
 /// A category header. Clicking it folds the group away.
@@ -2193,11 +2194,6 @@ struct MapControlYaw;
 #[derive(Component, Default)]
 #[require(crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Under))]
 struct MapControlUnder;
-
-/// **The palette's list** (`map_palette_list`): where the keyboard walks, and the badge home of the Palette control.
-#[derive(Component, Default)]
-#[require(PaletteList, crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Palette))]
-struct MapPaletteList;
 
 /// **Lines the receipt row (`Field::Last`) keeps even when empty**, so a receipt arriving does not
 /// push the blocks below it down. Two covers 165 of the 174 receipt sites (B-009).
@@ -2788,6 +2784,7 @@ fn draw_notes(
 }
 
 /// **The note box's keys.** While it is open it holds the keyboard ([`Fields::typing`]).
+#[allow(clippy::too_many_arguments)]
 fn type_note(
     mut events: MessageReader<KeyboardInput>,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -3251,6 +3248,11 @@ impl Plugin for EditorPlugin {
         // The notes view reads the project index (#501).
         crate::project_index::ensure(app);
         map_view::register(app);
+        // The palette's list is the one mark named here: a test reads the lists a view scrolls and the type that follows each from this file.
+        {
+            use crate::view_host::ViewHostAppExt as _;
+            app.view_mark::<PaletteList>("map_palette_list");
+        }
         app.init_resource::<EditorState>()
             .init_resource::<MapFraming>()
             .init_resource::<RemovalDrag>()
@@ -5087,7 +5089,7 @@ fn on_size_field_click(
     // same trap and the same answer: a field with no selection model starts blank, and the value it
     // is replacing is still on screen until Enter.
     edit.active = Some((field.0, String::new()));
-    state.status.note(words.format(words::SIZE_TYPE_PROMPT, &[("axis", &field.0.label())]));
+    state.status.note(words.format(words::SIZE_TYPE_PROMPT, &[("axis", field.0.label())]));
 }
 
 /// Digits, and nothing else.
@@ -10905,6 +10907,7 @@ fn drive_clone(
 /// each new position. Every piece answers the overlap rule against the standing map, and the
 /// finished trial re-resolves before anything is committed — one refusal anywhere and the map has
 /// not changed.
+#[allow(clippy::too_many_arguments)]
 fn stamp_set(
     commands: &mut Commands,
     assets: &AssetServer,
@@ -11769,7 +11772,7 @@ fn drive_place(
             let at = map_at(&project, &open,
                 hit,
                 keys::alt_held(&keyboard),
-                &anchor,
+                anchor,
                 level,
                 span,
             );
@@ -11792,7 +11795,7 @@ fn drive_place(
     let at = brush_at(&project, &open,
         &keyboard,
         rung.0,
-        &anchor,
+        anchor,
         hit,
         Pose { d: &d, yaw: state.brush_yaw, tip: state.brush_tip },
     );
@@ -14753,6 +14756,7 @@ type CameraAim<'w, 's, 'c, 'g> = (
     Option<Single<'w, 's, (&'c Camera, &'g GlobalTransform), With<MainCamera>>>,
 );
 
+#[allow(clippy::too_many_arguments)]
 fn turn_under_cursor(
     commands: &mut Commands,
     assets: &AssetServer,
@@ -16516,6 +16520,7 @@ struct GhostInput<'w> {
     pointer: Res<'w, crate::view::Pointer>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn drive_move(
     mut commands: Commands,
     camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,

@@ -30,14 +30,13 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_name
-                  class: chrome-row-label
-                  mark: [map_no_wrap]
-                  props: {role: label, ink: label}
+                  class: chrome-row-label chrome-readout-label
+                  props: {wrap: no_wrap, role: label, ink: label}
                   text: !Word field_name
                 - widget: chrome_typed
                   id: value_name
-                  mark: [map_wraps_at_a_letter, map_field_name]
-                  props: {role: body, ink: text}
+                  mark: [map_field_name]
+                  props: {wrap: word_or_character, role: body, ink: text}
                   text: !Glyph ""
             - widget: sized
               id: row_rule
@@ -46,14 +45,13 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_rule
-                  class: chrome-row-label
-                  mark: [map_no_wrap]
-                  props: {role: label, ink: label}
+                  class: chrome-row-label chrome-readout-label
+                  props: {wrap: no_wrap, role: label, ink: label}
                   text: !Word field_rule
                 - widget: chrome_typed
                   id: value_rule
-                  mark: [map_wraps_at_a_letter, map_field_rule]
-                  props: {role: body, ink: text}
+                  mark: [map_field_rule]
+                  props: {wrap: word_or_character, role: body, ink: text}
                   text: !Glyph ""
             - widget: sized
               id: row_brush
@@ -62,14 +60,13 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_brush
-                  class: chrome-row-label
-                  mark: [map_no_wrap]
-                  props: {role: label, ink: label}
+                  class: chrome-row-label chrome-readout-label
+                  props: {wrap: no_wrap, role: label, ink: label}
                   text: !Word field_brush
                 - widget: chrome_typed
                   id: value_brush
-                  mark: [map_wraps_at_a_letter, map_field_brush]
-                  props: {role: body, ink: text}
+                  mark: [map_field_brush]
+                  props: {wrap: word_or_character, role: body, ink: text}
                   text: !Glyph ""
             - widget: sized
               id: row_yaw
@@ -78,14 +75,13 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_yaw
-                  class: chrome-row-label
-                  mark: [map_no_wrap]
-                  props: {role: label, ink: label}
+                  class: chrome-row-label chrome-readout-label
+                  props: {wrap: no_wrap, role: label, ink: label}
                   text: !Word field_yaw
                 - widget: chrome_typed
                   id: value_yaw
-                  mark: [map_wraps_at_a_letter, map_field_yaw]
-                  props: {role: body, ink: text}
+                  mark: [map_field_yaw]
+                  props: {wrap: word_or_character, role: body, ink: text}
                   text: !Glyph ""
             - widget: sized
               id: row_map
@@ -94,14 +90,13 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_map
-                  class: chrome-row-label
-                  mark: [map_no_wrap]
-                  props: {role: label, ink: label}
+                  class: chrome-row-label chrome-readout-label
+                  props: {wrap: no_wrap, role: label, ink: label}
                   text: !Word field_map
                 - widget: chrome_typed
                   id: value_map
-                  mark: [map_wraps_at_a_letter, map_field_map]
-                  props: {role: body, ink: text}
+                  mark: [map_field_map]
+                  props: {wrap: word_or_character, role: body, ink: text}
                   text: !Glyph ""
             - widget: sized
               id: row_under
@@ -110,14 +105,13 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_under
-                  class: chrome-row-label chrome-col-wrapping
-                  mark: [map_wraps_at_a_word]
-                  props: {role: label, ink: label}
+                  class: chrome-row-label chrome-col-wrapping chrome-readout-label
+                  props: {wrap: words, role: label, ink: label}
                   text: !Word field_under
                 - widget: chrome_typed
                   id: value_under
-                  mark: [map_wraps_at_a_letter, map_field_under]
-                  props: {role: body, ink: text}
+                  mark: [map_field_under]
+                  props: {wrap: word_or_character, role: body, ink: text}
                   text: !Glyph ""
             - widget: sized
               id: row_last
@@ -126,9 +120,9 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_last
-                  class: chrome-row-label
-                  mark: [map_no_wrap, map_receipt_label]
-                  props: {role: label, ink: label}
+                  class: chrome-row-label chrome-readout-label
+                  mark: [map_receipt_label]
+                  props: {wrap: no_wrap, role: label, ink: label}
                   text: !Word field_last
                 - widget: fill_column
                   id: receipt
@@ -136,8 +130,8 @@ root:
                   children:
                     - widget: chrome_typed
                       id: value_last
-                      mark: [map_wraps_at_a_letter, map_field_last]
-                      props: {role: body, ink: text}
+                      mark: [map_field_last]
+                      props: {wrap: word_or_character, role: body, ink: text}
                       text: !Glyph ""
             - widget: sized
               id: row_undo
@@ -146,14 +140,13 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_undo
-                  class: chrome-row-label
-                  mark: [map_no_wrap]
-                  props: {role: label, ink: label}
+                  class: chrome-row-label chrome-readout-label
+                  props: {wrap: no_wrap, role: label, ink: label}
                   text: !Word field_undo
                 - widget: chrome_typed
                   id: value_undo
-                  mark: [map_wraps_at_a_letter, map_field_undo]
-                  props: {role: body, ink: text}
+                  mark: [map_field_undo]
+                  props: {wrap: word_or_character, role: body, ink: text}
                   text: !Glyph ""
             - widget: sized
               id: row_redo
@@ -162,14 +155,13 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_redo
-                  class: chrome-row-label
-                  mark: [map_no_wrap]
-                  props: {role: label, ink: label}
+                  class: chrome-row-label chrome-readout-label
+                  props: {wrap: no_wrap, role: label, ink: label}
                   text: !Word field_redo
                 - widget: chrome_typed
                   id: value_redo
-                  mark: [map_wraps_at_a_letter, map_field_redo]
-                  props: {role: body, ink: text}
+                  mark: [map_field_redo]
+                  props: {wrap: word_or_character, role: body, ink: text}
                   text: !Glyph ""
             - {widget: map_history, id: history, text: !Word history_title}
             - widget: sized
@@ -179,14 +171,13 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_edges
-                  class: chrome-row-label
-                  mark: [map_no_wrap]
-                  props: {role: label, ink: label}
+                  class: chrome-row-label chrome-readout-label
+                  props: {wrap: no_wrap, role: label, ink: label}
                   text: !Word field_edges
                 - widget: chrome_typed
                   id: value_edges
-                  mark: [map_wraps_at_a_letter, map_field_edges]
-                  props: {role: body, ink: text}
+                  mark: [map_field_edges]
+                  props: {wrap: word_or_character, role: body, ink: text}
                   text: !Glyph ""
             - widget: sized
               id: row_repeats
@@ -195,14 +186,13 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_repeats
-                  class: chrome-row-label
-                  mark: [map_no_wrap]
-                  props: {role: label, ink: label}
+                  class: chrome-row-label chrome-readout-label
+                  props: {wrap: no_wrap, role: label, ink: label}
                   text: !Word field_repeats
                 - widget: chrome_typed
                   id: value_repeats
-                  mark: [map_wraps_at_a_letter, map_field_repeats]
-                  props: {role: body, ink: text}
+                  mark: [map_field_repeats]
+                  props: {wrap: word_or_character, role: body, ink: text}
                   text: !Glyph ""
             - widget: sized
               id: row_relations
@@ -211,14 +201,13 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_relations
-                  class: chrome-row-label
-                  mark: [map_no_wrap]
-                  props: {role: label, ink: label}
+                  class: chrome-row-label chrome-readout-label
+                  props: {wrap: no_wrap, role: label, ink: label}
                   text: !Word field_relations
                 - widget: chrome_typed
                   id: value_relations
-                  mark: [map_wraps_at_a_letter, map_field_relations]
-                  props: {role: body, ink: text}
+                  mark: [map_field_relations]
+                  props: {wrap: word_or_character, role: body, ink: text}
                   text: !Glyph ""
             - widget: sized
               id: row_auto_save
@@ -227,14 +216,13 @@ root:
               children:
                 - widget: chrome_text_keeps_its_width
                   id: label_auto_save
-                  class: chrome-row-label
-                  mark: [map_no_wrap]
-                  props: {role: label, ink: label}
+                  class: chrome-row-label chrome-readout-label
+                  props: {wrap: no_wrap, role: label, ink: label}
                   text: !Word field_auto_save
                 - widget: chrome_typed
                   id: value_auto_save
-                  mark: [map_wraps_at_a_letter, map_field_auto_save]
-                  props: {role: body, ink: text}
+                  mark: [map_field_auto_save]
+                  props: {wrap: word_or_character, role: body, ink: text}
                   text: !Glyph ""
 
 
@@ -269,19 +257,19 @@ root:
               id: size_row_x
               props: {gap: tight, align: center}
               children:
-                - {widget: chrome_text_keeps_its_width, id: size_axis_x, class: chrome-row-label chrome-col-tight, mark: [map_no_wrap], props: {role: label, ink: label}, text: !Word axis_x}
+                - {widget: chrome_text_keeps_its_width, id: size_axis_x, class: chrome-row-label chrome-col-tight, props: {wrap: no_wrap, role: label, ink: label}, text: !Word axis_x}
                 - {widget: chrome_text_field, id: size_field_x, mark: [map_size_field_x], props: {width: number, role: body, ink: text}, text: !Glyph ""}
             - widget: chrome_gapped_row
               id: size_row_y
               props: {gap: tight, align: center}
               children:
-                - {widget: chrome_text_keeps_its_width, id: size_axis_y, class: chrome-row-label chrome-col-tight, mark: [map_no_wrap], props: {role: label, ink: label}, text: !Word axis_y}
+                - {widget: chrome_text_keeps_its_width, id: size_axis_y, class: chrome-row-label chrome-col-tight, props: {wrap: no_wrap, role: label, ink: label}, text: !Word axis_y}
                 - {widget: chrome_text_field, id: size_field_y, mark: [map_size_field_y], props: {width: number, role: body, ink: text}, text: !Glyph ""}
             - widget: chrome_gapped_row
               id: size_row_z
               props: {gap: tight, align: center}
               children:
-                - {widget: chrome_text_keeps_its_width, id: size_axis_z, class: chrome-row-label chrome-col-tight, mark: [map_no_wrap], props: {role: label, ink: label}, text: !Word axis_z}
+                - {widget: chrome_text_keeps_its_width, id: size_axis_z, class: chrome-row-label chrome-col-tight, props: {wrap: no_wrap, role: label, ink: label}, text: !Word axis_z}
                 - {widget: chrome_text_field, id: size_field_z, mark: [map_size_field_z], props: {width: number, role: body, ink: text}, text: !Glyph ""}
         # Family settings (#96): one line, `<crate> <field> <value>`.
         - widget: column

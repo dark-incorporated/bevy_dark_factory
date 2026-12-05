@@ -22,12 +22,13 @@ root:
         - {widget: button, id: add_meshes, when: item.empty, mark: [map_add_meshes_button], text: !Bind item.add_meshes}
         - widget: row
           id: band
+          class: map-palette-band
           when: item.band
           mark: [map_palette_band]
           mark_bind: {map_palette_category: item.category}
           props: {gap: 0.0}
           children:
-            - {widget: chrome_text_keeps_its_width, id: fold, props: {role: label, ink: label}, text: !Bind item.fold_mark}
+            - {widget: chrome_text_keeps_its_width, id: fold, class: map-palette-fold, props: {role: label, ink: label}, text: !Bind item.fold_mark}
             - {widget: chrome_fill_text, id: name, props: {role: label, ink: label}, text: !Bind item.title}
             - {widget: count_text, id: count, class: map-palette-count, text: !Bind item.count}
         - widget: chrome_list_row
@@ -47,6 +48,6 @@ root:
               mark: [map_palette_armed_mark]
               props: {width: 1.4545455}
               children:
-                - {widget: chrome_typed, id: armed_words, mark: [map_palette_armed_words], props: {role: body, ink: text}, text: !Glyph ""}
+                - {widget: chrome_typed, id: armed_words, mark: [map_palette_armed_words], props: {wrap: no_wrap, role: body, ink: text}, text: !Glyph ""}
             - {widget: chrome_a_name_that_never_breaks_inside_a_word, id: row_name, mark_bind: {map_place_name: item.name}, props: {role: body, ink: text}, text: !Bind item.name}
             - {widget: chrome_a_count_that_gives_way, id: cost, mark: [map_palette_cost_margin], mark_bind: {map_palette_cost: item.triangles}, props: {role: label, ink: label}, text: !Bind item.cost}
