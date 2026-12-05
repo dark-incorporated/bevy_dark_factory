@@ -869,6 +869,7 @@ dependencies = [
  "bevy_speech_bubbles",
  "bevy_stigmergy",
  "blueprint_model",
+ "dark_factory_mcp",
  "dark_factory_snip",
  "dirs",
  "image",

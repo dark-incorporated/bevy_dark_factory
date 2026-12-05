@@ -182,10 +182,6 @@ fn every_operation_is_reachable_over_mcp() {
     );
 }
 
-/// **The four tools of the `editor_dev` surface** (HC-06, #773): aimed at the editor's own interface, served only to the editor
-/// development agent, and named `editor_*` on purpose. Any other tool is `blueprint_`-prefixed.
-const EDITOR_DEV_TOOLS: [&str; 4] = ["editor_inspect", "editor_relaunch", "editor_reports", "editor_report_file_issue"];
-
 /// **The MCP tool names are all prefixed, and none of them collides.**
 ///
 /// **The prefix is the brief's rule**, and it is what keeps the server's namespace separate from
@@ -208,10 +204,21 @@ fn every_mcp_tool_is_prefixed_and_unique() {
         "no MCP tool names were found in the server's source, so the rule is being enforced \
          against nothing"
     );
+    // **The tools only the `editor_dev` surface serves are the server's own answer** (`Surface::hidden`: what the default surface
+    // hides), not a list typed here, so a row that adds an editor tool breaks nothing. Each is `editor_`-prefixed; any other tool
+    // is `blueprint_`-prefixed. Not "any `editor_` name": a name the surface does not hide fails.
+    use dark_factory_mcp::{EDITOR_TOOL_PREFIX, Surface};
+    let editor_dev_only = Surface::Project.hidden(&names);
+    for name in &editor_dev_only {
+        assert!(
+            name.starts_with(EDITOR_TOOL_PREFIX),
+            "the default surface hides `{name}`, which is not prefixed with `{EDITOR_TOOL_PREFIX}`."
+        );
+    }
     for name in &names {
         assert!(
-            name.starts_with("blueprint_") || EDITOR_DEV_TOOLS.contains(&name.as_str()),
-            "the MCP tool `{name}` is not prefixed with `blueprint_` and is not one of the four `editor_dev` tools {EDITOR_DEV_TOOLS:?}, \
+            name.starts_with("blueprint_") || editor_dev_only.contains(name),
+            "the MCP tool `{name}` is not prefixed with `blueprint_` and is not one only the `editor_dev` surface serves {editor_dev_only:?}, \
              and the prefix is what keeps this server's namespace separate from every other the agent has connected to."
         );
     }

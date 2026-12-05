@@ -11,20 +11,8 @@
 /// **The document, as the repository holds it.**
 const ON_DISK: &str = include_str!("../../../docs/mcp-tools.md");
 
-/// **The tools only the `editor_dev` surface serves** (HC-06, #773): the four aimed at the editor's own interface. Written out, not derived
-/// from the prefix, so a tool renamed or moved between surfaces fails here.
-const EDITOR_DEV_ONLY: [&str; 4] = [
-    "editor_inspect",
-    "editor_relaunch",
-    "editor_reports",
-    "editor_report_file_issue",
-];
-
-/// **What the default (`project`) surface serves**, in tools: every documented tool but the four above.
-const PROJECT_SURFACE_TOOLS: usize = 27;
-
-/// **What the `editor_dev` surface serves**, in tools: the default surface's and the four.
-const EDITOR_DEV_SURFACE_TOOLS: usize = PROJECT_SURFACE_TOOLS + EDITOR_DEV_ONLY.len();
+// **No tool name or count is written in this file.** The tools a surface serves are what the server lists over MCP (`served`), and the
+// documentation is compared with that list.
 
 /// **The documented tools `surface` serves**, as the server itself decides it (`Surface::hidden`), not as a prefix typed here.
 fn documented_on(
@@ -99,26 +87,39 @@ fn every_tool_has_a_schema() {
 async fn the_reference_names_the_servers_own_tools() {
     use dark_factory_mcp::Surface;
 
-    // **Each surface is asked of the server that serves it**: the default lists the 27 `blueprint_` tools, and `--surface editor_dev` adds
-    // the four `editor_` ones (HC-06, #773). The reference documents all 31, so each surface's list is compared with the part of it that
-    // surface serves.
-    for (surface, args, count) in [
-        (Surface::Project, &[][..], PROJECT_SURFACE_TOOLS),
-        (
-            Surface::EditorDev,
-            &["--surface", Surface::EDITOR_DEV_WORD][..],
-            EDITOR_DEV_SURFACE_TOOLS,
-        ),
+    // **Each surface is asked of the server that serves it**: the default lists the `blueprint_` tools, and `--surface editor_dev` adds
+    // the `editor_` ones (HC-06, #773). The reference documents them all, so each surface's list is compared with the part of it that
+    // surface serves. No count is written here: the server's own list is the count.
+    for (surface, args) in [
+        (Surface::Project, &[][..]),
+        (Surface::EditorDev, &["--surface", Surface::EDITOR_DEV_WORD][..]),
     ] {
         let listed = list_tools(args);
         let documented_tools = documented_on(surface);
-        assert_eq!(
-            documented_tools.len(),
-            count,
-            "the reference documents {count} tools for the `{surface:?}` surface"
-        );
         compare_with_server(surface, &listed, &documented_tools);
     }
+}
+
+/// **The names of the tools a server started with `args` lists**, sorted: the server's own answer, over MCP.
+fn served(args: &[&str]) -> Vec<String> {
+    let listed = list_tools(args);
+    let mut names: Vec<String> = listed["result"]["tools"]
+        .as_array()
+        .expect("the tool list is an array")
+        .iter()
+        .map(|t| t["name"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// **The tools only the `editor_dev` surface serves**, as the server lists them: its `editor_dev` list less its default list. No name is
+/// written in this file, so a row that adds an editor tool does not break a test here.
+fn editor_dev_only() -> Vec<String> {
+    let project = served(&[]);
+    let mut dev = served(&["--surface", dark_factory_mcp::Surface::EDITOR_DEV_WORD]);
+    dev.retain(|name| !project.contains(name));
+    dev
 }
 
 /// **What `tools/list` answers from a server started with `args`**, over MCP on stdio.
@@ -267,47 +268,45 @@ fn compare_with_server(
     );
 }
 
-/// **Every tool is prefixed, and the prefix is what keeps the namespaces apart.** The default surface's 27 tools are all `blueprint_`; the
-/// four only the `editor_dev` surface serves (the tools aimed at the editor's own interface) are all `editor_`, and they are these four.
+/// **Every tool is prefixed, and the prefix is what keeps the namespaces apart.** The default surface's tools are all `blueprint_`; the
+/// ones only the `editor_dev` surface serves (the tools aimed at the editor's own interface) are all `editor_`. Both lists are the
+/// server's own `tools/list`, and the reference documents exactly each surface's list.
 #[test]
 fn every_tool_is_prefixed() {
     use dark_factory_mcp::{EDITOR_TOOL_PREFIX, Surface};
 
-    let project = documented_on(Surface::Project);
-    assert_eq!(
-        project.len(),
-        PROJECT_SURFACE_TOOLS,
-        "the default surface serves {PROJECT_SURFACE_TOOLS} documented tools"
+    let project = served(&[]);
+    assert!(
+        !project.is_empty(),
+        "the default surface serves at least one tool"
     );
-    for tool in &project {
+    for name in &project {
         assert!(
-            tool.name.starts_with("blueprint_"),
-            "the default surface's tool `{}` is not prefixed with `blueprint_`.",
-            tool.name
+            name.starts_with("blueprint_"),
+            "the default surface's tool `{name}` is not prefixed with `blueprint_`."
         );
     }
-    let editor_dev = documented_on(Surface::EditorDev);
-    assert_eq!(
-        editor_dev.len(),
-        EDITOR_DEV_SURFACE_TOOLS,
-        "the `editor_dev` surface serves {EDITOR_DEV_SURFACE_TOOLS} documented tools"
+    let editor_dev = served(&["--surface", Surface::EDITOR_DEV_WORD]);
+    let added = editor_dev_only();
+    assert!(
+        !added.is_empty(),
+        "the `editor_dev` surface serves tools the default surface does not"
     );
-    let mut added: Vec<&str> = editor_dev
-        .iter()
-        .filter(|t| !project.iter().any(|p| p.name == t.name))
-        .map(|t| t.name)
-        .collect();
-    added.sort_unstable();
-    let mut want = EDITOR_DEV_ONLY;
-    want.sort_unstable();
-    assert_eq!(
-        added, want,
-        "the `editor_dev` surface adds exactly the four editor tools"
-    );
-    for name in added {
+    for name in &added {
         assert!(
             name.starts_with(EDITOR_TOOL_PREFIX),
             "the `editor_dev` surface's tool `{name}` is not prefixed with `{EDITOR_TOOL_PREFIX}`."
+        );
+    }
+    for (surface, served) in [(Surface::Project, &project), (Surface::EditorDev, &editor_dev)] {
+        let mut documented: Vec<String> = documented_on(surface)
+            .iter()
+            .map(|t| t.name.to_owned())
+            .collect();
+        documented.sort_unstable();
+        assert_eq!(
+            &documented, served,
+            "the reference documents exactly the tools the `{surface:?}` surface serves"
         );
     }
 }
@@ -338,18 +337,19 @@ fn the_tool_table_and_its_count_are_the_servers() {
         .lines()
         .filter(|line| line.starts_with(&table_prefix))
         .collect();
-    let editor_named: BTreeSet<&str> = editor_rows
+    let editor_named: BTreeSet<String> = editor_rows
         .iter()
         .filter_map(|row| row.strip_prefix("//! | `")?.split('`').next())
+        .map(str::to_owned)
         .collect();
     assert_eq!(
         editor_named,
-        EDITOR_DEV_ONLY.into_iter().collect::<BTreeSet<&str>>(),
-        "the module doc's table names the four tools only the `editor_dev` surface serves, once each"
+        editor_dev_only().into_iter().collect::<BTreeSet<String>>(),
+        "the module doc's table names the tools only the `editor_dev` surface serves, once each"
     );
     assert_eq!(
         editor_rows.len(),
-        EDITOR_DEV_ONLY.len(),
+        editor_named.len(),
         "no `editor_` tool has two rows"
     );
     for row in &editor_rows {
