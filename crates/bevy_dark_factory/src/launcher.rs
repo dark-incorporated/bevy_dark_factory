@@ -38,6 +38,7 @@ use bevy_gooey::{
     fuzzy_score, heading, label, menu_item, observe, screen, separator, split, text_input, toast, toast_alert,
 };
 
+use crate::chrome_files::{self, ChromeFiles, ChromeOutcome, ChromeVerdict, ChromeVerdicts};
 use crate::picker::{PickFor, PickRequest, Picked};
 use crate::recent::{self, Listed, Recent, RecentProjects};
 use crate::screen::Screen;
@@ -74,20 +75,22 @@ pub const CARD_WIDTH: f32 = 840.0;
 /// person saw before the card was built with `sized_panel` (which writes `width` and no ceiling): measured 396.7 px at the harness window both ways.
 pub const DIALOG_CARD_TEXT_SIZES: f32 = 36.0;
 
-/// The launcher's splash: pixel art by Retro Diffusion (`tools/ui/splash-jobs.json`), embedded like the icon sheet.
-pub const SPLASH_PNG: &[u8] = include_bytes!("../assets/ui/splash.png");
+/// The launcher's splash, as a chrome path: pixel art by Retro Diffusion (`tools/ui/splash-jobs.json`), read through [`ChromeFiles`]
+/// like the icon sheet.
+pub const SPLASH_FILE: &str = "assets/ui/splash.png";
 
 /// The splash decoded with a nearest sampler, because linear filtering blurs pixel art.
-fn splash_image() -> Result<Image, String> {
+fn splash_image(files: &ChromeFiles) -> Result<Image, String> {
+    let bytes = files.bytes(SPLASH_FILE).ok_or_else(|| format!("{SPLASH_FILE} is not a chrome file"))?;
     Image::from_buffer(
-        SPLASH_PNG,
+        bytes,
         ImageType::Extension("png"),
         CompressedImageFormats::NONE,
         true,
         ImageSampler::nearest(),
         RenderAssetUsages::default(),
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| format!("the splash does not decode: {e}"))
 }
 
 /// The longest a title is shown; a changelog line carries its whole story and the launcher shows the start.
@@ -347,9 +350,9 @@ const FOLDER_CHARS: usize = 24;
 /// The mark of a cut.
 const FOLDER_ELLIPSIS: char = '…';
 
-/// The splash decoded once, and its size in art pixels.
+/// The splash decoded once, its size in art pixels, and the revision of the file it was decoded from.
 #[derive(Resource, Default)]
-pub(crate) struct SplashArt(pub(crate) Option<(Handle<Image>, Vec2)>);
+pub(crate) struct SplashArt(pub(crate) Option<(Handle<Image>, Vec2)>, u64);
 
 /// **One decoded picture per (path, modified time)**, so a card and a page share one texture and a
 /// redraw does not decode the PNG again.
@@ -442,15 +445,18 @@ pub struct LauncherPlugin;
 
 impl Plugin for LauncherPlugin {
     fn build(&self, app: &mut App) {
+        chrome_files::ensure(app);
         app.add_plugins((crate::new_project::NewProjectPlugin, crate::picker::PickerPlugin, crate::project_page::ProjectPagePlugin))
             .add_message::<OpenRequest>()
             .add_message::<OpenMapRequest>()
             .init_resource::<SplashArt>()
+            // **`PreUpdate` for a file that changes**; the home's and the page's `OnEnter` follow it first (see [`follow_the_splash`]).
+            .add_systems(PreUpdate, follow_the_splash)
             .init_resource::<ProjectPictures>()
             .init_resource::<Launcher>()
             .add_observer(on_toast_action)
             .add_systems(Update, (paint_the_quiet_lines, follow_the_updater))
-            .add_systems(OnEnter(Screen::Launcher), (build_launcher, fill_the_home).chain())
+            .add_systems(OnEnter(Screen::Launcher), (follow_the_splash, build_launcher, fill_the_home).chain())
             .add_systems(
                 Update,
                 (hide_the_divider, say_the_startup_notices, open_requested, on_picked, say_the_problem, redraw_the_cards, apply_filter, show_the_tab.before(bevy_gooey::GooeySystems::Style), mark_the_focus)
@@ -585,19 +591,58 @@ pub(crate) fn thumb_box(image: Handle<Image>) -> impl Bundle {
     )
 }
 
-/// Decodes the splash once, into `splash`.
-pub(crate) fn ensure_splash(images: &mut Assets<Image>, splash: &mut SplashArt) {
-    if splash.0.is_some() {
+/// **Keep the splash the chrome file's** (HC-17, #784): decode `assets/ui/splash.png` into [`SplashArt`], and when the file changes
+/// put the new picture in the store under the handle the home already draws. A file that does not decode, or whose size is not
+/// the one the home laid its picture out for, is refused with the last good splash still drawn.
+///
+/// **It runs where the splash is drawn from**: ahead of the home's and the project page's `OnEnter` (a first state transition runs
+/// before `Startup`, so no schedule before it can have decoded the splash), and in `PreUpdate` for a file that changes. It does nothing
+/// for a revision it has read, and nothing in an editor stood up without the home (no [`SplashArt`]).
+pub(crate) fn follow_the_splash(
+    files: Res<ChromeFiles>,
+    images: Option<ResMut<Assets<Image>>>,
+    splash: Option<ResMut<SplashArt>>,
+    mut verdicts: ResMut<ChromeVerdicts>,
+    mut state: Option<ResMut<crate::editor::EditorState>>,
+) {
+    let (Some(mut images), Some(mut splash)) = (images, splash) else { return };
+    let revision = files.revision(SPLASH_FILE);
+    if splash.1 == revision {
         return;
     }
-    match splash_image() {
-        Ok(image) => {
-            let size = Vec2::new(image.width() as f32, image.height() as f32);
-            splash.0 = Some((images.add(image), size));
+    splash.1 = revision;
+    let live_before = verdicts.latest(SPLASH_FILE).map(|v| v.live_sha.clone()).or_else(|| chrome_files::compiled(SPLASH_FILE).map(chrome_files::sha256_hex)).unwrap_or_default();
+    let read = splash_image(&files).and_then(|image| {
+        let size = Vec2::new(image.width() as f32, image.height() as f32);
+        match &splash.0 {
+            // The home's picture is laid out at the first splash's aspect, so another shape would be drawn squashed.
+            Some((_, drawn)) if *drawn != size => Err(format!("the splash is {} x {} px; the home laid its picture out for {} x {}", size.x, size.y, drawn.x, drawn.y)),
+            _ => Ok((image, size)),
         }
-        // The PNG is compiled in, so a splash that will not decode is a build fault: the home shows none.
-        Err(e) => error!("the home's splash does not decode: {e}"),
-    }
+    });
+    let verdict = match read {
+        Ok((image, size)) => {
+            match splash.0.as_ref().map(|(handle, _)| handle.id()) {
+                Some(id) => {
+                    if let Err(e) = images.insert(id, image) {
+                        error!("the home's splash could not replace the one drawn: {e}");
+                    }
+                }
+                None => splash.0 = Some((images.add(image), size)),
+            }
+            ChromeVerdict::new(revision, ChromeOutcome::Applied, files.bytes(SPLASH_FILE).map(chrome_files::sha256_hex).unwrap_or_default())
+        }
+        Err(reason) => {
+            if splash.0.is_none() {
+                error!("the home's splash cannot be drawn: {reason}");
+            }
+            if let Some(state) = state.as_deref_mut() {
+                state.status.problem(chrome_files::refusal_sentence(SPLASH_FILE, None, &reason));
+            }
+            ChromeVerdict::new(revision, ChromeOutcome::Refused { reason, line: None, waiting_on: None }, live_before)
+        }
+    };
+    verdicts.record(SPLASH_FILE, verdict);
 }
 
 fn build_launcher(
@@ -605,10 +650,7 @@ fn build_launcher(
     recents: Option<Res<RecentProjects>>,
     changelog: Option<Res<ChangelogText>>,
     before: Res<Launcher>,
-    mut images: ResMut<Assets<Image>>,
-    mut splash: ResMut<SplashArt>,
 ) {
-    ensure_splash(&mut images, &mut splash);
     let (stored, problem) = match recents.as_deref().map(|r| Recent::load(&r.0)) {
         Some(Ok(r)) => (Some(r), None),
         Some(Err(e)) => (None, Some(e)),

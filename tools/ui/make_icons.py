@@ -2,8 +2,8 @@
 """Draw the editor's icon atlas, `crates/bevy_dark_factory/assets/ui/icons.png` (UI-38, #232).
 
 Each icon is 16 x 16 pixels, white on transparent with no soft edges, because bevy_gooey's `Icon` tints a
-glyph from the skin. The order and the names come from `ICONS` in `crates/bevy_dark_factory/src/icons.rs`
-(read between its `icons:begin` and `icons:end` markers), so a name added there needs a drawing here and
+glyph from the skin. The order and the names come from `crates/bevy_dark_factory/assets/ui/icons.yaml` (a chrome
+file, which the editor reads too: `docs/design/hot-chrome.md` C2), so a name added there needs a drawing here and
 `tests/every_toolbar_command_has_an_icon.rs` refuses a sheet that disagrees with the list.
 
     python3 tools/ui/make_icons.py            # write the sheet
@@ -20,7 +20,7 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-RUST = ROOT / "crates/bevy_dark_factory/src/icons.rs"
+NAMES = ROOT / "crates/bevy_dark_factory/assets/ui/icons.yaml"
 OUT = ROOT / "crates/bevy_dark_factory/assets/ui/icons.png"
 CELL = 16
 COLUMNS = 8
@@ -349,9 +349,12 @@ ART = {
 
 
 def names():
-    text = RUST.read_text()
-    block = text.split("// icons:begin")[1].split("// icons:end")[0]
-    return re.findall(r'^\s*"([^"]+)",', block, re.M)
+    """The names under `icons:` of `icons.yaml`, in order: one `- name` a line, comments and blank lines skipped."""
+    lines = NAMES.read_text().splitlines()
+    if "icons:" not in lines:
+        sys.exit(f"{NAMES.relative_to(ROOT)} has no `icons:` list")
+    listed = lines[lines.index("icons:") + 1 :]
+    return [m.group(1) for line in listed if (m := re.match(r"^-\s+(\S+)\s*$", line))]
 
 
 def sheet(order):
@@ -371,7 +374,7 @@ def main():
     missing = [n for n in order if n not in ART]
     unused = [n for n in ART if n not in order]
     if missing or unused:
-        sys.exit(f"icons.rs and make_icons.py disagree: no drawing for {missing}, not listed in icons.rs: {unused}")
+        sys.exit(f"icons.yaml and make_icons.py disagree: no drawing for {missing}, not listed in icons.yaml: {unused}")
     img = sheet(order)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     img.save(OUT, optimize=True)

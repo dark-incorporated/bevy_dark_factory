@@ -31,7 +31,7 @@ already inside a `Button` (a gooey `band`, a header row), so a press on the mark
 said so, and nothing tested it.
 
 Both halves ask the same upstream question: **what is the editor's vocabulary for a small mark?** Today it has exactly one
-answer — `crates/bevy_dark_factory/src/icons.rs`, an embedded PNG atlas.
+answer — `crates/bevy_dark_factory/src/icons.rs`, a PNG atlas that is a chrome file (`assets/ui/icons.png`, read through `ChromeFiles`).
 
 ## 2. What the atlas is, measured
 
@@ -40,7 +40,7 @@ answer — `crates/bevy_dark_factory/src/icons.rs`, an embedded PNG atlas.
 | the sheet | `crates/bevy_dark_factory/assets/ui/icons.png`, **128 × 48 px**, **976 bytes** |
 | cells | 8 columns × 3 rows = **24 cells**, each **16 × 16 px** |
 | drawn by | `tools/ui/make_icons.py`, by hand from primitives — no model, so the licence is the repo's |
-| named at | `icons.rs`'s `ICONS` (24 names: `edit.undo`, `panel.library`, …, between the `icons:begin` / `icons:end` markers) |
+| named at | `assets/ui/icons.yaml` (24 names: `edit.undo`, `panel.library`, …), a chrome file that `icons.rs` reads as `ICONS` and `tools/ui/make_icons.py` reads too |
 | checked by | `tests/every_toolbar_command_has_an_icon.rs`, which reads the PNG back and fails on a name with no art, art with no name, or two glyphs drawn alike |
 
 It is a good fit for exactly one thing: **a fixed 16 px square standing on its own** — a toolbar command, a panel's tab.

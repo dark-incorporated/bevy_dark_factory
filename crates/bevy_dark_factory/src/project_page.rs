@@ -304,7 +304,7 @@ impl Plugin for ProjectPagePlugin {
         // **One picture cache for the page's life** (#506): the handles and the remembered misses live
         // across frames, so a card with no picture costs one `stat` and not one per frame.
         app.init_resource::<crate::map_thumbs::MapPictures>();
-        app.add_systems(OnEnter(Screen::Project), (build_page, fill_page).chain()).add_systems(
+        app.add_systems(OnEnter(Screen::Project), (launcher::follow_the_splash, build_page, fill_page).chain()).add_systems(
             Update,
             (back_on_escape.before(bevy_gooey::GooeySystems::Navigate), launcher::hide_the_divider).chain().before(act).run_if(in_state(Screen::Project)),
         );
@@ -320,13 +320,15 @@ pub struct PageSystemsPlugin;
 impl Plugin for PageSystemsPlugin {
     fn build(&self, app: &mut App) {
         crate::project_index::ensure_outside(app);
+        crate::chrome_files::ensure(app);
         app.add_message::<PageAction>()
             // **The same page inside the workbench**: spawned when the Project workspace is entered (the frame is rebuilt on every switch,
             // `screen::cross`), and forgotten on the next switch that is not to it.
             .add_systems(
                 OnEnter(Screen::Editor),
                 (
-                    spawn_the_workspace_page.run_if(Workspace::project_is_open).after(crate::chrome::FrameSystems),
+                    launcher::follow_the_splash,
+                    spawn_the_workspace_page.run_if(Workspace::project_is_open).after(crate::chrome::FrameSystems).after(launcher::follow_the_splash),
                     forget_the_workspace_page.run_if(not(Workspace::project_is_open)),
                 ),
             )
@@ -384,17 +386,13 @@ fn spawn_the_workspace_page(
     frame: Res<crate::chrome::Frame>,
     project: Option<Res<crate::project::Project>>,
     mut images: ResMut<Assets<Image>>,
-    splash: Option<ResMut<SplashArt>>,
+    splash: Option<Res<SplashArt>>,
     pictures: Option<ResMut<ProjectPictures>>,
     mut map_pictures: Option<ResMut<crate::map_thumbs::MapPictures>>,
     state: Option<Res<crate::editor::EditorState>>,
     store_root: Option<Res<crate::trusted::StoreRoot>>,
 ) {
     let Some(project) = project else { return };
-    let mut splash = splash;
-    if let Some(splash) = splash.as_deref_mut() {
-        launcher::ensure_splash(&mut images, splash);
-    }
     let (page, problem) = read_the_page(project.root.clone(), state.as_deref(), store_root.as_deref(), true);
     if let Some(problem) = problem {
         commands.spawn(toast_alert(problem).sticky());
@@ -438,12 +436,9 @@ fn forget_the_workspace_page(page: Option<Res<ProjectPage>>, mut commands: Comma
 fn build_page(
     mut commands: Commands,
     root: Res<ProjectRoot>,
-    mut images: ResMut<Assets<Image>>,
-    mut splash: ResMut<SplashArt>,
     state: Option<Res<crate::editor::EditorState>>,
     store_root: Option<Res<crate::trusted::StoreRoot>>,
 ) {
-    launcher::ensure_splash(&mut images, &mut splash);
     let Some(root) = root.current() else {
         error!("the project page was entered with no project to show");
         return;
