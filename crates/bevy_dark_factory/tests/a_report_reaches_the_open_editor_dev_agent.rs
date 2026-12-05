@@ -70,7 +70,7 @@ fn save_report(dir: &std::path::Path, taken_at_ms: u64, note: &str, reported: bo
             scale_factor: 1.0,
             ui_scale: 1.0,
         },
-        picks: vec![Pick { subject: Subject::Screen, at: [0.0, 0.0] }],
+        picks: vec![Pick { subject: Subject::Screen, at: [0.0, 0.0], chrome: None }],
         relations: Vec::new(),
         note: note.to_owned(),
         picture: Picture { file: feedback::picture_file(&stem), size: [1280, 720] },
