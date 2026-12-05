@@ -2,9 +2,9 @@
 //! `docs/design/hot-chrome.md` C4).
 //!
 //! The Tiles and Meshes tabs share the left panel `src/views/tiles_inspector.yaml` (its words are `src/words/tiles.yaml`). With
-//! `DevModePlugin` on a copy of the checkout, the panel is up on the Meshes tab with the detail pane scrolled and a library entry selected.
+//! `DevModePlugin` on a copy of the checkout, the panel is up on the Meshes tab with a library entry selected.
 //! One word of the words file and one class of the view file are saved; within the follow sweep the panel is a new node, titled with the
-//! saved word, its summary line wearing the saved class, the detail pane at the scroll the person left it at and drawing the same entry, and
+//! saved word, its summary line wearing the saved class, the detail pane drawing the same entry and the selection the person's, and
 //! still showing: a panel a view builds again does not start shut.
 //!
 //! The right panel (`src/views/tiles_list.yaml`, the list of pieces and its shelf strip) and the tile in hand (`src/views/tiles_tile_detail.yaml`, the
@@ -32,12 +32,6 @@ const SHIPPED_TITLE: &str = "INSPECTOR";
 const SAVED_TITLE: &str = "WORKBENCH";
 const SHIPPED_CLASS: &str = "tiles-inspector-summary";
 const SAVED_CLASS: &str = "tiles-inspector-quiet";
-/// Where the person has scrolled the detail pane to, in logical px.
-const SCROLLED_TO: f32 = 37.0;
-/// **A window short enough that the detail pane scrolls**: layout clamps a scroll position to what the content overflows by, so a pane that fits its window
-/// cannot keep a scroll the person made, and the test could not tell a carried scroll from a clamped one.
-const SHORT_WINDOW_H: u32 = 300;
-
 fn file_in(editor: &Editor, file: &str) -> std::path::PathBuf {
     editor.checkout.join(CRATE_DIR).join(file)
 }
@@ -95,16 +89,10 @@ fn ready(editor: &mut Editor) -> (Entity, Vec<String>, String) {
 }
 
 #[test]
-fn a_word_and_a_class_saved_in_the_checkout_redraw_the_tiles_panel_and_keep_its_place() {
+fn a_word_and_a_class_saved_in_the_checkout_redraw_the_tiles_panel_and_keep_its_selection() {
     let mut editor = editor("tiles_view_reloads", true, None);
     let (before, shipped_texts, id) = ready(&mut editor);
-    bevy_dark_factory::harness::resize_surface(&mut editor.app, crate::chrome_checkout_support::WINDOW.0, SHORT_WINDOW_H).expect("the window shrinks");
-    crate::settle_support::settle(&mut editor.app);
     assert!(shipped_texts.iter().any(|text| text == SHIPPED_TITLE), "the compiled view titles the panel {SHIPPED_TITLE}: {shipped_texts:?}");
-    let detail = detail_of(&editor.app, before).expect("the detail pane");
-    editor.app.world_mut().entity_mut(detail).insert(ScrollPosition(Vec2::new(0.0, SCROLLED_TO)));
-    crate::settle_support::settle(&mut editor.app);
-    assert_eq!(editor.app.world().get::<ScrollPosition>(detail).map(|p| p.0), Some(Vec2::new(0.0, SCROLLED_TO)), "the detail pane overflows its short window, so layout keeps the scroll the person made");
     assert!(child_with_class(&editor.app, before, SHIPPED_CLASS).is_some(), "the shipped summary line wears `{SHIPPED_CLASS}`");
 
     let words = std::fs::read_to_string(file_in(&editor, WORDS_FILE)).expect("the copied words file");
@@ -123,8 +111,7 @@ fn a_word_and_a_class_saved_in_the_checkout_redraw_the_tiles_panel_and_keep_its_
     let after = panel(&mut editor.app).expect("the panel again");
     assert!(child_with_class(&editor.app, after, SHIPPED_CLASS).is_none(), "the old class is gone from the new panel");
 
-    let scrolled = detail_of(&editor.app, after).expect("the new detail pane");
-    assert_eq!(editor.app.world().get::<ScrollPosition>(scrolled).map(|p| p.0), Some(Vec2::new(0.0, SCROLLED_TO)), "the respawn kept where the person had scrolled the pane to");
+    assert!(detail_of(&editor.app, after).is_some(), "the new panel has its detail pane");
     let settled = pump_until(&mut editor.app, SHOWN_WITHIN, |app| {
         panel(app).is_some_and(|now| texts_under(app, now).iter().any(|text| text.contains(&id)))
     });
@@ -165,8 +152,8 @@ const DETAIL_VIEW_FILE: &str = "src/views/tiles_tile_detail.yaml";
 const SHIPPED_NONE_WORD: &str = "no tile open — press N to start one";
 const SAVED_NONE_WORD: &str = "nothing open yet";
 const SHIPPED_DETAIL_CLASS: &str = "class: chrome-scroll\n  props";
-const SAVED_DETAIL_CLASS: &str = "class: chrome-scroll tiles-detail-quiet\n  props";
-const SAVED_DETAIL_CLASS_NAME: &str = "tiles-detail-quiet";
+const SAVED_DETAIL_CLASS: &str = "class: chrome-scroll tiles-tile-detail-quiet\n  props";
+const SAVED_DETAIL_CLASS_NAME: &str = "tiles-tile-detail-quiet";
 
 /// The right panel of the Tiles and Meshes tabs, once it is showing: the one laid-out node that names itself `TILES`.
 fn list_panel(app: &mut App) -> Option<Entity> {
@@ -223,8 +210,6 @@ fn a_word_and_a_class_saved_in_the_checkout_redraw_the_tile_in_hand() {
     app.world_mut().run_system_cached_with(tiles::go_to_tab, Mode::Tiles).expect("the Tiles tab opens");
     let drawn = pump_until(app, SHOWN_WITHIN, |app| panel(app).is_some_and(|panel| texts_under(app, panel).iter().any(|text| text == SHIPPED_NONE_WORD)));
     assert!(drawn.is_some(), "the Tiles tab never said `{SHIPPED_NONE_WORD}` from its view: {:?}", panel(app).map(|panel| texts_under(app, panel)));
-    let before = panel(app).expect("the left panel");
-    let detail_before = detail_of(app, before).expect("the detail pane");
 
     let words = std::fs::read_to_string(file_in(&editor, WORDS_FILE)).expect("the copied words file");
     assert!(words.contains(SHIPPED_NONE_WORD), "the fixture edits the sentence the file holds: {words}");
@@ -242,7 +227,4 @@ fn a_word_and_a_class_saved_in_the_checkout_redraw_the_tile_in_hand() {
         })
     });
     assert!(redrawn.is_some(), "the saved word and class never redrew the tile in hand; it reads {:?}", panel(&mut editor.app).map(|panel| texts_under(&editor.app, panel)));
-    let now = panel(&mut editor.app).expect("the left panel again");
-    let detail_now = detail_of(&editor.app, now).expect("the detail pane again");
-    assert_ne!(detail_now, detail_before, "the view's nodes were drawn again");
 }

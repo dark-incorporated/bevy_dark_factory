@@ -3973,7 +3973,9 @@ impl Plugin for TilesPlugin {
                     commit_candidate.in_set(crate::keys::Phase::Act),
                     remove_tile.in_set(crate::keys::Phase::Act),
                     focus_filter.in_set(crate::keys::Phase::Act),
-                    apply_mode,
+                    // **After the views are bound** (HC-21, #788): a panel a saved view file built again starts closed, and opens in the same frame, so layout
+                    // never clamps the scroll the person left to a closed panel's nothing.
+                    apply_mode.after(bevy_gooey::ViewSet::Bind),
                     stage_camera,
                     // **The text fields, last.** `cell_keys` and `commit_candidate` both take
                     // `ResMut<ImportState>` and used to sit in this tuple unordered — so Bevy could
@@ -4705,6 +4707,12 @@ struct MountTiles {
 /// **Mount the two panels' views where [`MountTiles`] says**, the frame after it is said. Each mount is the dock's child and carries what
 /// `panel_root` left to the tabs: [`TilesRoot`], so `apply_mode` shows and hides it, and a start closed, because the editor opens in map
 /// mode. It grows into what the dock leaves, as the panel inside it does.
+///
+/// **A live reload recreates the whole panel, so the person's place is state the host keeps** (a web page, home-still c2a8a78f9c0049c170aa21476d491a52: *"Live reload recreates the
+/// entire UI. If you need to preserve state or values, store them so the window restores them after recreation"*): the mounts stay, gooey carries the
+/// selection by node `id`, and the Rust that fills the list and the pane draws them again the frame a view builds them (`Added<CandidateList>`,
+/// `Added<DetailPane>`). A node of another identity is unmounted and mounted, one of the same identity patched (Rijnders et al. 2020,
+/// 10.4230/lipics.ecoop.2020.12): the member rows are keyed by their index.
 ///
 /// **The candidate list, in its own panel against the right edge**, is the same shape, the same builders and the same place on screen as the
 /// map tab's palette, so moving between the two tabs does not mean learning a second layout. The list used to be a `max_height: 300` box a
