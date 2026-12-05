@@ -798,6 +798,9 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // open; a door change redraws from the same words.
     ("bevy_dark_factory::words::Words", Ownership::Session),
     ("bevy_dark_factory::words::RequiredWords", Ownership::Session),
+    // **`Session`: the timings the editor reads** (`crate::style`, HC-08, #775): named by the modules that read a delay, so they are the
+    // process's, whichever door is open.
+    ("bevy_dark_factory::style::RequiredTimings", Ownership::Session),
     // **`Session`**: which seed the running skin derives from, and the pairs the last refused one named (#754). The
     // sheet is the process's look, whichever door is open, and a door change rebuilds panels under the same skin.
     ("bevy_dark_factory::style::SeedState", Ownership::Session),

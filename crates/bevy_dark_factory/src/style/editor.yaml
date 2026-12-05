@@ -130,6 +130,17 @@ metrics:
   # Which step of the skin's `surfaces` ladder a row, a slot, a heading band and an edge stand on, and how the
   # chrome's two derived inks are stepped (`chrome::Ink::of`).
   ink: {bar_step_back: 0.78, unchecked_lift: 1.45, row_selected_step: 6, slot_step: 4, header_step: 2, edge_step: 7}
+  # **Every delay, linger, fade or debounce a person perceives** (HC-08, #775), by `<area>.<name>_<unit>`: the unit is in the key, `_s` for
+  # seconds and `_ms` for milliseconds. A sheet that lacks a key the editor reads is refused naming it, and a key nothing reads is a
+  # test failure (`every_timing_in_the_sheet_is_read`). Constants nobody sees (poll intervals, launch timeouts) are not here.
+  timing:
+    toast.base_s: 2.0               # seconds to notice a toast and look at it, before any reading (gooey's `ToastSettings::base_seconds`)
+    toast.action_s: 6.0             # the least a toast with an action stands fully shown (WCAG 2.2.1: a person must reach the button)
+    toast.fade_s: 0.3               # seconds a toast takes to fade in and to fade out
+    toast.merge_s: 2.0              # a toast identical to one that arrived within this many seconds is merged into it ("x2"); 0 turns merging off
+    loading.spinner_after_s: 1.0    # a project that opens within this shows nothing: it is never flashed
+    loading.progress_after_s: 10.0  # from here the loading screen shows a percent-done bar
+    loading.settle_cap_s: 10.0      # the most the "Preparing the view" band stays after the editor is entered, whatever the frames do
 
 # Class rules, like CSS: `".selector": {property: value}`. A step (`!Step n`) is the skin's `spacing` scale
 # (`[3, 5, 12, 16, 20, 24]`), so a theme or an interface size moves it; `!Px` is a literal off the scale.
