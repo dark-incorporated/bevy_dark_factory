@@ -791,6 +791,12 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // from the same files.
     ("bevy_dark_factory::chrome_files::ChromeFiles", Ownership::Session),
     ("bevy_dark_factory::chrome_files::ChromeVerdicts", Ownership::Session),
+    // **`Session`: the reports handed to the editor development agent's tabs** (`crate::report_inbox`, HC-13, #780): which report each tab was handed
+    // and has not acknowledged. The tabs are the terminal's, which outlives a door, so a door change must not hand the same report again.
+    ("bevy_dark_factory::report_inbox::ReportInbox", Ownership::Session),
+    // **`Session`: the agent's chrome writes waiting for the editor's verdict** (`crate::loop_clock`, HC-14, #781): each is timed from the write to the
+    // verdict on its own revision, which the chrome files (`Session`) hold whichever door is open.
+    ("bevy_dark_factory::loop_clock::PendingWrites", Ownership::Session),
     // **`Session`: the defaults the editor opens on** (`crate::chrome_defaults`, HC-16, #783): the settings and the dock layouts as the
     // defaults files say them, and the defaults they replaced this session. The files are the process's, whichever door is open.
     ("bevy_dark_factory::chrome_defaults::ChromeDefaults", Ownership::Session),
