@@ -1,0 +1,14 @@
+version: 1
+# The loading screen, its report card and the band over the editor's first frames (HC-24, #791). `src/views/loading.yaml` and `loading_band.yaml` draw them.
+words:
+  title: "Opening the project"
+  cancel: "Cancel"
+  open_anyway: "Open anyway"
+  migrate: "Migrate it"
+  back: "Back"
+  did_not_open: "The project did not open"
+  files_unread:
+    one: "{count} file did not read"
+    other: "{count} files did not read"
+  migrated: "Migrated {root}: {count} file(s)"
+  preparing: "Preparing the view"

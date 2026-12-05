@@ -739,6 +739,9 @@ pub(crate) struct HomePictures {
     stills: HashMap<String, Option<Handle<Image>>>,
 }
 
+/// A picture's box that appeared this frame.
+type NewPictureBox = Or<(Added<ThumbOf>, Added<StillOf>)>;
+
 /// **Put each picture on the box the view made for it.** Run after the view is patched, so a card made this frame has its box and its folder's name; again when
 /// the pictures were drawn again.
 fn attach_the_pictures(
@@ -746,7 +749,7 @@ fn attach_the_pictures(
     pictures: Res<HomePictures>,
     thumbs: Query<(Entity, &ThumbOf, Option<&ImageNode>)>,
     stills: Query<(Entity, &StillOf, Option<&ImageNode>)>,
-    fresh: Query<(), Or<(Added<ThumbOf>, Added<StillOf>)>>,
+    fresh: Query<(), NewPictureBox>,
 ) {
     if !pictures.is_changed() && fresh.is_empty() {
         return;

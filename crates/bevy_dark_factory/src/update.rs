@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use bevy::prelude::*;
-use bevy_gooey::{button, observe};
+use bevy_gooey::{ViewRoot, ViewSet};
 use sha2::{Digest, Sha256};
 
 /// The releases this app looks for a newer version among, newest first.
@@ -626,18 +626,12 @@ fn be_pickable_in_the_bar(mut world: bevy::ecs::world::DeferredWorld, bevy::ecs:
     world.commands().entity(entity).insert(bevy::picking::Pickable::default());
 }
 
-/// A button reading `label` that checks, offers or installs an update.
-pub fn update_button(label: String) -> impl bevy::prelude::Bundle {
-    // `Pickable` narrows the chrome bar's `Pickable::IGNORE` for the one node on it that is a button.
-    (button(label), UpdateButton, bevy::picking::Pickable::default(), observe(on_activate))
-}
-
 /// **The discrete `Check for updates` control on the home** (feedback-1794089325724: *"a discrete button ... "Check for
 /// Update" or something, in case an update was pushed after opening the app"*).
 ///
 /// The launch check asks the feed once, so a release published after the app opened was never found while it stayed
 /// open: the home shows [`UpdateButton`] only once there is something to take, and `UpToDate` is a quiet line. This is the
-/// way to look again, in the quietest button the skin has, and it does only that: `on_check` begins a check and never a
+/// way to look again, in the quietest button the skin has, and it does only that: the verb `common_update_check` begins a check and never a
 /// download, so it cannot be mistaken for the button that installs.
 #[derive(Component, Default)]
 #[component(on_add = be_the_quiet_button)]
@@ -646,11 +640,6 @@ pub struct CheckButton;
 /// The quietest button the skin has, and pickable for the reason [`UpdateButton`]'s hook is.
 fn be_the_quiet_button(mut world: bevy::ecs::world::DeferredWorld, bevy::ecs::lifecycle::HookContext { entity, .. }: bevy::ecs::lifecycle::HookContext) {
     world.commands().entity(entity).insert((bevy_gooey::ButtonVariant::GhostMuted, bevy::picking::Pickable::default()));
-}
-
-/// A quiet button that looks for an update. `Pickable` for the same reason [`update_button`]'s is.
-pub fn check_button(label: String) -> impl bevy::prelude::Bundle {
-    (button(label), bevy_gooey::ButtonVariant::GhostMuted, CheckButton, bevy::picking::Pickable::default(), observe(on_check))
 }
 
 /// **The download bar**, shown beside the update button while an update is coming down
@@ -665,7 +654,7 @@ pub fn check_button(label: String) -> impl bevy::prelude::Bundle {
 #[component(on_add = size_the_new_bar)]
 pub struct UpdateBar;
 
-/// A bar a view drew is given its size once, as one `bar_for` spawns does.
+/// A bar a view drew is given its size once.
 fn size_the_new_bar(mut world: bevy::ecs::world::DeferredWorld, bevy::ecs::lifecycle::HookContext { entity, .. }: bevy::ecs::lifecycle::HookContext) {
     world.commands().entity(entity).insert(UpdateBarSize);
 }
@@ -674,14 +663,6 @@ fn size_the_new_bar(mut world: bevy::ecs::world::DeferredWorld, bevy::ecs::lifec
 pub const UPDATE_BAR_W: f32 = 216.0;
 /// How tall it is, in logical pixels: two pixels of air above the button's height.
 pub const UPDATE_BAR_H: f32 = 6.0;
-
-/// The bar for `received` of `total`, or nothing when there is no download to show.
-fn bar_for(received: u64, total: Option<u64>) -> impl bevy::prelude::Bundle {
-    let (value, max) = bar_reading(received, total);
-    // **`meter` already carries its own `Node`**, so the size goes beside the meter rather than in a
-    // second one: two `Node`s in one bundle is a duplicate-component panic, not a bigger bar.
-    (bevy_gooey::meter(value, max), UpdateBar, UpdateBarSize)
-}
 
 /// **What the bar's meter says for a download** — the one place that arithmetic lives, so a bar that is
 /// spawned and a bar that is updated cannot disagree.
@@ -700,60 +681,6 @@ fn bar_reading(received: u64, total: Option<u64>) -> (f32, f32) {
 #[derive(Component)]
 struct UpdateBarSize;
 
-/// **Keeps the download bar in step with the updater**: beside the button while an update is coming
-/// down, gone the moment it is not.
-///
-/// A bar that stayed after the download finished would be the "switch back to a button" the note asks
-/// for, undone. So the bar exists only while [`Updater::state`] is `Downloading`, and its value is the
-/// bytes that have arrived.
-fn show_the_bar(
-    mut commands: Commands,
-    updater: Option<Res<Updater>>,
-    frame: Option<Res<crate::chrome::Frame>>,
-    bars: Query<(Entity, &bevy_gooey::Meter, &ChildOf), With<UpdateBar>>,
-    buttons: Query<&ChildOf, With<UpdateButton>>,
-) {
-    // The chrome bar's own bar only: the home's sidebar draws its bar from its view (`launcher.yaml`), which `follow_the_bar` keeps.
-    let Some(frame) = frame else { return };
-    let want = match updater.as_deref().map(|u| &u.state) {
-        Some(UpdateState::Downloading { received, total, .. }) => Some((*received, *total)),
-        _ => None,
-    };
-    // **The bar's node is `meter`'s own**, so its size is set on the same entity: a second `Node` in the
-    // bundle is a duplicate component, and a wrapper would put the meter's fill inside a node the meter
-    // does not measure. `size_the_bar` does it once, when the bar is spawned.
-    let placed: Vec<(Entity, f32, f32, Entity)> = bars
-        .iter()
-        .filter(|(_, _, parent)| parent.parent() == frame.chrome_bar)
-        .map(|(entity, meter, parent)| (entity, meter.value, meter.max, parent.parent()))
-        .collect();
-    match want {
-        Some((received, total)) => {
-            // **The same arithmetic as the spawn**, so a bar that already exists and a bar that is new
-            // cannot disagree about what "4,000 bytes of no stated length" means.
-            let (value, max) = bar_reading(received, total);
-            if placed.is_empty() {
-                // **Under the button**, in the same column, so the bar is where the person is looking.
-                let Some(parent) = buttons.iter().map(|p| p.parent()).find(|parent| *parent == frame.chrome_bar) else { return };
-                commands.entity(parent).with_children(|column| {
-                    column.spawn(bar_for(received, total));
-                });
-            } else {
-                for (entity, had, had_max, _) in placed {
-                    if had != value || had_max != max {
-                        commands.entity(entity).insert(bevy_gooey::Meter { value, max });
-                    }
-                }
-            }
-        }
-        None => {
-            for (entity, ..) in placed {
-                commands.entity(entity).despawn();
-            }
-        }
-    }
-}
-
 /// Says `text` where the screen shows a refusal: the editor's status, the launcher's problem line.
 fn tell(text: &str, editor: Option<&mut crate::editor::EditorState>, launcher: Option<&mut crate::launcher::Launcher>) {
     if let Some(editor) = editor {
@@ -768,18 +695,7 @@ fn dirty(open_map: Option<&crate::project::OpenMap>) -> bool {
     open_map.is_some_and(crate::project::OpenMap::dirty)
 }
 
-fn on_activate(
-    _: On<bevy_gooey::Activate>,
-    updater: Option<ResMut<Updater>>,
-    open_map: Option<Res<crate::project::OpenMap>>,
-    editor: Option<ResMut<crate::editor::EditorState>>,
-    launcher: Option<ResMut<crate::launcher::Launcher>>,
-) {
-    press_the_update(updater, open_map, editor, launcher);
-}
-
-/// **A press on the update control**: check, or take the offer. The button of the editor's chrome bar presses it through [`on_activate`], the home's through the
-/// verb `common_update_activate`.
+/// **A press on the update control**: check, or take the offer. The chrome bar's button and the home's both press it through the verb `common_update_activate`.
 fn press_the_update(
     updater: Option<ResMut<Updater>>,
     open_map: Option<Res<crate::project::OpenMap>>,
@@ -804,19 +720,7 @@ fn press_the_update(
     }
 }
 
-/// **A press on [`CheckButton`]**: look again. An app that cannot update where it is says why instead; a check, a download or
-/// a restart already under way is left alone. From `Available` it looks for a newer release than the one on offer, which
-/// the offer's own button, whose press is a download, cannot.
-fn on_check(
-    _: On<bevy_gooey::Activate>,
-    updater: Option<ResMut<Updater>>,
-    editor: Option<ResMut<crate::editor::EditorState>>,
-    launcher: Option<ResMut<crate::launcher::Launcher>>,
-) {
-    press_the_check(updater, editor, launcher);
-}
-
-/// The press of [`on_check`], shared with the verb `common_update_check`.
+/// The press of the verb `common_update_check`.
 fn press_the_check(updater: Option<ResMut<Updater>>, mut editor: Option<ResMut<crate::editor::EditorState>>, mut launcher: Option<ResMut<crate::launcher::Launcher>>) {
     let Some(mut updater) = updater else { return };
     if let Some(reason) = updater.blocked.clone() {
@@ -867,14 +771,47 @@ impl Plugin for UpdatePlugin {
                 // last frame's.
                 progress,
                 poll,
-                place_in_the_chrome_bar.run_if(resource_exists::<crate::chrome::Frame>),
-                relabel,
-                show_the_bar,
                 follow_the_bar,
                 size_the_bar,
             )
                 .chain(),
+        )
+        // The chrome bar's controls are a view (`update_chrome.yaml`), mounted once the views are read and shown only while there is something to say.
+        .add_systems(
+            Update,
+            (mount_in_the_chrome_bar, show_the_chrome_controls)
+                .chain()
+                .after(crate::view_host::sync_views)
+                .before(ViewSet::Bind)
+                .run_if(resource_exists::<crate::chrome::Frame>),
         );
+    }
+}
+
+/// The view of the editor's chrome bar's update controls.
+const CHROME_VIEW: &str = "update_chrome";
+
+/// **The mount of the chrome bar's update controls**: a node at the end of the chrome bar holding [`CHROME_VIEW`], shown only while [`Updater::in_chrome`].
+#[derive(Component)]
+struct UpdateMount;
+
+/// **Put the controls' view at the end of the chrome bar**, once the bar exists. The bar belongs to the editor's screen, so it is gone and made again with it; the mount
+/// goes with it and is put again here. Hidden until the updater has something to say: a hidden node takes no room, so the bar is as it was with no button.
+fn mount_in_the_chrome_bar(mut commands: Commands, frame: Res<crate::chrome::Frame>, nodes: Query<(), With<Node>>, mounts: Query<&ChildOf, With<UpdateMount>>) {
+    // The frame outlives its entities across a screen change; a bar that is gone has nothing to hold.
+    if nodes.get(frame.chrome_bar).is_err() || mounts.iter().any(|parent| parent.parent() == frame.chrome_bar) {
+        return;
+    }
+    commands.spawn((ViewRoot { view: CHROME_VIEW.to_owned() }, UpdateMount, Node { display: Display::None, ..default() }, Name::new("update controls"), ChildOf(frame.chrome_bar)));
+}
+
+/// **Show the mount only while the chrome bar has something to offer** ([`Updater::in_chrome`]).
+fn show_the_chrome_controls(updater: Option<Res<Updater>>, mut mounts: Query<&mut Node, With<UpdateMount>>) {
+    let display = if updater.as_deref().is_some_and(Updater::in_chrome) { Display::Flex } else { Display::None };
+    for mut node in &mut mounts {
+        if node.display != display {
+            node.display = display;
+        }
     }
 }
 
@@ -899,7 +836,7 @@ fn updater_state(updater: Option<Res<Updater>>) -> serde_json::Value {
     })
 }
 
-/// **Keep every download bar a view drew reading the bytes that have arrived**: the same arithmetic as the bar [`show_the_bar`] spawns.
+/// **Keep every download bar a view drew reading the bytes that have arrived**: `bar_reading`'s arithmetic, whichever bar it is.
 fn follow_the_bar(updater: Option<Res<Updater>>, mut bars: Query<&mut bevy_gooey::Meter, With<UpdateBar>>) {
     let Some(UpdateState::Downloading { received, total, .. }) = updater.as_deref().map(|u| &u.state) else { return };
     let (value, max) = bar_reading(*received, *total);
@@ -1077,51 +1014,6 @@ fn poll(
             warn!("update: {said}");
         }
         tell(&said, editor.as_deref_mut(), launcher.as_deref_mut());
-    }
-}
-
-/// Keeps one [`UpdateButton`] at the end of the chrome bar while [`Updater::in_chrome`], and none otherwise.
-fn place_in_the_chrome_bar(
-    mut commands: Commands,
-    frame: Res<crate::chrome::Frame>,
-    updater: Option<Res<Updater>>,
-    nodes: Query<(), With<Node>>,
-    buttons: Query<(Entity, &ChildOf), With<UpdateButton>>,
-) {
-    // The frame outlives its entities across a screen change; a bar that is gone has nothing to hold.
-    if nodes.get(frame.chrome_bar).is_err() {
-        return;
-    }
-    let placed: Vec<Entity> = buttons.iter().filter(|(_, p)| p.parent() == frame.chrome_bar).map(|(e, _)| e).collect();
-    match updater.as_deref().filter(|u| u.in_chrome()) {
-        Some(updater) if placed.is_empty() => {
-            commands.entity(frame.chrome_bar).with_child(update_button(updater.label()));
-        }
-        Some(_) => {}
-        None => {
-            for button in placed {
-                commands.entity(button).despawn();
-            }
-        }
-    }
-}
-
-/// Every update button reads [`Updater::label`], and every check button [`Updater::check_label`].
-fn relabel(
-    updater: Option<Res<Updater>>,
-    buttons: Query<&Children, With<UpdateButton>>,
-    checks: Query<&Children, With<CheckButton>>,
-    mut texts: Query<&mut Text>,
-) {
-    let Some(updater) = updater else { return };
-    for (children, want) in buttons.iter().map(|c| (c, updater.label())).chain(checks.iter().map(|c| (c, updater.check_label()))) {
-        for child in children.iter() {
-            if let Ok(mut text) = texts.get_mut(child)
-                && text.0 != want
-            {
-                text.0.clone_from(&want);
-            }
-        }
     }
 }
 

@@ -121,8 +121,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("light_overlay.rs", 3),
     // HC-36
     ("live.rs", 1),
-    // HC-24
-    ("loading.rs", 19),
     // HC-36
     ("marks.rs", 1),
     // HC-27
@@ -194,8 +192,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("ui.rs", 2),
     // HC-25
     ("undo_ask_view.rs", 9),
-    // HC-24
-    ("update.rs", 3),
     // HC-36
     ("view_lease.rs", 1),
     // HC-25

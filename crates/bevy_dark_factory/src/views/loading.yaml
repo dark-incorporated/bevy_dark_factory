@@ -1,0 +1,44 @@
+version: 1
+# The loading screen (HC-24, #791): a card centred in what the terminal leaves, saying the stage a project is opening at, and the report card that follows an open
+# with files that do not read or one that did not open. What the screen holds is the load itself (`LoadJob`, `LoadReport`, `LoadFailed`, `Entering`); the source
+# `loading_state` says what each line is and the verbs press the card's buttons. Under the spinner's threshold the card is not shown, from it a spinner, and from the
+# progress threshold a bar with "N of M: stage" (`loading::show_the_phase` moves `Shown`, `Progress` and `ProgressText` on the marked nodes, because a bar's fill is a
+# component the view cannot bind). The report card is `CARD_WIDTH` px wide, the number `launcher::CARD_WIDTH` names.
+root:
+  widget: fill_region
+  id: screen
+  children:
+    # The card is centred in what the terminal leaves (#314): the cell grows above the docked terminal and centres the card in both ways.
+    - widget: fill_region
+      id: cell
+      mark: [loading_cell]
+      children:
+        - widget: panel
+          id: card
+          mark: [loading_panel]
+          children:
+            - {widget: heading, id: title, text: !Word loading.title}
+            - {widget: label, id: stage, mark: [loading_stage], text: !Bind loading_state.stage}
+            - {widget: spinner, id: spinner, mark: [loading_spinner]}
+            - {widget: progress, id: bar, mark: [loading_bar], props: {fraction: 0.0}}
+            - {widget: button, id: cancel, text: !Word loading.cancel, on_press: {verb: loading_cancel}}
+    # A project that did not open is a card too: its reason, and the way back. One that opened with files that do not read adds Open anyway.
+    - widget: sized_panel
+      id: report
+      when: loading_state.report
+      props: {width: {Px: 840.0}}
+      children:
+        - {widget: heading, id: head, text: !Bind loading_state.head}
+        - widget: column
+          id: rows
+          for: loading_state.rows
+          key: item.key
+          children:
+            - {widget: label, id: row, mark: [loading_report_row], text: !Bind item.text}
+        - widget: chrome_gapped_row
+          id: actions
+          props: {gap: group, align: stretch}
+          children:
+            - {widget: button, id: open_anyway, when: loading_state.open_anyway, text: !Word loading.open_anyway, on_press: {verb: loading_open_anyway}}
+            - {widget: button, id: migrate, when: loading_state.migrate, text: !Word loading.migrate, on_press: {verb: loading_migrate}}
+            - {widget: button, id: back, text: !Word loading.back, on_press: {verb: loading_back}}

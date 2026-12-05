@@ -3299,6 +3299,7 @@ impl Plugin for EditorPlugin {
         crate::new_project::ensure_the_view(app);
         crate::launcher::ensure_the_view(app);
         crate::update::ensure_the_view(app);
+        crate::loading::ensure_the_view(app);
         // **What the map and the project hold, as lists** (NV-11, #392-#395): cues, water, forest and lights, read from their files.
         app.add_plugins(crate::world_lists::WorldListsPlugin);
         // **The Game workspace** (NV-09, #386): the running game's panel, its log and its state, and the watching of it.

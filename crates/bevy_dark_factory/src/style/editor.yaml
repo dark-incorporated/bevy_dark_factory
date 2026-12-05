@@ -235,6 +235,8 @@ rules:
   ".launcher-home-measure": {width: !Px 380, max_width: !Px 380}
   ".launcher-home-body": {min_height: !Px 0}
   ".chrome-update-bar": {width: !Px 216, height: !Px 6}
+  # The update controls at the end of the chrome bar keep the bar's own step between the button and the download bar.
+  ".chrome-update-row": {gap: !Step 3}
   ".launcher-page": {padding: !Step 2, gap: !Step 3}
   # **The project page** (HC-22, #789), drawn from `src/views/project_*.yaml`: what the hand-built page wrote as `Spacing`, `Sizing` and a card's
   # gap are rules now. A block of cards or rows stands a row step in from the section's title; a card is `CARD_PX` wide (184), its lines a tight
