@@ -964,3 +964,4 @@ mod the_editor_dev_feature_is_named_on_one_line;
 mod the_host_widgets_stay_small;
 mod the_settings_defaults_are_a_chrome_file;
 mod without_development_mode_the_editor_reads_only_compiled_chrome;
+mod zz_hcmap_dump;
