@@ -207,6 +207,28 @@ struct TextProps {
     margin: Sides<Space>,
 }
 
+/// How a text breaks its lines: between words, or at a letter when one word is wider than its column (what `chrome::title` says, #692).
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WrapName {
+    #[default]
+    Words,
+    WordOrCharacter,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpacedProps {
+    #[serde(default)]
+    ink: InkName,
+    #[serde(default)]
+    role: RoleName,
+    #[serde(default)]
+    margin: Sides<Space>,
+    #[serde(default)]
+    wrap: WrapName,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RowProps {
@@ -311,8 +333,11 @@ fn the_text(e: &mut EntityCommands, words: &str, props: &TextProps) {
 /// **Every `chrome_<fn>` widget.**
 fn furniture(r: &mut ViewRegistry) {
     r.text_widget("chrome_typed", |e, p: &TextProps, ctx| the_text(e, ctx.text(), p));
-    r.text_widget("chrome_spaced", |e, p: &TextProps, ctx| {
-        the_text(e, ctx.text(), p);
+    r.text_widget("chrome_spaced", |e, p: &SpacedProps, ctx| {
+        e.insert((Text::new(ctx.text().to_owned()), TextColor(p.ink.color()), chrome::typed(p.role.into())));
+        if matches!(p.wrap, WrapName::WordOrCharacter) {
+            e.insert(TextLayout::new(Justify::Left, LineBreak::WordOrCharacter));
+        }
         e.insert(chrome::spaced(p.margin));
     });
     r.text_widget("chrome_text_narrows", |e, p: &TextProps, ctx| {

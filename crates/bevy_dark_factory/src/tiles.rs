@@ -3701,7 +3701,7 @@ pub struct TabLabel;
 pub struct TabBadge;
 
 /// Root of the tiles panel, shown and hidden with the mode.
-#[derive(Component)]
+#[derive(Component, Default)]
 struct TilesRoot;
 
 /// Root of the map panel, so the mode can hide it.
@@ -3815,7 +3815,8 @@ pub struct LibraryRow(pub String);
 pub struct CandidateList;
 
 /// The node the selected candidate's detail is rebuilt into.
-#[derive(Component)]
+#[derive(Component, Default)]
+#[require(crate::notice::CopyPane = crate::notice::CopyPane(TILES_PANEL_TABS), crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Detail))]
 struct DetailPane;
 
 /// The candidate standing on the grid, so an author can see what they are about to accept.
@@ -3837,14 +3838,6 @@ pub struct Preview;
 /// already has, so a candidate and a library entry can never name the same file.
 #[derive(Component)]
 pub struct PreviewOf(pub String);
-
-/// The persistent line saying what the scan found.
-#[derive(Component)]
-struct ScanSummary;
-
-/// The transient line saying what just happened.
-#[derive(Component)]
-struct ActionLine;
 
 /// The measured footprint — what the placement rules reserve.
 const FOOTPRINT: Color = Color::srgb(0.35, 0.72, 0.85); // CHROME-OK: world ink — the stage's measurement gizmos are a categorical palette, not panel chrome
@@ -4036,6 +4029,9 @@ impl Plugin for TilesPlugin {
                             // first frame after it: `Cmd+O` and `‹ kits & maps` killed the editor
                             // (`leaving_a_door_survives_the_frames_after_it`).
                             .or_else(resource_exists_and_changed::<Project>)
+                            // **A respawned pane is empty** (HC-21, #788): a saved view file builds the pane's node again, and the
+                            // rows `build_detail` drew into the old one went with it.
+                            .or_else(any_match_filter::<Added<DetailPane>>)
                             // **The tag filter, and only the tag filter.** Not
                             // `resource_changed::<Filters>`: one resource holds all four boxes, so
                             // that condition would despawn and respawn this whole pane on every
@@ -4050,7 +4046,6 @@ impl Plugin for TilesPlugin {
                             // corner: the next keystroke compared against a needle two edits old.
                             .or_eager(tag_filter_changed),
                     ),
-                    refresh_lines,
                     // **Both stages, nested as one.** A system tuple caps at twenty in 0.20, and these
                     // are one idea on two tabs: Meshes stands one mesh up, Tiles stands the tile up
                     // with the grid you steer it by. They are mutually exclusive on the tab.
@@ -4097,6 +4092,15 @@ impl Plugin for TilesPlugin {
             .add_observer(on_mount_chip)
             .add_observer(on_kit_row)
             .add_observer(on_new_token_chip);
+        // **The inspector panel is a view** (HC-21, #788): `src/views/tiles_inspector.yaml`, its words in `src/words/tiles.yaml`, its two
+        // readouts the source `tiles_inspector_lines`. The marks name the nodes the Rust that fills the pane finds it by.
+        {
+            use crate::view_host::ViewHostAppExt as _;
+            use bevy_gooey::ViewApp as _;
+            crate::view_host::ensure(app);
+            app.view_mark::<TilesRoot>("tiles_root").view_mark::<DetailPane>("tiles_detail_pane");
+            app.add_view_source("tiles_inspector_lines", tiles_inspector_lines);
+        }
     }
 }
 
@@ -4647,74 +4651,15 @@ fn spawn_tiles_panel(
 ) {
     let _timed = crate::profile::door_span("tiles::spawn_tiles_panel");
     let heading = crate::chrome::ListHeadingInk::of(skin.as_deref());
-    crate::chrome::panel_root(
-        &mut commands,
-        &frame,
-        crate::chrome::Side::Left,
-        crate::style::metrics().layout.controls_w,
-        // Pinned to the bottom as well, so the detail block below has a bounded height to scroll
-        // inside rather than running off the screen edge the way it did at first.
-        true,
-        // Starts hidden: the editor opens in map mode.
-        true,
-        // What a screen reader calls this panel (UI-30, #224).
-        "CONTROLS",
-    )
-    .insert(TilesRoot)
-    .with_children(|p| {
-        // **`title`, and the panel is named for what it holds.**
-        //
-        // It read `MESHES AND TILES` beside a right panel reading `TILES AND MESHES` — the same
-        // three words reversed, side by side on one screen (the 2026-09-03 audit's F12, decision
-        // D9). A panel is named for its job now: **left = the thing being inspected, right = the
-        // list**, so every door's left dock says `INSPECTOR` and every right dock says what it
-        // lists.
-        //
-        // The builder is the other half of that rule. This door headed *both* its docks with
-        // `title` while Map and Anim headed their right docks with `list_heading` — one role, two
-        // builders, chosen per file. It is **`title` for every left dock, `list_heading` for every
-        // right dock** now: a left panel is a work surface with a name, a list heading is a label
-        // over the rows beneath it, so the loud one goes where there is one word and the quiet one
-        // goes where there are three hundred.
-        crate::chrome::title(p, "INSPECTOR");
-        p.spawn((
-            Text::new(""),
-            TextColor(crate::chrome::ink().dim),
-            crate::chrome::typed(crate::chrome::text::LABEL),
-            // No `Node` of its own any more: `chrome::title` carries the gap below itself and
-            // `panel_root`'s `row_gap` carries the rest. The bare 6 that stood here was one of the
-            // four different margins the audit counted above a heading, one per file (F8).
-            ScanSummary,
-        ));
-
-        // **The detail scrolls.** A candidate's block is a size, a layer, four rows of tag chips and
-        // however many sentences its findings need — variable, and for a mesh with several findings
-        // taller than the panel. Bounded and scrollable beats running off the bottom edge, which is
-        // where the "no facing is derived" note was going. The one builder, and no hand-written
-        // margin of its own any more: `panel_root`'s `row_gap` is the one gap a panel uses, and the
-        // four different margins the audit counted above a heading are what a container-owned gap
-        // removes (F8).
-        //
-        // FOLLOW-OK: content, not a list. `build_detail` and the candidate block draw sections and
-        // prose lines — there is no row here the arrows walk, so there is no selection to keep on
-        // screen. The scroll exists for HEIGHT, and the pane above it (`CandidateList`) is the one
-        // with a selection and has `keep_selection_on_screen`.
-        crate::chrome::scroll_list(
-            p,
-            (
-                DetailPane,
-                crate::notice::CopyPane(TILES_PANEL_TABS),
-                crate::chrome::Control(crate::keys::ControlId::Detail),
-            ),
-        );
-
-        p.spawn((
-            Text::new(""),
-            TextColor(crate::chrome::ink().accent),
-            crate::chrome::typed(crate::chrome::text::LABEL),
-            ActionLine,
-        ));
-    });
+    // **The left panel is a view** (HC-21, #788): `src/views/tiles_inspector.yaml` is the panel, drawn where `panel_root` put it, into the left
+    // dock. The mount is the dock's child and carries what `panel_root` left to the tabs — `TilesRoot`, so `apply_mode` shows and hides it, and
+    // a start closed, because the editor opens in map mode. It grows into what the dock leaves, as the panel inside it does.
+    commands.entity(frame.left).with_child((
+        bevy_gooey::ViewRoot { view: INSPECTOR_VIEW.to_owned() },
+        Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, min_height: Val::Px(0.0), ..default() },
+        TilesRoot,
+        bevy_gooey::ShownFollow::closed(),
+    ));
 
     // **The candidate list, in its own panel against the right edge** — the same shape, the same
     // builders and the same place on screen as the map tab's palette, so moving between the two tabs
@@ -7875,8 +7820,11 @@ fn apply_mode(
     // of both others, and a fourth tab would need three more — this asks each panel which tab it
     // belongs to instead.
     mut panels: PanelQuery<'_, '_>,
+    // **A panel a view built again starts closed** (HC-21, #788): a saved view file respawns the Tiles panel, and its mount stays, so the
+    // mode has not changed and the new panel would stay shut.
+    fresh: Query<(), Added<TilesRoot>>,
 ) {
-    if !mode.is_changed() {
+    if !mode.is_changed() && fresh.is_empty() {
         return;
     }
     for (mut node, is_map, is_tiles, is_anim, is_compose) in &mut panels {
@@ -8338,34 +8286,28 @@ fn draw_preview_footprint(state: Res<ImportState>, project: Res<Project>, mut gi
     }
 }
 
-/// The two one-line readouts, plus the block above them. Cheap enough every frame, and guarded so
-/// they only write on change.
+/// **The view of the Tiles and Meshes panels' left dock** (HC-21, #788): `src/views/tiles_inspector.yaml`.
+pub const INSPECTOR_VIEW: &str = "tiles_inspector";
+
+/// **The two one-line readouts of the left panel**, the source `tiles_inspector_lines`: `{ "summary": .., "action": .. }`. The view
+/// patches each into its text node in place, so a line is written only when it changes.
 ///
 /// The action line is the **receipt** only. It had no colour rule of its own — one fixed colour for
 /// everything it was ever handed — which is why `NOT WRITTEN:` from a failed `persist` looked
 /// exactly like `added \`crate\``. Refusals go to the banner now.
-fn refresh_lines(
-    state: Res<ImportState>,
-    // **Which tab is up, because one of these two readouts belongs to only one of them.**
-    mode: Res<Mode>,
-    mut summaries: Query<&mut Text, (With<ScanSummary>, Without<ActionLine>)>,
-    mut actions: Query<&mut Text, (With<ActionLine>, Without<ScanSummary>)>,
-) {
-    // **The scan summary is the Meshes tab's.** `270 mesh(es) not in the library — 89 with
-    // warnings` is a fact about importing, and it was drawn on the TILES tab too, where it means
-    // nothing and is the first line under the title (the 2026-09-03 review's L3). The panel is
-    // shared between the two tabs; the readout is not.
+///
+/// **The scan summary is the Meshes tab's.** `270 mesh(es) not in the library — 89 with
+/// warnings` is a fact about importing, and it was drawn on the TILES tab too, where it means
+/// nothing and is the first line under the title (the 2026-09-03 review's L3). The panel is
+/// shared between the two tabs; the readout is not.
+///
+/// `Option`, because `Mode` belongs to a door: a frame after the door is dropped, before the panel is, answers two empty lines.
+fn tiles_inspector_lines(state: Option<Res<ImportState>>, mode: Option<Res<Mode>>) -> serde_json::Value {
+    let (Some(state), Some(mode)) = (state, mode) else {
+        return serde_json::json!({ "summary": "", "action": "" });
+    };
     let summary = if *mode == Mode::Meshes { state.summary.as_str() } else { "" };
-    for mut t in &mut summaries {
-        if t.0 != summary {
-            t.0 = summary.to_owned();
-        }
-    }
-    for mut t in &mut actions {
-        if t.0 != state.status.note_text() {
-            t.0 = state.status.note_text().to_owned();
-        }
-    }
+    serde_json::json!({ "summary": summary, "action": state.status.note_text() })
 }
 
 // Rebuild the candidate list.

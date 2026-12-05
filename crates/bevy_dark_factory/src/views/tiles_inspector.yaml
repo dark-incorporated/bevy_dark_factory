@@ -1,0 +1,27 @@
+# The Tiles and Meshes tabs' left panel (HC-21, #788): the panel is named for what it holds, and a left dock says INSPECTOR on every door.
+# `title` is the loud word of a work surface; the two lines under it are the scan summary (the Meshes tab's) and the last receipt.
+# The detail pane scrolls for its height, not for a selection: `build_detail` and the candidate block draw into it (`tiles_detail_pane`).
+version: 1
+root:
+  widget: chrome_panel_root
+  id: panel
+  mark: [tiles_root]
+  props: {side: left, width_px: 380.0, full_height: true, hidden: true}
+  text: !Word tiles.inspector_label
+  children:
+    - widget: chrome_spaced
+      id: title
+      props: {ink: text, role: title, margin: {bottom: {Step: 1}}, wrap: word_or_character}
+      text: !Word tiles.inspector_title
+    - widget: chrome_typed
+      id: summary
+      class: tiles-inspector-summary
+      props: {ink: dim, role: label}
+      text: !Bind tiles_inspector_lines.summary
+    - widget: chrome_scroll_list
+      id: detail
+      mark: [tiles_detail_pane]
+    - widget: chrome_typed
+      id: action
+      props: {ink: accent, role: label}
+      text: !Bind tiles_inspector_lines.action
