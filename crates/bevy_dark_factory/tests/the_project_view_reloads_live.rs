@@ -125,10 +125,11 @@ fn a_release_draws_the_compiled_page_and_not_the_checkouts() {
 #[test]
 fn the_views_state_the_numbers_the_module_names() {
     let _ = fixtures::DEFAULT_KIT;
-    let page = include_str!("../src/views/project_page.yaml");
+    let read = |file: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let page = read("src/views/project_page.yaml");
     let rows = format!("props: {{rows: {}}}", bevy_dark_factory::project_page::GUIDE_ROWS);
     assert!(page.contains(&rows), "the guide's text area is `{rows}` in project_page.yaml");
-    let config = include_str!("../src/views/project_config.yaml");
+    let config = read("src/views/project_config.yaml");
     let width = format!("props: {{width: {{Text: {:?}}}}}", bevy_dark_factory::launcher::DIALOG_CARD_TEXT_SIZES);
     assert!(config.contains(&width), "the configuration card is `{width}` in project_config.yaml");
 }
