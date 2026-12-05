@@ -243,6 +243,10 @@ struct SettingControl {
 #[derive(Component)]
 struct SettingUnreadable;
 
+/// **The development-only row that names the editor's source checkout** (HC-06, #773): drawn in development mode and never in a release.
+#[derive(Component)]
+pub struct EditorSourceRow;
+
 /// The line under a row's description, and what it holds now: the default, whether the file being edited
 /// sets the key (the *Modified* mark and its Reset), and what the project says when it overrides it.
 #[derive(Component, PartialEq)]
@@ -336,6 +340,23 @@ impl Writer<'_, '_> {
         };
         dialog.problem = outcome.err();
         dialog.writes += 1;
+    }
+
+    /// **A checkout path typed into the development-only Editor source checkout row**: written to the person's own file (only that
+    /// file names the checkout), and a blank path takes the key out. A path the file would not read back (a relative one) is
+    /// refused by the write and said at the top.
+    fn finish_editor_source(&mut self, typed: &str) {
+        let typed = typed.trim().to_owned();
+        let Ok(mut dialog) = self.dialog.single_mut() else { return };
+        dialog.writes += 1;
+        let outcome = match self.files.user() {
+            Some(path) => setting_catalogue::edit_layer(&path, |layer| {
+                layer.editor_source = (!typed.is_empty()).then(|| PathBuf::from(&typed));
+                Ok(())
+            }),
+            None => Err("there is no file to write this to".to_owned()),
+        };
+        dialog.problem = outcome.err();
     }
 
     /// **Opens or closes the row's command field** (#425).
@@ -577,13 +598,26 @@ pub(crate) fn scopes(files: &Files) -> Vec<Scope> {
     out
 }
 
-fn open(mut asks: MessageReader<OpenSettings>, existing: Query<(), With<SettingsDialog>>, files: Files, mut commands: Commands) {
+fn open(
+    mut asks: MessageReader<OpenSettings>,
+    existing: Query<(), With<SettingsDialog>>,
+    files: Files,
+    dev: Option<Res<crate::dev_mode::DevMode>>,
+    mut commands: Commands,
+) {
     if asks.read().count() == 0 || !existing.is_empty() {
         return;
     }
     let available = scopes(&files);
     let has_project = files.project().is_some();
     let state = SettingsDialog { scope: available.first().copied().unwrap_or_default(), ..default() };
+    // The text the development-only row opens with: the person's file's `editor_source`, or empty.
+    let editor_source: Option<String> = dev.is_some().then(|| {
+        Layer::of(files.user().as_ref())
+            .layer()
+            .and_then(|layer| layer.editor_source.as_ref())
+            .map_or_else(String::new, |path| path.display().to_string())
+    });
     let tab_names: Vec<String> = std::iter::once("All".to_owned()).chain(CATEGORIES.iter().map(|c| (*c).to_owned())).collect();
     let pages: Vec<usize> = (0..tab_names.len()).collect();
 
@@ -623,6 +657,20 @@ fn open(mut asks: MessageReader<OpenSettings>, existing: Query<(), With<Settings
                         }),
                     ));
                     card.spawn((label(""), ProblemLine));
+                    // **The editor's own source checkout is a row in development mode only** (HC-06, #773): the person's file names it, and a
+                    // release ignores the key (`SettingsLayer` still reads it, so one file reads the same in every build).
+                    if let Some(checkout) = &editor_source {
+                        card.spawn((
+                            text_input("Editor source checkout", checkout.clone()),
+                            TextHint("an absolute path to a bevy_dark_factory checkout".into()),
+                            EditorSourceRow,
+                            observe(|c: On<ValueChange<String>>, mut w: Writer| {
+                                if c.is_final {
+                                    w.finish_editor_source(&c.value);
+                                }
+                            }),
+                        ));
+                    }
                     card.spawn((
                         tabs(
                             tab_names,

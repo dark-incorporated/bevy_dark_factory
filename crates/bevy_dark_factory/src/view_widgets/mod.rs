@@ -26,6 +26,8 @@ use crate::chrome::{self, FieldWidth, Gap, text};
 use crate::command_run::Chords;
 use crate::keys::Live;
 
+pub mod project_page;
+
 /// **Why a widget is written in Rust and not as a view** (C5): one of these closed reasons, or it is a view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostReason {
@@ -48,6 +50,8 @@ pub fn register(app: &mut App) {
     {
         let mut registry = app.world_mut().get_resource_or_insert_with(ViewRegistry::gooey);
         furniture(&mut registry);
+        // The project page's own host widgets and marks (HC-22, #789).
+        project_page::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);

@@ -26,5 +26,14 @@ impl Plugin for DevModePlugin {
         app.insert_resource(DevMode);
         // HC-04: the chrome files, read from the checkout.
         app.add_plugins(crate::chrome_files::ChromeFollowPlugin);
+        // HC-06: the style inspector, relaunch and the editor development agent's chord.
+        app.add_plugins(crate::dev_tools::DevToolsPlugin);
+        // HC-06: the `editor/*` BRP commands, on the transport the debugger feature builds.
+        #[cfg(feature = "debugger")]
+        app.add_plugins(crate::dev_brp::DevBrpPlugin);
+        // HC-13: a Cmd+D report reaches the open editor development agent without a typed command.
+        app.add_plugins(crate::report_inbox::ReportInboxPlugin);
+        // HC-14: the report loop is timed from the report to the person's verdict.
+        app.add_plugins(crate::loop_clock::LoopClockPlugin);
     }
 }

@@ -30,7 +30,7 @@
 //! **not a press target** while it is gone; the block says so. A reading that has not landed in [`READ_FRAMES_MAX`]
 //! frames is given up and the node is put back.
 //!
-//! **Asked two ways, one machine.** `blueprint/ui_style_inspect` starts a reading ([`begin`]) and answers
+//! **Asked two ways, one machine.** `editor/inspect` (development mode) starts a reading ([`begin`]) and answers
 //! `art.state: reading` with a `job`; the same call with that `job` answers it ([`state_of`]) until `art.state` is
 //! `done`. The View > Inspect overlay starts one when the pointer has rested on a node for [`DWELL_FRAMES`], so moving
 //! across the editor does not blink every node it crosses. An editor with no renderer (a headless test) says

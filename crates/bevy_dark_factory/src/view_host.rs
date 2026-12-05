@@ -73,6 +73,8 @@ pub struct ViewRefusal {
     pub reason: String,
     /// The word or source a later revision of another file may bring, when that is the whole of what is missing.
     pub waiting_on: Option<String>,
+    /// Each problem on its own, at its node's path, with the names nearest to an unknown one: what a patch tool says by kind.
+    pub problems: Vec<ViewProblem>,
 }
 
 impl ViewRefusal {
@@ -201,7 +203,7 @@ fn resolve_words(area: &str, words: &ViewWords, node: &mut ViewNode) {
 /// **Read one view file and check it**, or say why it is refused. `Ok(None)` is a view whose `requires` tag this build lacks: it
 /// is not checked and not spawned.
 pub fn read_view(path: &str, text: &str, registry: &ViewRegistry, words: &ViewWords) -> Result<Option<ViewDef>, ViewRefusal> {
-    let refuse = |line: Option<usize>, reason: String, waiting_on: Option<String>| ViewRefusal { path: path.to_owned(), line, reason, waiting_on };
+    let refuse = |line: Option<usize>, reason: String, waiting_on: Option<String>| ViewRefusal { path: path.to_owned(), line, reason, waiting_on, problems: Vec::new() };
     let Some(area) = view_id(path) else {
         return Err(refuse(None, format!("a view file is `{VIEWS_DIR}/<view>.yaml`"), None));
     };
@@ -239,21 +241,41 @@ pub fn read_view(path: &str, text: &str, registry: &ViewRegistry, words: &ViewWo
         .map(|p| if p.nearest.is_empty() { format!("{}: {}", p.path, p.message) } else { format!("{}: {} (nearest: {})", p.path, p.message, p.nearest.join(", ")) })
         .collect::<Vec<_>>()
         .join("; ");
-    Err(refuse(problems.first().and_then(|p| line_of(&p.path)), reason, waiting_on))
+    let mut refusal = refuse(problems.first().and_then(|p| line_of(&p.path)), reason, waiting_on);
+    refusal.problems = problems;
+    Err(refusal)
 }
 
-/// **What the host has decided about each view file**: the revision a verdict was made on, and the SHA-256 of the file in use.
+/// **What the host has decided about each view file**: the revision a verdict was made on, the SHA-256 of the file in use, and the
+/// line each node of that file stands on.
+///
+/// **The lines are those of the text in use**, never of a newer text that was refused (`docs/design/hot-chrome.md` C7): a tool that
+/// names `file:line` for a node names a line of the file the node was drawn from.
 #[derive(Resource, Default, Debug)]
 pub struct ViewHost {
     decided: BTreeMap<String, u64>,
     live: BTreeMap<String, String>,
+    /// For each view file in use: a node's path (`root.children[2]`) to its line, from 1.
+    lines: BTreeMap<String, BTreeMap<String, usize>>,
     /// The views a missing word or source refused, re-read when the words or sources move.
     waiting: BTreeSet<String>,
     words_revision: u64,
 }
 
+impl ViewHost {
+    /// **The line of the node at `node_path`** (`root.children[2]`) in the view file `file` as it is in use, from 1.
+    pub fn line_of(&self, file: &str, node_path: &str) -> Option<usize> {
+        self.lines.get(file)?.get(node_path).copied()
+    }
+
+    /// **The SHA-256 of the view file in use**, or `None` for a file no view was read from.
+    pub fn live_sha(&self, file: &str) -> Option<&str> {
+        self.live.get(file).map(String::as_str)
+    }
+}
+
 /// **`ViewWords` from `Words`**: every word by its full name.
-fn view_words_of(words: &Words) -> HashMap<String, String> {
+pub(crate) fn view_words_of(words: &Words) -> HashMap<String, String> {
     words.names().filter_map(|name| words.get(name).map(|text| (name.to_owned(), text.to_owned()))).collect()
 }
 
@@ -291,7 +313,7 @@ pub fn sync_views(
         let Some(view) = view_id(&path).map(str::to_owned) else { continue };
         let read = files
             .text(&path)
-            .map_err(|reason| ViewRefusal { path: path.clone(), line: None, reason, waiting_on: None })
+            .map_err(|reason| ViewRefusal { path: path.clone(), line: None, reason, waiting_on: None, problems: Vec::new() })
             .and_then(|text| read_view(&path, text, &registry, &view_words));
         let outcome = match read {
             Ok(Some(def)) => {
@@ -300,6 +322,7 @@ pub fn sync_views(
                     defs.0.insert(view.clone(), def);
                 }
                 host.live.insert(path.clone(), files.bytes(&path).map(chrome_files::sha256_hex).unwrap_or_default());
+                host.lines.insert(path.clone(), files.text(&path).map(blueprint_model::yaml::lines).unwrap_or_default());
                 host.waiting.remove(&path);
                 if unchanged { ChromeOutcome::Unchanged } else { ChromeOutcome::Applied }
             }
@@ -329,11 +352,18 @@ pub fn sync_views(
 pub trait ViewHostAppExt {
     /// A unit mark: a component with no data, put on a node by naming it in `mark`.
     fn view_mark<C: Component + Default>(&mut self, name: &str) -> &mut Self;
+    /// A data mark: a component read from the value the node's `mark_bind` path reads (`MapCard("m")` from the string `"m"`).
+    fn view_data_mark<C: Component + serde::de::DeserializeOwned>(&mut self, name: &str) -> &mut Self;
 }
 
 impl ViewHostAppExt for App {
     fn view_mark<C: Component + Default>(&mut self, name: &str) -> &mut Self {
         self.world_mut().get_resource_or_insert_with(ViewRegistry::gooey).mark::<C>(name);
+        self
+    }
+
+    fn view_data_mark<C: Component + serde::de::DeserializeOwned>(&mut self, name: &str) -> &mut Self {
+        self.world_mut().get_resource_or_insert_with(ViewRegistry::gooey).data_mark::<C>(name);
         self
     }
 }
@@ -370,12 +400,13 @@ impl Plugin for ViewHostPlugin {
                 host.decided.insert(path.to_owned(), files.revision(path));
                 let read = files
                     .text(path)
-                    .map_err(|reason| ViewRefusal { path: path.to_owned(), line: None, reason, waiting_on: None })
+                    .map_err(|reason| ViewRefusal { path: path.to_owned(), line: None, reason, waiting_on: None, problems: Vec::new() })
                     .and_then(|text| read_view(path, text, &registry, &view_words));
                 match read {
                     Ok(Some(def)) => {
                         defs.0.insert(view, def);
                         host.live.insert(path.to_owned(), files.bytes(path).map(chrome_files::sha256_hex).unwrap_or_default());
+                        host.lines.insert(path.to_owned(), files.text(path).map(blueprint_model::yaml::lines).unwrap_or_default());
                     }
                     Ok(None) => {}
                     Err(refusal) => refusals.push(refusal.sentence()),
@@ -384,6 +415,19 @@ impl Plugin for ViewHostPlugin {
         }
         if !refusals.is_empty() {
             panic!("the compiled views are refused:\n{}", refusals.join("\n"));
+        }
+        // **The views the editor started with were read and accepted** (a refusal is a build that cannot be made): their verdicts are the
+        // first of each file's ring, as the words' are, so `editor/state` lists every view beside the ones a later save decides.
+        let first: Vec<(String, u64, String)> = host
+            .live
+            .iter()
+            .map(|(path, sha)| (path.clone(), host.decided.get(path).copied().unwrap_or_default(), sha.clone()))
+            .collect();
+        {
+            let mut verdicts = world.resource_mut::<ChromeVerdicts>();
+            for (path, revision, sha) in first {
+                verdicts.record(&path, ChromeVerdict::new(revision, ChromeOutcome::Applied, sha));
+            }
         }
         world.insert_resource(view_words);
         world.insert_resource(defs);

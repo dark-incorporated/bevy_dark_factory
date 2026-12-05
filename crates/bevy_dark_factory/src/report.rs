@@ -749,6 +749,26 @@ impl ReportWorld<'_, '_> {
     }
 }
 
+/// **Write what drew an element pick into the pick** (HC-12, #779): the view, path, file, line, rules, word and route of the node the
+/// click took, read from the world as it is now. A node no view is at or above gets no `chrome`, so its report carries no such key.
+///
+/// **The pick names its source, so the agent starts at the edit** (a widget picker finds the code of an element,
+/// 10.1145/2047196.2047226: "the programmer can simply click on the Send button using the widget picker instrument to reveal that she
+/// needs to modify the -send: method"). **The edit then reaches the screen within a second** (10.22152/programming-journal.org/2019/3/1:
+/// "a short feedback loop between changing some symbolic representation of a program and getting some meaningful output"; the
+/// immediate-feedback limit of 10.22152/programming-journal.org/2023/7/13), which the pick's `route` says.
+fn stamp_chrome(world: &mut World, entity_bits: u64) {
+    let Some(entity) = Entity::try_from_bits(entity_bits) else { return };
+    let Some(origin) = crate::style_inspect::chrome_origin(world, entity) else { return };
+    let mut report = world.resource_mut::<ReportEdit>();
+    let Some(open) = report.open.as_mut() else { return };
+    for pick in &mut open.picks {
+        if matches!(&pick.subject, Subject::Element(element) if element.entity == entity_bits) && pick.chrome.is_none() {
+            pick.chrome = Some(origin.clone());
+        }
+    }
+}
+
 /// **Point at it.**
 ///
 /// A press and a release in one place is a click; a press, a move of [`MIN_PICK_PX`] and a release
@@ -789,6 +809,7 @@ fn report_pick(
                 .push(Pick {
                     subject: Subject::Screen,
                     at: here.unwrap_or(Vec2::ZERO).to_array(),
+                    chrome: None,
                 });
             open.front.push(NO_FRONT_RANK);
         }
@@ -820,6 +841,7 @@ fn report_pick(
                 vec![Pick {
                     subject: area,
                     at: here.unwrap_or(Vec2::ZERO).to_array(),
+                    chrome: None,
                 }],
                 &[NO_FRONT_RANK],
                 shift,
@@ -832,15 +854,25 @@ fn report_pick(
         {
             match pick_at_point(at, &world, &open.stack, open.at) {
                 Ok((subject, rank)) => {
+                    let element = match &subject {
+                        Subject::Element(element) => Some(element.entity),
+                        _ => None,
+                    };
                     open.take(
                         vec![Pick {
                             subject,
                             at: at.to_array(),
+                            chrome: None,
                         }],
                         &[rank],
                         shift,
                         frames.0,
                     );
+                    // **What drew it is read at the click** (HC-12, #779): the view, rules and word the node has now, not what a
+                    // later edit or a respawn makes of it while the person types the note. A command, because it needs the whole world.
+                    if let Some(entity) = element {
+                        commands.queue(move |world: &mut World| stamp_chrome(world, entity));
+                    }
                 }
                 Err(why) => {
                     commands.spawn(bevy_gooey::toast_alert(why).sticky());
@@ -1624,6 +1656,14 @@ fn save(report: &mut ReportEdit, world: &mut World) {
             return refuse(report, world, &why);
         }
     }
+    // **A report for the developers starts its clock** (HC-13, #780; `blueprint_model::feedback::clock`): `reported` is what makes it a report the open
+    // editor development agent is handed, so one saved before the clock existed is never delivered. After the four files, so an agent that
+    // reads the clock finds the files it names.
+    if record.audience == Audience::Developers
+        && let Err(e) = feedback::clock::append(&dir, &stem, feedback::clock::Mark::Reported, feedback::clock::now_ms())
+    {
+        return refuse(report, world, &format!("the report was saved, but its clock could not be started, so no agent will be handed it: {e}"));
+    }
     // **What the person said about these pieces is a label on the turn that made them** (DL-02, #461): a report whose scene picks chose a placement.
     if let (Some(project), Some(mut ledger)) = (record.project.as_deref(), world.get_resource_mut::<crate::turn_ledger::TurnLedger>()) {
         ledger.report_taken(&record, std::path::Path::new(project));
@@ -1947,6 +1987,7 @@ mod tests {
         Pick {
             subject,
             at: [0.0, 0.0],
+            chrome: None,
         }
     }
 

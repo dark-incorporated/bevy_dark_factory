@@ -143,6 +143,66 @@ pub struct Pick {
     /// Where the pointer was, in surface pixels. A [`Subject::Scene`] pick is drawn as a cross here,
     /// and an element or area pick keeps it so a reader can say which pixel was meant.
     pub at: [f32; 2],
+    /// **What drew the node that was picked**, when a view file did (HC-12, #779). **No key at all for any other pick**:
+    /// [`Pick`] and [`Report`] refuse a key they do not know, and the feedback folder is shared by every build on the machine, so a
+    /// build that does not know `chrome` can still read every report that has none. A record from before this field has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chrome: Option<ChromeOrigin>,
+}
+
+/// **What drew a picked node, so an agent starts at the edit and not at a search** (HC-12, #779; `docs/design/hot-chrome.md` C7).
+///
+/// Every `file` is relative to `crates/bevy_dark_factory/`. The lines are those of the file as the editor had it **in use** when the
+/// pick was made ([`Self::live_sha`], [`Self::revision`]), never of a newer text that was refused.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChromeOrigin {
+    /// The view that spawned the node (or that the node lies inside, for a node a host widget drew): `reload`.
+    pub view: String,
+    /// The node's place in the view: `root.children[2]`.
+    pub path: String,
+    /// The view file, `src/views/reload.yaml`.
+    pub file: String,
+    /// The line the node is written on, from 1.
+    pub line: Option<usize>,
+    /// The style classes of the nearest classed node, the picked one first.
+    pub classes: Vec<String>,
+    /// The style sheet rules that apply to that node, lowest specificity first.
+    pub rules: Vec<ChromeRule>,
+    /// The word the node draws, when it draws one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<ChromeWord>,
+    /// How an edit reaches it: `<file>:<line>, about 1 s in development mode`. A pick of a node no view is at or above has no `chrome`
+    /// at all, so the route `Rust: build and relaunch` is `editor/inspect`'s and never a report's.
+    pub route: String,
+    /// The SHA-256 of the view file in use when the pick was made.
+    pub live_sha: String,
+    /// The revision of that file the editor had applied then.
+    pub revision: u64,
+}
+
+/// **A style sheet rule that applies to a picked node.**
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChromeRule {
+    /// The selector as written, `.chrome-panel`.
+    pub selector: String,
+    /// The style file it was written in, `src/style/editor.yaml`.
+    pub file: String,
+    /// The line its selector stands on, from 1.
+    pub line: Option<usize>,
+}
+
+/// **A word a picked node draws, and where its words file writes it.**
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChromeWord {
+    /// The word's full name, `reload.title`.
+    pub key: String,
+    /// The words file, `src/words/reload.yaml`.
+    pub file: String,
+    /// The line the word is written on, from 1.
+    pub line: usize,
 }
 
 /// **How two picks sit against each other**, worked out from their rectangles.
@@ -761,6 +821,207 @@ pub mod issue {
     }
 }
 
+/// **The clock of one developer report** (`docs/design/hot-chrome.md` C7; HC-13 #780, HC-14 #781): a line for each step of the loop from
+/// the person's `Cmd+D` to their verdict, in `<stem>_clock.jsonl` beside the report's own files.
+///
+/// **The file is the one record of where a report is in the loop.** The editor that saved the report, the editor that
+/// restarted after a relaunch and the MCP server all read the same lines, so a report's state survives the editor that wrote it.
+/// A line is `{"mark": "...", "at_ms": ...}`; [`clock::Mark::Reported`] is written when the report is saved, so a report with **no clock file
+/// is one from before the clock** and is never handed to an agent: only a report that was `reported` and not yet `delivered` waits
+/// in the inbox.
+///
+/// The file's extension is `jsonl`, so [`read_reports`], which reads only `.json`, never mistakes it for a report.
+pub mod clock {
+    use std::path::Path;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use serde::{Deserialize, Serialize};
+
+    /// What a report's clock file is called after its stem: `feedback-<ms>_clock.jsonl`.
+    pub const FILE_SUFFIX: &str = "_clock.jsonl";
+
+    /// **A step of the loop**, in the order a report meets them.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum Mark {
+        /// The person saved the report.
+        Reported,
+        /// The open editor development agent was handed it and said so (`editor/report_ack`).
+        Delivered,
+        /// The agent's own patch changed the first chrome file after delivery.
+        FirstWrite,
+        /// The editor read that write's revision and used it (an `Applied` verdict); the line carries `apply_ms`.
+        Applied,
+        /// The agent asked for a relaunch on the build it made.
+        Relaunched,
+        /// The tools server took a still or a snip on the editor development surface.
+        Proof,
+        /// The agent closed the report with the person's answer.
+        Verdict,
+    }
+
+    impl Mark {
+        /// **Whether a report's clock may hold this mark more than once**: an agent relaunches and looks again until it is right, and the
+        /// last `proof` is the one the person was shown. Every other step happens once.
+        pub fn repeats(self) -> bool {
+            matches!(self, Mark::Relaunched | Mark::Proof)
+        }
+    }
+
+    /// **The person's answer to a report.**
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum Verdict {
+        /// The person looked and the report is mended.
+        Fixed,
+        /// The person looked and it is not.
+        NotFixed,
+    }
+
+    /// **One line of a clock file**: `{"mark": "...", "at_ms": ...}`, and for two marks one more field.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct MarkLine {
+        pub mark: Mark,
+        /// When, in milliseconds since the Unix epoch.
+        pub at_ms: u64,
+        /// On [`Mark::Applied`]: milliseconds from the write to the verdict that applied it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub apply_ms: Option<u64>,
+        /// On [`Mark::Verdict`]: the person's answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub verdict: Option<Verdict>,
+    }
+
+    impl MarkLine {
+        /// A line for `mark` at `at_ms`, with no detail.
+        pub fn new(mark: Mark, at_ms: u64) -> MarkLine {
+            MarkLine { mark, at_ms, apply_ms: None, verdict: None }
+        }
+    }
+
+    /// The clock file's name for the report `stem`.
+    pub fn file(stem: &str) -> String {
+        format!("{stem}{FILE_SUFFIX}")
+    }
+
+    /// **Milliseconds since the Unix epoch**, for a mark made now; `0` for a clock set before it.
+    pub fn now_ms() -> u64 {
+        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    /// **Every line of the report `stem`'s clock, in the order written.** A report with no clock file has no lines. A line that does
+    /// not read is an error naming the file and the line, never skipped: a clock that lost a line would time the loop wrong.
+    pub fn read(dir: &Path, stem: &str) -> Result<Vec<MarkLine>, String> {
+        let path = dir.join(file(stem));
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        text.lines()
+            .enumerate()
+            .filter(|(_, line)| !line.trim().is_empty())
+            .map(|(n, line)| serde_json::from_str::<MarkLine>(line).map_err(|e| format!("{}:{}: {e}", path.display(), n + 1)))
+            .collect()
+    }
+
+    /// **Add a line for `mark` at `at_ms` to the report `stem`'s clock** ([`append_line`] for a line with detail).
+    pub fn append(dir: &Path, stem: &str, mark: Mark, at_ms: u64) -> Result<bool, String> {
+        append_line(dir, stem, MarkLine::new(mark, at_ms))
+    }
+
+    /// **Add `line` to the report `stem`'s clock.** A step happens once and its first time is the time, so a mark that is already there is
+    /// left as it is and the answer says so (`false`); [`Mark::repeats`] marks are added each time.
+    pub fn append_line(dir: &Path, stem: &str, line: MarkLine) -> Result<bool, String> {
+        if !line.mark.repeats() && read(dir, stem)?.iter().any(|held| held.mark == line.mark) {
+            return Ok(false);
+        }
+        let path = dir.join(file(stem));
+        // **The whole file is written whole** ([`crate::atomic_file`]), so a reader of the clock never sees half a line; the editor is
+        // the only writer, so there is no second append to lose.
+        let mut text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        text.push_str(&serde_json::to_string(&line).map_err(|e| format!("{}: {e}", path.display()))?);
+        text.push('\n');
+        crate::atomic_file::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(true)
+    }
+
+    /// **The newest report whose clock says `wanted`**, or `None`. Read from the clock files alone, so asking is cheap and a report from
+    /// before the clock (no file) is never found. A stem sorts as its millisecond does (`feedback-<13 digits>`), so the newest is the
+    /// greatest.
+    fn newest_where(dir: &Path, wanted: impl Fn(&[MarkLine]) -> bool) -> Result<Option<String>, String> {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("{}: {e}", dir.display())),
+        };
+        let mut stems: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str().and_then(|name| name.strip_suffix(FILE_SUFFIX)).map(str::to_owned))
+            .collect();
+        stems.sort_unstable_by(|a, b| b.cmp(a));
+        for stem in stems {
+            if wanted(&read(dir, &stem)?) {
+                return Ok(Some(stem));
+            }
+        }
+        Ok(None)
+    }
+
+    fn has(lines: &[MarkLine], mark: Mark) -> bool {
+        lines.iter().any(|line| line.mark == mark)
+    }
+
+    /// **The stem of the newest report that was saved and not yet handed to an agent**, or `None`.
+    pub fn undelivered(dir: &Path) -> Result<Option<String>, String> {
+        newest_where(dir, |lines| has(lines, Mark::Reported) && !has(lines, Mark::Delivered))
+    }
+
+    /// **The stem of the newest open report**, or `None`: one that was handed to an agent and has no verdict yet. A newer report
+    /// handed over while an older one is open takes the clock's marks, so a report left open never holds the loop.
+    pub fn open(dir: &Path) -> Result<Option<String>, String> {
+        newest_where(dir, |lines| has(lines, Mark::Delivered) && !has(lines, Mark::Verdict))
+    }
+
+    /// How many milliseconds make a second, for the clock's three figures.
+    const MS_PER_S: f64 = 1000.0;
+
+    /// **A report's clock, read back**: its marks and the three figures of the loop.
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    pub struct Clock {
+        /// Every line, in the order written.
+        pub marks: Vec<MarkLine>,
+        /// Seconds from `reported` to `delivered`: how long the report waited for the agent.
+        pub wait_s: Option<f64>,
+        /// Seconds from `delivered` to the last `proof`: the agent's work.
+        pub work_s: Option<f64>,
+        /// Seconds from the last `proof` to the `verdict`: the person's look.
+        pub look_s: Option<f64>,
+        /// Milliseconds from the agent's first applied write to its `Applied` verdict: the one-second promise, measured.
+        pub apply_ms: Option<u64>,
+    }
+
+    /// **The three figures of the loop, from a report's marks.** A figure is `None` until both of its marks are there. `proof` repeats,
+    /// and the last is the one the person looked at.
+    pub fn summarise(marks: Vec<MarkLine>) -> Clock {
+        let last = |mark: Mark| marks.iter().rev().find(|line| line.mark == mark);
+        let between = |from: Mark, to: Mark| match (last(from), last(to)) {
+            (Some(from), Some(to)) => Some(to.at_ms.saturating_sub(from.at_ms) as f64 / MS_PER_S),
+            _ => None,
+        };
+        let wait_s = between(Mark::Reported, Mark::Delivered);
+        let work_s = between(Mark::Delivered, Mark::Proof);
+        let look_s = between(Mark::Proof, Mark::Verdict);
+        let apply_ms = last(Mark::Applied).and_then(|line| line.apply_ms);
+        Clock { marks, wait_s, work_s, look_s, apply_ms }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -774,7 +1035,7 @@ mod tests {
 
     /// A pick of `subject`, with the pointer at `at`.
     fn pick(subject: Subject, at: [f32; 2]) -> Pick {
-        Pick { subject, at }
+        Pick { subject, at, chrome: None }
     }
 
     fn report(taken_at_ms: u64, picks: Vec<Pick>) -> Report {

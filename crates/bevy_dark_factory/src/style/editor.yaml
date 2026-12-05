@@ -227,6 +227,16 @@ rules:
   ".badge-row": {gap: !Step 1, padding: {x: !Px 6, y: !Step 0}}
   ".launcher-card": {padding: !Step 2, gap: !Step 0}
   ".launcher-page": {padding: !Step 2, gap: !Step 3}
+  # **The project page** (HC-22, #789), drawn from `src/views/project_*.yaml`: what the hand-built page wrote as `Spacing`, `Sizing` and a card's
+  # gap are rules now. A block of cards or rows stands a row step in from the section's title; a card is `CARD_PX` wide (184), its lines a tight
+  # step apart by a bottom margin on each one above the last; a card that is not a button is the home's `.launcher-card` box (a step of inset and
+  # no gap) as wide as one; a badge is never wider than the line it stands on.
+  ".project-page-block": {padding: {y: !Step 1}}
+  ".project-page-card": {width: !Px 184}
+  ".project-page-card-plain": {width: !Px 184, padding: !Step 2, gap: !Step 0}
+  ".project-page-card-line": {margin: {bottom: !Step 0}}
+  ".project-page-badge": {max_width: !Percent 100}
+  ".project-workspace-title": {margin: {bottom: !Step 1}}
   ".terminal-bar": {gap: !Step 0, padding: {x: !Step 2}}
   ".terminal-float": {gap: !Step 0, padding: !Step 0}
   ".tiles-note-field": {margin: {bottom: !Step 1}}

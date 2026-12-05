@@ -37,7 +37,7 @@
 //! [`StylePlugin`] writes the merged skin into gooey's `GooeySkin` (keeping the person's `text_scale`), the
 //! metrics into [`metrics`] (read by code that measures, as [`crate::chrome::ink`] is), and the rules into
 //! gooey's `StyleSheet`, whose cascade styles every node carrying a `StyleClass`. A layer that does not read keeps the last good
-//! one and is refused in [`crate::chrome_files::ChromeVerdicts`].
+//! one and is refused in [`crate::chrome_files::ChromeVerdicts`], which `blueprint_state.chrome` reports per file.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -734,7 +734,7 @@ pub fn read_layer(name: &str, text: &str) -> Result<StyleLayer, Refusal> {
     let lines = rules
         .0
         .iter()
-        .filter_map(|rule| at.get(&format!("rules.{}", rule.selector.text())).map(|line| (rule.selector.text().to_owned(), *line)))
+        .filter_map(|rule| at.get(&blueprint_model::yaml::key_path("rules", rule.selector.text())).map(|line| (rule.selector.text().to_owned(), *line)))
         .collect();
     let metrics = section("metrics");
     // **A floating dock is never under half opaque**, so a layer that says otherwise is refused by the field's name,
@@ -754,6 +754,30 @@ pub fn read_layer(name: &str, text: &str) -> Result<StyleLayer, Refusal> {
         return Err(refuse(Some(&format!("metrics.timing.{key}")), reason));
     }
     Ok(StyleLayer { name: name.to_owned(), skin, metrics, seed, rules, lines })
+}
+
+/// **Whether the chrome style file `path` would read as `text` and still add up**, or the reason and the line it stops at: the check
+/// `editor/patch` makes before it writes. The base sheet is read alone; a theme's layer is laid over the base sheet as the
+/// table holds it. A timing a site requires that the sum lacks is refused as `apply_style` refuses it.
+pub fn check_layer(files: &ChromeFiles, required: Option<&RequiredTimings>, path: &str, text: &str) -> Result<(), (Option<usize>, String)> {
+    let refused = |refusal: Refusal| {
+        let line = refusal.field.as_deref().and_then(|field| blueprint_model::yaml::lines(text).get(field).copied()).or_else(|| chrome_files::line_of_reason(&refusal.reason));
+        (line, refusal.reason)
+    };
+    let layer = read_layer(path, text).map_err(refused)?;
+    let base;
+    let layers: Vec<&StyleLayer> = if path == BASE_FILE {
+        vec![&layer]
+    } else {
+        let current = files.text(BASE_FILE).map_err(|reason| (None, reason))?;
+        base = read_layer(BASE_FILE, current).map_err(refused)?;
+        vec![&base, &layer]
+    };
+    let style = merge(&layers).map_err(|reason| (None, reason))?;
+    if let Some(required) = required {
+        check_timings(&style.metrics, required).map_err(|reason| (None, reason))?;
+    }
+    Ok(())
 }
 
 /// Lays `over`'s keys onto `under`; a key named in `deep` merges one level further (its own keys replace).

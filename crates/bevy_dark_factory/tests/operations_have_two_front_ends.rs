@@ -182,6 +182,10 @@ fn every_operation_is_reachable_over_mcp() {
     );
 }
 
+/// **The four tools of the `editor_dev` surface** (HC-06, #773): aimed at the editor's own interface, served only to the editor
+/// development agent, and named `editor_*` on purpose. Any other tool is `blueprint_`-prefixed.
+const EDITOR_DEV_TOOLS: [&str; 4] = ["editor_inspect", "editor_relaunch", "editor_reports", "editor_report_file_issue"];
+
 /// **The MCP tool names are all prefixed, and none of them collides.**
 ///
 /// **The prefix is the brief's rule**, and it is what keeps the server's namespace separate from
@@ -206,9 +210,9 @@ fn every_mcp_tool_is_prefixed_and_unique() {
     );
     for name in &names {
         assert!(
-            name.starts_with("blueprint_"),
-            "the MCP tool `{name}` is not prefixed with `blueprint_`, and the prefix is what keeps \
-             this server's namespace separate from every other the agent has connected to."
+            name.starts_with("blueprint_") || EDITOR_DEV_TOOLS.contains(&name.as_str()),
+            "the MCP tool `{name}` is not prefixed with `blueprint_` and is not one of the four `editor_dev` tools {EDITOR_DEV_TOOLS:?}, \
+             and the prefix is what keeps this server's namespace separate from every other the agent has connected to."
         );
     }
     let mut sorted = names.clone();

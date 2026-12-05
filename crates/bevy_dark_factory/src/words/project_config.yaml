@@ -1,0 +1,15 @@
+version: 1
+words:
+  title: "Project configuration"
+  family_heading: "Family crates"
+  family_intro: "A project lists the crates it uses in family.yaml; a switch adds or takes one out."
+  family_broken: "{why}. Fix the file by hand: nothing is written until it reads."
+  not_built_here: "{name} (not built here)"
+  verdict: "family.yaml: {said}"
+  verdict_none: "family.yaml: not changed from here yet"
+  kits_heading: "Kits"
+  kit_line: "{dir}: provides {namespace}"
+  kit_line_authoring: "{dir}: provides {namespace} (authoring)"
+  packs_heading: "Packs the kit leaves out"
+  packs_intro: "A pack on this list is not offered or labelled; project.yaml keeps its prose when a switch rewrites it."
+  close: "Close"

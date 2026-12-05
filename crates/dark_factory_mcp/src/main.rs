@@ -32,21 +32,26 @@
 //! | `blueprint_lesson` | after the hand-back, propose one line for the project's guide |
 //! | `blueprint_schema` | one kind of project file's JSON Schema, generated from the type the reader reads |
 //! | `blueprint_list_pieces` | the library's pieces, a page at a time, with their label provenance |
-//! | `blueprint_feedback_list` | the reports the person filed about Dark Factory itself, newest first |
+//! | `editor_reports` | the reports the person filed about Dark Factory itself, newest first (the `editor_dev` surface only) |
 //! | `blueprint_project_feedback_list` | the reports the person filed about the open project, newest first |
-//! | `blueprint_feedback_file_issue` | one report as the GitHub issue the loop reads: title, seven-section body, picture URLs |
+//! | `editor_report_file_issue` | one report as the GitHub issue the loop reads: title, seven-section body, picture URLs (the `editor_dev` surface only) |
 //! | `blueprint_style` | the style of one place, game to area, behind the person's trust, with the pictures it cites |
 //! | `blueprint_style_propose` | propose a change to the game's or a region's style page, which the person keeps or discards |
 //! | `blueprint_list_rules` | the block rules a layout is generated from, as the project states them |
 //! | `blueprint_run_command` | run a registered editor command by its id, as its shortcut would |
 //! | `blueprint_jobs_stop` | ask a background job, such as the palette's thumbnail bake, to stop |
-//! | `blueprint_ui_style_inspect` | why the editor's own chrome looks the way it does at a point: classes, style sheet rules and their lines |
-//! | `blueprint_relaunch_editor` | the editor development agent's relaunch on the build it just made; its session is restored in the new editor |
+//! | `editor_inspect` | every source of what the editor draws at a point or a node: classes, style sheet rules and their lines, the view, file, line, word and route that drew it, and the places an edit could go (the `editor_dev` surface only) |
+//! | `editor_tree` | the editor's interface as a bounded tree of named nodes, each with the view and line that spawned it, and what a cut left out (the `editor_dev` surface only) |
+//! | `editor_patch` | edits to the editor's own chrome files (style sheets, views, words, defaults), each read with its file kind's own reader before a byte is written, with the editor's verdict (the `editor_dev` surface only) |
+//! | `editor_undo` | a patch's files put back, unless the value it wrote has moved (the `editor_dev` surface only) |
+//! | `editor_state` | what the editor made of each chrome file, whether a newer build is waiting, and the registry's widgets, verbs, sources, marks and words (the `editor_dev` surface only) |
+//! | `editor_relaunch` | the editor development agent's relaunch on the build it just made; its session is restored in the new editor (the `editor_dev` surface only) |
+//! | `editor_report_close` | the person's verdict on a report, `fixed` or `not_fixed`; answers the report's clock (the `editor_dev` surface only) |
 //! | `blueprint_read_log` | the editor's own log file, read from disk, so it answers when the editor does not |
 //! | `blueprint_open_project` | open a project folder in the running editor, from any screen including the Projects home |
 //! | `blueprint_self_test` | the power-on self test an agent runs when Dark Factory's terminal starts it |
 //!
-//! **Thirty-one tools, and the set is small on purpose.** An agent's context is spent on the tools it
+//! **Thirty-six tools, and the set is small on purpose.** An agent's context is spent on the tools it
 //! is offered, and a catalogue of ninety-six verbs is a catalogue of ninety-six things to choose
 //! badly from. **The operation tools are a discovery surface**: the first names what exists, and
 //! the others preview, run and take back what it names. Later iterations add one tool per
@@ -75,9 +80,9 @@ use rmcp::{ErrorData, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use dark_factory_mcp::{brp, docs, sequence};
+use dark_factory_mcp::{Surface, brp, docs, sequence};
 
-use brp::Brp;
+use brp::{Brp, CLOCK_MARK_COMMAND, INSPECT_COMMAND, PATCH_COMMAND, PATCH_POLL_BUDGET_MS, PATCH_POLL_MS, RELAUNCH_COMMAND, REPORT_CLOSE_COMMAND, STATE_COMMAND, TREE_COMMAND, UNDO_COMMAND};
 
 /// **The parameters of `blueprint_list_operations`** (#141).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -289,7 +294,7 @@ pub struct SnipParams {
     pub rect: [i64; 4],
 }
 
-/// **The parameters of `blueprint_feedback_file_issue`** (#495): the report's stem.
+/// **The parameters of `editor_report_file_issue`** (#495): the report's stem.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FeedbackIssueParams {
@@ -297,19 +302,62 @@ pub struct FeedbackIssueParams {
     pub stem: String,
 }
 
-/// **Five reports, a screenful of metadata** — the default `blueprint_feedback_list` and
+/// **Five reports, a screenful of metadata** — the default `editor_reports` and
 /// `blueprint_project_feedback_list` take.
 fn five() -> usize {
     5
 }
 
-/// **The parameters of `blueprint_feedback_list` and `blueprint_project_feedback_list`.**
+/// **The parameters of `blueprint_project_feedback_list`.**
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FeedbackListParams {
     /// **How many reports to list, newest first**, from 1 to 20. The default is 5, a screenful.
     #[serde(default = "five")]
     pub limit: usize,
+}
+
+/// **The parameters of `editor_reports`**: the reports' count, or one report by its id.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditorReportsParams {
+    /// **How many reports to list, newest first**, from 1 to 20. The default is 5, a screenful.
+    #[serde(default = "five")]
+    pub limit: usize,
+    /// **One report, by its id**: the stem the message that handed it over names (`feedback-1794921159460`). Without it, the newest
+    /// `limit` reports.
+    #[serde(default)]
+    pub id: Option<String>,
+}
+
+/// **The person's answer to a report**, as the tool takes it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportVerdict {
+    /// The person looked and the report is mended.
+    Fixed,
+    /// The person looked and it is not.
+    NotFixed,
+}
+
+impl ReportVerdict {
+    /// The word the editor's `editor/report_close` takes.
+    fn word(self) -> &'static str {
+        match self {
+            ReportVerdict::Fixed => "fixed",
+            ReportVerdict::NotFixed => "not_fixed",
+        }
+    }
+}
+
+/// **The parameters of `editor_report_close`**: the report and the person's answer.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReportCloseParams {
+    /// **The report's id**: the stem the message that handed it over names (`feedback-1794921159460`).
+    pub id: String,
+    /// **What the person said after looking**: `fixed` or `not_fixed`.
+    pub verdict: ReportVerdict,
 }
 
 /// **The parameters of `blueprint_style`** (SG-02, #401).
@@ -364,13 +412,19 @@ pub struct StyleProposeParams {
 ///
 /// **Both readers answer with the same shape** — the developers' channel and the project's differ in
 /// where the files are, not in what a report is — so an agent that has read one has read both.
-fn list_reports(dir: &std::path::Path, limit: usize) -> CallToolResult {
+fn list_reports(dir: &std::path::Path, limit: usize, id: Option<&str>, with_clock: bool) -> CallToolResult {
     if !(1..=20).contains(&limit) {
         return refusal(&format!(
             "limit is {limit}, and it must be from 1 to 20."
         ));
     }
-    let (reports, mut problems) = blueprint_model::feedback::read_reports(dir);
+    let (mut reports, mut problems) = blueprint_model::feedback::read_reports(dir);
+    if let Some(id) = id {
+        reports.retain(|report| report.stem == id);
+        if reports.is_empty() {
+            return refusal(&format!("`{id}` is not a report in {}", dir.display()));
+        }
+    }
     let mut content = Vec::new();
     if let Some(newest) = reports.first() {
         let path = dir.join(&newest.picture.file);
@@ -392,6 +446,18 @@ fn list_reports(dir: &std::path::Path, limit: usize) -> CallToolResult {
         .map(|report| {
             let mut entry = serde_json::to_value(report).unwrap_or(Value::Null);
             if let Value::Object(map) = &mut entry {
+                // **The report's clock** (HC-14, #781): the marks and the wait, the work and the look, for the reports the editor timed.
+                if with_clock {
+                    match blueprint_model::feedback::clock::read(dir, &report.stem) {
+                        Ok(marks) if !marks.is_empty() => {
+                            map.insert("clock".to_string(), serde_json::to_value(blueprint_model::feedback::clock::summarise(marks)).unwrap_or(Value::Null));
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            map.insert("clock_problem".to_string(), json!(e));
+                        }
+                    }
+                }
                 map.insert(
                     "picture_path".to_string(),
                     json!(dir.join(&report.picture.file).to_string_lossy()),
@@ -520,7 +586,7 @@ pub struct JobsStopParams {
     pub key: String,
 }
 
-/// **The parameters of `blueprint_ui_style_inspect`.**
+/// **The parameters of `editor_inspect`.**
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UiStyleInspectParams {
@@ -530,9 +596,165 @@ pub struct UiStyleInspectParams {
     /// **Surface pixels from the window's top edge.**
     #[serde(default)]
     pub y: Option<f32>,
+    /// **A node's ref from `editor_tree`** (`reload/list`, `reload@root.children[1]`, `hand:12v3`), in place of a point.
+    #[serde(default, rename = "ref")]
+    pub node: Option<String>,
     /// **Read the art under the node's words** (default true): `false` answers the style alone and hides nothing.
     #[serde(default)]
     pub art: Option<bool>,
+}
+
+/// **What `editor_tree`'s `find` looks for**: every field given must match.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TreeFind {
+    /// A substring of the node's text, ignoring case.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// A word's full name (`reload.title`), or a part of it.
+    #[serde(default)]
+    pub word: Option<String>,
+    /// A style class the node has.
+    #[serde(default)]
+    pub class: Option<String>,
+    /// A registered widget's name.
+    #[serde(default)]
+    pub widget: Option<String>,
+    /// A part of the view file's path.
+    #[serde(default)]
+    pub file: Option<String>,
+}
+
+/// **The parameters of `editor_tree`.** At most one of `view`, `ref` and `at`; none is the whole interface.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TreeParams {
+    /// **A view's id** (`reload`): the nodes that view spawned.
+    #[serde(default)]
+    pub view: Option<String>,
+    /// **A node's ref** from an earlier answer: its subtree.
+    #[serde(default, rename = "ref")]
+    pub node: Option<String>,
+    /// **A point `[x, y]` in surface pixels** (blueprint_capture_still's picture): the topmost node there and its subtree.
+    #[serde(default)]
+    pub at: Option<[f32; 2]>,
+    /// **Levels below the scope root to list**, default 3.
+    #[serde(default)]
+    pub depth: Option<usize>,
+    /// **The most characters the answer holds**, default 20000, at most 45000.
+    #[serde(default)]
+    pub max_chars: Option<usize>,
+    /// **The most nodes the answer lists**, default 200, at most 1000.
+    #[serde(default)]
+    pub max_nodes: Option<usize>,
+    /// **`visible` (default) or `all`**: whether hidden nodes are listed.
+    #[serde(default)]
+    pub include: Option<String>,
+    /// **`concise` (default): one line per node; `detailed`: the full record of each node as structured content.**
+    #[serde(default)]
+    pub format: Option<String>,
+    /// **Look for nodes instead of listing a subtree**: at most 20 matches, each with its path from the root.
+    #[serde(default)]
+    pub find: Option<TreeFind>,
+    /// **The `next` of a truncated answer**: continue after that node, with the same other parameters.
+    #[serde(default)]
+    pub after: Option<String>,
+}
+
+/// **What an `editor_patch` edit must find at its path**, checked before anything is written.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PatchExpect {
+    /// The view node's `id`.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The view node's `widget`.
+    #[serde(default)]
+    pub widget: Option<String>,
+}
+
+/// **One edit of `editor_patch`.**
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PatchEdit {
+    /// `set` (one scalar, keeping its kind), `replace` (one value of any shape), `add_item`, `remove_item`, `add_entry`, `set_entry`,
+    /// `remove_entry`, or `create` (a new file, only under `src/views/` or `src/words/`).
+    pub op: String,
+    /// **Where**: the walk's path (`root.children[2].class`, `words.title`, `rules['.chrome-chip'].fill`: a key with a `.` is bracket-quoted),
+    /// or `#<id>.<field>`, the view node whose `id` is that name. Not used by `create`.
+    #[serde(default)]
+    pub at: Option<String>,
+    /// The value `set` writes (a string, number, bool or null), or the value `replace`, `add_item`, `add_entry` and `set_entry` write as JSON.
+    #[serde(default)]
+    pub value: Option<Value>,
+    /// The item `remove_item` takes out.
+    #[serde(default)]
+    pub index: Option<usize>,
+    /// The key of the entry `add_entry`, `set_entry` or `remove_entry` names.
+    #[serde(default)]
+    pub key: Option<String>,
+    /// YAML: the item, the entry (`key: value`), the value, or the whole new file.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// What the view node at `at` must be: refused with nothing written when it is not.
+    #[serde(default)]
+    pub expect: Option<PatchExpect>,
+}
+
+/// **One file of a multi-file `editor_patch`.**
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PatchChange {
+    /// The chrome file, relative to `crates/bevy_dark_factory/`: `src/words/reload.yaml`.
+    pub file: String,
+    pub edits: Vec<PatchEdit>,
+    /// The file's revision as `editor_state` gave it.
+    #[serde(default)]
+    pub if_revision: Option<u64>,
+}
+
+/// **The parameters of `editor_patch`.**
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditorPatchParams {
+    /// One chrome file, with `edits`.
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub edits: Option<Vec<PatchEdit>>,
+    /// Several files, written all or none with one `patch_id` and one undo: a new label needs a words file and a view file.
+    #[serde(default)]
+    pub changes: Option<Vec<PatchChange>>,
+    /// Answer the verdict without writing.
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+    /// With `file`: the file's revision as `editor_state` gave it; refused when the file moved since.
+    #[serde(default)]
+    pub if_revision: Option<u64>,
+}
+
+/// **The parameters of `editor_undo`.**
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditorUndoParams {
+    /// The patch to undo; the newest when absent.
+    #[serde(default)]
+    pub patch_id: Option<u64>,
+    /// The revision of the patch's file as `editor_state` gave it; refused when the file moved since.
+    #[serde(default)]
+    pub if_revision: Option<u64>,
+}
+
+/// **The parameters of `editor_state`.**
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditorStateParams {
+    /// `widgets`, `verbs`, `sources`, `marks` or `words`: the registry's names with their argument names. Absent: the files' verdicts.
+    #[serde(default)]
+    pub list: Option<String>,
+    /// With `list`: only the names of this area (`reload`).
+    #[serde(default)]
+    pub area: Option<String>,
 }
 
 /// **How long the server waits between asking the editor whether the art reading has landed**, milliseconds.
@@ -747,6 +969,19 @@ impl Blueprint {
     /// **Whether this server serves `name`.**
     fn serves(&self, name: &str) -> bool {
         self.tool_router.get(name).is_some() && !self.hidden.iter().any(|h| h == name)
+    }
+
+    /// **Tell the editor a still or a snip was taken, for the open report's clock** (HC-14, #781). Only the `editor_dev` surface does:
+    /// the project agent's pictures are not a report's proof. A mark the editor cannot take (a release has no `editor/*` command) is
+    /// said on stderr and never fails the picture.
+    async fn mark_proof(&self) {
+        if !self.serves("editor_report_close") {
+            return;
+        }
+        let Some(token) = agent_token() else { return };
+        if let Err(e) = self.editor.call(CLOCK_MARK_COMMAND, json!({"token": token, "mark": "proof"})).await {
+            eprintln!("the report's clock was not told of the picture: {e}");
+        }
     }
 
     /// **The project's root, for a tool that names a file**, when the server was given one.
@@ -1717,6 +1952,7 @@ impl Blueprint {
         if let Err(e) = std::fs::write(&path, &bytes) {
             return Ok(refusal(&format!("{}: {e}", path.display())));
         }
+        self.mark_proof().await;
         let answer = json!({
             "path": path.to_string_lossy(),
             "source": source,
@@ -1800,6 +2036,7 @@ impl Blueprint {
         if let Err(e) = std::fs::write(&path, &crop.png) {
             return Ok(refusal(&format!("{}: {e}", path.display())));
         }
+        self.mark_proof().await;
         let answer = json!({
             "path": path.to_string_lossy(),
             "bytes": crop.png.len(),
@@ -1938,18 +2175,21 @@ impl Blueprint {
         })
     }
 
-    /// **`blueprint_feedback_list` -- the reports the person filed about Dark Factory itself.**
+    /// **`editor_reports` -- the reports the person filed about Dark Factory itself** (the `editor_dev` surface only).
     ///
     /// **A read of files the editor wrote**, in the per-user data folder, so it needs **no
     /// `--project`**: a report about the editor is not about the project that happened to be open
     /// when the mistake was noticed, and the Projects home — where no project is open — must be able
     /// to file one.
     #[tool(
-        name = "blueprint_feedback_list",
+        name = "editor_reports",
         description = "The reports the person filed about Dark Factory itself, newest first: each \
                        one's name, when it was taken, which screen and which project were up, \
                        the window's shape, each thing that was pointed at (a node of the \
-                       interface with its chain of roles and text, a dragged area, the whole \
+                       interface with its chain of roles and text, and, in `chrome`, what drew it \
+                       when a view did: the view, path, file and line, the classes and style sheet \
+                       rules with their lines, the word and the route an edit takes, with the SHA-256 \
+                       and revision of the view file in use; a dragged area, the whole \
                        screen, or a point in the map with its cell and the piece there), the \
                        relation between every two of them worked out from their rectangles \
                        (contains, overlaps, touches or apart, the overlap in square pixels, and \
@@ -1959,7 +2199,11 @@ impl Blueprint {
                        an image. It reads files the editor wrote, so it needs no editor running and \
                        changes nothing. Returns how many reports there are, how many are shown, and \
                        each .json file in the folder that is not a report or has no picture, with \
-                       the reason.",
+                       the reason. With id (a report's stem, the id in the message that handed it over) the \
+                       answer is that one report whether or not it is among the newest, and its picture comes \
+                       back as the image; an id the folder does not hold is refused. A report the editor timed carries its \
+                       clock: the marks (reported, delivered, first_write, applied, relaunched, proof, verdict) and wait_s, \
+                       work_s, look_s and apply_ms.",
         annotations(
             title = "List the reports the person filed about Dark Factory",
             read_only_hint = true,
@@ -1968,9 +2212,9 @@ impl Blueprint {
             open_world_hint = false
         )
     )]
-    async fn feedback_list(
+    async fn editor_reports(
         &self,
-        Parameters(p): Parameters<FeedbackListParams>,
+        Parameters(p): Parameters<EditorReportsParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let dir = match blueprint_model::user_dirs::feedback_dir() {
             Some(dir) => dir,
@@ -1980,10 +2224,10 @@ impl Blueprint {
                 ));
             }
         };
-        Ok(list_reports(&dir, p.limit))
+        Ok(list_reports(&dir, p.limit, p.id.as_deref(), true))
     }
 
-    /// **`blueprint_feedback_file_issue` -- file one capture as a GitHub issue** (#495).
+    /// **`editor_report_file_issue` -- file one capture as a GitHub issue** (#495; the `editor_dev` surface only).
     ///
     /// **The same body builder the editor's own filing uses** (`blueprint_model::feedback::issue`), so
     /// an agent that read a capture files it exactly as the editor would. It answers the body and the
@@ -1991,7 +2235,7 @@ impl Blueprint {
     /// (`report_issue`), because they need the checkout and the person's own hands on the settings.
     /// An agent that wants the issue opened hands this body to `gh` itself.
     #[tool(
-        name = "blueprint_feedback_file_issue",
+        name = "editor_report_file_issue",
         description = "Turn one report a person filed about the editor into the GitHub issue the \
                        loop reads: the seven sections in the order docs/loop/captures/ISSUE-FORMAT.md \
                        states them — the provenance read from the record, both pictures embedded on \
@@ -2008,7 +2252,7 @@ impl Blueprint {
             open_world_hint = false
         )
     )]
-    async fn feedback_file_issue(
+    async fn editor_report_file_issue(
         &self,
         Parameters(p): Parameters<FeedbackIssueParams>,
     ) -> Result<CallToolResult, ErrorData> {
@@ -2084,7 +2328,7 @@ impl Blueprint {
             ));
         };
         let dir = project.join(blueprint_model::feedback::PROJECT_DIR);
-        Ok(list_reports(&dir, p.limit))
+        Ok(list_reports(&dir, p.limit, None, false))
     }
 
     /// **`blueprint_style` -- the style of one place, as an agent should read it** (SG-02, #401).
@@ -2546,41 +2790,49 @@ impl Blueprint {
         }
     }
 
-    /// **`blueprint_ui_style_inspect` — the style inspector's answer, at a point** (the editor's `Cmd+Alt+I`).
+    /// **`editor_inspect` — every source of what the editor draws at a point or a node** (the editor's `Cmd+Alt+I`; the `editor_dev` surface only).
     ///
     /// **A read.** The editor's own chrome is styled by a style sheet (the checkout's `src/style/editor.yaml` and a theme's,
-    /// compiled into the binary: a person and a project never restyle the editor); this
-    /// names which rules made the node at a point look the way it does, so an agent changing the editor's look
-    /// edits the right line of the right file.
+    /// compiled into the binary: a person and a project never restyle the editor) and spawned from view files; this
+    /// names which rules made the node look the way it does and which view, file and line drew it, so an agent changing the
+    /// editor's look edits the right line of the right file.
     #[tool(
-        name = "blueprint_ui_style_inspect",
-        description = "Why the editor's own interface looks the way it does at a point: the topmost node with a \
-                       style class there, its classes and laid-out size, each style sheet rule that matches it in \
-                       cascade order (selector, layer, file, line, specificity, what it sets; the last rule that \
-                       sets a property wins it) and what they add up to. x and y are surface pixels, the \
-                       coordinates of blueprint_capture_still's picture; omit both for the editor's pointer. Edit \
-                       the named file at the named line to change the look: the editor applies the edit about a \
-                       second after the save. Refused, saying why, where no classed node is. The answer also \
-                       carries `art`, the art under the node's words: the picture behind the text block (grown by \
-                       one character height), read with the node hidden for a few frames, as relative luminance at \
-                       the 1st and 99th percentile (p1, p99), the mean and a texture figure, and a verdict \
-                       (legible at 4.5:1, strained at 3:1, otherwise lost) for the node's plate and ink laid over \
-                       the worse of p1 and p99. The node blinks while it is read and is not a press target then; \
-                       art: false answers the style alone and hides nothing. `art.state` is unavailable when the \
-                       editor draws no frames or the node draws no words.",
+        name = "editor_inspect",
+        description = "Why the editor's own interface looks the way it does at a point or at a node, and every source \
+                       of what is drawn there. x and y are surface pixels, the coordinates of \
+                       blueprint_capture_still's picture; ref is a node's ref from editor_tree; omit all three for \
+                       the editor's pointer. The topmost node with a style class there: its classes and laid-out \
+                       size, each style sheet rule that matches it in cascade order (selector, layer, file, line, \
+                       specificity, what it sets; the last rule that sets a property wins it) and what they add up \
+                       to. And what drew the pixel: `ref`, `rect` [x, y, width, height], `hand_built`, and, for a \
+                       node a view spawned or lies in, `view`, `path`, `id`, `widget`, `file` and `line`, the `word` \
+                       it draws with the words file's line, the `route` an edit takes (`file:line, about 1 s in \
+                       development mode`, or `Rust: build and relaunch` for a hand-built node) and `candidates`: \
+                       each place an edit could change it, as kind (view_node, rule, word, host_widget, \
+                       hand_built), file, line, `edit` {file, at, value_now} and `shared_by`, how many other nodes \
+                       the same edit changes. Edit the named file at the named line to change the look: the editor \
+                       applies the edit about a second after the save. A node with no class answers with its \
+                       nearest classed ancestor. Refused, saying why, where no node is. The answer also carries \
+                       `art`, the art under the node's words: the picture behind the text block (grown by one \
+                       character height), read with the node hidden for a few frames, as relative luminance at the \
+                       1st and 99th percentile (p1, p99), the mean and a texture figure, and a verdict (legible at \
+                       4.5:1, strained at 3:1, otherwise lost) for the node's plate and ink laid over the worse of \
+                       p1 and p99. The node blinks while it is read and is not a press target then; art: false \
+                       answers the style alone and hides nothing. `art.state` is unavailable when the editor draws \
+                       no frames or the node draws no words.",
         annotations(
-            title = "Inspect the editor's style at a point",
+            title = "Inspect what drew the editor's interface at a point",
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
             open_world_hint = false
         )
     )]
-    async fn ui_style_inspect(
+    async fn editor_inspect(
         &self,
         Parameters(p): Parameters<UiStyleInspectParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let mut answer = match self.editor.call("blueprint/ui_style_inspect", json!({"x": p.x, "y": p.y, "art": p.art})).await {
+        let mut answer = match self.editor.call(INSPECT_COMMAND, json!({"x": p.x, "y": p.y, "ref": p.node, "art": p.art})).await {
             Ok(v) => v,
             Err(e) => return Ok(refusal(&e)),
         };
@@ -2590,7 +2842,7 @@ impl Blueprint {
         while answer["art"]["state"] == "reading" && started.elapsed() < std::time::Duration::from_secs(ART_POLL_TIMEOUT_S) {
             let Some(job) = answer["art"]["job"].as_u64() else { break };
             tokio::time::sleep(std::time::Duration::from_millis(ART_POLL_MS)).await;
-            answer = match self.editor.call("blueprint/ui_style_inspect", json!({"job": job})).await {
+            answer = match self.editor.call(INSPECT_COMMAND, json!({"job": job})).await {
                 Ok(v) => v,
                 Err(e) => return Ok(refusal(&e)),
             };
@@ -2598,13 +2850,152 @@ impl Blueprint {
         Ok(CallToolResult::structured(answer))
     }
 
-    /// **`blueprint_relaunch_editor` — the editor development agent's relaunch** (the editor's `blueprint/relaunch_editor`).
+    /// **`editor_tree` — the editor's interface as a bounded tree of named nodes** (the editor's `editor/tree`; the `editor_dev` surface only; HC-10, #777).
+    ///
+    /// **A read.** One line per node by default (`ref  widget .classes  "text"  [x,y,w,h]  file:line`), cut by depth first, and the
+    /// last line says what it cut. `detailed` answers the full record of each node as structured content.
+    #[tool(
+        name = "editor_tree",
+        description = "The editor's own interface as a bounded tree of named nodes. By default one line per node: \
+                       ref, widget, .classes, \"text\", [x, y, width, height] in surface pixels (the coordinates of \
+                       blueprint_capture_still's picture) and file:line of the view node that spawned it; a node no \
+                       view spawned is `hand-built`. A ref is a name that survives edits: `<view>/<id>`, \
+                       `<view>/<id>[<key>]` for a node a `for` repeats, `<view>@<path>` for a node with no id, \
+                       `hand:<index>v<generation>`; a stale ref is refused with the instruction to read the tree \
+                       again. Scope with at most one of `view` (a view's id), `ref` (a node's ref) and `at` [x, y]; \
+                       none is the whole interface. Cut by depth first (`depth`, default 3): a cut node leaves one \
+                       line with its parent ref, how many children it has and the first three; a hand-built subtree \
+                       with no view in it is one line with its node count. Then cut by `max_nodes` (default 200, at \
+                       most 1000) and `max_chars` (default 20000, at most 45000: a client saves a result over \
+                       50,000 characters to a file, so a larger value is refused). The last line says `shown N of \
+                       M`, and a truncated answer's `next` continues it: pass it as `after` with the same other \
+                       parameters. `include`: `visible` (default) or `all`. `format`: `concise` (default) or \
+                       `detailed`, the full record {ref, view, path, id, widget, classes, marks, text {kind, key, \
+                       value}, rect, visible, file, line, children} of each node as structured content, with \
+                       `hand_built: true` on a node no view spawned. `find` {text, word, class, widget, file} lists at \
+                       most 20 matching nodes, each with its path from the root. Pass a ref to editor_inspect for \
+                       every source of what a node draws.",
+        annotations(
+            title = "Read the editor's interface as a tree",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn editor_tree(&self, Parameters(p): Parameters<TreeParams>) -> Result<CallToolResult, ErrorData> {
+        let params = json!({
+            "view": p.view, "ref": p.node, "at": p.at, "depth": p.depth, "max_chars": p.max_chars, "max_nodes": p.max_nodes,
+            "include": p.include, "format": p.format, "find": p.find, "after": p.after,
+        });
+        match self.editor.call(TREE_COMMAND, params).await {
+            // **A concise answer is the text and nothing else**: its lines are the answer, and a JSON envelope around them would cost
+            // the characters the budget counts.
+            Ok(v) if v["text"].is_string() => Ok(CallToolResult::success(vec![rmcp::model::ContentBlock::text(v["text"].as_str().unwrap_or_default().to_owned())])),
+            Ok(v) => Ok(CallToolResult::structured(v)),
+            Err(e) => Ok(refusal(&e)),
+        }
+    }
+
+    /// **`editor_patch` — checked edits of the editor's own chrome files** (the editor's `editor/patch`; the `editor_dev` surface only; HC-11, #778).
+    ///
+    /// **A write, checked first.** The editor makes each file's new text, reads it with that file kind's own reader and checks, and only then
+    /// writes; a refusal writes nothing and names the next call. The editor answers `pending` in the call, and this tool waits (up to
+    /// `PATCH_POLL_BUDGET_MS`) for the readers' verdict of the revision it wrote, so one call is one answer.
+    #[tool(
+        name = "editor_patch",
+        description = "Change the editor's own chrome files (style sheets in src/style, views in src/views, words in src/words, \
+                       defaults in src/defaults, relative to crates/bevy_dark_factory/) and see the editor change about a second \
+                       later. Each edit is `op` at `at`: set (one scalar, keeping its kind), replace (one value of any shape), \
+                       add_item, remove_item, add_entry, set_entry, remove_entry, or create (a new file under src/views/ or \
+                       src/words/ only). `at` is the walk's path as editor_inspect and editor_tree name it (`root.children[2].class`, \
+                       `words.title`); a key with a `.` is bracket-quoted (`rules['.chrome-chip'].fill`); `#<id>.<field>` is the view \
+                       node with that id, which an earlier add_item cannot shift. `expect` {id, widget} refuses the edit when the \
+                       node at `at` is another. Before a byte is written the whole new text is read by its file kind's own reader and \
+                       checks: a refusal answers {verdict: refused, written: false, kind, file, path, line, reason, candidates (at \
+                       most 5 nearest valid names), file_sha256, next}, and `next` says the call to make; kind is one of parse, \
+                       unknown_widget, unknown_prop, unknown_source, unknown_verb, unknown_word, literal_text, class_scope, \
+                       path_not_found, stale_expect, binary_file, compiled_source, needs_rust (a source, verb or widget that only \
+                       Rust can add: add it in the area's plugin, build with --features bevy_dark_factory/editor_dev, run \
+                       editor_relaunch, send the edit again). `changes` [{file, edits}] writes several files all or none with one \
+                       patch_id (a new label needs a words file and a view file); a byte-equal edit answers unchanged; dry_run \
+                       answers the verdict without writing. The answer is {patch_id, verdict: applied|unchanged|pending|refused, \
+                       file, line, files [{file, revision, outcome}], diff, drawn}: `applied` is the reader's verdict of the \
+                       revision written, and `pending` means no reader had decided it within 2 s (read editor_state). Undo with \
+                       editor_undo. Refused with `development mode reads no checkout` when the editor has no source checkout.",
+        annotations(
+            title = "Patch the editor's chrome files, checked before writing",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn editor_patch(&self, Parameters(p): Parameters<EditorPatchParams>) -> Result<CallToolResult, ErrorData> {
+        let params = json!({"file": p.file, "edits": p.edits, "changes": p.changes, "dry_run": p.dry_run, "if_revision": p.if_revision});
+        let params = drop_nulls(params);
+        match self.editor.call(PATCH_COMMAND, params).await {
+            Ok(answer) => settle(&self.editor, answer).await,
+            Err(e) => Ok(refusal(&e)),
+        }
+    }
+
+    /// **`editor_undo` — put a patch's files back** (the editor's `editor/undo`; the `editor_dev` surface only; HC-11, #778).
+    #[tool(
+        name = "editor_undo",
+        description = "Put the files of an editor_patch back as they were before it (the newest patch, or `patch_id`). Refused, \
+                       saying which path, when the value the patch wrote is no longer the value at that path (someone edited it \
+                       since: the guard is the value, not the whole file), or when `if_revision` is not the file's revision. The \
+                       journal is a file, so an undo survives editor_relaunch. A file a patch created is removed by hand, not by \
+                       undo. Answers {restored: file, files, undone, verdict} with the readers' verdict of the restored revision.",
+        annotations(
+            title = "Undo a patch of the editor's chrome files",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn editor_undo(&self, Parameters(p): Parameters<EditorUndoParams>) -> Result<CallToolResult, ErrorData> {
+        let params = drop_nulls(json!({"patch_id": p.patch_id, "if_revision": p.if_revision}));
+        match self.editor.call(UNDO_COMMAND, params).await {
+            Ok(answer) => settle(&self.editor, answer).await,
+            Err(e) => Ok(refusal(&e)),
+        }
+    }
+
+    /// **`editor_state` — what the editor made of each chrome file** (the editor's `editor/state`; the `editor_dev` surface only; HC-11, #778).
+    #[tool(
+        name = "editor_state",
+        description = "What the editor made of each chrome file it reads: {source (`checkout` or `compiled`), digest, files [{path, \
+                       revision, current_revision, outcome (applied|unchanged|refused), reason?, line?, at_ms}], relaunch \
+                       {binary_newer, binary_age_s}, open_report?}. A refused file keeps its last good content in use, and the \
+                       line is where its reader stopped. With `list` (widgets, verbs, sources, marks or words) the registry's names \
+                       with the argument names of a widget and the placeholders of a word, for one `area` when given: the names a \
+                       view or an editor_patch may use. A read.",
+        annotations(
+            title = "Read the editor's verdict on each chrome file",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn editor_state(&self, Parameters(p): Parameters<EditorStateParams>) -> Result<CallToolResult, ErrorData> {
+        match self.editor.call(STATE_COMMAND, drop_nulls(json!({"list": p.list, "area": p.area}))).await {
+            Ok(answer) => Ok(CallToolResult::structured(answer)),
+            Err(e) => Ok(refusal(&e)),
+        }
+    }
+
+    /// **`editor_relaunch` — the editor development agent's relaunch** (the editor's `editor/relaunch`; the `editor_dev` surface only).
     ///
     /// **The token is this server's own** (`DARK_FACTORY_AGENT_TOKEN`), so only the tab that started this server can ask, and the
     /// editor refuses any tab but an editor development one.
     #[tool(
-        name = "blueprint_relaunch_editor",
-        description = "Relaunch the editor on the build you just made. Call only after `cargo build -p bevy_dark_factory` \
+        name = "editor_relaunch",
+        description = "Relaunch the editor on the build you just made. Call only after \
+                       `cargo build -p bevy_dark_factory --features bevy_dark_factory/editor_dev` \
                        succeeded. Your process is killed and this session is restored in the new editor, where you continue \
                        by verifying with blueprint_capture_still. Refused, saying why, when there is no new build (`no new \
                        build: ...`), when this session has not been recorded yet, or from any agent but the editor's own \
@@ -2617,11 +3008,40 @@ impl Blueprint {
             open_world_hint = false
         )
     )]
-    async fn relaunch_editor(&self) -> Result<CallToolResult, ErrorData> {
+    async fn editor_relaunch(&self) -> Result<CallToolResult, ErrorData> {
         let Some(token) = agent_token() else {
             return Ok(refusal("this server was not started by an editor terminal tab (DARK_FACTORY_AGENT_TOKEN is not set), so it cannot ask for a relaunch"));
         };
-        match self.editor.call("blueprint/relaunch_editor", json!({"token": token})).await {
+        match self.editor.call(RELAUNCH_COMMAND, json!({"token": token})).await {
+            Ok(v) => Ok(CallToolResult::structured(v)),
+            Err(e) => Ok(refusal(&e)),
+        }
+    }
+
+    /// **`editor_report_close` — the person's verdict on a report** (the editor's `editor/report_close`; the `editor_dev` surface only).
+    ///
+    /// **The token is this server's own**, as `editor_relaunch`'s is.
+    #[tool(
+        name = "editor_report_close",
+        description = "Close a report the person filed about Dark Factory, once they have looked at your fix: id is the \
+                       report's stem (the id in the message that handed it over) and verdict is fixed or not_fixed, \
+                       what the person said. Adds the verdict to the report's clock and answers the clock: the marks \
+                       (reported, delivered, first_write, applied, relaunched, proof, verdict) and wait_s, work_s, \
+                       look_s and apply_ms. Refused, saying why, for a report that was not handed to an agent or \
+                       already has its verdict, and from any agent but the editor's own development agent.",
+        annotations(
+            title = "Close a report with the person's verdict",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn editor_report_close(&self, Parameters(p): Parameters<ReportCloseParams>) -> Result<CallToolResult, ErrorData> {
+        let Some(token) = agent_token() else {
+            return Ok(refusal("this server was not started by an editor terminal tab (DARK_FACTORY_AGENT_TOKEN is not set), so it cannot close a report"));
+        };
+        match self.editor.call(REPORT_CLOSE_COMMAND, json!({"token": token, "id": p.id, "verdict": p.verdict.word()})).await {
             Ok(v) => Ok(CallToolResult::structured(v)),
             Err(e) => Ok(refusal(&e)),
         }
@@ -2925,6 +3345,78 @@ impl Blueprint {
     }
 }
 
+/// **The request without its absent fields**: the editor's parameter structs refuse an unknown field, and a `null` is not an absent one.
+fn drop_nulls(params: Value) -> Value {
+    match params {
+        Value::Object(map) => Value::Object(map.into_iter().filter(|(_, v)| !v.is_null()).collect()),
+        other => other,
+    }
+}
+
+/// **The answer of `editor_patch` or `editor_undo` once the readers have decided it** (HC-11, #778).
+///
+/// A BRP handler is one system run and cannot wait for the frame that reads the file it wrote, so the editor answers `pending` with the
+/// revision of each file, and this polls `editor/state` (every [`PATCH_POLL_MS`], for up to [`PATCH_POLL_BUDGET_MS`]) for a verdict of that
+/// revision or a later one. Every verdict in: `applied`, `unchanged`, or `refused` (the file is written, did not read, and the editor
+/// keeps its last good content). Not every verdict in by then: still `pending`, naming the files nobody decided, so the agent reads
+/// `editor_state`. A refusal of the checks, before any write, passes through with nothing to wait for.
+async fn settle(editor: &Brp, mut answer: Value) -> Result<CallToolResult, ErrorData> {
+    if answer["verdict"] != "pending" {
+        let refused = answer["verdict"] == "refused";
+        return Ok(if refused { CallToolResult::structured_error(answer) } else { CallToolResult::structured(answer) });
+    }
+    let wanted: Vec<(String, u64)> = answer["files"]
+        .as_array()
+        .map(|files| files.iter().filter_map(|f| Some((f["file"].as_str()?.to_owned(), f["revision"].as_u64()?))).collect())
+        .unwrap_or_default();
+    let started = std::time::Instant::now();
+    let budget = std::time::Duration::from_millis(PATCH_POLL_BUDGET_MS);
+    let decided = loop {
+        let state = match editor.call(STATE_COMMAND, json!({})).await {
+            Ok(state) => state,
+            Err(e) => return Ok(refusal(&e)),
+        };
+        let found: Vec<Option<Value>> = wanted
+            .iter()
+            .map(|(file, revision)| state["files"].as_array().and_then(|files| files.iter().find(|e| e["path"] == *file && e["revision"].as_u64() >= Some(*revision)).cloned()))
+            .collect();
+        if found.iter().all(Option::is_some) || started.elapsed() >= budget {
+            break found;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(PATCH_POLL_MS)).await;
+    };
+    let waiting: Vec<&str> = wanted.iter().zip(&decided).filter(|(_, d)| d.is_none()).map(|((file, _), _)| file.as_str()).collect();
+    let mut outcomes = Vec::new();
+    for (entry, (file, revision)) in decided.iter().zip(&wanted) {
+        outcomes.push(match entry {
+            Some(e) => json!({"file": file, "revision": revision, "outcome": e["outcome"], "reason": e["reason"], "line": e["line"], "live_sha": e["live_sha"]}),
+            None => json!({"file": file, "revision": revision, "outcome": "pending"}),
+        });
+    }
+    let refused = outcomes.iter().find(|o| o["outcome"] == "refused").cloned();
+    let all_unchanged = outcomes.iter().all(|o| o["outcome"] == "unchanged");
+    answer["files"] = json!(outcomes);
+    if let Some(bad) = refused {
+        answer["verdict"] = json!("refused");
+        answer["kind"] = json!("parse");
+        answer["file"] = bad["file"].clone();
+        answer["line"] = bad["line"].clone();
+        answer["reason"] = bad["reason"].clone();
+        answer["next"] = json!("the file was written and the editor's reader refused it: the editor keeps the last good content in use. Fix the line named, or call editor_undo");
+        answer["drawn"] = json!(false);
+        return Ok(CallToolResult::structured_error(answer));
+    }
+    if waiting.is_empty() {
+        answer["verdict"] = json!(if all_unchanged { "unchanged" } else { "applied" });
+        answer["drawn"] = json!(true);
+    } else {
+        answer["waiting_on"] = json!(waiting);
+        answer["next"] = json!("no reader had decided that revision within the wait: read editor_state for its verdict");
+        answer["drawn"] = json!(false);
+    }
+    Ok(CallToolResult::structured(answer))
+}
+
 /// **A refusal, as a tool result an agent can read.**
 ///
 /// **`isError: true`, and the reason in both places** — the text content and the structured
@@ -3048,7 +3540,8 @@ impl rmcp::ServerHandler for Blueprint {
         let hello = json!({
             "token": agent_token(),
             "client": client,
-            "tools": self.tool_router.list_all().len(),
+            // **The tools the client is offered**, not every tool this build has: a hidden one (`--hide-tools`, or the surface's) is not offered.
+            "tools": self.tool_router.list_all().iter().filter(|tool| self.serves(tool.name.as_ref())).count(),
         });
         if let Err(e) = self.editor.call("blueprint/agent_hello", hello).await {
             eprintln!("dark_factory_mcp: could not tell the editor an agent connected: {e}");
@@ -3073,6 +3566,7 @@ impl rmcp::ServerHandler for Blueprint {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut project: Option<PathBuf> = None;
     let mut hidden: Vec<String> = Vec::new();
+    let mut surface = Surface::default();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -3085,6 +3579,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let given = args.next().unwrap_or_default();
                 hidden.extend(given.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned));
             }
+            // **Which kind of agent this server is for** (HC-06, #773): `project` (the default) serves no `editor_*` tool, `editor_dev`
+            // serves every tool. Any other word is refused, naming the two.
+            "--surface" => {
+                let word = args.next().unwrap_or_default();
+                match Surface::parse(&word) {
+                    Ok(chosen) => surface = chosen,
+                    Err(why) => {
+                        eprintln!("dark_factory_mcp: {why}");
+                        eprintln!("Try `--help`.");
+                        std::process::exit(2);
+                    }
+                }
+            }
             "--emit-docs" => {
                 // **The document is written to stdout, and the shell redirects it.** The server
                 // never writes a file in the project — it does not own the project directory —
@@ -3095,12 +3602,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--help" | "-h" => {
                 println!(
                     "dark_factory_mcp — the bevy_blueprint editor over the Model Context Protocol.\n\n\
-                     USAGE:\n    dark_factory_mcp [--project <dir>] [--hide-tools <a,b>]\n\n\
+                     USAGE:\n    dark_factory_mcp [--project <dir>] [--hide-tools <a,b>] [--surface project|editor_dev]\n\n\
                      --project <dir>   the project the editor is working on; the server refuses a \
                      change made while the editor has another one open. Without it the server \
                      follows whatever the editor has open, including none (the Projects home).\n\
                      --hide-tools <a,b> tool names that are not served at all, so an agent's tool list \
-                     does not hold them: a benchmark arm, not a permission.\n\n\
+                     does not hold them: a benchmark arm, not a permission.\n\
+                     --surface project|editor_dev  which tools are served (default project): every tool named \
+                     editor_* is hidden on project, and editor_dev serves every tool. The editor answers the \
+                     editor_* tools only when it was built with development mode.\n\n\
                      The editor's BRP endpoint comes from BEVY_BRP_PORT (default 15702), which is \
                      the same variable the editor reads."
                 );
@@ -3123,6 +3633,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         eprintln!("The tools are: {}.", known.join(", "));
         std::process::exit(2);
+    }
+    // **The surface hides what it does not serve**, after the explicit names are checked, so a `--hide-tools` name that is also an
+    // `editor_*` tool is still known and is hidden once.
+    for name in surface.hidden(&known) {
+        if !hidden.contains(&name) {
+            hidden.push(name);
+        }
     }
     let server = Blueprint::with_hidden(Brp::from_env(), project, hidden);
     // **The project is checked when a tool is called, not when the server starts.**

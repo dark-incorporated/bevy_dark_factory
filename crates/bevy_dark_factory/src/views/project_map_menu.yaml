@@ -1,0 +1,14 @@
+version: 1
+# A map card's context menu (HC-22, #789): an overlay of its own, so the page's panel holds no host widget for it. The cards are given it by
+# `project_page::give_the_menus`, and a row names its card through the context target the menu was opened for.
+root:
+  widget: project_page_menu
+  id: menu
+  mark: [project_page_map_menu]
+  children:
+    - {widget: menu_item, id: open, text: !Word project_page.menu_open, on_press: {verb: project_map_menu_open}}
+    - {widget: menu_item, id: rename, text: !Word project_page.menu_rename, on_press: {verb: project_map_menu_rename}}
+    - {widget: menu_item, id: settings, text: !Word project_page.menu_map_settings, on_press: {verb: project_map_menu_settings}}
+    - {widget: menu_item, id: source, when: project_map_menu_state.has_bashes, text: !Word project_page.menu_source, on_press: {verb: project_map_menu_source}}
+    - {widget: separator, id: rule}
+    - {widget: menu_item, id: delete, text: !Word project_page.delete, on_press: {verb: project_map_menu_delete}}

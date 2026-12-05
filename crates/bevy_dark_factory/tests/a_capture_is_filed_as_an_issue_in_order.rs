@@ -95,6 +95,7 @@ fn report() -> Report {
                 path: vec![PathStep { name: Some("terminal".to_owned()), role: None, control: None, text: None }],
             }),
             at: [5.0, 5.0],
+            chrome: None,
         }],
         relations: Vec::new(),
         note: "The edge is cut.".to_owned(),

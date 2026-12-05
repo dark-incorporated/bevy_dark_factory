@@ -11,6 +11,36 @@
 /// **The document, as the repository holds it.**
 const ON_DISK: &str = include_str!("../../../docs/mcp-tools.md");
 
+/// **The tools only the `editor_dev` surface serves** (HC-06, #773): the four aimed at the editor's own interface. Written out, not derived
+/// from the prefix, so a tool renamed or moved between surfaces fails here.
+const EDITOR_DEV_ONLY: [&str; 4] = [
+    "editor_inspect",
+    "editor_relaunch",
+    "editor_reports",
+    "editor_report_file_issue",
+];
+
+/// **What the default (`project`) surface serves**, in tools: every documented tool but the four above.
+const PROJECT_SURFACE_TOOLS: usize = 27;
+
+/// **What the `editor_dev` surface serves**, in tools: the default surface's and the four.
+const EDITOR_DEV_SURFACE_TOOLS: usize = PROJECT_SURFACE_TOOLS + EDITOR_DEV_ONLY.len();
+
+/// **The documented tools `surface` serves**, as the server itself decides it (`Surface::hidden`), not as a prefix typed here.
+fn documented_on(
+    surface: dark_factory_mcp::Surface,
+) -> Vec<&'static dark_factory_mcp::docs::ToolDoc> {
+    let all: Vec<String> = dark_factory_mcp::docs::TOOLS
+        .iter()
+        .map(|t| t.name.to_owned())
+        .collect();
+    let hidden = surface.hidden(&all);
+    dark_factory_mcp::docs::TOOLS
+        .iter()
+        .filter(|t| !hidden.iter().any(|h| h == t.name))
+        .collect()
+}
+
 #[test]
 fn the_tool_reference_is_current() {
     let rendered = dark_factory_mcp::docs::render();
@@ -67,10 +97,37 @@ fn every_tool_has_a_schema() {
 /// tools it has; the reference is asked the same way; and the two must agree.
 #[tokio::test]
 async fn the_reference_names_the_servers_own_tools() {
+    use dark_factory_mcp::Surface;
+
+    // **Each surface is asked of the server that serves it**: the default lists the 27 `blueprint_` tools, and `--surface editor_dev` adds
+    // the four `editor_` ones (HC-06, #773). The reference documents all 31, so each surface's list is compared with the part of it that
+    // surface serves.
+    for (surface, args, count) in [
+        (Surface::Project, &[][..], PROJECT_SURFACE_TOOLS),
+        (
+            Surface::EditorDev,
+            &["--surface", Surface::EDITOR_DEV_WORD][..],
+            EDITOR_DEV_SURFACE_TOOLS,
+        ),
+    ] {
+        let listed = list_tools(args);
+        let documented_tools = documented_on(surface);
+        assert_eq!(
+            documented_tools.len(),
+            count,
+            "the reference documents {count} tools for the `{surface:?}` surface"
+        );
+        compare_with_server(surface, &listed, &documented_tools);
+    }
+}
+
+/// **What `tools/list` answers from a server started with `args`**, over MCP on stdio.
+fn list_tools(args: &[&str]) -> serde_json::Value {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_dark_factory_mcp"))
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -137,17 +194,22 @@ async fn the_reference_names_the_servers_own_tools() {
     // reaped, and a test file that leaves one behind is a test file that leaks.
     let _ = child.kill();
     let _ = child.wait();
+    listed
+}
 
+/// **One surface's `tools/list` against the reference's part of it**: the same set, and each tool saying the same thing in both places.
+fn compare_with_server(
+    surface: dark_factory_mcp::Surface,
+    listed: &serde_json::Value,
+    documented_tools: &[&dark_factory_mcp::docs::ToolDoc],
+) {
     let server: Vec<String> = listed["result"]["tools"]
         .as_array()
         .expect("the tool list is an array")
         .iter()
         .map(|t| t["name"].as_str().unwrap_or_default().to_owned())
         .collect();
-    let documented: Vec<String> = dark_factory_mcp::docs::TOOLS
-        .iter()
-        .map(|t| t.name.to_owned())
-        .collect();
+    let documented: Vec<String> = documented_tools.iter().map(|t| t.name.to_owned()).collect();
     // **The same SET, and not the same order.** The server lists its tools in the order the
     // router holds them, which is alphabetical; the reference is in the order they are declared,
     // which is the order a reader wants. **The order is a presentation choice and the set is
@@ -159,7 +221,7 @@ async fn the_reference_names_the_servers_own_tools() {
     documented_sorted.sort();
     assert_eq!(
         server_sorted, documented_sorted,
-        "the reference documents {documented:?} and the server has {server:?}. The reference is \
+        "the reference documents {documented:?} for the `{surface:?}` surface and the server serves {server:?}. The reference is \
          generated from the server's declarations, and a hand-written copy of them is a second \
          vocabulary."
     );
@@ -170,7 +232,7 @@ async fn the_reference_names_the_servers_own_tools() {
     // values as harmless. **The description and the three hints are the contract**, so they are
     // compared one by one, against the server's own answer.
     let mut drift = Vec::new();
-    for doc in dark_factory_mcp::docs::TOOLS {
+    for doc in documented_tools {
         let Some(tool) = listed["result"]["tools"]
             .as_array()
             .and_then(|tools| tools.iter().find(|t| t["name"] == doc.name))
@@ -205,14 +267,47 @@ async fn the_reference_names_the_servers_own_tools() {
     );
 }
 
-/// **Every tool is prefixed, and the prefix is what keeps the namespaces apart.**
+/// **Every tool is prefixed, and the prefix is what keeps the namespaces apart.** The default surface's 27 tools are all `blueprint_`; the
+/// four only the `editor_dev` surface serves (the tools aimed at the editor's own interface) are all `editor_`, and they are these four.
 #[test]
 fn every_tool_is_prefixed() {
-    for tool in dark_factory_mcp::docs::TOOLS {
+    use dark_factory_mcp::{EDITOR_TOOL_PREFIX, Surface};
+
+    let project = documented_on(Surface::Project);
+    assert_eq!(
+        project.len(),
+        PROJECT_SURFACE_TOOLS,
+        "the default surface serves {PROJECT_SURFACE_TOOLS} documented tools"
+    );
+    for tool in &project {
         assert!(
             tool.name.starts_with("blueprint_"),
-            "the tool `{}` is not prefixed with `blueprint_`.",
+            "the default surface's tool `{}` is not prefixed with `blueprint_`.",
             tool.name
+        );
+    }
+    let editor_dev = documented_on(Surface::EditorDev);
+    assert_eq!(
+        editor_dev.len(),
+        EDITOR_DEV_SURFACE_TOOLS,
+        "the `editor_dev` surface serves {EDITOR_DEV_SURFACE_TOOLS} documented tools"
+    );
+    let mut added: Vec<&str> = editor_dev
+        .iter()
+        .filter(|t| !project.iter().any(|p| p.name == t.name))
+        .map(|t| t.name)
+        .collect();
+    added.sort_unstable();
+    let mut want = EDITOR_DEV_ONLY;
+    want.sort_unstable();
+    assert_eq!(
+        added, want,
+        "the `editor_dev` surface adds exactly the four editor tools"
+    );
+    for name in added {
+        assert!(
+            name.starts_with(EDITOR_TOOL_PREFIX),
+            "the `editor_dev` surface's tool `{name}` is not prefixed with `{EDITOR_TOOL_PREFIX}`."
         );
     }
 }
@@ -225,11 +320,49 @@ fn every_tool_is_prefixed() {
 /// fourteen. A count nobody checks is a count that is wrong once and stays wrong.
 #[test]
 fn the_tool_table_and_its_count_are_the_servers() {
+    use dark_factory_mcp::{EDITOR_TOOL_PREFIX, Surface};
+    use std::collections::BTreeSet;
+
+    // **The table describes both surfaces**: its `blueprint_` rows are the default surface's tools (what `tool_table_and_count` counts),
+    // and its `editor_` rows are the four only the `editor_dev` surface serves (HC-06, #773), each marked as such. Together they are every
+    // documented tool, once.
     let (rows, count_word) = dark_factory_mcp::docs::tool_table_and_count();
     assert_eq!(
         rows,
+        documented_on(Surface::Project).len(),
+        "the module doc lists {rows} `blueprint_` tools and the default surface serves {}",
+        documented_on(Surface::Project).len()
+    );
+    let table_prefix = format!("//! | `{EDITOR_TOOL_PREFIX}");
+    let editor_rows: Vec<&str> = include_str!("../src/main.rs")
+        .lines()
+        .filter(|line| line.starts_with(&table_prefix))
+        .collect();
+    let editor_named: BTreeSet<&str> = editor_rows
+        .iter()
+        .filter_map(|row| row.strip_prefix("//! | `")?.split('`').next())
+        .collect();
+    assert_eq!(
+        editor_named,
+        EDITOR_DEV_ONLY.into_iter().collect::<BTreeSet<&str>>(),
+        "the module doc's table names the four tools only the `editor_dev` surface serves, once each"
+    );
+    assert_eq!(
+        editor_rows.len(),
+        EDITOR_DEV_ONLY.len(),
+        "no `editor_` tool has two rows"
+    );
+    for row in &editor_rows {
+        assert!(
+            row.contains(&format!("the `{}` surface only", Surface::EDITOR_DEV_WORD)),
+            "an `editor_` row says which surface serves it: {row}"
+        );
+    }
+    assert_eq!(
+        rows + editor_rows.len(),
         dark_factory_mcp::docs::TOOLS.len(),
-        "the module doc lists {rows} tools and the reference lists {}",
+        "the module doc lists {} tools and the reference lists {}",
+        rows + editor_rows.len(),
         dark_factory_mcp::docs::TOOLS.len()
     );
     // **Every count word the sentence could use, past the set's own size.** The list stopped at
@@ -239,18 +372,53 @@ fn the_tool_table_and_its_count_are_the_servers() {
     // vocabulary gains the thirties up to thirty-nine, an addition, so the sentence can say the
     // thirty-two tools the editor's style inspector and relaunch bring it to.
     let words = [
-        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
-        "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
-        "twenty", "twenty-one", "twenty-two", "twenty-three", "twenty-four", "twenty-five",
-        "twenty-six", "twenty-seven", "twenty-eight", "twenty-nine", "thirty", "thirty-one",
-        "thirty-two", "thirty-three", "thirty-four", "thirty-five", "thirty-six", "thirty-seven",
-        "thirty-eight", "thirty-nine",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
+        "twenty-one",
+        "twenty-two",
+        "twenty-three",
+        "twenty-four",
+        "twenty-five",
+        "twenty-six",
+        "twenty-seven",
+        "twenty-eight",
+        "twenty-nine",
+        "thirty",
+        "thirty-one",
+        "thirty-two",
+        "thirty-three",
+        "thirty-four",
+        "thirty-five",
+        "thirty-six",
+        "thirty-seven",
+        "thirty-eight",
+        "thirty-nine",
     ];
     let said = words
         .iter()
         .position(|w| *w == count_word)
         .map(|i| i + 1)
-        .unwrap_or_else(|| panic!("the sentence counts the tools as `{count_word}`, which is not a number"));
+        .unwrap_or_else(|| {
+            panic!("the sentence counts the tools as `{count_word}`, which is not a number")
+        });
     assert_eq!(
         said,
         dark_factory_mcp::docs::TOOLS.len(),
@@ -276,10 +444,26 @@ fn every_document_states_the_servers_tool_count() {
     // its crate table row and its summary table row, and the editor's README (#589).
     let places: [(&str, &str, &str); 5] = [
         (include_str!("../README.md"), "There are ", " tools"),
-        (include_str!("../../../docs/PROJECT.md"), "### What an agent sees\n\n- **", " tools**, `blueprint_`"),
-        (include_str!("../../../docs/PROJECT.md"), "The MCP server: ", " tools over stdio"),
-        (include_str!("../../../docs/PROJECT.md"), "| MCP tools | ", " |"),
-        (include_str!("../../bevy_dark_factory/README.md"), "turns that into ", " typed tools"),
+        (
+            include_str!("../../../docs/PROJECT.md"),
+            "### What an agent sees\n\n- **",
+            " tools**, `blueprint_`",
+        ),
+        (
+            include_str!("../../../docs/PROJECT.md"),
+            "The MCP server: ",
+            " tools over stdio",
+        ),
+        (
+            include_str!("../../../docs/PROJECT.md"),
+            "| MCP tools | ",
+            " |",
+        ),
+        (
+            include_str!("../../bevy_dark_factory/README.md"),
+            "turns that into ",
+            " typed tools",
+        ),
     ];
     for (text, lead, suffix) in places {
         assert_eq!(
@@ -294,8 +478,14 @@ fn every_document_states_the_servers_tool_count() {
 /// **The number the first `{lead}<n>{suffix}` in `text` names**, or `None` when it spells none.
 fn count_after(text: &str, lead: &str, suffix: &str) -> Option<usize> {
     let at = text.find(lead)? + lead.len();
-    let digits: String = text[at..].chars().take_while(char::is_ascii_digit).collect();
-    text[at + digits.len()..].starts_with(suffix).then(|| digits.parse().ok()).flatten()
+    let digits: String = text[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    text[at + digits.len()..]
+        .starts_with(suffix)
+        .then(|| digits.parse().ok())
+        .flatten()
 }
 
 /// **The reference names the folders the server actually writes**, not a copy of them (#562).
@@ -315,7 +505,9 @@ fn the_reference_names_the_folders_the_server_writes() {
     // **Under a project**: the capture folder is that project's `target/loop/captures`.
     let project = std::path::Path::new("/tmp/a-project");
     let folders = dark_factory_mcp::docs::written_folders(Some(project));
-    let captures = folders.captures.expect("a project's capture folder resolves");
+    let captures = folders
+        .captures
+        .expect("a project's capture folder resolves");
     assert_eq!(captures, project.join("target/loop/captures"));
     let tail = captures.strip_prefix(project).expect("under the project");
     let tail = tail.to_string_lossy().replace('\\', "/");
@@ -326,7 +518,10 @@ fn the_reference_names_the_folders_the_server_writes() {
     // **With no project**: the person's data folder's `captures`.
     let user = dark_factory_mcp::docs::written_folders(None);
     if let Some(captures) = user.captures {
-        let leaf = captures.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let leaf = captures
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         assert!(
             rendered.contains(&format!("`{leaf}/`")),
             "the reference does not name the no-project capture folder `{leaf}/` that `capture_dir` returns"
@@ -334,7 +529,10 @@ fn the_reference_names_the_folders_the_server_writes() {
     }
     // **A filed report**: always the person's data folder's `feedback`.
     if let Some(feedback) = folders.feedback {
-        let leaf = feedback.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let leaf = feedback
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         assert!(
             rendered.contains(&format!("`{leaf}/`")),
             "the reference does not name the feedback folder `{leaf}/` that `feedback_dir` returns"
@@ -343,10 +541,16 @@ fn the_reference_names_the_folders_the_server_writes() {
     // **And the constants the sentence interpolates are the folders' own leaves**, so a rename in `user_dirs`
     // is caught here and not by a person reading a stale sentence.
     if let Some(captures) = dark_factory_mcp::docs::written_folders(None).captures {
-        assert_eq!(captures.file_name().unwrap_or_default(), dark_factory_mcp::docs::CAPTURES_IN_USER_DIR);
+        assert_eq!(
+            captures.file_name().unwrap_or_default(),
+            dark_factory_mcp::docs::CAPTURES_IN_USER_DIR
+        );
     }
     if let Some(feedback) = dark_factory_mcp::docs::written_folders(None).feedback {
-        assert_eq!(feedback.file_name().unwrap_or_default(), dark_factory_mcp::docs::FEEDBACK_IN_USER_DIR);
+        assert_eq!(
+            feedback.file_name().unwrap_or_default(),
+            dark_factory_mcp::docs::FEEDBACK_IN_USER_DIR
+        );
     }
 }
 
@@ -360,15 +564,24 @@ fn the_reference_names_the_folders_the_server_writes() {
 fn the_readme_table_names_every_tool() {
     use std::collections::BTreeSet;
 
+    use dark_factory_mcp::{EDITOR_TOOL_PREFIX, Surface};
+
     let readme = include_str!("../README.md");
-    let declared: BTreeSet<String> = dark_factory_mcp::docs::TOOLS.iter().map(|t| t.name.to_owned()).collect();
+    let declared: BTreeSet<String> = dark_factory_mcp::docs::TOOLS
+        .iter()
+        .map(|t| t.name.to_owned())
+        .collect();
 
     // **The tool table, and no other.** The README has more than one two-column table (the flags one
     // names `blueprint_list_rules` in prose), so the group table is found by its own header.
     const HEADER: &str = "| group | tools |";
-    let start = readme.find(HEADER).expect("the README has a `| group | tools |` table");
+    let start = readme
+        .find(HEADER)
+        .expect("the README has a `| group | tools |` table");
     let body = &readme[start + HEADER.len()..];
-    let end = body.find("\n\n").expect("the tool table ends at a blank line");
+    let end = body
+        .find("\n\n")
+        .expect("the tool table ends at a blank line");
     let mut named: BTreeSet<String> = BTreeSet::new();
     for line in body[..end].lines() {
         let line = line.trim();
@@ -379,10 +592,22 @@ fn the_readme_table_names_every_tool() {
         if cells.len() != 2 {
             continue;
         }
-        for tool in cells[1].split(',') {
-            let tool = tool.trim().trim_matches('`');
-            if tool.starts_with("blueprint_") {
-                assert!(named.insert(tool.to_owned()), "the README's tool table names `{tool}` twice");
+        // **Every tool a row names, in backticks**: a `blueprint_` tool, or an `editor_` one (HC-06, #773), which a row names beside the
+        // surface that serves it (`editor_dev` is that surface's word, not a tool). A row naming an `editor_` tool says so.
+        for tool in cells[1].split('`').skip(1).step_by(2) {
+            if tool.starts_with("blueprint_")
+                || (tool.starts_with(EDITOR_TOOL_PREFIX) && tool != Surface::EDITOR_DEV_WORD)
+            {
+                assert!(
+                    named.insert(tool.to_owned()),
+                    "the README's tool table names `{tool}` twice"
+                );
+                if tool.starts_with(EDITOR_TOOL_PREFIX) {
+                    assert!(
+                        line.contains(Surface::EDITOR_DEV_WORD),
+                        "the README's row for `{tool}` does not say the `editor_dev` surface serves it: {line}"
+                    );
+                }
             }
         }
     }
@@ -393,11 +618,20 @@ fn the_readme_table_names_every_tool() {
         "**the MCP README's group table omits {missing:?}**: every tool the server declares needs a group \
          row, or a person reading the table never learns it exists"
     );
-    assert!(extra.is_empty(), "the README's table names {extra:?}, which the server does not declare");
+    assert!(
+        extra.is_empty(),
+        "the README's table names {extra:?}, which the server does not declare"
+    );
 
     // **And the sentence above the table states the table's own length.**
-    let at = readme.find("There are ").expect("the README states a tool count") + "There are ".len();
-    let digits: String = readme[at..].chars().take_while(char::is_ascii_digit).collect();
+    let at = readme
+        .find("There are ")
+        .expect("the README states a tool count")
+        + "There are ".len();
+    let digits: String = readme[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
     let said: usize = digits.parse().expect("the sentence states a number");
     assert_eq!(
         said,

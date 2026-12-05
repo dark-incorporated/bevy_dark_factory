@@ -161,10 +161,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("problems_view.rs", 10),
     // HC-35
     ("profile.rs", 8),
-    // HC-22
-    ("project_config.rs", 21),
-    // HC-22
-    ("project_page.rs", 60),
     // HC-36
     ("report.rs", 18),
     // HC-36
@@ -176,7 +172,8 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-27
     ("session.rs", 7),
     // HC-29
-    ("settings_screen.rs", 34),
+    // HC-29: 35 since HC-06 added the development-only editor_source row (#773); that row converts with the screen.
+    ("settings_screen.rs", 35),
     // HC-27
     ("shell_rails.rs", 2),
     // HC-27

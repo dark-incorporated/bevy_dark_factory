@@ -223,32 +223,126 @@ pub const TOOLS: &[ToolDoc] = &[
         idempotent: true,
     },
     ToolDoc {
-        name: "blueprint_ui_style_inspect",
-        description: "Why the editor's own interface looks the way it does at a point: the topmost node with a \
-                      style class there, its classes and laid-out size, each style sheet rule that matches it in \
-                      cascade order (selector, layer, file, line, specificity, what it sets; the last rule that \
-                      sets a property wins it) and what they add up to. x and y are surface pixels, the \
-                      coordinates of blueprint_capture_still's picture; omit both for the editor's pointer. Edit \
-                      the named file at the named line to change the look: the editor applies the edit about a \
-                      second after the save. Refused, saying why, where no classed node is. The answer also \
-                      carries `art`, the art under the node's words: the picture behind the text block (grown by \
-                      one character height), read with the node hidden for a few frames, as relative luminance at \
-                      the 1st and 99th percentile (p1, p99), the mean and a texture figure, and a verdict \
-                      (legible at 4.5:1, strained at 3:1, otherwise lost) for the node's plate and ink laid over \
-                      the worse of p1 and p99. The node blinks while it is read and is not a press target then; \
-                      art: false answers the style alone and hides nothing. `art.state` is unavailable when the \
-                      editor draws no frames or the node draws no words.",
+        name: "editor_inspect",
+        description: "Why the editor's own interface looks the way it does at a point or at a node, and every source \
+                      of what is drawn there. x and y are surface pixels, the coordinates of \
+                      blueprint_capture_still's picture; ref is a node's ref from editor_tree; omit all three for \
+                      the editor's pointer. The topmost node with a style class there: its classes and laid-out \
+                      size, each style sheet rule that matches it in cascade order (selector, layer, file, line, \
+                      specificity, what it sets; the last rule that sets a property wins it) and what they add up \
+                      to. And what drew the pixel: `ref`, `rect` [x, y, width, height], `hand_built`, and, for a \
+                      node a view spawned or lies in, `view`, `path`, `id`, `widget`, `file` and `line`, the `word` \
+                      it draws with the words file's line, the `route` an edit takes (`file:line, about 1 s in \
+                      development mode`, or `Rust: build and relaunch` for a hand-built node) and `candidates`: \
+                      each place an edit could change it, as kind (view_node, rule, word, host_widget, \
+                      hand_built), file, line, `edit` {file, at, value_now} and `shared_by`, how many other nodes \
+                      the same edit changes. Edit the named file at the named line to change the look: the editor \
+                      applies the edit about a second after the save. A node with no class answers with its \
+                      nearest classed ancestor. Refused, saying why, where no node is. The answer also carries \
+                      `art`, the art under the node's words: the picture behind the text block (grown by one \
+                      character height), read with the node hidden for a few frames, as relative luminance at the \
+                      1st and 99th percentile (p1, p99), the mean and a texture figure, and a verdict (legible at \
+                      4.5:1, strained at 3:1, otherwise lost) for the node's plate and ink laid over the worse of \
+                      p1 and p99. The node blinks while it is read and is not a press target then; art: false \
+                      answers the style alone and hides nothing. `art.state` is unavailable when the editor draws \
+                      no frames or the node draws no words.",
         read_only: true,
         destructive: false,
         idempotent: true,
     },
     ToolDoc {
-        name: "blueprint_relaunch_editor",
-        description: "Relaunch the editor on the build you just made. Call only after `cargo build -p bevy_dark_factory` \
+        name: "editor_tree",
+        description: "The editor's own interface as a bounded tree of named nodes. By default one line per node: \
+                      ref, widget, .classes, \"text\", [x, y, width, height] in surface pixels (the coordinates of \
+                      blueprint_capture_still's picture) and file:line of the view node that spawned it; a node no \
+                      view spawned is `hand-built`. A ref is a name that survives edits: `<view>/<id>`, \
+                      `<view>/<id>[<key>]` for a node a `for` repeats, `<view>@<path>` for a node with no id, \
+                      `hand:<index>v<generation>`; a stale ref is refused with the instruction to read the tree \
+                      again. Scope with at most one of `view` (a view's id), `ref` (a node's ref) and `at` [x, y]; \
+                      none is the whole interface. Cut by depth first (`depth`, default 3): a cut node leaves one \
+                      line with its parent ref, how many children it has and the first three; a hand-built subtree \
+                      with no view in it is one line with its node count. Then cut by `max_nodes` (default 200, at \
+                      most 1000) and `max_chars` (default 20000, at most 45000: a client saves a result over \
+                      50,000 characters to a file, so a larger value is refused). The last line says `shown N of \
+                      M`, and a truncated answer's `next` continues it: pass it as `after` with the same other \
+                      parameters. `include`: `visible` (default) or `all`. `format`: `concise` (default) or \
+                      `detailed`, the full record {ref, view, path, id, widget, classes, marks, text {kind, key, \
+                      value}, rect, visible, file, line, children} of each node as structured content, with \
+                      `hand_built: true` on a node no view spawned. `find` {text, word, class, widget, file} lists at \
+                      most 20 matching nodes, each with its path from the root. Pass a ref to editor_inspect for \
+                      every source of what a node draws.",
+        read_only: true,
+        destructive: false,
+        idempotent: true,
+    },
+    ToolDoc {
+        name: "editor_patch",
+        description: "Change the editor's own chrome files (style sheets in src/style, views in src/views, words in src/words, \
+                       defaults in src/defaults, relative to crates/bevy_dark_factory/) and see the editor change about a second \
+                       later. Each edit is `op` at `at`: set (one scalar, keeping its kind), replace (one value of any shape), \
+                       add_item, remove_item, add_entry, set_entry, remove_entry, or create (a new file under src/views/ or \
+                       src/words/ only). `at` is the walk's path as editor_inspect and editor_tree name it (`root.children[2].class`, \
+                       `words.title`); a key with a `.` is bracket-quoted (`rules['.chrome-chip'].fill`); `#<id>.<field>` is the view \
+                       node with that id, which an earlier add_item cannot shift. `expect` {id, widget} refuses the edit when the \
+                       node at `at` is another. Before a byte is written the whole new text is read by its file kind's own reader and \
+                       checks: a refusal answers {verdict: refused, written: false, kind, file, path, line, reason, candidates (at \
+                       most 5 nearest valid names), file_sha256, next}, and `next` says the call to make; kind is one of parse, \
+                       unknown_widget, unknown_prop, unknown_source, unknown_verb, unknown_word, literal_text, class_scope, \
+                       path_not_found, stale_expect, binary_file, compiled_source, needs_rust (a source, verb or widget that only \
+                       Rust can add: add it in the area's plugin, build with --features bevy_dark_factory/editor_dev, run \
+                       editor_relaunch, send the edit again). `changes` [{file, edits}] writes several files all or none with one \
+                       patch_id (a new label needs a words file and a view file); a byte-equal edit answers unchanged; dry_run \
+                       answers the verdict without writing. The answer is {patch_id, verdict: applied|unchanged|pending|refused, \
+                       file, line, files [{file, revision, outcome}], diff, drawn}: `applied` is the reader's verdict of the \
+                       revision written, and `pending` means no reader had decided it within 2 s (read editor_state). Undo with \
+                       editor_undo. Refused with `development mode reads no checkout` when the editor has no source checkout.",
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+    },
+    ToolDoc {
+        name: "editor_undo",
+        description: "Put the files of an editor_patch back as they were before it (the newest patch, or `patch_id`). Refused, \
+                       saying which path, when the value the patch wrote is no longer the value at that path (someone edited it \
+                       since: the guard is the value, not the whole file), or when `if_revision` is not the file's revision. The \
+                       journal is a file, so an undo survives editor_relaunch. A file a patch created is removed by hand, not by \
+                       undo. Answers {restored: file, files, undone, verdict} with the readers' verdict of the restored revision.",
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+    },
+    ToolDoc {
+        name: "editor_state",
+        description: "What the editor made of each chrome file it reads: {source (`checkout` or `compiled`), digest, files [{path, \
+                       revision, current_revision, outcome (applied|unchanged|refused), reason?, line?, at_ms}], relaunch \
+                       {binary_newer, binary_age_s}, open_report?}. A refused file keeps its last good content in use, and the \
+                       line is where its reader stopped. With `list` (widgets, verbs, sources, marks or words) the registry's names \
+                       with the argument names of a widget and the placeholders of a word, for one `area` when given: the names a \
+                       view or an editor_patch may use. A read.",
+        read_only: true,
+        destructive: false,
+        idempotent: true,
+    },
+    ToolDoc {
+        name: "editor_relaunch",
+        description: "Relaunch the editor on the build you just made. Call only after \
+                      `cargo build -p bevy_dark_factory --features bevy_dark_factory/editor_dev` \
                       succeeded. Your process is killed and this session is restored in the new editor, where you continue \
                       by verifying with blueprint_capture_still. Refused, saying why, when there is no new build (`no new \
                       build: ...`), when this session has not been recorded yet, or from any agent but the editor's own \
                       development agent.",
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+    },
+    ToolDoc {
+        name: "editor_report_close",
+        description: "Close a report the person filed about Dark Factory, once they have looked at your fix: id is the \
+                      report's stem (the id in the message that handed it over) and verdict is fixed or not_fixed, \
+                      what the person said. Adds the verdict to the report's clock and answers the clock: the marks \
+                      (reported, delivered, first_write, applied, relaunched, proof, verdict) and wait_s, work_s, \
+                      look_s and apply_ms. Refused, saying why, for a report that was not handed to an agent or \
+                      already has its verdict, and from any agent but the editor's own development agent.",
         read_only: false,
         destructive: false,
         idempotent: false,
@@ -501,11 +595,14 @@ pub const TOOLS: &[ToolDoc] = &[
         idempotent: false,
     },
     ToolDoc {
-        name: "blueprint_feedback_list",
+        name: "editor_reports",
         description: "The reports the person filed about Dark Factory itself, newest first: each \
                       one's name, when it was taken, which screen and which project were up, \
                       the window's shape, each thing that was pointed at (a node of the \
-                      interface with its chain of roles and text, a dragged area, the whole \
+                      interface with its chain of roles and text, and, in `chrome`, what drew it \
+                      when a view did: the view, path, file and line, the classes and style sheet \
+                      rules with their lines, the word and the route an edit takes, with the SHA-256 \
+                      and revision of the view file in use; a dragged area, the whole \
                       screen, or a point in the map with its cell and the piece there), the \
                       relation between every two of them worked out from their rectangles \
                       (contains, overlaps, touches or apart, the overlap in square pixels, and \
@@ -515,13 +612,17 @@ pub const TOOLS: &[ToolDoc] = &[
                       an image. It reads files the editor wrote, so it needs no editor running and \
                       changes nothing. Returns how many reports there are, how many are shown, and \
                       each .json file in the folder that is not a report or has no picture, with \
-                      the reason.",
+                      the reason. With id (a report's stem, the id in the message that handed it over) the \
+                      answer is that one report whether or not it is among the newest, and its picture comes \
+                      back as the image; an id the folder does not hold is refused. A report the editor timed carries its \
+                      clock: the marks (reported, delivered, first_write, applied, relaunched, proof, verdict) and wait_s, \
+                      work_s, look_s and apply_ms.",
         read_only: true,
         destructive: false,
         idempotent: true,
     },
     ToolDoc {
-        name: "blueprint_feedback_file_issue",
+        name: "editor_report_file_issue",
         description: "Turn one report a person filed about the editor into the GitHub issue the loop \
                       reads: the seven sections in the order docs/loop/captures/ISSUE-FORMAT.md states \
                       them — the provenance read from the record, both pictures embedded on the \
@@ -1032,11 +1133,12 @@ pub fn schemas() -> Value {
                 }}
             }
         },
-        "blueprint_feedback_list": {
+        "editor_reports": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "How many reports to list, newest first. The default is 5."}
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "How many reports to list, newest first. The default is 5."},
+                "id": {"type": "string", "description": "One report, by its id: the stem the message that handed it over names (feedback-1794921159460). Without it, the newest `limit` reports."}
             }
         },
         "blueprint_project_feedback_list": {
@@ -1115,10 +1217,10 @@ pub fn schemas() -> Value {
         map.insert("blueprint_style_propose".to_owned(), style_propose_schema());
         // **`blueprint_volume_report`** (#473), the same reason: the literal above is at the recursion
         // limit, and one more entry pushes it over.
-        // **`blueprint_feedback_file_issue`** (#495), the same reason: one more entry in the literal
+        // **`editor_report_file_issue`** (#495), the same reason: one more entry in the literal
         // above pushes it over the recursion limit.
         map.insert(
-            "blueprint_feedback_file_issue".to_owned(),
+            "editor_report_file_issue".to_owned(),
             serde_json::json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -1139,22 +1241,112 @@ pub fn schemas() -> Value {
                 }
             }),
         );
-        // **The editor's own two tools** (the live style sheet), the same reason: the literal above is at the recursion limit.
+        // **The editor's own tools** (the live style sheet and the interface tree), the same reason: the literal above is at the recursion limit.
         map.insert(
-            "blueprint_ui_style_inspect".to_owned(),
+            "editor_inspect".to_owned(),
             serde_json::json!({
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "x": {"type": ["number", "null"], "description": "Surface pixels from the window's left edge. Omit both x and y for the editor's pointer."},
+                    "x": {"type": ["number", "null"], "description": "Surface pixels from the window's left edge. Omit x, y and ref for the editor's pointer."},
                     "y": {"type": ["number", "null"], "description": "Surface pixels from the window's top edge."},
+                    "ref": {"type": ["string", "null"], "description": "A node's ref from editor_tree (`reload/list`, `reload@root.children[1]`, `hand:12v3`), in place of a point."},
                     "art": {"type": ["boolean", "null"], "default": true, "description": "Read the art under the node's words (the node is hidden for a few frames). false answers the style alone and hides nothing."}
                 }
             }),
         );
         map.insert(
-            "blueprint_relaunch_editor".to_owned(),
+            "editor_tree".to_owned(),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "view": {"type": ["string", "null"], "description": "A view's id (`reload`): the nodes that view spawned. At most one of view, ref and at."},
+                    "ref": {"type": ["string", "null"], "description": "A node's ref from an earlier answer: its subtree."},
+                    "at": {"type": ["array", "null"], "minItems": 2, "maxItems": 2, "items": {"type": "number"}, "description": "A point [x, y] in surface pixels (blueprint_capture_still's picture): the topmost node there and its subtree."},
+                    "depth": {"type": ["integer", "null"], "default": 3, "minimum": 0, "maximum": 64, "description": "Levels below the scope root to list."},
+                    "max_chars": {"type": ["integer", "null"], "default": 20000, "minimum": 1000, "maximum": 45000, "description": "The most characters the answer holds. Above 45000 is refused: a client saves a result over 50,000 characters to a file."},
+                    "max_nodes": {"type": ["integer", "null"], "default": 200, "minimum": 1, "maximum": 1000, "description": "The most nodes the answer lists."},
+                    "include": {"type": ["string", "null"], "enum": ["visible", "all", null], "default": "visible", "description": "Whether hidden nodes are listed."},
+                    "format": {"type": ["string", "null"], "enum": ["concise", "detailed", null], "default": "concise", "description": "concise: one line per node; detailed: the full record of each node as structured content."},
+                    "find": {"type": ["object", "null"], "additionalProperties": false, "properties": {
+                        "text": {"type": ["string", "null"], "description": "A substring of the node's text, ignoring case."},
+                        "word": {"type": ["string", "null"], "description": "A word's full name (`reload.title`), or a part of it."},
+                        "class": {"type": ["string", "null"], "description": "A style class the node has."},
+                        "widget": {"type": ["string", "null"], "description": "A registered widget's name."},
+                        "file": {"type": ["string", "null"], "description": "A part of the view file's path."}
+                    }, "description": "Look for nodes instead of listing a subtree: every field given must match; at most 20 matches, each with its path from the root."},
+                    "after": {"type": ["string", "null"], "description": "The next of a truncated answer: continue after that node, with the same other parameters."}
+                }
+            }),
+        );
+        map.insert(
+            "editor_patch".to_owned(),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "file": {"type": ["string", "null"], "description": "One chrome file, relative to crates/bevy_dark_factory/: `src/words/reload.yaml`. With `edits`."},
+                    "edits": {"type": ["array", "null"], "items": {"$ref": "#/$defs/edit"}, "description": "The file's edits, applied in order to one text that is checked as a whole."},
+                    "changes": {"type": ["array", "null"], "items": {"type": "object", "additionalProperties": false, "required": ["file", "edits"], "properties": {
+                        "file": {"type": "string", "description": "A chrome file."},
+                        "edits": {"type": "array", "items": {"$ref": "#/$defs/edit"}},
+                        "if_revision": {"type": ["integer", "null"], "minimum": 0, "description": "The file's revision as editor_state gave it."}
+                    }}, "description": "Several files, written all or none with one patch_id and one undo. Instead of file and edits."},
+                    "dry_run": {"type": ["boolean", "null"], "default": false, "description": "Answer the verdict without writing."},
+                    "if_revision": {"type": ["integer", "null"], "minimum": 0, "description": "With file: the file's revision as editor_state gave it; refused when the file moved since."}
+                },
+                "$defs": {"edit": {"type": "object", "additionalProperties": false, "required": ["op"], "properties": {
+                    "op": {"type": "string", "enum": ["set", "replace", "add_item", "remove_item", "add_entry", "set_entry", "remove_entry", "create"]},
+                    "at": {"type": ["string", "null"], "description": "The walk's path (`root.children[2].class`, `words.title`, `rules['.chrome-chip'].fill`), or `#<id>.<field>`. Not used by create."},
+                    "value": {"description": "The value set writes, or the JSON of the value replace, add_item, add_entry and set_entry write."},
+                    "index": {"type": ["integer", "null"], "minimum": 0, "description": "The item remove_item takes out."},
+                    "key": {"type": ["string", "null"], "description": "The key of the entry add_entry, set_entry or remove_entry names."},
+                    "text": {"type": ["string", "null"], "description": "YAML: the item, the entry (`key: value`), the value, or the whole new file."},
+                    "expect": {"type": ["object", "null"], "additionalProperties": false, "properties": {
+                        "id": {"type": ["string", "null"]},
+                        "widget": {"type": ["string", "null"]}
+                    }, "description": "What the view node at `at` must be."}
+                }}}
+            }),
+        );
+        map.insert(
+            "editor_undo".to_owned(),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "patch_id": {"type": ["integer", "null"], "minimum": 1, "description": "The patch to undo; the newest when absent."},
+                    "if_revision": {"type": ["integer", "null"], "minimum": 0, "description": "The patch's file revision as editor_state gave it; refused when the file moved since."}
+                }
+            }),
+        );
+        map.insert(
+            "editor_state".to_owned(),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "list": {"type": ["string", "null"], "enum": ["widgets", "verbs", "sources", "marks", "words", null], "description": "The registry's names with their argument names. Absent: the files' verdicts."},
+                    "area": {"type": ["string", "null"], "description": "With list: only the names of this area (`reload`)."}
+                }
+            }),
+        );
+        map.insert(
+            "editor_relaunch".to_owned(),
             serde_json::json!({"type": "object", "additionalProperties": false, "properties": {}}),
+        );
+        map.insert(
+            "editor_report_close".to_owned(),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "verdict"],
+                "properties": {
+                    "id": {"type": "string", "description": "The report's id: the stem the message that handed it over names (feedback-1794921159460)."},
+                    "verdict": {"type": "string", "enum": ["fixed", "not_fixed"], "description": "What the person said after looking: fixed or not_fixed."}
+                }
+            }),
         );
         // **`blueprint_decide`'s `hide`** (#472), for the same reason: one more property inside the literal
         // above pushes the whole table past the crate's recursion limit.

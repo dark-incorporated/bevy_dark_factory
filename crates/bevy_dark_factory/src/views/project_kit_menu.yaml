@@ -1,0 +1,12 @@
+version: 1
+# A kit row's context menu (HC-22, #789): an overlay of its own, as the map card's is.
+root:
+  widget: project_page_menu
+  id: menu
+  mark: [project_page_kit_menu]
+  children:
+    - {widget: menu_item, id: open, text: !Word project_page.menu_open, on_press: {verb: project_kit_menu_open}}
+    - {widget: menu_item, id: make_default, text: !Word project_page.menu_make_default, on_press: {verb: project_kit_menu_default}}
+    - {widget: menu_item, id: policy, text: !Word project_page.menu_policy, on_press: {verb: project_kit_menu_policy}}
+    - {widget: separator, id: rule}
+    - {widget: menu_item, id: delete, text: !Word project_page.delete, on_press: {verb: project_kit_menu_delete}}
