@@ -8,7 +8,7 @@
 //!   and checked with [`bevy_gooey::check`] and then with the editor's own rules (below). In development mode a changed file is
 //!   read again and the definition replaced, which makes gooey respawn every root of it, carrying what a person entered (scroll,
 //!   typed text, focus). A refused file leaves the last good definition in use and records a refused
-//!   [`ChromeVerdict`](crate::chrome_files::ChromeVerdict).
+//!   [`ChromeVerdict`].
 //! - **[`bevy_gooey::ViewWords`]** from [`Words`], so a `!Word` and a `!Format` draw the words files' text and a saved words file
 //!   redraws them.
 //! - **[`bevy_gooey::ViewRegistry`]**: gooey's catalogue, the furniture of `chrome.rs` as `chrome_<fn>`

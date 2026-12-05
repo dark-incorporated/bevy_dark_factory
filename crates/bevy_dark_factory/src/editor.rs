@@ -7729,7 +7729,7 @@ struct ReloadShown {
     drawn: bool,
 }
 
-/// **The lines the Reload panel's view draws** (HC-09, #776): what [`refresh_reload_list`] decided, one `(text, tone)` per line.
+/// **The lines the Reload panel's view draws** (HC-09, #776): what `refresh_reload_list` decided, one `(text, tone)` per line.
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct ReloadLines(pub Vec<(String, crate::reload_files::Tone)>);
 

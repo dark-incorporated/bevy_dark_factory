@@ -3,7 +3,7 @@
 //! `chrome.rs` is the one place the editor's boxes, rows and texts are made, and a view is built from those same makers: each
 //! `chrome::<fn>` that returns a bundle (or the entity commands of one, which are one bundle) is registered as `chrome_<fn>`,
 //! with the arguments the function takes as the node's `props`. A function's colour arguments are `Ink` field names
-//! ([`InkName`]) and not RGB, so a theme still moves them (`theme_ink`).
+//! (`InkName`) and not RGB, so a theme still moves them (`theme_ink`).
 //!
 //! **Not registered, with the reason:**
 //!
