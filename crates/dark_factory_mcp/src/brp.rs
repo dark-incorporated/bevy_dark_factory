@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 
 /// **The editor's style inspector command**, which only a development-mode editor registers (`docs/design/hot-chrome.md` C7).
 pub const INSPECT_COMMAND: &str = "editor/inspect";
+/// **The editor's interface tree command**, which only a development-mode editor registers (HC-10, #777).
+pub const TREE_COMMAND: &str = "editor/tree";
 /// **The editor's relaunch command**, which only a development-mode editor registers.
 pub const RELAUNCH_COMMAND: &str = "editor/relaunch";
 /// **The prefix of every BRP command that exists only in a development-mode editor.**

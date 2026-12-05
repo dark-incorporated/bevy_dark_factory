@@ -91,6 +91,7 @@ pub mod dev_mode;
 pub mod dev_tools;
 pub mod devshot;
 pub mod editor;
+pub mod editor_tree;
 pub mod file_outline;
 pub mod files;
 pub mod files_lang;

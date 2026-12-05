@@ -21,7 +21,8 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiGlobalTransform};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::chrome;
 use crate::style::StyleLines;
@@ -139,6 +140,20 @@ pub fn classed_node_at(world: &mut World, point: Vec2) -> Option<Entity> {
     )>();
     let under: Vec<Entity> =
         nodes.iter(world).filter(|(_, node, at, shown)| shown.get() && node.contains_point(**at, point)).map(|(entity, ..)| entity).collect();
+    topmost(world, &under)
+}
+
+/// **The topmost node of any kind under `point`** (surface pixels), with a class or without, the inspector's own overlay excepted:
+/// what drew the pixel, which a classed ancestor may only have framed.
+pub fn node_at_any(world: &mut World, point: Vec2) -> Option<Entity> {
+    let mut nodes = world.query_filtered::<(Entity, &ComputedNode, &UiGlobalTransform, &InheritedVisibility), Without<StyleInspectorRoot>>();
+    let under: Vec<Entity> =
+        nodes.iter(world).filter(|(_, node, at, shown)| shown.get() && node.contains_point(**at, point)).map(|(entity, ..)| entity).collect();
+    topmost(world, &under)
+}
+
+/// The one of `under` drawn last: the latest in Bevy's back-to-front stack.
+fn topmost(world: &World, under: &[Entity]) -> Option<Entity> {
     let stack = world.get_resource::<bevy::ui::UiStack>()?;
     stack.uinodes.iter().rev().find(|entity| under.contains(entity)).copied()
 }
@@ -175,6 +190,217 @@ pub fn inspect(world: &World, entity: Entity) -> Result<Inspection, String> {
 /// **The topmost classed node at `point`**, or why there is none.
 pub fn node_at(world: &mut World, point: Vec2) -> Result<Entity, String> {
     classed_node_at(world, point).ok_or_else(|| format!("no node with a style class is under ({:.0}, {:.0})", point.x, point.y))
+}
+
+/// **The parameters of `editor/inspect`**: a point in surface pixels (neither coordinate for the pointer's own), or the `ref` of a node
+/// from `editor/tree`, or the `job` of a reading of the art under the words that an earlier call started.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InspectParams {
+    /// Surface pixels from the window's left edge.
+    #[serde(default)]
+    pub x: Option<f32>,
+    /// Surface pixels from the window's top edge.
+    #[serde(default)]
+    pub y: Option<f32>,
+    /// A node's ref (`editor/tree`), in place of a point.
+    #[serde(default, rename = "ref")]
+    pub node: Option<String>,
+    /// Read the art under the node's words: `false` answers the style alone. Absent is `true`.
+    #[serde(default)]
+    pub art: Option<bool>,
+    /// The `art.job` an earlier call answered `reading` with: ask again for that reading. Alone.
+    #[serde(default)]
+    pub job: Option<u64>,
+}
+
+/// **What `editor/inspect` answers**: the style of the classed node at the point (or the ref), and **every source of what is drawn
+/// there** (`docs/design/hot-chrome.md` C7): the view, path, id, file, line, word and route of the node that drew it, and the
+/// candidates an edit could go to.
+///
+/// **Two nodes, said apart.** The topmost node of any kind at a point is what drew the pixel (`ref`, `rect`, `hand_built`); the topmost
+/// classed node is whose style rules apply (`entity`, `classes`, `rules`, `resolved`, `art`: the answer of before). They are one node
+/// for a classed label and two for a bare one, and an unclassed node answers with `nearest_classed_ancestor` and no rules of its own.
+pub fn editor_inspect(In(p): In<InspectParams>, world: &mut World) -> Result<Value, String> {
+    if let Some(job) = p.job {
+        if p.x.is_some() || p.y.is_some() || p.art.is_some() || p.node.is_some() {
+            return Err("pass a job, or a point or a ref: a reading is asked for by its job alone".to_owned());
+        }
+        let (entity, state) = crate::art_under::state_of(world, job)
+            .ok_or_else(|| format!("no reading {job}: it is not the one in flight or the last to finish; ask again at the point"))?;
+        let mut answer = crate::ops_brp::inspect_answer(world, entity, Some(state), false)?;
+        extend(world, &mut answer, entity, Some(entity))?;
+        return Ok(answer);
+    }
+    let (picked, classed) = match &p.node {
+        Some(reference) => {
+            if p.x.is_some() || p.y.is_some() {
+                return Err("pass a ref or a point, not both".to_owned());
+            }
+            let entity = crate::editor_tree::resolve(world, reference)?;
+            let classed = world.get::<bevy_gooey::StyleClass>(entity).is_some_and(|c| !c.0.is_empty()).then_some(entity);
+            (entity, classed)
+        }
+        None => {
+            let at = crate::ops_brp::inspect_point(world, p.x, p.y)?;
+            match (node_at_any(world, at), classed_node_at(world, at)) {
+                (Some(picked), classed) => (picked, classed),
+                (None, _) => return Err(format!("no node with a style class is under ({:.0}, {:.0})", at.x, at.y)),
+            }
+        }
+    };
+    let mut answer = match classed {
+        Some(classed) => crate::ops_brp::inspect_answer(world, classed, None, p.art.unwrap_or(true))?,
+        None => unclassed_answer(world, picked)?,
+    };
+    extend(world, &mut answer, picked, classed)?;
+    Ok(answer)
+}
+
+/// **The answer for a node with no style class**: its entity and size, no rules, and the nearest classed ancestor's own inspection.
+fn unclassed_answer(world: &World, picked: Entity) -> Result<Value, String> {
+    let reader = crate::editor_tree::Reader::new(world);
+    let ancestor = reader.chain_from_root(picked).into_iter().rev().skip(1).find(|e| world.get::<bevy_gooey::StyleClass>(*e).is_some_and(|c| !c.0.is_empty()));
+    let size_px = world.get::<ComputedNode>(picked).map_or([0.0, 0.0], |node| (node.size() * node.inverse_scale_factor()).to_array());
+    let mut answer = serde_json::json!({
+        "entity": picked.to_string(),
+        "name": world.get::<Name>(picked).map(|name| name.as_str()),
+        "classes": Vec::<String>::new(),
+        "size_px": size_px,
+        "rules": Vec::<InspectedRule>::new(),
+        "unclassed": true,
+    });
+    if let (Some(ancestor), Some(fields)) = (ancestor, answer.as_object_mut()) {
+        let inspection = inspect(world, ancestor)?;
+        let mut nearest = serde_json::to_value(&inspection).map_err(|e| format!("the answer did not serialise: {e}"))?;
+        if let Some(nearest) = nearest.as_object_mut() {
+            nearest.insert("ref".to_owned(), serde_json::json!(reader.reference(ancestor)));
+        }
+        fields.insert("nearest_classed_ancestor".to_owned(), nearest);
+    }
+    Ok(answer)
+}
+
+/// **The edit that changes what a candidate is**: the file, the place in it (the surgery's path) and the value there now.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CandidateEdit {
+    /// The chrome file, relative to `crates/bevy_dark_factory/`.
+    pub file: String,
+    /// Where in the file: `root.children[1]`, `words.title`, `rules['.chrome-panel']`.
+    pub at: String,
+    /// What stands there now.
+    pub value_now: Value,
+}
+
+/// **One place an edit could change what is drawn**: a node of a view, a style rule, a word, or Rust.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Candidate {
+    /// `view_node`, `rule`, `word`, `host_widget` or `hand_built`.
+    pub kind: &'static str,
+    /// The file the edit goes to, or `None` where only Rust draws it.
+    pub file: Option<String>,
+    /// The line in that file, from 1.
+    pub line: Option<usize>,
+    /// The edit, when the source is a chrome file.
+    pub edit: Option<CandidateEdit>,
+    /// How many other things an edit there changes with this one: the nodes a rule styles, the nodes that draw a word, the nodes a
+    /// `for` repeats a view node into.
+    pub shared_by: Option<usize>,
+}
+
+/// **A selector as the surgery names it**: `rules['.chrome-panel']`, because a key with a dot is bracket-quoted (C7).
+fn rule_path(selector: &str) -> String {
+    format!("rules['{selector}']")
+}
+
+/// **How many nodes carry the class a plain `.class` selector names**, or `None` for a selector that is more than one class.
+fn styled_by(world: &World, selector: &str) -> Option<usize> {
+    let class = selector.strip_prefix('.')?;
+    if class.is_empty() || !class.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        return None;
+    }
+    Some(world.iter_entities().filter(|e| e.get::<bevy_gooey::StyleClass>().is_some_and(|c| c.has(class))).count())
+}
+
+/// **Every source of what `picked` draws**, in the order an edit is most likely to go: the view node, the word, the rules, or Rust.
+pub fn candidates(world: &World, picked: Entity, classed: Option<Entity>) -> Result<Vec<Candidate>, String> {
+    let reader = crate::editor_tree::Reader::new(world);
+    let source = reader.view_node_of(picked);
+    let mut found = Vec::new();
+    match source {
+        Some(node) => {
+            let (file, line) = reader.place_of(node);
+            let origin = world.get::<bevy_gooey::ViewNodeOrigin>(node);
+            let def = reader.def_of(node);
+            let kind = if node != picked && def.is_some_and(|d| d.widget.starts_with("chrome_")) { "host_widget" } else { "view_node" };
+            if let (Some(file), Some(origin)) = (file, origin) {
+                found.push(Candidate {
+                    kind,
+                    edit: Some(CandidateEdit {
+                        file: file.clone(),
+                        at: origin.path.clone(),
+                        value_now: def.map_or(Value::Null, |d| serde_json::to_value(d).unwrap_or(Value::Null)),
+                    }),
+                    file: Some(file),
+                    line,
+                    shared_by: Some(reader.instances_of(&origin.view, &origin.path)),
+                });
+            }
+        }
+        None => found.push(Candidate { kind: "hand_built", file: None, line: None, edit: None, shared_by: None }),
+    }
+    if let Some(word) = reader.word_of(source.unwrap_or(picked)).or_else(|| reader.word_of(picked)) {
+        found.push(Candidate {
+            kind: "word",
+            edit: Some(CandidateEdit {
+                file: word.file.clone(),
+                at: format!("words.{}", word.key.split_once('.').map_or(word.key.as_str(), |(_, key)| key)),
+                value_now: world.get_resource::<crate::words::Words>().and_then(|words| words.get(&word.key)).map_or(Value::Null, |text| Value::String(text.to_owned())),
+            }),
+            file: Some(word.file),
+            line: Some(word.line),
+            shared_by: Some(reader.drawn_by(&word.key)),
+        });
+    }
+    if let Some(classed) = classed {
+        for rule in inspect(world, classed)?.rules {
+            found.push(Candidate {
+                kind: "rule",
+                edit: Some(CandidateEdit { file: rule.layer.clone(), at: rule_path(&rule.selector), value_now: rule.sets }),
+                shared_by: styled_by(world, &rule.selector),
+                file: Some(rule.layer),
+                line: rule.line,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// **Add to an answer what drew the node**: its ref, rect and whether any view spawned it, then (of the view node that did, or the
+/// node itself) the view, path, id, widget, file, line, word and route, and the candidates.
+fn extend(world: &World, answer: &mut Value, picked: Entity, classed: Option<Entity>) -> Result<(), String> {
+    let reader = crate::editor_tree::Reader::new(world);
+    let source = reader.view_node_of(picked);
+    let facts = reader.facts(source.unwrap_or(picked));
+    let candidates = candidates(world, picked, classed)?;
+    let word = reader.word_of(source.unwrap_or(picked)).or_else(|| reader.word_of(picked));
+    let Some(fields) = answer.as_object_mut() else { return Ok(()) };
+    fields.insert("ref".to_owned(), serde_json::json!(reader.reference(picked)));
+    fields.insert("rect".to_owned(), serde_json::json!(reader.rect(picked)));
+    fields.insert("hand_built".to_owned(), serde_json::json!(world.get::<bevy_gooey::ViewNodeOrigin>(picked).is_none()));
+    if let Some(source) = source {
+        fields.insert("source_ref".to_owned(), serde_json::json!(reader.reference(source)));
+        fields.insert("view".to_owned(), serde_json::json!(facts.view));
+        fields.insert("path".to_owned(), serde_json::json!(facts.path));
+        fields.insert("id".to_owned(), serde_json::json!(facts.id));
+        fields.insert("widget".to_owned(), serde_json::json!(facts.widget));
+        fields.insert("file".to_owned(), serde_json::json!(facts.file));
+        fields.insert("line".to_owned(), serde_json::json!(facts.line));
+    }
+    fields.insert("word".to_owned(), serde_json::to_value(word).map_err(|e| format!("the word did not serialise: {e}"))?);
+    fields.insert("route".to_owned(), serde_json::json!(facts.route()));
+    fields.insert("candidates".to_owned(), serde_json::to_value(candidates).map_err(|e| format!("the candidates did not serialise: {e}"))?);
+    Ok(())
 }
 
 /// A declaration as the sheet's own keys, the way a person would write it back.
