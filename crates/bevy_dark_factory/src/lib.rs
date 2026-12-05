@@ -330,6 +330,8 @@ pub mod issue_compose_panel;
 pub mod view;
 // **A view the Night Shift changed is a lease the person can end with one press** (UX-13, #742).
 pub mod view_lease;
+// **Every drawn word is data** (HC-07, #774): `src/words/<area>.yaml`, read through the chrome files.
+pub mod words;
 pub mod workspace;
 pub mod watch;
 pub mod window_frame;
