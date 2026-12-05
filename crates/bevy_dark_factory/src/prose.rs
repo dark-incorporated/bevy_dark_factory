@@ -13,14 +13,26 @@
 //! them), and the face is the host's (`bevy_gooey#118`). **One writer of a `TextFont` per text**, so nothing here runs after gooey's style pass,
 //! and the old `set_the_prose_face` — which re-applied the face every frame — is gone.
 //!
+//! **The face is a chrome file** (HC-17, #784): `assets/fonts/FiraSans-Regular.ttf`, read through [`ChromeFiles`] like
+//! the rest of the editor's interface. In development mode a changed font file replaces the asset under [`PROSE_FONT`], the same handle
+//! (`crate::chrome_fonts`).
+//!
 //! **The face is an asset of its own**, not the one installed over Bevy's default id (`harness::install_font_in`), so a project's own
 //! `FiraMono-Regular.ttf` replaces the editor's monospace face and leaves the prose face alone.
 
 use bevy::prelude::*;
 use bevy::text::{Font, FontSource};
 
-/// Fira Sans Regular, SIL Open Font License 1.1 (`assets/fonts/FiraSans-OFL.txt`). 457 KB: the one extra face in the binary.
-pub const PROSE_FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/FiraSans-Regular.ttf");
+use crate::chrome_files::{self, ChromeFiles, ChromeVerdicts};
+use crate::chrome_fonts::{self, Face, FontSwaps};
+
+/// The prose face's file, as a chrome path: Fira Sans Regular, SIL Open Font License 1.1 (`assets/fonts/FiraSans-OFL.txt`). 457 KB: the
+/// one extra face in the binary.
+pub const PROSE_FONT_FILE: &str = "assets/fonts/FiraSans-Regular.ttf";
+
+/// The prose face as this binary was built with it, for a caller with no world (a test that reads the face's own character map). The
+/// running editor reads [`PROSE_FONT_FILE`] from [`ChromeFiles`].
+pub static PROSE_FONT_BYTES: &[u8] = chrome_files::compiled_const(PROSE_FONT_FILE);
 
 /// **The prose face's id**, fixed, so the face can be named before its bytes are in the store — the way the terminal's face
 /// (`terminal_view::TERMINAL_FONT`) is kept.
@@ -53,15 +65,21 @@ pub struct ProsePlugin;
 
 impl Plugin for ProsePlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(ProseFont(PROSE_FONT)).add_systems(Startup, install_the_prose_face);
+        chrome_fonts::ensure(app);
+        app.insert_resource(ProseFont(PROSE_FONT)).add_systems(Startup, follow_the_prose_face).add_systems(PreUpdate, follow_the_prose_face);
     }
 }
 
-/// Put the prose face's bytes in the font assets under [`PROSE_FONT`]. An app with no `Assets<Font>` has no `TextPlugin` and draws no
-/// text, so there is no face to install.
-fn install_the_prose_face(fonts: Option<ResMut<Assets<Font>>>) {
+/// **Keep the prose face the chrome file's**: put it in the font assets under [`PROSE_FONT`] at `Startup`, and swap it when
+/// the file changes (the same system runs in `PreUpdate`). An app with no `Assets<Font>` has no `TextPlugin` and draws no text, so there is no face to install.
+fn follow_the_prose_face(
+    files: Res<ChromeFiles>,
+    fonts: Option<ResMut<Assets<Font>>>,
+    mut swaps: ResMut<FontSwaps>,
+    mut verdicts: ResMut<ChromeVerdicts>,
+    mut state: Option<ResMut<crate::editor::EditorState>>,
+) {
     let Some(mut fonts) = fonts else { return };
-    if let Err(why) = fonts.insert(PROSE_FONT.id(), Font::from_bytes(PROSE_FONT_BYTES.to_vec())) {
-        error!("the prose face could not be installed, so prose draws in no face: {why}");
-    }
+    let face = Face { path: PROSE_FONT_FILE, id: PROSE_FONT.id(), what: "the prose face" };
+    face.follow(&files, &mut fonts, &mut swaps, &mut verdicts, state.as_deref_mut().map(|s| &mut s.status));
 }

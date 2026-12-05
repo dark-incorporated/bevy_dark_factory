@@ -98,6 +98,36 @@ pub fn compiled_text(path: &str) -> &'static str {
     std::str::from_utf8(bytes).unwrap_or_else(|e| panic!("the compiled {path}: {e}"))
 }
 
+/// **The compiled bytes of `path`, found when the crate is built**, for a `static` that a caller with no world reads: the icon sheet
+/// and the prose face, which a test reads back as `&[u8]`. A path that is not in the table is a build that cannot be made, so this
+/// fails the build and never answers an empty file.
+pub const fn compiled_const(path: &str) -> &'static [u8] {
+    let want = path.as_bytes();
+    let mut at = 0;
+    while at < COMPILED.len() {
+        if same_bytes(COMPILED[at].0.as_bytes(), want) {
+            return COMPILED[at].1;
+        }
+        at += 1;
+    }
+    panic!("a chrome file the crate reads when it is built is not in the compiled table")
+}
+
+/// Whether two byte strings are equal, as a `const fn` can say it.
+const fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < a.len() {
+        if a[at] != b[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
 /// Whether `path` has an extension a chrome file has.
 pub fn is_chrome_extension(path: &str) -> bool {
     Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| CHROME_EXTENSIONS.contains(&e))

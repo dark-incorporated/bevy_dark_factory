@@ -75,8 +75,8 @@ const BODY_INSET_Y: f32 = 2.0;
 /// FiraMono's own, so the terminal reads like the rest of the window.
 pub const TERMINAL_FONT: Handle<Font> = bevy::asset::uuid_handle!("6b9f3f0e-2d47-4a8c-b1e5-3c0d9a7e5f21");
 
-/// The face's bytes, compiled in: a project carries no terminal font of its own.
-const TERMINAL_FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/FiraMonoNerdFontMono-Regular.otf");
+/// The face's file, as a chrome path: a project carries no terminal font of its own.
+pub const TERMINAL_FONT_FILE: &str = "assets/fonts/FiraMonoNerdFontMono-Regular.otf";
 
 /// **A `TextFont` in the terminal's face**, at the size every terminal row is drawn at: the label role
 /// times the person's terminal text size (#324, `CellMetrics::text_scale`).
@@ -87,11 +87,17 @@ pub fn terminal_font(scale: f32) -> TextFont {
     }
 }
 
-/// Put the terminal's face in the font assets under [`TERMINAL_FONT`], before anything draws a row.
-fn install_the_terminal_face(mut fonts: ResMut<Assets<Font>>) {
-    if let Err(why) = fonts.insert(TERMINAL_FONT.id(), Font::from_bytes(TERMINAL_FONT_BYTES.to_vec())) {
-        error!("the terminal's face could not be installed, so its rows draw in no face: {why}");
-    }
+/// **Keep the terminal's face the chrome file's** (HC-17, #784): put it in the font assets under [`TERMINAL_FONT`] at `Startup`,
+/// before anything draws a row, and swap it when the file changes (the same system runs in `PreUpdate`).
+fn follow_the_terminal_face(
+    files: Res<crate::chrome_files::ChromeFiles>,
+    mut fonts: ResMut<Assets<Font>>,
+    mut swaps: ResMut<crate::chrome_fonts::FontSwaps>,
+    mut verdicts: ResMut<crate::chrome_files::ChromeVerdicts>,
+    mut state: Option<ResMut<crate::editor::EditorState>>,
+) {
+    let face = crate::chrome_fonts::Face { path: TERMINAL_FONT_FILE, id: TERMINAL_FONT.id(), what: "the terminal's face" };
+    face.follow(&files, &mut fonts, &mut swaps, &mut verdicts, state.as_deref_mut().map(|s| &mut s.status));
 }
 
 /// **The chord set**, so the pane's own chords can be ordered after the key swallow rather than racing
@@ -110,9 +116,11 @@ pub struct TerminalViewPlugin;
 
 impl Plugin for TerminalViewPlugin {
     fn build(&self, app: &mut App) {
+        crate::chrome_fonts::ensure(app);
         app.init_resource::<CellMetrics>()
             .init_resource::<Drawn>()
-            .add_systems(Startup, install_the_terminal_face)
+            .add_systems(Startup, follow_the_terminal_face)
+            .add_systems(PreUpdate, follow_the_terminal_face)
             // **The swallow is last in `Phase::Text`**, after the editor's own fields have read what
             // they are going to read: a field that is open has the `Typing` flag, so the terminal's
             // keys are already refused by then, and a shell's are the only ones left.

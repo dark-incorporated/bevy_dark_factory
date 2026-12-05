@@ -442,21 +442,14 @@ fn answer_the_quit_question(
 fn open_about(
     mut asks: MessageReader<OpenAbout>,
     standing: Query<(), With<AboutDialog>>,
-    images: Option<ResMut<Assets<Image>>>,
-    splash: Option<ResMut<launcher::SplashArt>>,
+    splash: Option<Res<launcher::SplashArt>>,
     mut commands: Commands,
 ) {
     if asks.read().count() == 0 || !standing.is_empty() {
         return;
     }
-    // The splash is the home's (`LauncherPlugin` owns it); an editor stood up without the home has none, and About is its words.
-    let art = match (images, splash) {
-        (Some(mut images), Some(mut splash)) => {
-            launcher::ensure_splash(&mut images, &mut splash);
-            splash.0.clone()
-        }
-        _ => None,
-    };
+    // The splash is the home's (`LauncherPlugin` owns and fills it); an editor stood up without the home has none, and About is its words.
+    let art = splash.and_then(|splash| splash.0.clone());
     commands
         .spawn((dialog(), AboutDialog, Name::new("about")))
         .insert(GlobalZIndex(crate::style::metrics().z.modal))
