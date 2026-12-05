@@ -1,0 +1,15 @@
+version: 1
+# The names written beside each style area's outline (SG-06, #405; HC-30, #797), one label for each area the camera can see the corner of. The source
+# lists them with where the corner falls on the screen, and the `design_names_at` mark moves the label there; a label is keyed by its area's name, so a
+# camera that moves moves the labels where they stand.
+root:
+  widget: placed
+  id: names
+  for: design_names_state.labels
+  key: item.name
+  children:
+    - widget: chrome_typed
+      id: name
+      props: {role: label, ink: text}
+      mark_bind: {design_names_name: item.name, design_names_at: item.at}
+      text: !Bind item.name

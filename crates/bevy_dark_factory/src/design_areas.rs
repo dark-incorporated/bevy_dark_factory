@@ -15,14 +15,27 @@
 //! map or project changed) and writes the resource only when the answer differs, so an area an agent drew with `design_area_set`, or one edited
 //! by hand, is on screen shortly after the index sees it, and a settled editor costs a comparison.
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
+use bevy_gooey::{ViewApp as _, ViewRoot, ViewSet};
 use blueprint_model::design::{self, AreaOnMap};
+use serde::Deserialize;
+use serde_json::{Value as Json, json};
 
 use crate::editor::{EditorState, MapControlsPane};
 use crate::project::{OpenMap, Project};
 use crate::project_index::ProjectIndex;
 use crate::reveal::Revealing;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, WordsAppExt as _};
+
+/// The view of the inspector's Style link (`src/views/design_areas.yaml`).
+const LINK_VIEW: &str = "design_areas";
+/// The view of the names written beside the outlines (`src/views/design_names.yaml`).
+const NAMES_VIEW: &str = "design_names";
+/// The one word of the link's view a `!Format` draws, with its argument.
+const OPEN_WORD: Word = Word("design_areas.open(what)");
 
 /// **How far above the floor the outline is drawn, in metres**, over the floor fill and the grid so neither hides it.
 const OUTLINE_LIFT_M: f32 = 0.04;
@@ -96,18 +109,33 @@ pub struct StyleAreasPlugin;
 impl Plugin for StyleAreasPlugin {
     fn build(&self, app: &mut App) {
         crate::project_index::ensure(app);
-        app.init_resource::<StyleAreas>().add_observer(on_style_link).add_systems(
+        crate::view_host::ensure(app);
+        app.require_words(&[OPEN_WORD]);
+        app.init_resource::<StyleAreas>().init_resource::<AreaNames>();
+        app.view_data_mark::<StyleLink>("design_areas_page")
+            .view_data_mark::<AreaLabel>("design_names_name")
+            .view_data_mark::<NameAt>("design_names_at");
+        app.add_view_source("design_areas_link", link_source).add_view_source("design_names_state", names_source).add_view_verb(
+            "design_areas_open",
+            |call: In<bevy_gooey::ViewCall>, revealing: Option<ResMut<Revealing>>| {
+                let page = call.args.get("page").and_then(Json::as_str).ok_or("the link carried no page")?;
+                let mut revealing = revealing.ok_or("no reveal to open the page with")?;
+                revealing.request_by_person(STYLE_LINK_OPERATION, &crate::ops::Shown::File { path: page.to_owned(), lines: None });
+                Ok(())
+            },
+        );
+        app.add_systems(
             Update,
             (
                 refresh,
                 follow_the_tick,
-                mirror_the_link.after(refresh).run_if(on_the_map),
+                mirror_the_link.after(refresh).before(ViewSet::Bind).run_if(on_the_map),
                 draw_outlines
                     .after(refresh)
                     .run_if(on_the_map)
                     .run_if(resource_exists::<OpenMap>)
                     .run_if(resource_exists::<Project>),
-                name_the_areas.after(refresh).before(bevy_gooey::GooeySystems::Style),
+                name_the_areas.after(refresh).before(ViewSet::Bind),
             ),
         );
     }
@@ -221,12 +249,54 @@ fn draw_outlines(areas: Res<StyleAreas>, open: Res<OpenMap>, project: Res<Projec
     }
 }
 
-/// The name written beside an area's outline.
-#[derive(Component)]
+/// The name written beside an area's outline: on the label the names' view draws, from the `design_names_name` mark.
+#[derive(Component, Deserialize)]
+#[component(on_insert = ink_the_name)]
+#[serde(transparent)]
 pub struct AreaLabel(pub String);
 
-/// **Write each area's name at its corner**, projected through the camera, while the outline is shown. Labels exist only while
-/// they are shown: nothing is spawned for an editor that never turns the overlay on.
+fn ink_the_name(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(TextColor(OUTLINE));
+}
+
+/// **Where an area's name is written**, in logical pixels from the window's corner: the mark moves the label's `PlacedAt` there.
+#[derive(Component, Deserialize, Clone, Copy)]
+#[component(on_insert = place_the_name)]
+struct NameAt {
+    x: f32,
+    y: f32,
+}
+
+fn place_the_name(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    let Some(&NameAt { x, y }) = world.get::<NameAt>(entity) else { return };
+    if let Some(mut placed) = world.get_mut::<bevy_gooey::PlacedAt>(entity) {
+        if placed.0.left != Val::Px(x) {
+            placed.0.left = Val::Px(x);
+        }
+        if placed.0.top != Val::Px(y) {
+            placed.0.top = Val::Px(y);
+        }
+    } else {
+        world.commands().entity(entity).insert(crate::view_widgets::project_page::placed_at_point(x, y));
+    }
+}
+
+/// The mount of the names' view, which exists while any name is written.
+#[derive(Component)]
+struct NamesMount;
+
+/// **The names to write now**, each with where its area's corner falls on the screen: what `design_names_state` answers.
+#[derive(Resource, Default, PartialEq)]
+struct AreaNames {
+    labels: Vec<(String, Vec2)>,
+}
+
+fn names_source(names: Res<AreaNames>) -> Json {
+    json!({ "labels": names.labels.iter().map(|(name, at)| json!({"name": name, "at": {"x": at.x, "y": at.y}})).collect::<Vec<_>>() })
+}
+
+/// **Work out each area's name and where it goes**, projected through the camera, while the outline is shown, and mount the names' view while there
+/// is one to write. Nothing is mounted for an editor that never turns the overlay on.
 #[allow(clippy::too_many_arguments)]
 fn name_the_areas(
     areas: Res<StyleAreas>,
@@ -234,109 +304,78 @@ fn name_the_areas(
     mode: Option<Res<crate::tiles::Mode>>,
     ui_scale: Res<UiScale>,
     camera: Option<Single<(&Camera, &GlobalTransform), With<crate::view::MainCamera>>>,
-    mut labels: Query<(Entity, &AreaLabel, &mut bevy_gooey::PlacedAt)>,
+    mut names: ResMut<AreaNames>,
+    mounts: Query<Entity, With<NamesMount>>,
     mut commands: Commands,
 ) {
     let shown = areas.on && on_the_map(mode);
-    let (Some(open), Some(camera), true) = (open, camera, shown) else {
-        for (label, ..) in &labels {
-            commands.entity(label).despawn();
+    let labels: Vec<(String, Vec2)> = match (open, camera, shown) {
+        (Some(open), Some(camera), true) => {
+            let (cam, cam_tf) = *camera;
+            areas
+                .areas
+                .iter()
+                .filter_map(|area| {
+                    let [x0, z0, ..] = area.rect;
+                    let world = Vec3::new(open.map.origin.0 + x0, open.map.origin.1, open.map.origin.2 + z0);
+                    cam.world_to_viewport(cam_tf, world).ok().map(|p| (area.name.clone(), p / ui_scale.0))
+                })
+                .collect()
         }
-        return;
+        _ => Vec::new(),
     };
-    let (cam, cam_tf) = *camera;
-    for (label, AreaLabel(name), _) in &labels {
-        if !areas.areas.iter().any(|a| &a.name == name) {
-            commands.entity(label).despawn();
-        }
+    if names.labels != labels {
+        names.labels = labels;
     }
-    for area in &areas.areas {
-        let [x0, z0, ..] = area.rect;
-        let world = Vec3::new(open.map.origin.0 + x0, open.map.origin.1, open.map.origin.2 + z0);
-        let at = cam.world_to_viewport(cam_tf, world).ok().map(|p| p / ui_scale.0);
-        let existing = labels.iter_mut().find(|(_, AreaLabel(name), _)| name == &area.name);
-        match (existing, at) {
-            (Some((_, _, mut placed)), Some(at)) => {
-                if placed.0.left != Val::Px(at.x) {
-                    placed.0.left = Val::Px(at.x);
-                }
-                if placed.0.top != Val::Px(at.y) {
-                    placed.0.top = Val::Px(at.y);
-                }
-            }
-            (Some((label, ..)), None) => {
-                commands.entity(label).despawn();
-            }
-            (None, Some(at)) => {
-                commands.spawn((
-                    AreaLabel(area.name.clone()),
-                    Name::new(format!("style area {}", area.name)),
-                    Text::new(area.name.clone()),
-                    TextColor(OUTLINE),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                    bevy_gooey::placed_at(at.x, at.y),
-                    GlobalZIndex(crate::style::metrics().z.balloon),
-                ));
-            }
-            (None, None) => {}
+    match (names.labels.is_empty(), mounts.single()) {
+        (false, Err(_)) => {
+            commands.spawn((
+                ViewRoot { view: NAMES_VIEW.to_owned() },
+                NamesMount,
+                Name::new("style area names"),
+                crate::view_widgets::project_page::menu_mount(),
+                GlobalZIndex(crate::style::metrics().z.balloon),
+            ));
         }
+        (true, Ok(mount)) => {
+            commands.entity(mount).despawn();
+        }
+        _ => {}
     }
 }
 
-/// The Style link in the inspector, with the file it opens.
-#[derive(Component, Clone, Debug, PartialEq)]
+/// **The page the Style link opens**, on the link's button: the source's answer, put there by the `design_areas_page` mark.
+#[derive(Component, Clone, Debug, PartialEq, Deserialize)]
+#[serde(transparent)]
 pub struct StyleLink(pub String);
 
 /// The block that holds the link, so it can be taken out whole.
 #[derive(Component)]
 pub struct StyleBlock;
 
+/// The answer of `design_areas_link`: what the link names and the page it opens.
+fn link_source(areas: Res<StyleAreas>) -> Json {
+    match areas.link() {
+        Some((what, page)) => json!({ "what": what, "page": page }),
+        None => json!({ "what": "", "page": "" }),
+    }
+}
+
 /// **The link is there while there is a page to open**, naming the area or the level it is for, and is taken out when there is
 /// none. It is not kept hidden: a button that is not drawn is still a button to every screen that counts them.
-fn mirror_the_link(
-    areas: Res<StyleAreas>,
-    panes: Query<Entity, With<MapControlsPane>>,
-    blocks: Query<Entity, With<StyleBlock>>,
-    mut links: Query<(&mut StyleLink, &Children)>,
-    mut texts: Query<&mut Text>,
-    mut commands: Commands,
-) {
-    let want = areas.link();
-    let Some((what, page)) = want else {
+fn mirror_the_link(areas: Res<StyleAreas>, panes: Query<Entity, With<MapControlsPane>>, blocks: Query<Entity, With<StyleBlock>>, mut commands: Commands) {
+    if areas.link().is_none() {
         for block in &blocks {
             commands.entity(block).despawn();
         }
         return;
-    };
-    let label = format!("Open style of {what}");
-    if blocks.is_empty() {
-        let Ok(pane) = panes.single() else { return };
-        let block = commands
-            .spawn((StyleBlock, Name::new("style block"), (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class())))
-            .with_children(|block| {
-                crate::chrome::list_heading(block, "STYLE");
-                block.spawn((bevy_gooey::button(&label), StyleLink(page)));
-            })
-            .id();
-        commands.entity(pane).insert_children(0, &[block]);
+    }
+    if !blocks.is_empty() {
         return;
     }
-    for (mut link, children) in &mut links {
-        if link.0 != page {
-            link.0 = page.clone();
-        }
-        for child in children.iter() {
-            if let Ok(mut text) = texts.get_mut(child)
-                && text.0 != label
-            {
-                text.0 = label.clone();
-            }
-        }
-    }
-}
-
-/// **A click on the Style link opens the page**, through the reveal Go to anything and a cross-link use.
-fn on_style_link(activate: On<Activate>, links: Query<&StyleLink>, revealing: Option<ResMut<Revealing>>) {
-    let (Ok(link), Some(mut revealing)) = (links.get(activate.entity), revealing) else { return };
-    revealing.request_by_person(STYLE_LINK_OPERATION, &crate::ops::Shown::File { path: link.0.clone(), lines: None });
+    let Ok(pane) = panes.single() else { return };
+    let block = commands
+        .spawn((ViewRoot { view: LINK_VIEW.to_owned() }, StyleBlock, Name::new("style block"), crate::view_widgets::project_page::inline_mount()))
+        .id();
+    commands.entity(pane).insert_children(0, &[block]);
 }

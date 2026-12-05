@@ -1,0 +1,5 @@
+version: 1
+# The words of the style areas' two views (SG-06, #405; HC-30, #797): the inspector's Style link and the names written beside each area's outline.
+words:
+  heading: "STYLE"
+  open: "Open style of {what}"
