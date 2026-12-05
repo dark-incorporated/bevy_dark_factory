@@ -233,29 +233,17 @@ fn main() -> AppExit {
     // plugin list's — a list that changed with the screen would be two plugin graphs, and only one
     // of them would ever be the one under test.
     harness::add_editor_plugins(&mut app);
-    // **Development mode** (`dev_mode.rs`): the one line that mentions the feature. A release carries the plugin as library code and never adds it.
-    if cfg!(feature = "editor_dev") { app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin); }
     // **`--live`: every committed change goes to disk at once**, so a running game reloads it.
     let split = args::split(&argv);
     if split.live {
         app.insert_resource(bevy_dark_factory::live::LiveWrite);
     }
-    // **When this editor started**, so a relaunch the editor development agent asks for can tell a new build from this one, and
-    // what carries a relaunch out (`relaunch.rs`). Only the binary adds them: a test editor never replaces itself.
-    app.insert_resource(bevy_dark_factory::relaunch::StartedAt(std::time::SystemTime::now()));
-    app.add_plugins(bevy_dark_factory::relaunch::RelaunchPlugin);
-    // **A relaunch's agent is restored in the new terminal** (`--restore-dev-agent`). The id is typed into a shell, so one that is not an
-    // omp session id is refused, said in the log, and nothing is restored.
-    if let Some(session) = split.restore_dev_agent {
-        if bevy_dark_factory::agent_resume::is_session_id(session) {
-            app.insert_resource(bevy_dark_factory::terminal_pane::RestoreDevAgent(session.to_owned()));
-        } else {
-            bevy::log::error!("{} {session:?} is not an omp session id, so no agent is restored", args::RESTORE_DEV_AGENT);
-        }
-    }
     // Behind the feature, so an ordinary build has no `bevy_remote` in its dependency graph at all.
     #[cfg(feature = "debugger")]
     harness::add_debugger_plugins(&mut app);
+    // **Development mode** (`dev_mode.rs`): the one line that mentions the feature. A release carries the plugin as library code and never adds it.
+    // After the debugger plugins, because development mode's `editor/*` commands are registered on their transport.
+    if cfg!(feature = "editor_dev") { app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin); }
 
     app.add_systems(Update, name_the_window);
 

@@ -547,7 +547,7 @@ fn pointer(
     ))
 }
 
-/// **The parameters of `blueprint/ui_style_inspect`**: a point in surface pixels, or neither coordinate for the
+/// **The parameters of `editor/inspect`**: a point in surface pixels, or neither coordinate for the
 /// pointer's own; or the `job` of a reading of the art under the words that an earlier call started.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -566,12 +566,14 @@ pub struct UiStyleInspectParams {
     pub job: Option<u64>,
 }
 
-/// **`blueprint/ui_style_inspect` — why the editor's chrome looks the way it does at a point** (the style
+/// **`editor/inspect` — why the editor's chrome looks the way it does at a point** (the style
 /// inspector's answer, `crate::style_inspect`): the topmost classed node there, its classes, each style sheet
 /// rule that matches it with the layer and line that wrote it, and what they add up to; and **the art under its
 /// words** (`crate::art_under`): the picture behind the text block with the node hidden for a few frames, its
 /// luminance percentiles, a texture figure and a verdict. The picture is late, so the first call answers
 /// `art.state: reading` and a `job`; the same call with that `job` answers it once it is `done`.
+///
+/// **Registered by [`crate::dev_brp::DevBrpPlugin`], in development mode only** (HC-06, #773): a release has no `editor/*` command.
 pub fn ui_style_inspect(In(p): In<UiStyleInspectParams>, world: &mut World) -> Result<Value, String> {
     let (entity, art) = match p.job {
         Some(job) => {
@@ -606,20 +608,6 @@ pub fn ui_style_inspect(In(p): In<UiStyleInspectParams>, world: &mut World) -> R
         fields.insert("art".to_owned(), serde_json::to_value(&state).map_err(|e| format!("the art did not serialise: {e}"))?);
     }
     Ok(answer)
-}
-
-/// **The parameters of `blueprint/relaunch_editor`**: the asking agent's tab token (`DARK_FACTORY_AGENT_TOKEN`).
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RelaunchParams {
-    /// The token the editor minted for the tab the asking agent runs in.
-    pub token: String,
-}
-
-/// **`blueprint/relaunch_editor` — start the build the editor development agent just made, and restore the agent in it**
-/// (`crate::relaunch`). Refused, saying why, for any other tab, an agent with no session yet, or no new build.
-fn relaunch_editor(In(p): In<RelaunchParams>, world: &mut World) -> Result<Value, String> {
-    crate::relaunch::request(world, &p.token)
 }
 
 /// **`blueprint/project_root` — which project the editor has open.**
@@ -4149,6 +4137,7 @@ fn surface_hide(
 /// **`ran` means the keys are queued, not that the verb finished**; the change lands in the next frame
 /// or two and the caller reads it from `blueprint/state`. An unknown id is refused and names the ids
 /// nearest to it, across both registries.
+#[allow(clippy::too_many_arguments)]
 fn run_command(
     In(p): In<RunCommandParams>,
     screen: Option<Res<State<crate::screen::Screen>>>,
@@ -4157,12 +4146,17 @@ fn run_command(
     settings: Option<Res<bevy_gooey::BindingSettings>>,
     state: Option<ResMut<crate::editor::EditorState>>,
     project: Option<Res<crate::project::Project>>,
+    dev: Option<Res<crate::dev_mode::DevMode>>,
 ) -> Result<Value, String> {
     fn refused(id: &str, why: impl Into<String>) -> Value {
         json!({"outcome": "refused", "id": id, "why": why.into()})
     }
-    let Some(registered) = crate::commands::registered(&p.id) else {
-        let ids = crate::commands::registered_ids();
+    // **A release has no development-only command or chord** (HC-06, #773): `view.inspect_style` and `agent.editor_dev` are as unknown
+    // to its agent's door as to its menus, and no near-miss names them either.
+    let development = dev.is_some();
+    let Some(registered) = crate::commands::registered(&p.id).filter(|r| development || !crate::commands::is_dev_only(r.id())) else {
+        let ids: Vec<&'static str> =
+            crate::commands::registered_ids().into_iter().filter(|id| development || !crate::commands::is_dev_only(id)).collect();
         let mut near: Vec<(usize, &str)> = ids
             .iter()
             .map(|id| (blueprint_model::vocab::edit_distance(id, &p.id), *id))
@@ -4395,25 +4389,6 @@ impl Plugin for OpsBridgePlugin {
 
         app.add_debug_command(
             DebugCommandInfo::new(
-                "blueprint/ui_style_inspect",
-                "Why the editor's own chrome looks the way it does at a point: the topmost node with a style \
-                 class there, its classes and laid-out size, each style sheet rule that matches it in cascade \
-                 order (selector, layer, file, line, specificity, what it sets) and what they add up to. The \
-                 style inspector's answer (Cmd+Alt+I). Refused, saying why, where no classed node is. And the \
-                 art under the node's words (`art`): the picture behind the text block, read with the node \
-                 hidden for a few frames, as luminance at the 1st and 99th percentile, the mean, a texture \
-                 figure and a verdict (legible, strained or lost) for the chip's plate and ink over the worse of \
-                 the two. The picture is late: the first call answers `art.state: reading` with a `job`, and \
-                 the same call with that `job` answers it once `art.state` is `done`. A read, apart from the \
-                 node's few hidden frames.",
-            )
-            .params("x, y: surface pixels; omit both for the pointer's own point. art: false for the style alone. job: the art.job of an earlier call, alone.")
-            .example(json!({"x": 40.0, "y": 120.0})),
-            ui_style_inspect,
-        );
-
-        app.add_debug_command(
-            DebugCommandInfo::new(
                 "blueprint/agent_guide",
                 "The person's and the open project's layers of an agent's guide, in that order, and \
                  what was refused: layers [{source, path, text}], problems [{what, where, why, fix}]. \
@@ -4450,19 +4425,6 @@ impl Plugin for OpsBridgePlugin {
             )
             .example(json!({"token": "1a2b", "client": {"name": "omp", "version": "18.16.0"}, "tools": 22})),
             agent_hello,
-        );
-
-        app.add_debug_command(
-            DebugCommandInfo::new(
-                "blueprint/relaunch_editor",
-                "The editor development agent's relaunch: save as Cmd+S does, start the binary just built on the same \
-                 arguments with --restore-dev-agent <its omp session>, and quit; the new editor restores that session \
-                 in its terminal. Only from an editor development tab's token, once it has said its session, and only \
-                 when the binary on disk is newer than this editor ('no new build: ...' otherwise).",
-            )
-            .params("token: the asking agent's tab token, DARK_FACTORY_AGENT_TOKEN.")
-            .example(json!({"token": "1a2b"})),
-            relaunch_editor,
         );
 
         app.add_debug_command(

@@ -319,8 +319,8 @@ pub fn rows(index: &GotoIndex, recents: &[String]) -> Vec<PaletteCommand> {
 
 /// **The command registry as the same finder lists it**: the `>` a person typed in front of the query
 /// in front of every heading, so the one character is what narrows the list to commands.
-pub fn command_rows(live: Live) -> Vec<PaletteCommand> {
-    crate::command_palette::list(live)
+pub fn command_rows(live: Live, development: bool) -> Vec<PaletteCommand> {
+    crate::command_palette::list_in(live, development)
         .into_iter()
         .map(|mut row| {
             let heading = row
@@ -792,6 +792,7 @@ fn choose_the_source(
     history: Res<PaletteHistory>,
     open: Query<(&bevy_gooey::PaletteInput, &bevy_gooey::TextInputValue)>,
     mut list: ResMut<CommandList>,
+    dev: Option<Res<crate::dev_mode::DevMode>>,
     mut shown: Local<Option<Source>>,
 ) {
     let Some(live) = finder.judged_in() else {
@@ -809,7 +810,7 @@ fn choose_the_source(
     }
     *shown = Some(want);
     list.0 = match want {
-        Source::Commands => command_rows(live),
+        Source::Commands => command_rows(live, dev.is_some()),
         Source::Everything => rows(&index, &history.0),
     };
 }

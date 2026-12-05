@@ -538,9 +538,10 @@ pub struct EditorSettings {
     pub auto_save_interval_s: f64,
     /// **The checkout that receives captures** (#495), or empty for "captures stay local".
     pub capture_issue_repo: String,
-    /// **The editor's own source checkout** (`crate::chrome_files::editor_source`): where development mode (the `editor_dev` feature)
-    /// reads the chrome files and where the editor-development agent works; a release ignores it. `None` is the checkout this
-    /// binary was built from, when it is on disk. A free-text key, set in the file: an absolute path to a `bevy_dark_factory` checkout.
+    /// **A development-only setting** (`crate::chrome_files::editor_source`, HC-06, #773): the editor's own source checkout, where
+    /// development mode (the `editor_dev` feature) reads the chrome files and where the editor-development agent works. A release has
+    /// no such setting: it is ignored there and Settings has no row for it. `None` is the checkout this binary was built from, when it
+    /// is on disk. Set in Settings in development mode, or in the file: an absolute path to a `bevy_dark_factory` checkout.
     pub editor_source: Option<PathBuf>,
     /// **The Map camera's tunables** (`view:`): how near and how far it goes, one wheel notch, the keys' pan and one
     /// turn of a piece. Read through [`crate::view::tunables`].
@@ -760,8 +761,10 @@ pub struct SettingsLayer {
     /// the Settings screen shows, so the field's `_s` suffix is a Rust reading of the unit and not a second name for the key.
     #[serde(default, rename = "auto_save_interval", skip_serializing_if = "Option::is_none")]
     pub auto_save_interval_s: Option<f64>,
-    /// **The editor's own source checkout** (`crate::chrome_files::editor_source`), read by development mode only. Absent leaves the
-    /// checkout this binary was built from. Parsed in every build, so a person's settings file reads the same in a release.
+    /// **A development-only setting** (`crate::chrome_files::editor_source`): the editor's own source checkout, read by development mode
+    /// only and listed in Settings only there. Absent leaves the checkout this binary was built from. **The field stays in every
+    /// build and is ignored without development mode**: removing it would make `deny_unknown_fields` refuse a person's whole settings
+    /// file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editor_source: Option<PathBuf>,
     /// **The Map camera's tunables** (`view:`), only the keys this file sets.

@@ -32,16 +32,16 @@
 //! | `blueprint_lesson` | after the hand-back, propose one line for the project's guide |
 //! | `blueprint_schema` | one kind of project file's JSON Schema, generated from the type the reader reads |
 //! | `blueprint_list_pieces` | the library's pieces, a page at a time, with their label provenance |
-//! | `blueprint_feedback_list` | the reports the person filed about Dark Factory itself, newest first |
+//! | `editor_reports` | the reports the person filed about Dark Factory itself, newest first (the `editor_dev` surface only) |
 //! | `blueprint_project_feedback_list` | the reports the person filed about the open project, newest first |
-//! | `blueprint_feedback_file_issue` | one report as the GitHub issue the loop reads: title, seven-section body, picture URLs |
+//! | `editor_report_file_issue` | one report as the GitHub issue the loop reads: title, seven-section body, picture URLs (the `editor_dev` surface only) |
 //! | `blueprint_style` | the style of one place, game to area, behind the person's trust, with the pictures it cites |
 //! | `blueprint_style_propose` | propose a change to the game's or a region's style page, which the person keeps or discards |
 //! | `blueprint_list_rules` | the block rules a layout is generated from, as the project states them |
 //! | `blueprint_run_command` | run a registered editor command by its id, as its shortcut would |
 //! | `blueprint_jobs_stop` | ask a background job, such as the palette's thumbnail bake, to stop |
-//! | `blueprint_ui_style_inspect` | why the editor's own chrome looks the way it does at a point: classes, style sheet rules and their lines |
-//! | `blueprint_relaunch_editor` | the editor development agent's relaunch on the build it just made; its session is restored in the new editor |
+//! | `editor_inspect` | why the editor's own chrome looks the way it does at a point: classes, style sheet rules and their lines (the `editor_dev` surface only) |
+//! | `editor_relaunch` | the editor development agent's relaunch on the build it just made; its session is restored in the new editor (the `editor_dev` surface only) |
 //! | `blueprint_read_log` | the editor's own log file, read from disk, so it answers when the editor does not |
 //! | `blueprint_open_project` | open a project folder in the running editor, from any screen including the Projects home |
 //! | `blueprint_self_test` | the power-on self test an agent runs when Dark Factory's terminal starts it |
@@ -75,9 +75,9 @@ use rmcp::{ErrorData, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use dark_factory_mcp::{brp, docs, sequence};
+use dark_factory_mcp::{Surface, brp, docs, sequence};
 
-use brp::Brp;
+use brp::{Brp, INSPECT_COMMAND, RELAUNCH_COMMAND};
 
 /// **The parameters of `blueprint_list_operations`** (#141).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -289,7 +289,7 @@ pub struct SnipParams {
     pub rect: [i64; 4],
 }
 
-/// **The parameters of `blueprint_feedback_file_issue`** (#495): the report's stem.
+/// **The parameters of `editor_report_file_issue`** (#495): the report's stem.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FeedbackIssueParams {
@@ -297,13 +297,13 @@ pub struct FeedbackIssueParams {
     pub stem: String,
 }
 
-/// **Five reports, a screenful of metadata** — the default `blueprint_feedback_list` and
+/// **Five reports, a screenful of metadata** — the default `editor_reports` and
 /// `blueprint_project_feedback_list` take.
 fn five() -> usize {
     5
 }
 
-/// **The parameters of `blueprint_feedback_list` and `blueprint_project_feedback_list`.**
+/// **The parameters of `editor_reports` and `blueprint_project_feedback_list`.**
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FeedbackListParams {
@@ -520,7 +520,7 @@ pub struct JobsStopParams {
     pub key: String,
 }
 
-/// **The parameters of `blueprint_ui_style_inspect`.**
+/// **The parameters of `editor_inspect`.**
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UiStyleInspectParams {
@@ -1938,14 +1938,14 @@ impl Blueprint {
         })
     }
 
-    /// **`blueprint_feedback_list` -- the reports the person filed about Dark Factory itself.**
+    /// **`editor_reports` -- the reports the person filed about Dark Factory itself** (the `editor_dev` surface only).
     ///
     /// **A read of files the editor wrote**, in the per-user data folder, so it needs **no
     /// `--project`**: a report about the editor is not about the project that happened to be open
     /// when the mistake was noticed, and the Projects home — where no project is open — must be able
     /// to file one.
     #[tool(
-        name = "blueprint_feedback_list",
+        name = "editor_reports",
         description = "The reports the person filed about Dark Factory itself, newest first: each \
                        one's name, when it was taken, which screen and which project were up, \
                        the window's shape, each thing that was pointed at (a node of the \
@@ -1968,7 +1968,7 @@ impl Blueprint {
             open_world_hint = false
         )
     )]
-    async fn feedback_list(
+    async fn editor_reports(
         &self,
         Parameters(p): Parameters<FeedbackListParams>,
     ) -> Result<CallToolResult, ErrorData> {
@@ -1983,7 +1983,7 @@ impl Blueprint {
         Ok(list_reports(&dir, p.limit))
     }
 
-    /// **`blueprint_feedback_file_issue` -- file one capture as a GitHub issue** (#495).
+    /// **`editor_report_file_issue` -- file one capture as a GitHub issue** (#495; the `editor_dev` surface only).
     ///
     /// **The same body builder the editor's own filing uses** (`blueprint_model::feedback::issue`), so
     /// an agent that read a capture files it exactly as the editor would. It answers the body and the
@@ -1991,7 +1991,7 @@ impl Blueprint {
     /// (`report_issue`), because they need the checkout and the person's own hands on the settings.
     /// An agent that wants the issue opened hands this body to `gh` itself.
     #[tool(
-        name = "blueprint_feedback_file_issue",
+        name = "editor_report_file_issue",
         description = "Turn one report a person filed about the editor into the GitHub issue the \
                        loop reads: the seven sections in the order docs/loop/captures/ISSUE-FORMAT.md \
                        states them — the provenance read from the record, both pictures embedded on \
@@ -2008,7 +2008,7 @@ impl Blueprint {
             open_world_hint = false
         )
     )]
-    async fn feedback_file_issue(
+    async fn editor_report_file_issue(
         &self,
         Parameters(p): Parameters<FeedbackIssueParams>,
     ) -> Result<CallToolResult, ErrorData> {
@@ -2546,14 +2546,14 @@ impl Blueprint {
         }
     }
 
-    /// **`blueprint_ui_style_inspect` — the style inspector's answer, at a point** (the editor's `Cmd+Alt+I`).
+    /// **`editor_inspect` — the style inspector's answer, at a point** (the editor's `Cmd+Alt+I`; the `editor_dev` surface only).
     ///
     /// **A read.** The editor's own chrome is styled by a style sheet (the checkout's `src/style/editor.yaml` and a theme's,
     /// compiled into the binary: a person and a project never restyle the editor); this
     /// names which rules made the node at a point look the way it does, so an agent changing the editor's look
     /// edits the right line of the right file.
     #[tool(
-        name = "blueprint_ui_style_inspect",
+        name = "editor_inspect",
         description = "Why the editor's own interface looks the way it does at a point: the topmost node with a \
                        style class there, its classes and laid-out size, each style sheet rule that matches it in \
                        cascade order (selector, layer, file, line, specificity, what it sets; the last rule that \
@@ -2576,11 +2576,11 @@ impl Blueprint {
             open_world_hint = false
         )
     )]
-    async fn ui_style_inspect(
+    async fn editor_inspect(
         &self,
         Parameters(p): Parameters<UiStyleInspectParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let mut answer = match self.editor.call("blueprint/ui_style_inspect", json!({"x": p.x, "y": p.y, "art": p.art})).await {
+        let mut answer = match self.editor.call(INSPECT_COMMAND, json!({"x": p.x, "y": p.y, "art": p.art})).await {
             Ok(v) => v,
             Err(e) => return Ok(refusal(&e)),
         };
@@ -2590,7 +2590,7 @@ impl Blueprint {
         while answer["art"]["state"] == "reading" && started.elapsed() < std::time::Duration::from_secs(ART_POLL_TIMEOUT_S) {
             let Some(job) = answer["art"]["job"].as_u64() else { break };
             tokio::time::sleep(std::time::Duration::from_millis(ART_POLL_MS)).await;
-            answer = match self.editor.call("blueprint/ui_style_inspect", json!({"job": job})).await {
+            answer = match self.editor.call(INSPECT_COMMAND, json!({"job": job})).await {
                 Ok(v) => v,
                 Err(e) => return Ok(refusal(&e)),
             };
@@ -2598,13 +2598,14 @@ impl Blueprint {
         Ok(CallToolResult::structured(answer))
     }
 
-    /// **`blueprint_relaunch_editor` — the editor development agent's relaunch** (the editor's `blueprint/relaunch_editor`).
+    /// **`editor_relaunch` — the editor development agent's relaunch** (the editor's `editor/relaunch`; the `editor_dev` surface only).
     ///
     /// **The token is this server's own** (`DARK_FACTORY_AGENT_TOKEN`), so only the tab that started this server can ask, and the
     /// editor refuses any tab but an editor development one.
     #[tool(
-        name = "blueprint_relaunch_editor",
-        description = "Relaunch the editor on the build you just made. Call only after `cargo build -p bevy_dark_factory` \
+        name = "editor_relaunch",
+        description = "Relaunch the editor on the build you just made. Call only after \
+                       `cargo build -p bevy_dark_factory --features bevy_dark_factory/editor_dev` \
                        succeeded. Your process is killed and this session is restored in the new editor, where you continue \
                        by verifying with blueprint_capture_still. Refused, saying why, when there is no new build (`no new \
                        build: ...`), when this session has not been recorded yet, or from any agent but the editor's own \
@@ -2617,11 +2618,11 @@ impl Blueprint {
             open_world_hint = false
         )
     )]
-    async fn relaunch_editor(&self) -> Result<CallToolResult, ErrorData> {
+    async fn editor_relaunch(&self) -> Result<CallToolResult, ErrorData> {
         let Some(token) = agent_token() else {
             return Ok(refusal("this server was not started by an editor terminal tab (DARK_FACTORY_AGENT_TOKEN is not set), so it cannot ask for a relaunch"));
         };
-        match self.editor.call("blueprint/relaunch_editor", json!({"token": token})).await {
+        match self.editor.call(RELAUNCH_COMMAND, json!({"token": token})).await {
             Ok(v) => Ok(CallToolResult::structured(v)),
             Err(e) => Ok(refusal(&e)),
         }
@@ -3048,7 +3049,8 @@ impl rmcp::ServerHandler for Blueprint {
         let hello = json!({
             "token": agent_token(),
             "client": client,
-            "tools": self.tool_router.list_all().len(),
+            // **The tools the client is offered**, not every tool this build has: a hidden one (`--hide-tools`, or the surface's) is not offered.
+            "tools": self.tool_router.list_all().iter().filter(|tool| self.serves(tool.name.as_ref())).count(),
         });
         if let Err(e) = self.editor.call("blueprint/agent_hello", hello).await {
             eprintln!("dark_factory_mcp: could not tell the editor an agent connected: {e}");
@@ -3073,6 +3075,7 @@ impl rmcp::ServerHandler for Blueprint {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut project: Option<PathBuf> = None;
     let mut hidden: Vec<String> = Vec::new();
+    let mut surface = Surface::default();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -3085,6 +3088,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let given = args.next().unwrap_or_default();
                 hidden.extend(given.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned));
             }
+            // **Which kind of agent this server is for** (HC-06, #773): `project` (the default) serves no `editor_*` tool, `editor_dev`
+            // serves every tool. Any other word is refused, naming the two.
+            "--surface" => {
+                let word = args.next().unwrap_or_default();
+                match Surface::parse(&word) {
+                    Ok(chosen) => surface = chosen,
+                    Err(why) => {
+                        eprintln!("dark_factory_mcp: {why}");
+                        eprintln!("Try `--help`.");
+                        std::process::exit(2);
+                    }
+                }
+            }
             "--emit-docs" => {
                 // **The document is written to stdout, and the shell redirects it.** The server
                 // never writes a file in the project — it does not own the project directory —
@@ -3095,12 +3111,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--help" | "-h" => {
                 println!(
                     "dark_factory_mcp — the bevy_blueprint editor over the Model Context Protocol.\n\n\
-                     USAGE:\n    dark_factory_mcp [--project <dir>] [--hide-tools <a,b>]\n\n\
+                     USAGE:\n    dark_factory_mcp [--project <dir>] [--hide-tools <a,b>] [--surface project|editor_dev]\n\n\
                      --project <dir>   the project the editor is working on; the server refuses a \
                      change made while the editor has another one open. Without it the server \
                      follows whatever the editor has open, including none (the Projects home).\n\
                      --hide-tools <a,b> tool names that are not served at all, so an agent's tool list \
-                     does not hold them: a benchmark arm, not a permission.\n\n\
+                     does not hold them: a benchmark arm, not a permission.\n\
+                     --surface project|editor_dev  which tools are served (default project): every tool named \
+                     editor_* is hidden on project, and editor_dev serves every tool. The editor answers the \
+                     editor_* tools only when it was built with development mode.\n\n\
                      The editor's BRP endpoint comes from BEVY_BRP_PORT (default 15702), which is \
                      the same variable the editor reads."
                 );
@@ -3123,6 +3142,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         eprintln!("The tools are: {}.", known.join(", "));
         std::process::exit(2);
+    }
+    // **The surface hides what it does not serve**, after the explicit names are checked, so a `--hide-tools` name that is also an
+    // `editor_*` tool is still known and is hidden once.
+    for name in surface.hidden(&known) {
+        if !hidden.contains(&name) {
+            hidden.push(name);
+        }
     }
     let server = Blueprint::with_hidden(Brp::from_env(), project, hidden);
     // **The project is checked when a tool is called, not when the server starts.**

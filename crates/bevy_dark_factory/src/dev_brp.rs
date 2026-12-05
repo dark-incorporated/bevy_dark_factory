@@ -1,0 +1,80 @@
+//! **The BRP commands that exist only in development mode** (`docs/design/hot-chrome.md` C7; HC-06, #773).
+//!
+//! | command | what it is | tool |
+//! |---|---|---|
+//! | [`INSPECT`] | why the editor's chrome looks the way it does at a point ([`crate::ops_brp::ui_style_inspect`]) | `editor_inspect` |
+//! | [`RELAUNCH`] | start the build the editor development agent just made ([`crate::relaunch::request`]) | `editor_relaunch` |
+//!
+//! [`DevBrpPlugin`] is added by [`crate::dev_mode::DevModePlugin`], so a release has **no `editor/*` command**: asked for one, the
+//! editor answers BRP "method not found", and the MCP server turns that into the sentence that names the build
+//! (`dark_factory_mcp`'s `NO_DEV_MODE`). Later rows of the series register their `editor/*` commands here.
+//!
+//! **The commands ride the editor's own BRP transport.** A headless editor that has none (no `bevy_debugger_bevy::DebuggerPlugin`
+//! added before this plugin) has no method table to register on, so the plugin adds nothing there; the editor binary adds the
+//! transport first (`harness::add_debugger_plugins`), and `main` adds development mode after it.
+
+use bevy::prelude::*;
+use bevy::remote::RemoteMethods;
+use bevy_debugger_bevy::{DebugCommandInfo, DebugCommandsAppExt};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// **The style inspector's command**: the topmost classed node at a point, the rules that style it and the art under its words.
+pub const INSPECT: &str = "editor/inspect";
+/// **The relaunch command**: save, start the new build with the agent's session, quit.
+pub const RELAUNCH: &str = "editor/relaunch";
+
+/// **The parameters of `editor/relaunch`**: the asking agent's tab token (`DARK_FACTORY_AGENT_TOKEN`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RelaunchParams {
+    /// The token the editor minted for the tab the asking agent runs in.
+    pub token: String,
+}
+
+/// **`editor/relaunch` — start the build the editor development agent just made, and restore the agent in it**
+/// (`crate::relaunch`). Refused, saying why, for any other tab, an agent with no session yet, or no new build.
+fn relaunch_editor(In(p): In<RelaunchParams>, world: &mut World) -> Result<Value, String> {
+    crate::relaunch::request(world, &p.token)
+}
+
+/// **The `editor/*` commands.** Added by [`crate::dev_mode::DevModePlugin`].
+pub struct DevBrpPlugin;
+
+impl Plugin for DevBrpPlugin {
+    fn build(&self, app: &mut App) {
+        if !app.world().contains_resource::<RemoteMethods>() {
+            return;
+        }
+        app.add_debug_command(
+            DebugCommandInfo::new(
+                INSPECT,
+                "Why the editor's own chrome looks the way it does at a point: the topmost node with a style \
+                 class there, its classes and laid-out size, each style sheet rule that matches it in cascade \
+                 order (selector, layer, file, line, specificity, what it sets) and what they add up to. The \
+                 style inspector's answer (Cmd+Alt+I). Refused, saying why, where no classed node is. And the \
+                 art under the node's words (`art`): the picture behind the text block, read with the node \
+                 hidden for a few frames, as luminance at the 1st and 99th percentile, the mean, a texture \
+                 figure and a verdict (legible, strained or lost) for the chip's plate and ink over the worse of \
+                 the two. The picture is late: the first call answers `art.state: reading` with a `job`, and \
+                 the same call with that `job` answers it once `art.state` is `done`. A read, apart from the \
+                 node's few hidden frames.",
+            )
+            .params("x, y: surface pixels; omit both for the pointer's own point. art: false for the style alone. job: the art.job of an earlier call, alone.")
+            .example(json!({"x": 40.0, "y": 120.0})),
+            crate::ops_brp::ui_style_inspect,
+        );
+        app.add_debug_command(
+            DebugCommandInfo::new(
+                RELAUNCH,
+                "The editor development agent's relaunch: save as Cmd+S does, start the binary just built on the same \
+                 arguments with --restore-dev-agent <its omp session>, and quit; the new editor restores that session \
+                 in its terminal. Only from an editor development tab's token, once it has said its session, and only \
+                 when the binary on disk is newer than this editor ('no new build: ...' otherwise).",
+            )
+            .params("token: the asking agent's tab token, DARK_FACTORY_AGENT_TOKEN.")
+            .example(json!({"token": "1a2b"})),
+            relaunch_editor,
+        );
+    }
+}

@@ -62,9 +62,16 @@ pub fn row(command: &Command, live: Live) -> PaletteCommand {
     }
 }
 
-/// Every command as the palette lists it, judged by the rules the key dispatcher uses in `live`.
+/// Every command as the palette lists it in development mode, judged by the rules the key dispatcher uses in `live`. A release's
+/// palette is [`list_in`] with `false`.
 pub fn list(live: Live) -> Vec<PaletteCommand> {
-    commands::all().iter().map(|c| row(c, live)).collect()
+    list_in(live, true)
+}
+
+/// **The palette's commands in one mode** (HC-06, #773): every command of the registry, less the development-only ones when
+/// `development` is false.
+pub fn list_in(live: Live, development: bool) -> Vec<PaletteCommand> {
+    commands::all_in(development).iter().map(|c| row(c, live)).collect()
 }
 
 fn capitalised(word: &str) -> String {
@@ -87,6 +94,7 @@ fn toggle(
     mut finder: ResMut<Finder>,
     index: Res<crate::goto::GotoIndex>,
     history: Res<bevy_gooey::PaletteHistory>,
+    dev: Option<Res<crate::dev_mode::DevMode>>,
     mut commands: Commands,
 ) {
     // **Which source the chord asks for**: `Cmd`+`P` is everything, the other two are the command
@@ -108,7 +116,7 @@ fn toggle(
         return;
     }
     commands_list.0 = match ask {
-        Source::Commands => list(*live),
+        Source::Commands => list_in(*live, dev.is_some()),
         Source::Everything => {
             // **The index is rebuilt by its own system**, on `Update`; this frame's list is the one
             // the person sees first, so it is read from whatever the index holds now and the source

@@ -63,9 +63,13 @@ const EDITOR_DEV_DIR: &str = "editor_dev";
 pub const EDITOR_DEV_COMMAND: &str = "/editor-dev";
 /// The editor development tab's title in the terminal bar.
 pub const EDITOR_DEV_TITLE: &str = "editor dev";
-/// Why an editor development agent cannot start without a checkout.
-const NO_CHECKOUT: &str =
-    "the editor dev agent needs a source checkout: run the editor with cargo run, or set editor_source in settings.yaml";
+/// Why an editor development agent cannot start without a checkout. The editor dev agent exists only in a development build
+/// (`--features bevy_dark_factory/editor_dev`), which finds the checkout it was built from.
+const NO_CHECKOUT: &str = "the editor dev agent needs a source checkout: run the editor from one with cargo run --features bevy_dark_factory/editor_dev";
+/// **The arguments that make the tools server serve the editor's development tools** (`dark_factory_mcp --surface`, `docs/design/hot-chrome.md`
+/// C7): the editor dev agent's `mcp.json` and its omp `.mcp.json` carry them, and the project agent's carry none, so it is served the
+/// default `project` surface, which holds no `editor_*` tool.
+pub const EDITOR_DEV_SERVER_ARGS: [&str; 2] = ["--surface", "editor_dev"];
 
 /// **What an agent started by the terminal is asked first.** It names the tool and asks for nothing
 /// else, so the self test is one turn. It holds no `'`, so [`shell_quote`] leaves it as written.
@@ -794,7 +798,11 @@ pub fn plan_with_model(
     let (servers, servers_problem) = crate::agent_servers::project_servers_for(server_project);
     post.servers = Some(servers.clone());
     post.servers_problem = servers_problem;
-    let config = mcp_config(&setup.server, port, &token, server_project, &[]);
+    let server_args: Vec<String> = match kind {
+        AgentKind::Project => Vec::new(),
+        AgentKind::EditorDev => EDITOR_DEV_SERVER_ARGS.iter().map(|arg| (*arg).to_owned()).collect(),
+    };
+    let config = mcp_config(&setup.server, port, &token, server_project, &server_args);
     let session_config = crate::agent_servers::session_config(&config, server_project);
     let config_text = match serde_json::to_string_pretty(&config) {
         Ok(text) => text + "\n",

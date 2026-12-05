@@ -167,6 +167,7 @@ type MenuBars<'w, 's> = Query<'w, 's, (Entity, Option<&'static ChildOf>, Option<
 /// **A switch keeps the bar** (#678, #541): `screen::close_the_door` lifts it off the frame it sweeps, and this puts it
 /// back at the top of the new frame, in the switch's own frame, so it is never laid out anywhere else. A leave sweeps it
 /// with the frame, and the next door draws it again. Respawned, the bar was two thirds of a switch's new nodes.
+#[allow(clippy::too_many_arguments)]
 fn keep_the_menu_bar(
     mut commands: Commands,
     frame: Option<Res<Frame>>,
@@ -174,6 +175,7 @@ fn keep_the_menu_bar(
     settings: Option<Res<crate::settings::EditorSettings>>,
     recents: Option<Res<crate::recent::RecentProjects>>,
     workspaces: Option<Res<crate::workspace::Workspace>>,
+    dev: Option<Res<crate::dev_mode::DevMode>>,
     bars: MenuBars<'_, '_>,
 ) {
     let Some(frame) = frame else { return };
@@ -205,6 +207,7 @@ fn keep_the_menu_bar(
         settings.as_deref().is_none_or(|s| s.show_activity_bar),
         recent_projects(recents.as_deref()),
         arrangements,
+        dev.is_some(),
     );
 }
 
@@ -422,6 +425,7 @@ fn layout(category: &str, registry: &[Command], recent: Vec<PathBuf>, arrangemen
 
 /// **The bar itself, at the top of the window.** The chrome bar was index 0 of the frame's root, so the
 /// menu bar goes above it: index 0, and the chrome bar moves to 1.
+#[allow(clippy::too_many_arguments)]
 fn spawn_menu_bar(
     commands: &mut Commands,
     frame: &Frame,
@@ -430,6 +434,7 @@ fn spawn_menu_bar(
     show_activity_bar: bool,
     recent: Vec<PathBuf>,
     arrangements: Vec<String>,
+    development: bool,
 ) {
     let live = live.unwrap_or_default();
     // **What the bar is about to draw, put on it** so the next frame's comparison is against the same list
@@ -438,7 +443,7 @@ fn spawn_menu_bar(
     // One `Vec` per menu, built here rather than inside the spawner: the spawners are closures the
     // relationship machinery calls later, and a registry read inside one would be the second place
     // that decides what a menu holds.
-    let menus = menus_for(&recent, &arrangements);
+    let menus = menus_for(&recent, &arrangements, development);
     let bar = commands
         .spawn((
             // **`ShownFollow`: a bar folded to `Display::None` is hidden too** (`Visibility::Hidden`, so its `InheritedVisibility` is
@@ -464,8 +469,9 @@ fn spawn_menu_bar(
 
 /// **Every menu of the bar, in order, with the rows it holds** — the one answer both the full bar and the one line's menu are drawn from
 /// (UX-46, #768), so a command cannot be in a menu of one and not of the other.
-fn menus_for(recent: &[PathBuf], arrangements: &[String]) -> Vec<(&'static str, Vec<Slot>)> {
-    let registry = commands::all();
+fn menus_for(recent: &[PathBuf], arrangements: &[String], development: bool) -> Vec<(&'static str, Vec<Slot>)> {
+    // **Only the commands this mode has** (HC-06, #773): a release's View menu does not list the style inspector.
+    let registry = commands::all_in(development);
     MENUS.iter().map(|(category, title)| (*title, layout(category, &registry, recent.to_vec(), arrangements.to_vec()))).collect()
 }
 
@@ -481,13 +487,14 @@ pub(crate) fn spawn_line_menu(
     settings: Option<&crate::settings::EditorSettings>,
     recents: Option<&crate::recent::RecentProjects>,
     workspace: Option<&crate::workspace::Workspace>,
+    development: bool,
 ) {
     let live = live.unwrap_or_default();
     let show_statistics = settings.is_some_and(|s| s.show_statistics);
     let show_activity_bar = settings.is_none_or(|s| s.show_activity_bar);
     let arrangements = arrangements_shown(settings, workspace);
     let arrangements_drawn = arrangements.clone();
-    let menus = menus_for(&recent_projects(recents), &arrangements);
+    let menus = menus_for(&recent_projects(recents), &arrangements, development);
     let bar = commands
         .spawn((
             (LineMenu, DrawnWith { rebound: live.3, arrangements: arrangements_drawn }, bevy_gooey::StyleClass::of("line-menu")),
@@ -528,6 +535,7 @@ fn restock_the_line_menu(
     settings: Option<Res<crate::settings::EditorSettings>>,
     recents: Option<Res<crate::recent::RecentProjects>>,
     workspaces: Option<Res<crate::workspace::Workspace>>,
+    dev: Option<Res<crate::dev_mode::DevMode>>,
     bars: Query<(Entity, &DrawnWith, Option<&ChildOf>), With<LineMenu>>,
 ) {
     if bars.is_empty() {
@@ -542,7 +550,7 @@ fn restock_the_line_menu(
         }
         commands.entity(bar).despawn();
         if let Some(parent) = parent {
-            spawn_line_menu(&mut commands, parent.parent(), live, settings.as_deref(), recents.as_deref(), workspaces.as_deref());
+            spawn_line_menu(&mut commands, parent.parent(), live, settings.as_deref(), recents.as_deref(), workspaces.as_deref(), dev.is_some());
         }
     }
 }

@@ -91,6 +91,12 @@ fn primary_alt(key: KeyCode) -> Shortcut {
     Shortcut::new(Modifiers::PRIMARY | Modifiers::ALT, key)
 }
 
+/// **The fixed chords that exist only in development mode** (`docs/design/hot-chrome.md` C1; HC-06, #773), by their ids in [`CHORDS`].
+/// The row stays in the table, because a settings file may rebind it by id and a release reads that file the same way; without
+/// [`crate::dev_mode::DevMode`] nothing reads the chord, and the keymap screen, the palette and the agent's door leave it out
+/// ([`crate::commands::is_dev_only`]).
+pub const DEV_ONLY_CHORDS: &[&str] = &["agent.editor_dev"];
+
 /// **Every fixed chord**, in the order the keymap screen lists them.
 pub const CHORDS: &[NamedChord] = &[
     NamedChord { fixed: Fixed::Quit, id: "app.quit", title: "Quit Dark Factory", default: || primary(KeyCode::KeyQ) },

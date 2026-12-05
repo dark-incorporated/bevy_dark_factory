@@ -37,7 +37,7 @@
 //! [`StylePlugin`] writes the merged skin into gooey's `GooeySkin` (keeping the person's `text_scale`), the
 //! metrics into [`metrics`] (read by code that measures, as [`crate::chrome::ink`] is), and the rules into
 //! gooey's `StyleSheet`, whose cascade styles every node carrying a `StyleClass`. A layer that does not read keeps the last good
-//! one and is refused in [`crate::chrome_files::ChromeVerdicts`].
+//! one and is refused in [`crate::chrome_files::ChromeVerdicts`], which `blueprint_state.chrome` reports per file.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

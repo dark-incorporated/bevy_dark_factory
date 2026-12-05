@@ -1144,7 +1144,7 @@ impl Action {
             // changes, so it is view state and owes no operation, the same line the journal's key and the outliner's row sit on.
             | Action::ToggleRigs
             // **The style inspector is an overlay over the chrome** (`crate::style_inspect`): what is shown, never what is
-            // saved. `blueprint/ui_style_inspect` is the agent's read of the same thing.
+            // saved. `editor/inspect` is the agent's read of the same thing.
             | Action::InspectStyle => Change::View,
 
             // **Held, not pressed.** The effect is the hold: things fade, a pick is live, the overlay is
@@ -1536,6 +1536,13 @@ pub const REMOVE_KEY: KeyCode = KeyCode::Delete;
 pub const REMOVE_NAME: &str = "Delete";
 #[cfg(not(target_os = "macos"))]
 pub const REMOVE_NAME: &str = "Del";
+
+/// **The commands that exist only in development mode** (`docs/design/hot-chrome.md` C1, C7; HC-06, #773): the editor's devtools for
+/// its own chrome. They stay rows of the census and of the registry, because a settings file may rebind one by id and a release reads
+/// that file the same way; what a release lacks is everything that acts on them. Without [`crate::dev_mode::DevMode`] the matcher
+/// has no system that reads one, and the palette, the menus, the keymap screen and the key badges leave it out
+/// ([`crate::commands::is_dev_only`]).
+pub const DEV_ONLY_ACTIONS: &[Action] = &[Action::InspectStyle];
 
 /// **The census.** Adding a binding means adding a row here; nothing else in this crate is allowed to
 /// name a `KeyCode` for an action.
@@ -3710,6 +3717,23 @@ impl Badge {
     pub fn offered(mut self) -> Option<Badge> {
         let before = self.actions.len();
         self.actions.retain(|a| a.is_offered());
+        if self.actions.is_empty() {
+            return None;
+        }
+        if self.actions.len() != before {
+            self.chord = chord_column(&self.actions, chord);
+        }
+        Some(self)
+    }
+
+    /// **The same badge without the development-only chords** ([`DEV_ONLY_ACTIONS`]) when `development` is false, or `None` if that is
+    /// all of them: a release draws no badge for a chord nothing reads (HC-06, #773). Trimmed as [`Badge::offered`] is.
+    pub fn in_mode(mut self, development: bool) -> Option<Badge> {
+        if development {
+            return Some(self);
+        }
+        let before = self.actions.len();
+        self.actions.retain(|a| !DEV_ONLY_ACTIONS.contains(a));
         if self.actions.is_empty() {
             return None;
         }

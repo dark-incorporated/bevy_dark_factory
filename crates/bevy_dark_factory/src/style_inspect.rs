@@ -7,7 +7,7 @@
 //!
 //! A click on a rule copies its `path:line` to the clipboard: every rule is written in a chrome file of the editor's checkout
 //! (`src/style/editor.yaml` or a theme), which is outside the project the file editor holds, and a project and a person never
-//! restyle the editor. `blueprint/ui_style_inspect` answers the same question for an agent, at a point it names.
+//! restyle the editor. `editor/inspect`, a development-only BRP command, answers the same question for an agent, at a point it names.
 //!
 //! **Under the words** (UX-37): once the pointer has rested on a node with words for [`crate::art_under::DWELL_FRAMES`], the
 //! overlay adds the art behind the text block, read from one frame taken with the node hidden ([`crate::art_under`]):
@@ -96,7 +96,7 @@ pub struct StyleInspectorRoot;
 #[derive(Component, Clone, Debug)]
 pub struct InspectorRuleRow(pub InspectedRule);
 
-/// **One rule that styles the node**, as the inspector and `blueprint/ui_style_inspect` report it.
+/// **One rule that styles the node**, as the inspector and `editor/inspect` report it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct InspectedRule {
     /// The selector as written, `.chrome-panel`.
