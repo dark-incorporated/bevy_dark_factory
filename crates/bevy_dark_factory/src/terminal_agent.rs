@@ -1344,7 +1344,7 @@ mod tests {
 
     /// **The editor development agent is planned apart from the project's**: its own config folder, a server told no project,
     /// no self-test prompt on the line (the editor types `/editor-dev` after the hello), and the kind and checkout in its
-    /// environment. Run from this crate's own checkout, which `crate::style::editor_source` detects.
+    /// environment. Run from this crate's own checkout, which `crate::chrome_files::editor_source` detects.
     #[test]
     fn an_editor_dev_plan_has_its_own_folder_no_project_and_no_prompt() {
         let setup = setup("editor_dev");
@@ -1356,7 +1356,7 @@ mod tests {
         assert_eq!(config["mcpServers"][MCP_SERVER_NAME]["args"], json!([]), "the server is told no project: it follows the editor");
         assert!(!setup.files.join(OMP_EXTENSION_DIR).exists(), "the project agent's folder is not written");
         assert!(launch.env.contains(&("DARK_FACTORY_AGENT_KIND".to_owned(), "editor_dev".to_owned())));
-        let source = crate::style::editor_source().unwrap_or_else(|| panic!("this test runs in a checkout"));
+        let source = crate::chrome_files::editor_source().unwrap_or_else(|| panic!("this test runs in a checkout"));
         assert!(launch.env.contains(&("DARK_FACTORY_EDITOR_SOURCE".to_owned(), source.to_string_lossy().into_owned())));
         assert!(matches!(launch.post.checks[SELF_TEST], CheckStatus::Skipped(_)), "it is not asked the self test");
         assert_eq!(launch.post.tab_title(), EDITOR_DEV_TITLE);

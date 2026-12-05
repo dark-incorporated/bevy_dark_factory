@@ -91,6 +91,10 @@ fn editor(tag: &str, window: (u32, u32), interface_scale: f32, checkout: Option<
     std::fs::write(&settings, format!("version: 1\ninterface_scale: {interface_scale}\n{source}")).expect("a settings file");
     let mut app = harness::build_headless(&root, MAP, None).unwrap_or_else(|e| panic!("the fixture project must open: {e}"));
     app.insert_resource(UserSettingsFile(settings));
+    if checkout.is_some() {
+        // A checkout's sheet is read only in development mode (HC-04, #771).
+        app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin);
+    }
     // **Scale factor 1.0, so the window's logical size is the one the issue names.** `WindowResolution::new` takes
     // physical pixels, and at factor 1.0 they are the logical ones.
     let mut spawned = app.world_mut().spawn((

@@ -116,6 +116,8 @@ fn a_style_layer_of_another_version_is_refused() {
 #[test]
 fn an_edit_to_the_checkouts_own_sheet_reaches_the_running_editor() {
     let mut editor = editor("style_base");
+    // The checkout's own sheet is read live only in development mode (HC-04, #771).
+    editor.app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin);
     let sheet = editor.checkout.join("crates/bevy_dark_factory/src/style/editor.yaml");
     let text = std::fs::read_to_string(&sheet).expect("the sheet");
     std::fs::write(&sheet, text.replace("  gap: 5.0\n", "  gap: 7.0\n")).expect("an edited sheet");
