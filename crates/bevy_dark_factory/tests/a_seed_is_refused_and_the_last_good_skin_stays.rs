@@ -35,9 +35,9 @@ const BASE: &str = "src/style/editor.yaml";
 /// **A dark seed with text at 3.9:1 on the panel it derives**: a ground the shipped sheet's own dark, a grey
 /// whose luminance is solved so the ratio is 3.90, and the editor's amber accent. `GooeySkin::from_seed` derives
 /// the panel from the ground, so the pair the refusal names is the one this seed produces. Stated as the `seed` key of the
-/// sheet's `skin`.
+/// sheet's `skin`, written at the sheet's own two-space indent by [`write_seed`].
 const UNREADABLE_SEED: &str = "\
-  seed:
+seed:
     background: !Srgba {red: 0.075, green: 0.07, blue: 0.061, alpha: 1.0}
     text: !Srgba {red: 0.4705, green: 0.4705, blue: 0.4705, alpha: 1.0}
     accent: !Srgba {red: 0.95, green: 0.71, blue: 0.3, alpha: 1.0}
@@ -46,7 +46,7 @@ const UNREADABLE_SEED: &str = "\
 /// **A readable dark seed**: near-black ground, near-white text, the amber accent. Its derived ladder is
 /// `[2.75, 5.72, 8.94, 12.42, 15.90]` L\*, every step well past the 2.0 floor, and no ink/ground pair falls short.
 const READABLE_SEED: &str = "\
-  seed:
+seed:
     background: !Srgba {red: 0.039, green: 0.039, blue: 0.039, alpha: 1.0}
     text: !Srgba {red: 0.93, green: 0.93, blue: 0.93, alpha: 1.0}
     accent: !Srgba {red: 0.95, green: 0.71, blue: 0.3, alpha: 1.0}
@@ -57,7 +57,7 @@ fn write_seed(editor: &Editor, seed: &str) {
     let file = base_sheet(&editor.checkout);
     let text = std::fs::read_to_string(&file).expect("the base sheet");
     assert!(text.contains("\nskin:\n"), "the sheet states a skin");
-    std::fs::write(&file, text.replacen("\nskin:\n", &format!("\nskin:\n{seed}"), 1)).expect("a sheet with a seed");
+    std::fs::write(&file, text.replacen("\nskin:\n", &format!("\nskin:\n  {seed}"), 1)).expect("a sheet with a seed");
 }
 
 /// Steps frames until `done`, failing with `what` when the index has not shown it within [`SHOWN_WITHIN`].

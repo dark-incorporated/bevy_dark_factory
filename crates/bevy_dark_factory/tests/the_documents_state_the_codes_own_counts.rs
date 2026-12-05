@@ -549,7 +549,7 @@ fn spelled_names(guide: &str, lead: &str) -> Vec<String> {
     let body = &guide[at..close];
     let Some((_, names)) = body.split_once(':') else { return Vec::new() };
     // **A list a writer punctuates** is split on commas and on the `and` before a last item, because prose
-    // does both (`forest`, `people`, ... and `editor_style`), and a split on commas alone read five names from
+    // does both (`forest`, `people`, ... and `editor_settings`), and a split on commas alone read five names from
     // a bullet that spells six (the 2026-11-23 gate).
     names
         .split(',')
