@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-05
 
+- **hc21-tiles-mesh-detail-view** `85bfe104` The Meshes tab's mesh detail is drawn from a view and a words file: the id, the description, the size, the mount and front, the tags, the findings and the subgrid are nodes of src/views/tiles_mesh_detail.yaml that patch in place when the piece changes, a saved word or class redraws them, and the ratchet's entry for tiles.rs falls from 85 to 0 (HC-21, #788) *No clip: visible, not yet recorded: fleet worker*
 - **hc21-tiles-strip-rows-views** `8ba382ac04` The Kit tiles tab's workspace strip, list rows and status notes are drawn from views and words files *No clip: visible, not yet recorded: fleet worker*
 - **hc21-tiles-tab-views** `95e2c576e5` The Tiles and Meshes tabs' left and right panels and the tile in hand are drawn from views: their words are src/words/tiles.yaml, a saved word or class redraws each and the list's rows and strip come back, and the ratchet's entry for tiles.rs falls from 176 to 151 (HC-21, #788) *No clip: visible, not yet recorded: fleet worker*
 - **HC-24** `30c7b3c1` The loading screen, its report card and the chrome bar's update controls are drawn from views, so a word or a class saved in the checkout redraws them *No clip: visible, not yet recorded: fleet worker*
