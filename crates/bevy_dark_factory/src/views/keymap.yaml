@@ -1,0 +1,64 @@
+version: 1
+# The keymap screen (UI-72, #250; HC-29, #796): every command and every fixed chord with the chord it answers to, a search, and, for the one the
+# person is changing, a row that waits for the next chord. A row is one keyed `for`, keyed by the command's stable id, so a rebinding moves its
+# own row's chord and its Modified line where they stand and the list keeps its scroll offset.
+#
+# **The chord row is gooey's `binding`**, which the registry draws but has no `value` or `on_change` for (`ValueChange<Binding>` is none of the four
+# values a verb is called with): the row's two marks carry the command it rebinds and the chord the source says it has, and `keymap_screen` puts the
+# chord on the row and observes its change. `props.value` is the chord the row has before its mark is read, which is the same frame.
+root:
+  widget: dialog
+  id: dialog
+  children:
+    - widget: sized_panel
+      id: card
+      props: {width: {Text: 36.0}}
+      children:
+        - {widget: heading, id: title, text: !Word title}
+        - {widget: label, id: intro, text: !Word intro}
+        - widget: choice
+          id: scope
+          when: keymap_state.has_scopes
+          text: !Word edit_label
+          options: keymap_state.scope_options
+          value: keymap_state.scope
+          on_change: {verb: keymap_scope}
+        - widget: text_input
+          id: search
+          text: !Word search_label
+          props: {hint: keymap.search_hint}
+          on_change: {verb: keymap_search}
+        - {widget: label, id: problem, text: !Bind keymap_state.problem}
+        - widget: column
+          id: rows
+          props: {gap: 0.0}
+          children:
+            - {widget: label, id: none, when: keymap_state.is_empty, text: !Format {word: no_match, args: {query: keymap_state.query}}}
+            - widget: list
+              id: list
+              when: keymap_state.has_rows
+              props: {rows: 9.5}
+              for: keymap_state.rows
+              key: item.slot
+              children:
+                - widget: column
+                  id: row
+                  props: {gap: 0.0}
+                  children:
+                    - widget: binding
+                      id: chord
+                      mark_bind: {keymap_command: item.id, keymap_chord: item.chord}
+                      text: !Bind item.title
+                      props: {value: {Key: Escape}}
+                    - widget: row_with
+                      id: modified_line
+                      when: item.is_modified
+                      class: chrome-gap-group
+                      props: {gap: 0.0, align: Center}
+                      children:
+                        - {widget: label, id: modified, text: !Format {word: modified, args: {below: item.below}}}
+                        - {widget: button, id: reset, text: !Format {word: reset, args: {title: item.title}}, on_press: {verb: keymap_reset, bind: {id: item.id}}}
+        - widget: menu
+          id: actions
+          children:
+            - {widget: button, id: close, text: !Word close, on_press: {verb: keymap_close}}

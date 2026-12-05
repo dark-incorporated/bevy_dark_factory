@@ -819,6 +819,13 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // **`Workspace`: what the Map's Notes list and DATA table are being corrected to** (`crate::editor::map_view`, HC-19, #786): the Map's working state, dropped with the workspace.
     ("bevy_dark_factory::editor::map_view::NoteBeingEdited", Ownership::Workspace),
     ("bevy_dark_factory::editor::map_view::CellBeingEdited", Ownership::Workspace),
+    // **`Session`: the settings and keymap screens' answers** (`crate::settings_screen`, `crate::keymap_screen`, HC-29, #796): what each view's source says, the
+    // readouts that follow the window, and where the focus was before a patch; made from the two settings files while the screen is open and dropped by
+    // its own refresh the frame none is, so a door change leaves nothing stale.
+    ("bevy_dark_factory::settings_screen::Shown", Ownership::Session),
+    ("bevy_dark_factory::settings_screen::Readouts", Ownership::Session),
+    ("bevy_dark_factory::settings_screen::HeldFocus", Ownership::Session),
+    ("bevy_dark_factory::keymap_screen::Shown", Ownership::Session),
     // **`Session`: the lines the Reload panel's view draws** (`crate::editor`, HC-09, #776): decided from `EditorReloads`, which is
     // `Session`, and redecided every frame the panel is open.
     ("bevy_dark_factory::editor::ReloadLines", Ownership::Session),

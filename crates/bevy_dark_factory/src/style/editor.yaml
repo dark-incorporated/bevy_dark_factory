@@ -163,6 +163,11 @@ rules:
   ".reload-text": {color: !Skin Text}
   ".reload-accent": {color: !Skin Accent}
   ".reload-danger": {color: !Skin Danger}
+  # **The settings screen's rows** (HC-29, #796), drawn from `src/views/settings.yaml`: a row stands a group step off the next, and the line that states the
+  # smallest type's angle is amber while it falls short of the target and the quiet label ink once it clears (`settings_screen::Readouts`).
+  ".settings-row": {margin: {bottom: !Step 3}}
+  ".settings-angle-short": {color: !Skin Accent}
+  ".settings-angle-clear": {color: !Skin Text}
   # A chip's (and a compact list row's) inset: 6 across and a tight step down, so its padding and the gap to its
   # neighbour read as one rhythm. Most of a chip's click target is this padding (Fitts): do not shrink it.
   ".chrome-chip": {padding: {x: !Px 6, y: !Step 0}, radius: !Step 0}
