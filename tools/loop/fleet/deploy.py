@@ -35,7 +35,7 @@ HOMES = {"big": "/home/ladvien", "bmb": "/Users/rebekahbrittain", "big_mac": "/U
 # A Night Shift lane's target dir measured 15 to 49 GB, and predone.sh refuses to start under PREDONE_MIN_FREE_GB.
 WORKER_DISK_GB = 50
 HOST_RESERVE_GB = 30
-MODEL = "ollama-cloud/deepseek-v4.1-flash:1017"
+MODEL = "anthropic/claude-sonnet-5-5"
 EDITOR = "dark-incorporated/bevy_dark_factory"
 DEFAULT_BASE = "origin/main"
 STATES = ("queued", "launched", "finished", "merged", "stopped", "reaped")
@@ -103,7 +103,7 @@ def launch_env(entry: dict, host: str, caps: dict | None = None) -> dict:
     caps = HOSTS if caps is None else caps
     env = dict(os.environ)
     env["FLEET_DEPLOY"] = "1"
-    env["FLEET_MODEL"] = MODEL
+    env["FLEET_MODEL"] = entry.get("model") or MODEL
     env["FLEET_REPO"] = entry["repo"]
     env["FLEET_HOST_SLOTS"] = str(caps[host])
     env["FLEET_LIGHT"] = "1" if entry["light"] else "0"
@@ -260,6 +260,9 @@ def load_lanes(path: Path) -> dict:
         where = record.get("where")
         if where is not None and where not in HOSTS:
             refuse(f"{path}: entry '{name}' has where {where!r}, which is not a fleet host ({', '.join(HOSTS)})")
+        model = record.get("model")
+        if model is not None and (not isinstance(model, str) or not model):
+            refuse(f"{path}: entry '{name}' has model {model!r}, not a non-empty model name")
     for record in entries:
         for need in record.get("needs") or []:
             if need not in names:

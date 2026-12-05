@@ -2,6 +2,10 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-12-04
+
+- **fleet-worker-model** `62f46f2687` An entry of the fleet lanes file names its worker model, and the default worker is Sonnet 5.5 (deploy.py; a model that is not a non-empty string is refused by name) *No clip: a change inside the fleet tooling; proved by tools/loop/fleet/test_deploy.py*
+
 ## 2026-12-02
 
 - **ux40-card-before-after** `0feb92f819` The hand-back card shows the turn's before and after pictures side by side, small, with a caption that says when the camera moved between them; with no pictures the box is a caption and Keep and Undo all still answer (UX-40, #761) *For you: The question the agent asks after a task now shows a before and after picture of what it did.* *No clip: visible, not yet recorded: fleet worker*
