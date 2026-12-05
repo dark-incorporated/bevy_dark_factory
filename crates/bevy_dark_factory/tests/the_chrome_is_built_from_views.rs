@@ -88,7 +88,8 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-33
     ("files.rs", 23),
     // HC-33
-    ("files_menu.rs", 7),
+    // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
+    ("files_menu.rs", 9),
     // HC-33
     ("files_panel.rs", 18),
     // HC-28
@@ -112,7 +113,8 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-32
     ("labels.rs", 6),
     // HC-23
-    ("launcher.rs", 54),
+    // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
+    ("launcher.rs", 55),
     // HC-36
     ("layout_arrangements.rs", 4),
     // HC-32
@@ -146,13 +148,16 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-36
     ("ops_pool.rs", 1),
     // HC-27
-    ("outliner.rs", 4),
+    // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
+    ("outliner.rs", 6),
     // HC-32
-    ("palette_menu.rs", 3),
+    // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
+    ("palette_menu.rs", 4),
     // HC-36
     ("pie.rs", 2),
     // HC-32
-    ("piece_menu.rs", 3),
+    // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
+    ("piece_menu.rs", 4),
     // HC-36
     ("present.rs", 1),
     // HC-27
@@ -181,7 +186,8 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-36
     ("style_inspect.rs", 5),
     // HC-35
-    ("terminal_pane.rs", 41),
+    // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
+    ("terminal_pane.rs", 42),
     // HC-35
     ("terminal_view.rs", 4),
     // HC-21
