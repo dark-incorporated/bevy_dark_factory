@@ -19,25 +19,24 @@
 //!
 //! A drawn row: none. The test reads the skin, not a picture.
 
-use std::path::PathBuf;
-
 use bevy::prelude::*;
-use bevy_dark_factory::live::EditorReloads;
+use bevy_dark_factory::chrome_files::{ChromeOutcome, ChromeVerdicts};
 use bevy_dark_factory::style;
 use bevy_gooey::GooeySkin;
-use blueprint_model::live::Outcome;
 use serde_json::{Value, json};
 
-use crate::fixtures;
-use crate::settle_support;
+use crate::chrome_checkout_support::{Editor, base_sheet, editor};
 use crate::index_waits::{SHOWN_WITHIN, pump_until};
+use crate::settle_support;
+
+/// The base sheet's key in the chrome file table.
+const BASE: &str = "src/style/editor.yaml";
 
 /// **A dark seed with text at 3.9:1 on the panel it derives**: a ground the shipped sheet's own dark, a grey
 /// whose luminance is solved so the ratio is 3.90, and the editor's amber accent. `GooeySkin::from_seed` derives
-/// the panel from the ground, so the pair the refusal names is the one this seed produces.
+/// the panel from the ground, so the pair the refusal names is the one this seed produces. Stated as the `seed` key of the
+/// sheet's `skin`.
 const UNREADABLE_SEED: &str = "\
-version: 1
-skin:
   seed:
     background: !Srgba {red: 0.075, green: 0.07, blue: 0.061, alpha: 1.0}
     text: !Srgba {red: 0.4705, green: 0.4705, blue: 0.4705, alpha: 1.0}
@@ -47,39 +46,18 @@ skin:
 /// **A readable dark seed**: near-black ground, near-white text, the amber accent. Its derived ladder is
 /// `[2.75, 5.72, 8.94, 12.42, 15.90]` L\*, every step well past the 2.0 floor, and no ink/ground pair falls short.
 const READABLE_SEED: &str = "\
-version: 1
-skin:
   seed:
     background: !Srgba {red: 0.039, green: 0.039, blue: 0.039, alpha: 1.0}
     text: !Srgba {red: 0.93, green: 0.93, blue: 0.93, alpha: 1.0}
     accent: !Srgba {red: 0.95, green: 0.71, blue: 0.3, alpha: 1.0}
 ";
 
-struct Editor {
-    app: App,
-    user_style: PathBuf,
-}
-
-/// The editor on a one-piece fixture, its own style layer at `user_config/style.yaml`, and the checkout it reads
-/// its base sheet from a temp folder, so nothing here touches this repository's own file.
-fn editor(name: &str) -> Editor {
-    let root = fixtures::Fixture::new(&format!("{name}_{}", std::process::id())).descriptor("site/wall", "alpha").build("m");
-    let checkout = root.join("checkout");
-    let style_dir = checkout.join("crates/bevy_dark_factory/src/style");
-    std::fs::create_dir_all(&style_dir).expect("a style folder");
-    std::fs::write(checkout.join("crates/bevy_dark_factory/Cargo.toml"), "[package]\nname = \"bevy_dark_factory\"\n").expect("a manifest");
-    std::fs::write(style_dir.join("editor.yaml"), include_str!("../src/style/editor.yaml")).expect("the base sheet");
-    let config = root.join("user_config");
-    std::fs::create_dir_all(&config).expect("a config folder");
-    std::fs::write(config.join("settings.yaml"), format!("version: 1\neditor_source: {}\n", checkout.display())).expect("a settings file");
-    let user_style = config.join("style.yaml");
-    let mut app = bevy_dark_factory::harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
-    app.insert_resource(bevy_dark_factory::settings::UserSettingsFile(config.join("settings.yaml")));
-    app.insert_resource(style::UserStyleFile(user_style.clone()));
-    app.add_plugins(bevy_debugger_bevy::DebuggerPlugin::default());
-    app.add_plugins(bevy_dark_factory::ops_brp::OpsBridgePlugin);
-    settle_support::settle(&mut app);
-    Editor { app, user_style }
+/// **The checkout's base sheet with `seed` stated under its `skin`**, saved where development mode reads it.
+fn write_seed(editor: &Editor, seed: &str) {
+    let file = base_sheet(&editor.checkout);
+    let text = std::fs::read_to_string(&file).expect("the base sheet");
+    assert!(text.contains("\nskin:\n"), "the sheet states a skin");
+    std::fs::write(&file, text.replacen("\nskin:\n", &format!("\nskin:\n{seed}"), 1)).expect("a sheet with a seed");
 }
 
 /// Steps frames until `done`, failing with `what` when the index has not shown it within [`SHOWN_WITHIN`].
@@ -107,39 +85,28 @@ fn running(app: &App) -> GooeySkin {
 
 /// **A seed whose text is at 3.9:1 is refused by name, and the skin the window drew is the one it drew before.**
 ///
-/// The refusal names the pair the library measured (`text on surface 3.9:1`), is on the style layer's own
-/// verdict (`editor_style`, refused at `skin.seed`), and `blueprint_state.skin.refused` lists it. The last good
+/// The refusal names the pair the library measured (`text on surface 3.9:1`), is on the base sheet's own verdict
+/// (`chrome_style`, refused at `skin.seed`), and `blueprint_state.skin.refused` lists it. The last good
 /// skin is the editor's own, unchanged: the refusal is a gate on the drawing, not a note beside it.
 #[test]
 fn a_seed_whose_text_is_at_3_9_leaves_the_running_skin_as_it_was_and_is_refused_by_name() {
-    let mut editor = editor("seed_refused");
+    let mut editor = editor("seed_refused", true, None);
     let shipped = style::compiled_default().skin;
     assert_eq!(running(&editor.app), shipped, "the editor starts on its own sheet");
     assert_eq!(state_skin(&mut editor.app), json!({"seed": null, "refused": []}), "and no seed is stated yet");
 
-    std::fs::write(&editor.user_style, UNREADABLE_SEED).expect("the person's layer");
+    write_seed(&editor, UNREADABLE_SEED);
     until(&mut editor.app, "the unreadable seed refused", |app| {
         state_skin(app)["refused"].as_array().is_some_and(|pairs| !pairs.is_empty())
     });
     settle_support::settle(&mut editor.app);
 
-    // **The layer read; its seed's skin did not.** So the verdict is the sum's (`merged`), and its reason names
+    // **The sheet read; its seed's skin did not.** So the verdict is the sum's, on the base sheet, and its reason names
     // the pair gooey measured, not the word "unreadable".
-    let verdict = editor
-        .app
-        .world()
-        .resource::<EditorReloads>()
-        .kinds()
-        .iter()
-        .find(|k| k.kind == style::KIND && k.file == "merged")
-        .cloned()
-        .expect("a verdict on the merged styles");
-    assert_eq!(verdict.outcome, Outcome::Refused, "a seed that fails is refused: {}", verdict.reason);
-    assert!(
-        verdict.reason.contains("text on surface 3.9:1"),
-        "**the refusal names the failing pair**: {}",
-        verdict.reason
-    );
+    let Some(ChromeOutcome::Refused { reason, .. }) = editor.app.world().resource::<ChromeVerdicts>().latest(BASE).map(|v| v.outcome.clone()) else {
+        panic!("a seed that fails is refused on the base sheet")
+    };
+    assert!(reason.contains("text on surface 3.9:1"), "**the refusal names the failing pair**: {reason}");
 
     assert_eq!(running(&editor.app), shipped, "**the window keeps the skin it was drawing**: a refused seed is never drawn");
 
@@ -160,10 +127,10 @@ fn a_seed_whose_text_is_at_3_9_leaves_the_running_skin_as_it_was_and_is_refused_
 /// nothing.
 #[test]
 fn a_readable_seed_is_drawn_and_its_ladder_and_inks_are_sound() {
-    let mut editor = editor("seed_readable");
+    let mut editor = editor("seed_readable", true, None);
     let shipped = style::compiled_default().skin;
 
-    std::fs::write(&editor.user_style, READABLE_SEED).expect("the person's layer");
+    write_seed(&editor, READABLE_SEED);
     until(&mut editor.app, "the readable seed drawn", |app| running(app).background != shipped.background);
     settle_support::settle(&mut editor.app);
 
