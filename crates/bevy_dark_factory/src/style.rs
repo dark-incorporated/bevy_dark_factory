@@ -11,7 +11,7 @@
 //!
 //! **A person and a project never restyle the editor** (owner, 2026-12-04; HC-05, #772). A person's
 //! `<config_dir>/Blueprint/style.yaml` and a project's `assets/blueprint/editor_style.yaml` are not read: each one that is on
-//! disk stays there untouched and is said once ([`retired_person_style`], [`say_a_retired_project_style`]).
+//! disk stays there untouched and is said once ([`retired_person_style`] for the person's, a system of [`StylePlugin`] for the project's).
 //!
 //! **Base and theme are chrome files** ([`crate::chrome_files`]): read from [`ChromeFiles`], the bytes this binary was built
 //! with. A release draws those compiled copies and nothing can change them. **Only a build with the `editor_dev` feature
