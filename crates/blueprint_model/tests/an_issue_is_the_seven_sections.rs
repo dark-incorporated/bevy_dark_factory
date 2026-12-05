@@ -44,6 +44,7 @@ fn report() -> Report {
                     ],
                 }),
                 at: [1465.6094, 934.3125],
+                chrome: None,
             },
             Pick {
                 subject: Subject::Scene(Scene {
@@ -57,6 +58,7 @@ fn report() -> Report {
                     },
                 }),
                 at: [600.0, 400.0],
+                chrome: None,
             },
         ],
         relations: Vec::new(),

@@ -403,6 +403,41 @@ fn extend(world: &World, answer: &mut Value, picked: Entity, classed: Option<Ent
     Ok(())
 }
 
+/// **What drew `entity`, as a report records it** (HC-12, #779): the view file and line of the node a view spawned (or that the node lies
+/// inside), the classes and style sheet rules of its nearest classed node, the word it draws and the route an edit takes. **`None` for a
+/// node no view is at or above**: the report then writes no `chrome` key, and a build that does not know the key still reads it.
+///
+/// **The file and line are those of the text in use**, with the SHA-256 and the revision the verdict ring holds for it, so a line
+/// never comes from a text that was refused after it (`ChromeVerdicts`; `ViewHost`).
+pub fn chrome_origin(world: &World, entity: Entity) -> Option<blueprint_model::feedback::ChromeOrigin> {
+    use blueprint_model::feedback::{ChromeOrigin, ChromeRule, ChromeWord};
+    let reader = crate::editor_tree::Reader::new(world);
+    let source = reader.view_node_of(entity)?;
+    let facts = reader.facts(source);
+    let (view, path, file) = (facts.view.clone()?, facts.path.clone()?, facts.file.clone()?);
+    let host = world.get_resource::<crate::view_host::ViewHost>()?;
+    let live_sha = host.live_sha(&file)?.to_owned();
+    let revision = world
+        .get_resource::<crate::chrome_files::ChromeVerdicts>()
+        .and_then(|verdicts| {
+            verdicts
+                .ring(&file)
+                .filter(|v| v.live_sha == live_sha && !matches!(v.outcome, crate::chrome_files::ChromeOutcome::Refused { .. }))
+                .map(|v| v.revision)
+                .last()
+        })
+        .unwrap_or(crate::chrome_files::COMPILED_REVISION);
+    let classed = reader.classed_node_of(entity);
+    let classes = classed.and_then(|c| world.get::<bevy_gooey::StyleClass>(c)).map(|c| c.0.clone()).unwrap_or_default();
+    // A world with no style sheet running has no rules to name; the classes are still the node's.
+    let rules = classed
+        .and_then(|c| inspect(world, c).ok())
+        .map(|inspection| inspection.rules.into_iter().map(|rule| ChromeRule { selector: rule.selector, file: rule.layer, line: rule.line }).collect())
+        .unwrap_or_default();
+    let word = reader.word_of(entity).or_else(|| reader.word_of(source)).map(|w| ChromeWord { key: w.key, file: w.file, line: w.line });
+    Some(ChromeOrigin { view, path, file, line: facts.line, classes, rules, word, route: facts.route(), live_sha, revision })
+}
+
 /// A declaration as the sheet's own keys, the way a person would write it back.
 fn declared(decl: &bevy_gooey::StyleDecl) -> Result<serde_json::Value, String> {
     serde_json::to_value(decl).map_err(|e| format!("a declaration did not serialise: {e}"))
