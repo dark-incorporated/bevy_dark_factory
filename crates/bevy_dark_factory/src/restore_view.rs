@@ -113,15 +113,16 @@ pub fn save(world: &World) -> Result<PathBuf, String> {
 struct RestoreView {
     view: SavedView,
     file: PathBuf,
-    /// Real time at which the view was loaded, seconds since the app started.
-    since_s: f32,
+    /// Real time at which the wait began, seconds since the app started: stamped by [`apply`] the first time it runs with the view, so
+    /// `load` (which reads the file) holds no clock.
+    since_s: Option<f32>,
     /// Whether the door to the saved workspace has been asked for.
     door_asked: bool,
 }
 
 /// **Read the file the relaunch left**, if there is one. Runs once, at startup, because the agents folder is inserted by `main` before the
 /// first frame and a test inserts its own.
-fn load(mut commands: Commands, setup: Option<Res<AgentSetup>>, time: Res<Time<Real>>) {
+fn load(mut commands: Commands, setup: Option<Res<AgentSetup>>) {
     let Some(setup) = setup else { return };
     let file = path_in(&setup);
     let text = match std::fs::read_to_string(&file) {
@@ -134,7 +135,7 @@ fn load(mut commands: Commands, setup: Option<Res<AgentSetup>>, time: Res<Time<R
     };
     match blueprint_model::yaml::from_str::<SavedView>(&text, &file.display().to_string()) {
         Ok(view) if view.version == RESTORE_VIEW_VERSION => {
-            commands.insert_resource(RestoreView { view, file, since_s: time.elapsed_secs(), door_asked: false });
+            commands.insert_resource(RestoreView { view, file, since_s: None, door_asked: false });
         }
         Ok(view) => {
             error!("{}: version {} is not one this build reads ({RESTORE_VIEW_VERSION}), so the view is not restored", file.display(), view.version);
@@ -156,12 +157,13 @@ fn remove(file: &Path) {
 
 /// **Put the saved place back, once the map it was on is open.**
 fn apply(world: &mut World) {
-    let Some(pending) = world.get_resource::<RestoreView>() else { return };
-    let (view, file, since_s, door_asked) = (pending.view.clone(), pending.file.clone(), pending.since_s, pending.door_asked);
+    let now_s = world.resource::<Time<Real>>().elapsed_secs();
+    let Some(mut pending) = world.get_resource_mut::<RestoreView>() else { return };
+    let since_s = *pending.since_s.get_or_insert(now_s);
+    let (view, file, door_asked) = (pending.view.clone(), pending.file.clone(), pending.door_asked);
     if !matches!(world.get_resource::<State<Screen>>().map(|s| *s.get()), Some(Screen::Editor)) {
         return;
     }
-    let now_s = world.resource::<Time<Real>>().elapsed_secs();
     let give_up = |world: &mut World, why: String| {
         warn!("{why}");
         if let Some(mut state) = world.get_resource_mut::<EditorState>() {
