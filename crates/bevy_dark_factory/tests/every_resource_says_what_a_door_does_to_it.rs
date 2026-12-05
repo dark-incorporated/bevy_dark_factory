@@ -36,6 +36,9 @@ fn editors_resources(fixture: &str) -> Vec<String> {
         .build("test_map");
     let mut app = harness::build_headless(&root, "test_map", None)
         .unwrap_or_else(|e| panic!("the fixture project must open: {e}"));
+    // **A development-mode boot**: the style inspector and the art reader exist only there (HC-06, #773), and every resource the
+    // editor can have is to be classified.
+    app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin);
     app.update();
     let mut names: Vec<String> = app
         .world()
