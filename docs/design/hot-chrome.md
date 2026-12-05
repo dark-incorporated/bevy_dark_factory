@@ -190,4 +190,20 @@ pub fn check(def: &ViewDef, registry: &ViewRegistry, words: &ViewWords) -> Vec<V
 
 ## Pilot result
 
-Filled by HC-09, after both legs: for each leg, the host widgets it needed (name, reason, node count) and the verdict against the stop rule of C4.
+Filled by HC-09 (#776) after leg one; leg two is not drawn yet, and why is recorded below.
+
+### Leg one: the RELOAD dock panel
+
+- **View**: `src/views/reload.yaml`, 2 nodes (a `column` with a `for`, a `label` with `class_by`), with the source `reload_rows`, the mark `reload_list` and the words file `src/words/reload.yaml` (`title`, the panel's tab).
+- **Host widgets: none.** The catalogue's `column` and `label` say all of it, and `refresh_reload_list` kept only the decision of what the lines are (it writes `ReloadLines`; the source reads it).
+- **What the engine proved end to end**: a source (`reload_rows`), a keyed `for` (`item.n`), a bound text, `class_by` over the four tones (`reload-dim`, `reload-text`, `reload-accent`, `reload-danger`, whose colours are the sheet's `.reload-*` rules), words (the tab title), and a respawn that keeps the list's scroll position by its `id` (`a_view_saved_in_the_checkout_respawns_its_panel.rs`).
+- **What it did not need**: a verb. The panel has no control.
+
+### Leg two: Settings' `setting_row`
+
+- **Not drawn from a view, and the stop rule is not decided by it.** A `ViewRoot` takes only the id of a view, and a source is global, so a view has no per-instance parameter: a row cannot be a view of its own with the setting it shows given to it.
+- The rows of a settings page can only be one `for` over a source, `settings_rows`, inside a view that also holds the page, its tabs and its search, which is the whole of the Settings screen (HC-29, #796), not a row.
+- **What the row needs, read from `settings_screen.rs`** [INFERENCE: not built]: the three controls by `Kind` are catalogue widgets (`toggle`, `slider`, `choice`, each an input with `value` and `on_change`), the description and the line under it are labels with `when` for the *Modified* mark, and the observers become the verbs `settings_set` and `settings_reset`.
+- **Two places a host widget may be needed** [INFERENCE]: a slider writes only at the end of a move (`ValueChange::is_final`) and a click on its rail is final on release, and a view's `on_change` passes every change with only `value`; and the Terminal agent row's command field takes the focus once laid out.
+- **The verdict against the stop rule** is therefore open: 0 host widgets are measured, up to 2 are predicted, and neither is panel-sized.
+- **Open, for the director and the Settings lane**: whether `bevy_gooey` gives `on_change` an `is_final` argument, and whether `ViewRoot` may carry a context (a source argument) so that a row, a chip or a card can be a view of its own.

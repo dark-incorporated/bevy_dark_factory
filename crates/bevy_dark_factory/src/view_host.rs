@@ -59,10 +59,7 @@ pub const TEXT_PROPS: [&str; 3] = ["options", "name", "value"];
 /// **The feature tags this build has**, for a view's `requires`: the host does not check a view that needs a tag the build lacks.
 /// The behaviour is built fully at HC-31; until then a tag is on only where a Cargo feature says so.
 fn tag_is_on(tag: &str) -> bool {
-    match tag {
-        "debugger" => cfg!(feature = "debugger"),
-        _ => false,
-    }
+    tag == "debugger" && cfg!(feature = "debugger")
 }
 
 /// **A view file that did not read, or did not pass a check.**
@@ -262,6 +259,10 @@ fn view_words_of(words: &Words) -> HashMap<String, String> {
 
 /// **Read every view file again whose revision moved** (and every view a missing word refused, when a words file moved), and say
 /// what became of it: one [`ChromeVerdict`] per revision, a refusal on the status line, and the last good definition kept.
+///
+/// **A refused view is discarded and the running one is untouched** (10.1016/j.future.2020.04.010: "if the validation is unsuccessful the new environment is discarded without affecting the original environment"), and a view
+/// whose root widget differs is unmounted and mounted again rather than patched (10.4230/lipics.ecoop.2020.12: a different component type unmounts and mounts, the same type updates its properties), which is what gooey's respawn does when
+/// a definition here changes.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_views(
     files: Res<ChromeFiles>,
@@ -356,8 +357,7 @@ impl Plugin for ViewHostPlugin {
     fn finish(&self, app: &mut App) {
         let world = app.world_mut();
         let words = world.resource::<Words>();
-        let mut view_words = ViewWords::default();
-        view_words.0 = view_words_of(words);
+        let view_words = ViewWords(view_words_of(words));
         let revision = words.revision();
         let registry = world.resource::<ViewRegistry>().clone();
         let mut defs = ViewDefs::default();

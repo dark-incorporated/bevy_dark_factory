@@ -400,6 +400,10 @@ fn furniture(r: &mut ViewRegistry) {
             SideName::Right => chrome::Side::Right,
         };
         e.insert(chrome::panel_bundle(side, p.width_px, p.full_height, ctx.text()));
-        e.insert(if p.hidden { bevy_gooey::ShownFollow::closed() } else { bevy_gooey::ShownFollow });
+        if p.hidden {
+            e.insert(bevy_gooey::ShownFollow::closed());
+        } else {
+            e.insert(bevy_gooey::ShownFollow);
+        }
     });
 }

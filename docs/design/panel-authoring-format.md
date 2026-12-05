@@ -56,6 +56,11 @@ Two more families sit under these and are spawned into them rather than being ro
 
 That ratio is the finding. A panel is not mostly data. A panel is mostly *procedure*: read the project, filter it, decide which of four states to draw, wire an observer, and place the result. Extracting the 251 strings into a text file would leave ~3,000 lines of behaviour behind, and the text file would need a way to express everything the procedure does or the panel breaks.
 
+**Superseded by the hot chrome series (HC-09, #776).**
+This is the historical baseline of #488, kept for its measurements.
+Strings now go to `src/words/<area>.yaml` and panels to `src/views/<view>.yaml`, where a view's wiring is data (sources, `for`, `when`, verbs) and only a verb or a source is Rust.
+The contract is `docs/design/hot-chrome.md`.
+
 ### Where a panel's rows come from
 
 | Panel | Rows read from |

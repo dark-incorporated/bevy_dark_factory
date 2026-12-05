@@ -1813,7 +1813,7 @@ struct NotesList;
 ///
 /// `pub` since UI-61 (#247): the panel is a `bevy_gooey` dock panel now, so the column the lines go in
 /// is spawned by `ui::register_the_shell_panels` — a different module, on a different path.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct ReloadList;
 
 /// **The Reload panel itself** (UI-61, #247): the page gooey's bottom dock builds, so a test can say
