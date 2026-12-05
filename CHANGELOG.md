@@ -4,7 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-04
 
-- **fleet-worker-model** `PLACEHOLDER` An entry of the fleet lanes file names its worker model, and the default worker is Sonnet 5.5 (deploy.py; a model that is not a non-empty string is refused by name) *No clip: a change inside the fleet tooling; proved by tools/loop/fleet/test_deploy.py*
+- **fleet-worker-model** `62f46f2687` An entry of the fleet lanes file names its worker model, and the default worker is Sonnet 5.5 (deploy.py; a model that is not a non-empty string is refused by name) *No clip: a change inside the fleet tooling; proved by tools/loop/fleet/test_deploy.py*
 
 ## 2026-12-02
 
