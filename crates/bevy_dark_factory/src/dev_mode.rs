@@ -31,5 +31,7 @@ impl Plugin for DevModePlugin {
         // HC-06: the `editor/*` BRP commands, on the transport the debugger feature builds.
         #[cfg(feature = "debugger")]
         app.add_plugins(crate::dev_brp::DevBrpPlugin);
+        // HC-13: a Cmd+D report reaches the open editor development agent without a typed command.
+        app.add_plugins(crate::report_inbox::ReportInboxPlugin);
     }
 }

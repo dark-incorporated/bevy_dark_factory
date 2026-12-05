@@ -4,6 +4,7 @@
 //! |---|---|---|
 //! | [`INSPECT`] | why the editor's chrome looks the way it does at a point ([`crate::ops_brp::ui_style_inspect`]) | `editor_inspect` |
 //! | [`RELAUNCH`] | start the build the editor development agent just made ([`crate::relaunch::request`]) | `editor_relaunch` |
+//! | [`REPORT_INBOX`], [`REPORT_ACK`] | a Cmd+D report reaches the open editor development agent ([`crate::report_inbox`]) | the extension, not a tool |
 //!
 //! [`DevBrpPlugin`] is added by [`crate::dev_mode::DevModePlugin`], so a release has **no `editor/*` command**: asked for one, the
 //! editor answers BRP "method not found", and the MCP server turns that into the sentence that names the build
@@ -23,6 +24,10 @@ use serde_json::{Value, json};
 pub const INSPECT: &str = "editor/inspect";
 /// **The relaunch command**: save, start the new build with the agent's session, quit.
 pub const RELAUNCH: &str = "editor/relaunch";
+/// **The inbox command** (HC-13, #780): the report waiting for the asking editor development agent.
+pub const REPORT_INBOX: &str = "editor/report_inbox";
+/// **The acknowledgement command** (HC-13, #780): the agent was handed the report.
+pub const REPORT_ACK: &str = "editor/report_ack";
 
 /// **The parameters of `editor/relaunch`**: the asking agent's tab token (`DARK_FACTORY_AGENT_TOKEN`).
 #[derive(Debug, Clone, Deserialize)]
@@ -36,6 +41,34 @@ pub struct RelaunchParams {
 /// (`crate::relaunch`). Refused, saying why, for any other tab, an agent with no session yet, or no new build.
 fn relaunch_editor(In(p): In<RelaunchParams>, world: &mut World) -> Result<Value, String> {
     crate::relaunch::request(world, &p.token)
+}
+
+/// **The parameters of `editor/report_inbox`**: the asking agent's tab token.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportInboxParams {
+    /// The token the editor minted for the tab the asking agent runs in.
+    pub token: String,
+}
+
+/// **The parameters of `editor/report_ack`**: the asking agent's tab token and the report it was handed.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportAckParams {
+    /// The token the editor minted for the tab the asking agent runs in.
+    pub token: String,
+    /// The report's id: its stem, as `editor/report_inbox` answered it.
+    pub id: String,
+}
+
+/// **`editor/report_inbox`** (HC-13, #780): the report waiting for this agent, once (`crate::report_inbox`).
+fn report_inbox(In(p): In<ReportInboxParams>, world: &mut World) -> Result<Value, String> {
+    crate::report_inbox::inbox(world, &p.token)
+}
+
+/// **`editor/report_ack`** (HC-13, #780): the agent was handed report `id`.
+fn report_ack(In(p): In<ReportAckParams>, world: &mut World) -> Result<Value, String> {
+    crate::report_inbox::ack(world, &p.token, &p.id)
 }
 
 /// **The `editor/*` commands.** Added by [`crate::dev_mode::DevModePlugin`].
@@ -75,6 +108,28 @@ impl Plugin for DevBrpPlugin {
             .params("token: the asking agent's tab token, DARK_FACTORY_AGENT_TOKEN.")
             .example(json!({"token": "1a2b"})),
             relaunch_editor,
+        );
+        app.add_debug_command(
+            DebugCommandInfo::new(
+                REPORT_INBOX,
+                "The newest report the person filed about the editor (Cmd+D) that this editor development agent has not \
+                 been handed: {report: {id, note}}, once; {report: null} when there is none, while an earlier one is \
+                 handed and not acknowledged, or for a project agent's token. The agent's extension asks every second \
+                 (`crate::report_inbox`).",
+            )
+            .params("token: the asking agent's tab token, DARK_FACTORY_AGENT_TOKEN.")
+            .example(json!({"token": "1a2b"})),
+            report_inbox,
+        );
+        app.add_debug_command(
+            DebugCommandInfo::new(
+                REPORT_ACK,
+                "The editor development agent says it has been handed report `id`: stamps `delivered` in the report's clock, \
+                 so the report is not handed out again. Refused, saying why, for a report this token was not handed.",
+            )
+            .params("token: the asking agent's tab token. id: the report's id, as editor/report_inbox answered it.")
+            .example(json!({"token": "1a2b", "id": "feedback-1794921159460"})),
+            report_ack,
         );
     }
 }

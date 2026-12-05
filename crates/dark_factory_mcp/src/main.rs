@@ -303,13 +303,26 @@ fn five() -> usize {
     5
 }
 
-/// **The parameters of `editor_reports` and `blueprint_project_feedback_list`.**
+/// **The parameters of `blueprint_project_feedback_list`.**
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FeedbackListParams {
     /// **How many reports to list, newest first**, from 1 to 20. The default is 5, a screenful.
     #[serde(default = "five")]
     pub limit: usize,
+}
+
+/// **The parameters of `editor_reports`**: the reports' count, or one report by its id.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditorReportsParams {
+    /// **How many reports to list, newest first**, from 1 to 20. The default is 5, a screenful.
+    #[serde(default = "five")]
+    pub limit: usize,
+    /// **One report, by its id**: the stem the message that handed it over names (`feedback-1794921159460`). Without it, the newest
+    /// `limit` reports.
+    #[serde(default)]
+    pub id: Option<String>,
 }
 
 /// **The parameters of `blueprint_style`** (SG-02, #401).
@@ -364,13 +377,19 @@ pub struct StyleProposeParams {
 ///
 /// **Both readers answer with the same shape** — the developers' channel and the project's differ in
 /// where the files are, not in what a report is — so an agent that has read one has read both.
-fn list_reports(dir: &std::path::Path, limit: usize) -> CallToolResult {
+fn list_reports(dir: &std::path::Path, limit: usize, id: Option<&str>) -> CallToolResult {
     if !(1..=20).contains(&limit) {
         return refusal(&format!(
             "limit is {limit}, and it must be from 1 to 20."
         ));
     }
-    let (reports, mut problems) = blueprint_model::feedback::read_reports(dir);
+    let (mut reports, mut problems) = blueprint_model::feedback::read_reports(dir);
+    if let Some(id) = id {
+        reports.retain(|report| report.stem == id);
+        if reports.is_empty() {
+            return refusal(&format!("`{id}` is not a report in {}", dir.display()));
+        }
+    }
     let mut content = Vec::new();
     if let Some(newest) = reports.first() {
         let path = dir.join(&newest.picture.file);
@@ -1959,7 +1978,9 @@ impl Blueprint {
                        an image. It reads files the editor wrote, so it needs no editor running and \
                        changes nothing. Returns how many reports there are, how many are shown, and \
                        each .json file in the folder that is not a report or has no picture, with \
-                       the reason.",
+                       the reason. With id (a report's stem, the id in the message that handed it over) the \
+                       answer is that one report whether or not it is among the newest, and its picture comes \
+                       back as the image; an id the folder does not hold is refused.",
         annotations(
             title = "List the reports the person filed about Dark Factory",
             read_only_hint = true,
@@ -1970,7 +1991,7 @@ impl Blueprint {
     )]
     async fn editor_reports(
         &self,
-        Parameters(p): Parameters<FeedbackListParams>,
+        Parameters(p): Parameters<EditorReportsParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let dir = match blueprint_model::user_dirs::feedback_dir() {
             Some(dir) => dir,
@@ -1980,7 +2001,7 @@ impl Blueprint {
                 ));
             }
         };
-        Ok(list_reports(&dir, p.limit))
+        Ok(list_reports(&dir, p.limit, p.id.as_deref()))
     }
 
     /// **`editor_report_file_issue` -- file one capture as a GitHub issue** (#495; the `editor_dev` surface only).
@@ -2084,7 +2105,7 @@ impl Blueprint {
             ));
         };
         let dir = project.join(blueprint_model::feedback::PROJECT_DIR);
-        Ok(list_reports(&dir, p.limit))
+        Ok(list_reports(&dir, p.limit, None))
     }
 
     /// **`blueprint_style` -- the style of one place, as an agent should read it** (SG-02, #401).
