@@ -1,0 +1,50 @@
+version: 1
+# The AGENT block's rows for an agent's question about an undo (#744, UX-10; HC-25, #792): what the agent asks, a table of the lines the
+# undo would take with who made each, and the Yes and No that answer it. Rows are kept by the change they are about, so a question that
+# stays keeps its row while another is asked or answered.
+root:
+  widget: column_with
+  id: asks
+  class: chrome-gap-tight
+  props: {gap: 0.0, shrink: 0.0}
+  for: undo_ask_view_asks.rows
+  key: item.target
+  children:
+    - widget: column_with
+      id: row
+      class: chrome-gap-tight
+      props: {gap: 0.0, shrink: 0.0}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: question
+          when: item.has_question
+          props: {ink: text, role: body}
+          text: !Bind item.question
+        - widget: chrome_text_keeps_its_width
+          id: no_question
+          when: item.no_question
+          props: {ink: text, role: body}
+          text: !Word question_default
+        - widget: column_with
+          id: table
+          class: chrome-gap-tight
+          props: {gap: 0.0, shrink: 0.0}
+          for: item.lines
+          key: item.n
+          children:
+            - widget: chrome_text_keeps_its_width
+              id: line
+              props: {ink: dim, role: label}
+              text: !Format {word: table_line, args: {id: item.id, op: item.op, who: item.who, said: item.said}}
+        - widget: chrome_rigid_row
+          id: answers
+          props: {gap: tight, align: stretch}
+          children:
+            - widget: button
+              id: yes
+              text: !Word yes
+              on_press: {verb: undo_ask_view_answer, with: {answer: yes}, bind: {target: item.target}}
+            - widget: button
+              id: no
+              text: !Word no
+              on_press: {verb: undo_ask_view_answer, with: {answer: no}, bind: {target: item.target}}

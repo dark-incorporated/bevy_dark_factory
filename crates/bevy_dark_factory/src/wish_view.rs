@@ -39,14 +39,20 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::tasks::Task;
-use bevy::picking::hover::Hovered;
-use bevy_gooey::Activate;
+use bevy_gooey::{Activate, ViewApp as _, ViewRoot};
 use blueprint_model::wish::{percent_encode, WISH_REPO};
+use serde::{Deserialize, Deserializer};
+use serde_json::{Value, json};
 
 use crate::present::{QueuedWish, WishSearch, WishState, Wishes};
 use crate::screen::Screen;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **How many matching issues a row lists**: enough to see a duplicate, few enough to read.
 pub const SEARCH_SHOWN: usize = 3;
@@ -110,18 +116,79 @@ struct SearchInFlight {
 pub struct WishSearches(Vec<SearchInFlight>);
 
 /// The rows, the searches and the band's count of them.
+/// The view the rows are drawn from (`src/views/wish_view.yaml`) and the one of the status band's chip (`src/views/wish_chip.yaml`).
+const ROWS_VIEW: &str = "wish_view";
+const CHIP_VIEW: &str = "wish_chip";
+
+/// **What the rows say in Rust**: sentences made of a row's state.
+const ANSWERED_WISH: Word = Word("wish_view.answered_wish(state)");
+const GITHUB_DID_NOT_OPEN: Word = Word("wish_view.github_did_not_open(note)");
+const TAKEN_OUT: Word = Word("wish_view.taken_out");
+const OPENING: Word = Word("wish_view.opening(title, left_out)");
+const OPENED: Word = Word("wish_view.opened(title, left_out)");
+const DISCARDED_WISH: Word = Word("wish_view.discarded_wish(title)");
+const DISCARDED_LESSON: Word = Word("wish_view.discarded_lesson(title)");
+const KEPT_LESSON_ALLOWED: Word = Word("wish_view.kept_lesson_allowed");
+const KEPT_LESSON_WAITING: Word = Word("wish_view.kept_lesson_waiting");
+const KEPT_CHANGE: Word = Word("wish_view.kept_change(summary)");
+const DISCARDED_CHANGE: Word = Word("wish_view.discarded_change(path)");
+const REQUIRED_WORDS: &[Word] = &[
+    ANSWERED_WISH,
+    GITHUB_DID_NOT_OPEN,
+    TAKEN_OUT,
+    OPENING,
+    OPENED,
+    DISCARDED_WISH,
+    DISCARDED_LESSON,
+    KEPT_LESSON_ALLOWED,
+    KEPT_LESSON_WAITING,
+    KEPT_CHANGE,
+    DISCARDED_CHANGE,
+];
+
 pub struct WishViewPlugin;
 
 impl Plugin for WishViewPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<WishOpenRows>()
-            .init_resource::<WishSearches>()
-            .add_systems(OnEnter(Screen::Editor), spawn_the_chip.after(crate::chrome::FrameSystems))
-            .add_systems(
-                Update,
-                (ask_the_unfolded, land_the_searches, follow_the_rows, follow_the_search_lines, follow_the_chip.before(bevy_gooey::GooeySystems::Style))
-                    .run_if(in_state(Screen::Editor)),
-            );
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        crate::agent_marks::ensure(app);
+        app.require_words(REQUIRED_WORDS);
+        app.view_mark::<WishRows>("wish_view_rows")
+            .view_mark::<RowOf>("wish_view_row_of")
+            .view_mark::<WishTitle>("wish_view_title")
+            .view_mark::<WishBody>("wish_view_body")
+            .view_mark::<WishSearchLine>("wish_view_search")
+            .view_mark::<WishOpen>("wish_view_open")
+            .view_mark::<WishDiscard>("wish_view_discard")
+            .view_mark::<LessonTitle>("wish_view_lesson_title")
+            .view_mark::<LessonKeep>("wish_view_lesson_keep")
+            .view_mark::<LessonDiscard>("wish_view_lesson_discard")
+            .view_mark::<StyleTitle>("wish_view_style_title")
+            .view_mark::<StyleKeep>("wish_view_style_keep")
+            .view_mark::<StyleDiscard>("wish_view_style_discard")
+            .view_mark::<StyleShow>("wish_view_style_show")
+            .view_mark::<WishUnfold>("wish_view_unfold")
+            .view_mark::<WishChip>("wish_chip_item")
+            .view_data_mark::<WishRow>("wish_view_row")
+            .view_data_mark::<WishOf>("wish_view_of")
+            .view_data_mark::<WishField>("wish_view_field")
+            .view_data_mark::<LessonField>("wish_view_lesson_field")
+            .view_data_mark::<StyleField>("wish_view_style_field")
+            .view_data_mark::<WishAnswered>("wish_view_answered")
+            .view_data_mark::<LessonAnswered>("wish_view_lesson_answered")
+            .view_data_mark::<StyleAnswered>("wish_view_style_answered");
+        app.add_view_source("wish_view_rows", rows_state);
+        app.init_resource::<WishOpenRows>().init_resource::<WishSearches>().add_systems(
+            Update,
+            (
+                ask_the_unfolded,
+                land_the_searches,
+                (mount_the_rows, mount_the_chip).after(crate::view_host::sync_views).before(bevy_gooey::ViewSet::Bind),
+                follow_the_chip.before(bevy_gooey::GooeySystems::Style),
+            )
+                .run_if(in_state(Screen::Editor)),
+        );
     }
 }
 
@@ -155,7 +222,8 @@ impl WishOpenRows {
 // ── what a person sees ───────────────────────────────────────────────────────────────────────────
 
 /// **A row in the AGENT block's list**, whatever kind it is. AG-06's lessons join these.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum RowKind {
     /// A wish: the one tool that would have helped, filed as an issue on [`WISH_REPO`].
     Wish,
@@ -176,220 +244,217 @@ impl RowKind {
     }
 }
 
-/// **A row of the AGENT block's list, whatever kind it is**: what the rebuild despawns, so a row of
-/// either kind is taken out before the list is made again.
-#[derive(Component)]
+/// **A row of the AGENT block's list, whatever kind it is.**
+#[derive(Component, Default)]
 pub struct RowOf;
 
-/// **One row of the AGENT block's shared list.**
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+/// **The row, by id and kind**, which every part of the row names.
+#[derive(Component, Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct WishRow {
     /// The wish's id (`wish-1`), which every part of the row names.
     pub id: String,
     pub kind: RowKind,
 }
 
-/// **The wish a row part belongs to.** Every part of a row carries one, so a test — and the systems
-/// that answer a row — find the part they mean without a payload per marker naming the same id twice.
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+/// **Which wish a node belongs to**, by id.
+#[derive(Component, Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct WishOf(pub String);
 
 /// The row's one-line title: whose it is, and the tool that would have helped.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct WishTitle;
 
-/// **The row unfolded**: the wish's fields, the search's answer and the two buttons. There only while
-/// the row is unfolded, which is why the rows are rebuilt rather than edited in place.
-#[derive(Component)]
+/// **The row unfolded**: the wish's fields, the search's answer and the two buttons. There only while the row is unfolded.
+#[derive(Component, Default)]
 pub struct WishBody;
 
+/// **The name of a field of a row**, as a `&'static str` a test compares: the names a row's fields have, and no others.
+fn field_name(name: &str) -> Result<&'static str, String> {
+    const NAMES: [&str; 8] = ["TOOL", "TASK", "HARDSHIP", "CALL", "ABOUT", "WHY", "PAGE", "FROM"];
+    match name {
+        "TO" => Ok("TO"),
+        other => NAMES.iter().find(|known| **known == other).copied().ok_or_else(|| format!("`{other}` is not a field of a row")),
+    }
+}
+
 /// One `NAME  words` line of an unfolded row — `TOOL`, `TASK`, `HARDSHIP`, `CALL`, `ABOUT`.
-#[derive(Component)]
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct WishField {
     pub name: &'static str,
 }
 
 /// **The line that says what GitHub's search found**, or why it could not be asked.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct WishSearchLine;
 
-/// The row's answer, when one was already given: `opened` or `discarded`.
+/// **A wish the person answered**, with how.
 #[derive(Component)]
 pub struct WishAnswered(pub WishState);
 
-/// The row's Open on GitHub button.
-#[derive(Component)]
+/// **Open on GitHub**.
+#[derive(Component, Default)]
+#[component(on_add = opens_the_wish)]
 pub struct WishOpen;
 
-/// The row's Discard button.
-#[derive(Component)]
+/// **Discard** a wish.
+#[derive(Component, Default)]
+#[component(on_add = discards_the_wish)]
 pub struct WishDiscard;
 
-// ── a lesson's row (AG-06, #351) ─────────────────────────────────────────────────────────────────
-
-/// **A lesson row's one-line title**: whose it is and the line it would add.
-#[derive(Component)]
+/// A lesson row's one-line title.
+#[derive(Component, Default)]
 pub struct LessonTitle;
 
-/// One `NAME  words` line of a lesson row: `LESSON` or `WHY`.
-#[derive(Component)]
+/// One `NAME  words` line of a lesson row: `WHY`.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct LessonField {
     pub name: &'static str,
 }
 
-/// **The row's Keep button**: the person's own act, and the only thing that appends the line.
-#[derive(Component)]
+/// **Keep** a lesson.
+#[derive(Component, Default)]
+#[component(on_add = keeps_the_lesson)]
 pub struct LessonKeep;
 
-/// The row's Discard button.
-#[derive(Component)]
+/// **Discard** a lesson.
+#[derive(Component, Default)]
+#[component(on_add = discards_the_lesson)]
 pub struct LessonDiscard;
 
-/// The row's answer, when one was already given: `kept` or `discarded`.
+/// **A lesson the person answered.**
 #[derive(Component)]
 pub struct LessonAnswered(pub crate::present::LessonState);
 
-// ── a style proposal's row (SG-07, #406) ─────────────────────────────────────────────────────────
-
-/// **A style row's one-line title**: whose it is and the page it would change.
-#[derive(Component)]
+/// A style row's one-line title.
+#[derive(Component, Default)]
 pub struct StyleTitle;
 
 /// One `NAME  words` line of a style row: `WHY`, `PAGE`, and for each edit `FROM` and `TO`.
-#[derive(Component)]
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct StyleField {
     pub name: &'static str,
 }
 
-/// **The row's Keep button**: the person's own act, and the only thing that writes the change.
-#[derive(Component)]
+/// **Keep** a style proposal.
+#[derive(Component, Default)]
+#[component(on_add = keeps_the_style)]
 pub struct StyleKeep;
 
-/// The row's Discard button.
-#[derive(Component)]
+/// **Discard** a style proposal.
+#[derive(Component, Default)]
+#[component(on_add = discards_the_style)]
 pub struct StyleDiscard;
 
-/// The row's button that shows the page in the Design workspace, at the first line the change touches.
-#[derive(Component)]
+/// **Show the page** a style proposal changes.
+#[derive(Component, Default)]
+#[component(on_add = shows_the_style_page)]
 pub struct StyleShow;
 
-/// The row's answer, when one was already given: `kept` or `discarded`.
+/// **A style proposal the person answered.**
 #[derive(Component)]
 pub struct StyleAnswered(pub crate::style_proposals::StyleState);
 
-/// The row's clickable header, which unfolds it.
-#[derive(Component)]
+/// **A row's header is its unfold**: the whole header is the target, and it wears no rest, hover or selected state of its own.
+#[derive(Component, Default)]
+#[component(on_add = unfolds_the_row)]
 pub struct WishUnfold;
 
-/// **The status band's count of waiting rows**, shown while the AGENT block is hidden.
-#[derive(Component)]
+/// The status band's chip counting the rows that wait.
+#[derive(Component, Default)]
+#[component(on_add = make_the_chip)]
 pub struct WishChip;
 
-/// The chip's words, on the child that draws them (a `StatusItem`'s text is its child, as the jobs
-/// item's is).
+/// The chip's words.
 #[derive(Component)]
 pub struct WishChipText;
 
-/// What the chip last said, so the band writes only when the count moves.
 #[derive(Component, Clone, PartialEq, Eq)]
 struct ChipShown(String);
 
-/// **The list's container inside the AGENT block**: one child per row, rebuilt when the wishes move.
-#[derive(Component)]
+/// **The list's container inside the AGENT block**: its view is mounted in it.
+#[derive(Component, Default)]
 pub struct WishRows;
 
-// ── the block's list ────────────────────────────────────────────────────────────────────────────
-
-/// **Everything the list shows, in one value** — which is what decides whether the rows are rebuilt.
-///
-/// A fixed set of pre-spawned rows could not follow this: a body and its fields exist only while the
-/// row is unfolded, and the two buttons leave when the person answers, so the set of nodes a row is
-/// made of changes with the wish. **Both kinds are here**, because a rebuild has to know about every
-/// row in the list: a wish arriving or a lesson being answered must not leave the other kind half
-/// rebuilt.
-#[derive(Component, Clone, PartialEq, Eq)]
-struct RowsShown {
-    wishes: Vec<RowShown>,
-    lessons: Vec<LessonShown>,
-    styles: Vec<StyleShown>,
+impl<'de> Deserialize<'de> for WishField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        field_name(&String::deserialize(deserializer)?).map(|name| WishField { name }).map_err(serde::de::Error::custom)
+    }
 }
-
-/// **One wish row's own state**, as the list is rebuilt by it.
-///
-/// **The client is part of it** (#354's review): a row spawned before `blueprint/agent_hello` said who
-/// was talking reads `an agent`, and the row has to be rebuilt when the name arrives — otherwise the
-/// block names nobody for the whole sitting.
-#[derive(Clone, PartialEq, Eq)]
-struct RowShown {
-    id: String,
-    unfolded: bool,
-    state: WishState,
-    note: Option<String>,
-    client: Option<(String, String)>,
+impl<'de> Deserialize<'de> for LessonField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        field_name(&String::deserialize(deserializer)?).map(|name| LessonField { name }).map_err(serde::de::Error::custom)
+    }
 }
-
-/// **One lesson row's own state**, as [`RowsShown`] compares it. A lesson's row is shorter than a
-/// wish's — one line and its reason — so what decides the rebuild is smaller too. **Whether it is
-/// unfolded is part of it**: the reason and the two answers exist only in the unfolded body, so a
-/// row whose fold changed is a different subtree.
-#[derive(Clone, PartialEq, Eq)]
-struct LessonShown {
-    id: String,
-    unfolded: bool,
-    state: crate::present::LessonState,
-    note: Option<String>,
+impl<'de> Deserialize<'de> for StyleField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        field_name(&String::deserialize(deserializer)?).map(|name| StyleField { name }).map_err(serde::de::Error::custom)
+    }
 }
-
-/// **One style row's own state**, as [`RowsShown`] compares it.
-#[derive(Clone, PartialEq, Eq)]
-struct StyleShown {
-    id: String,
-    unfolded: bool,
-    state: crate::style_proposals::StyleState,
-    note: Option<String>,
-}
-
-impl RowsShown {
-    fn of(
-        wishes: &Wishes,
-        lessons: &crate::present::Lessons,
-        styles: &crate::style_proposals::StyleProposals,
-        open: &WishOpenRows,
-        client: Option<&crate::present::ClientName>,
-    ) -> RowsShown {
-        RowsShown {
-            wishes: wishes
-                .queued
-                .iter()
-                .map(|q| RowShown {
-                    id: q.wish.id.clone(),
-                    unfolded: open.is_open(&q.wish.id),
-                    state: q.state,
-                    // **The search's answer is not here**: it is one line of text, written in place by
-                    // `follow_the_search_lines`. Putting it in this list would rebuild every row on the
-                    // frame a search came back, and a row is a whole subtree.
-                    note: q.note.clone(),
-                    client: client.map(|c| (c.name.clone(), c.version.clone())),
-                })
-                .collect(),
-            lessons: lessons
-                .queued
-                .iter()
-                .map(|q| LessonShown {
-                    id: q.lesson.id.clone(),
-                    unfolded: open.is_open(&q.lesson.id),
-                    state: q.state,
-                    note: q.note.clone(),
-                })
-                .collect(),
-            styles: styles
-                .queued
-                .iter()
-                .map(|q| StyleShown { id: q.id.clone(), unfolded: open.is_open(&q.id), state: q.state, note: q.note.clone() })
-                .collect(),
+impl<'de> Deserialize<'de> for WishAnswered {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match String::deserialize(deserializer)?.as_str() {
+            "waiting" => Ok(WishAnswered(WishState::Waiting)),
+            "opened" => Ok(WishAnswered(WishState::Opened)),
+            "discarded" => Ok(WishAnswered(WishState::Discarded)),
+            other => Err(serde::de::Error::custom(format!("`{other}` is not a wish's state"))),
         }
     }
 }
+impl<'de> Deserialize<'de> for LessonAnswered {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use crate::present::LessonState;
+        match String::deserialize(deserializer)?.as_str() {
+            "waiting" => Ok(LessonAnswered(LessonState::Waiting)),
+            "kept" => Ok(LessonAnswered(LessonState::Kept)),
+            "discarded" => Ok(LessonAnswered(LessonState::Discarded)),
+            other => Err(serde::de::Error::custom(format!("`{other}` is not a lesson's state"))),
+        }
+    }
+}
+impl<'de> Deserialize<'de> for StyleAnswered {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use crate::style_proposals::StyleState;
+        match String::deserialize(deserializer)?.as_str() {
+            "waiting" => Ok(StyleAnswered(StyleState::Waiting)),
+            "kept" => Ok(StyleAnswered(StyleState::Kept)),
+            "discarded" => Ok(StyleAnswered(StyleState::Discarded)),
+            other => Err(serde::de::Error::custom(format!("`{other}` is not a style proposal's state"))),
+        }
+    }
+}
+
+// ── the marks that carry a press ────────────────────────────────────────────────────────────────
+
+fn unfolds_the_row(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world
+        .commands()
+        .entity(entity)
+        // CHROME-OK: the row is a fold, not a chip or a list row: its own header is the whole unfold target and wears no rest/hover/selected states of its own.
+        .insert((bevy::ui_widgets::Button, Hovered::default()))
+        .observe(unfold_this_row);
+}
+fn opens_the_wish(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).observe(open_this_wish);
+}
+fn discards_the_wish(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).observe(discard_this_wish);
+}
+fn keeps_the_lesson(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).observe(keep_this_lesson);
+}
+fn discards_the_lesson(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).observe(discard_this_lesson);
+}
+fn keeps_the_style(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).observe(keep_this_style_proposal);
+}
+fn discards_the_style(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).observe(discard_this_style_proposal);
+}
+fn shows_the_style_page(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).observe(show_this_style_page);
+}
+
 
 /// **A row's one-line title**: whose it is and the tool that would have helped.
 ///
@@ -412,260 +477,6 @@ pub fn fields_of(queued: &QueuedWish) -> [(&'static str, String); 5] {
     ]
 }
 
-/// **The search's one line follows its answer**, in place: a row that was asking says what it found
-/// (or why GitHub could not be asked) without being rebuilt, which matters because a row is a subtree
-/// of fields and buttons and a search answers on a frame nobody chose.
-fn follow_the_search_lines(wishes: Option<Res<Wishes>>, mut lines: Query<(&mut Text, &WishOf), With<WishSearchLine>>) {
-    let Some(wishes) = wishes else { return };
-    for (mut text, of) in &mut lines {
-        let Some(queued) = wishes.queued.iter().find(|q| q.wish.id == of.0) else { continue };
-        let said = queued.search.sentence();
-        if text.0 != said {
-            text.0 = said;
-        }
-    }
-}
-
-/// **The block's list follows the wishes**: a row per wish, saying everything it is.
-#[allow(clippy::too_many_arguments)]
-fn follow_the_rows(
-    mut commands: Commands,
-    wishes: Option<Res<Wishes>>,
-    lessons: Option<Res<crate::present::Lessons>>,
-    styles: Option<Res<crate::style_proposals::StyleProposals>>,
-    open: Option<Res<WishOpenRows>>,
-    client: Option<Res<crate::present::AgentClient>>,
-    lists: Query<(Entity, Option<&RowsShown>), With<WishRows>>,
-    rows: Query<Entity, With<RowOf>>,
-) {
-    let (Some(wishes), Some(open)) = (wishes, open) else { return };
-    // **A build with no lesson queue still lists the wishes**: the queue is a resource the editor
-    // adds, and a harness that did not is a build where no lesson can be proposed, not one where the
-    // block is empty.
-    let empty = crate::present::Lessons::default();
-    let lessons = lessons.as_deref().unwrap_or(&empty);
-    let client = client.as_deref().and_then(|c| c.0.as_ref());
-    let no_styles = crate::style_proposals::StyleProposals::default();
-    let styles = styles.as_deref().unwrap_or(&no_styles);
-    let now = RowsShown::of(&wishes, lessons, styles, &open, client);
-    for (list, built) in &lists {
-        if built.is_some_and(|built| *built == now) {
-            continue;
-        }
-        for row in &rows {
-            commands.entity(row).try_despawn();
-        }
-        commands.entity(list).insert(now.clone()).with_children(|list| {
-            for queued in &wishes.queued {
-                spawn_a_row(list, queued, &open, client);
-            }
-            for queued in &lessons.queued {
-                spawn_a_lesson_row(list, queued, &open);
-            }
-            for queued in &styles.queued {
-                spawn_a_style_row(list, queued, &open);
-            }
-        });
-    }
-}
-
-/// One row: the header (kind, title, unfold), and — unfolded — its fields, the search line and the
-/// two answers, or the answer already given.
-fn spawn_a_row(
-    list: &mut ChildSpawnerCommands,
-    queued: &QueuedWish,
-    open: &WishOpenRows,
-    client: Option<&crate::present::ClientName>,
-) {
-    let id = queued.wish.id.clone();
-    let unfolded = open.is_open(&id);
-    let answered = queued.state;
-    list.spawn((
-        RowOf,
-        WishRow { id: id.clone(), kind: RowKind::Wish },
-        WishOf(id.clone()),
-        Name::new(format!("wish {}", queued.wish.id)),
-        (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class()),
-    ))
-    .with_children(|row| {
-        // **The header is the row's own unfold**, which is what a person expects of a list row and
-        // keeps the body one press away.
-        row.spawn((
-            WishUnfold,
-            WishOf(id.clone()),
-            // CHROME-OK: the row is a fold, not a chip or a list row: its own header is the whole unfold target and wears no rest/hover/selected states of its own.
-            bevy::ui_widgets::Button,
-            Hovered::default(),
-            (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class()),
-        ))
-        .observe(unfold_this_row)
-        .with_children(|header| {
-            crate::chrome::rigid_row(header, Some(crate::chrome::Gap::Tight), AlignItems::Center)
-                .with_children(|line| {
-                    line.spawn((
-                        Text::new(RowKind::Wish.label()),
-                        TextColor(crate::chrome::ink().dim),
-                        crate::chrome::typed(crate::chrome::text::LABEL),
-                    ));
-                    line.spawn((
-                        WishTitle,
-                        WishOf(id.clone()),
-                        Text::new(title_of(queued, client)),
-                        TextColor(crate::chrome::ink().text),
-                        crate::chrome::typed(crate::chrome::text::BODY),
-                        crate::chrome::text_narrows(),
-                        TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-                    ));
-                });
-            // **The tool line is on the row either way**: it is the one field a person reads to
-            // decide whether the wish is worth unfolding.
-            line_of(header, "TOOL", &id, &queued.wish.tool);
-            if answered != WishState::Waiting {
-                header.spawn((
-                    WishAnswered(answered),
-                    WishOf(id.clone()),
-                    Text::new(format!("you {} it", answered.as_str())),
-                    TextColor(crate::chrome::ink().dim),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                ));
-            }
-        });
-        if !unfolded {
-            return;
-        }
-        row.spawn((
-            WishBody,
-            WishOf(id.clone()),
-            (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class()),
-        ))
-        .with_children(|body| {
-            for (name, words) in fields_of(queued) {
-                // The tool is already on the header, and saying it twice in one row is a row that
-                // teaches nothing.
-                if name == "TOOL" {
-                    continue;
-                }
-                line_of(body, name, &id, &words);
-            }
-            body.spawn((
-                WishSearchLine,
-                WishOf(id.clone()),
-                Text::new(queued.search.sentence()),
-                TextColor(crate::chrome::ink().dim),
-                crate::chrome::typed(crate::chrome::text::LABEL),
-                crate::chrome::text_keeps_its_width(),
-                TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-            ));
-            if let Some(note) = &queued.note {
-                body.spawn((
-                    Text::new(format!("GitHub did not open: {note}")),
-                    TextColor(crate::chrome::ink().danger),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                    crate::chrome::text_keeps_its_width(),
-                    TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-                ));
-            }
-            if queued.state != WishState::Waiting {
-                return;
-            }
-            crate::chrome::rigid_row(body, Some(crate::chrome::Gap::Tight), AlignItems::Stretch)
-            .with_children(|answers| {
-                answers.spawn((bevy_gooey::button("Open on GitHub"), WishOpen, WishOf(id.clone()))).observe(open_this_wish);
-                answers.spawn((bevy_gooey::button("Discard"), WishDiscard, WishOf(id.clone()))).observe(discard_this_wish);
-            });
-        });
-    });
-}
-
-/// **A lesson's row**: on one line, whose it is and the line it would add; unfoldable to its reason
-/// and the two answers (AG-06, #351).
-///
-/// **It reuses the list's own shapes** — `RowOf`, `WishOf`, `WishUnfold`, `WishTitle`, `WishField`,
-/// `WishBody` — so the block's fold, its row title and its fields are one implementation for both
-/// kinds. Only the kind's word, the answer's own names and the two buttons are a lesson's.
-fn spawn_a_lesson_row(list: &mut ChildSpawnerCommands, queued: &crate::present::QueuedLesson, open: &WishOpenRows) {
-    let id = queued.lesson.id.clone();
-    let answered = queued.state;
-    let unfolded = open.is_open(&id);
-    list.spawn((
-        RowOf,
-        WishRow { id: id.clone(), kind: RowKind::Lesson },
-        WishOf(id.clone()),
-        Name::new(format!("lesson {}", queued.lesson.id)),
-        (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class()),
-    ))
-    .with_children(|row| {
-        row.spawn((
-            WishUnfold,
-            WishOf(id.clone()),
-            // CHROME-OK: the row is a fold, not a chip or a list row: its own header is the whole unfold target and wears no rest/hover/selected states of its own.
-            bevy::ui_widgets::Button,
-            Hovered::default(),
-            (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class()),
-        ))
-        .observe(unfold_this_row)
-        .with_children(|header| {
-            crate::chrome::rigid_row(header, Some(crate::chrome::Gap::Tight), AlignItems::Center)
-                .with_children(|line| {
-                    line.spawn((
-                        Text::new(RowKind::Lesson.label()),
-                        TextColor(crate::chrome::ink().dim),
-                        crate::chrome::typed(crate::chrome::text::LABEL),
-                    ));
-                    line.spawn((
-                        LessonTitle,
-                        WishOf(id.clone()),
-                        Text::new(lesson_title(queued)),
-                        TextColor(crate::chrome::ink().text),
-                        crate::chrome::typed(crate::chrome::text::BODY),
-                        crate::chrome::text_narrows(),
-                        TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-                    ));
-                });
-            if answered != crate::present::LessonState::Waiting {
-                header.spawn((
-                    LessonAnswered(answered),
-                    WishOf(id.clone()),
-                    Text::new(lesson_answer_says(answered)),
-                    TextColor(crate::chrome::ink().dim),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                ));
-            }
-        });
-        // **The body is there only while the row is unfolded**, as a wish's is: the reason and the two
-        // answers are one press away, and the block stays a list of one-line rows until a person asks
-        // for more.
-        if !unfolded {
-            return;
-        }
-        row.spawn((
-            WishBody,
-            WishOf(id.clone()),
-            (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class()),
-        ))
-        .with_children(|body| {
-            lesson_line_of(body, "WHY", &id, &queued.lesson.why);
-            if let Some(note) = &queued.note {
-                body.spawn((
-                    Text::new(note.clone()),
-                    TextColor(crate::chrome::ink().danger),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                    crate::chrome::text_keeps_its_width(),
-                    TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-                ));
-            }
-            if queued.state != crate::present::LessonState::Waiting {
-                return;
-            }
-            crate::chrome::rigid_row(body, Some(crate::chrome::Gap::Tight), AlignItems::Stretch)
-            .with_children(|answers| {
-                answers.spawn((bevy_gooey::button("Keep"), LessonKeep, WishOf(id.clone()))).observe(keep_this_lesson);
-                answers.spawn((bevy_gooey::button("Discard"), LessonDiscard, WishOf(id.clone()))).observe(discard_this_lesson);
-            });
-        });
-    });
-}
-
 /// **A lesson row's one-line title**: whose it is and the line it would add. The line is the whole of
 /// what a person decides by, so it is the title, not the reason.
 pub fn lesson_title(queued: &crate::present::QueuedLesson) -> String {
@@ -681,94 +492,6 @@ pub fn lesson_answer_says(state: crate::present::LessonState) -> String {
         crate::present::LessonState::Kept => "you kept it, so the next agent reads it".to_owned(),
         crate::present::LessonState::Discarded => "you discarded it".to_owned(),
     }
-}
-
-/// One `NAME  words` line of a lesson row, its own name on it so a test can ask for it.
-fn lesson_line_of(parent: &mut ChildSpawnerCommands, name: &'static str, id: &str, words: &str) {
-    crate::chrome::rigid_row(parent, None, AlignItems::FlexStart)
-        .with_children(|line| {
-            crate::chrome::row_label(line, crate::editor::READOUT_LABEL, name);
-            line.spawn(bevy_gooey::fill_column(0.0))
-                .with_children(|col| {
-                    col.spawn((
-                        Text::new(words.to_owned()),
-                        TextColor(crate::chrome::ink().text),
-                        crate::chrome::typed(crate::chrome::text::BODY),
-                        LessonField { name },
-                        WishOf(id.to_owned()),
-                        TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-                    ));
-                });
-        });
-}
-
-/// **A style proposal's row** (SG-07, #406): on one line, whose it is and the page it would change; unfolded, why, the page and lines, each edit's span and
-/// what replaces it, and the three buttons — Show the page in the Design workspace, Keep and Discard.
-///
-/// **It reuses the list's own shapes** (`RowOf`, `WishOf`, `WishUnfold`, `WishBody`), as the lesson's row does.
-fn spawn_a_style_row(list: &mut ChildSpawnerCommands, queued: &crate::style_proposals::QueuedStyle, open: &WishOpenRows) {
-    use crate::style_proposals::StyleState;
-    let id = queued.id.clone();
-    let answered = queued.state;
-    let unfolded = open.is_open(&id);
-    list.spawn((
-        RowOf,
-        WishRow { id: id.clone(), kind: RowKind::Style },
-        WishOf(id.clone()),
-        Name::new(format!("style {}", queued.id)),
-        (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class()),
-    ))
-    .with_children(|row| {
-        row.spawn((
-            WishUnfold,
-            WishOf(id.clone()),
-            // CHROME-OK: the row is a fold, not a chip or a list row: its own header is the whole unfold target and wears no rest/hover/selected states of its own.
-            bevy::ui_widgets::Button,
-            Hovered::default(),
-            (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class()),
-        ))
-        .observe(unfold_this_row)
-        .with_children(|header| {
-            crate::chrome::rigid_row(header, Some(crate::chrome::Gap::Tight), AlignItems::Center)
-                .with_children(|line| {
-                    line.spawn((Text::new(RowKind::Style.label()), TextColor(crate::chrome::ink().dim), crate::chrome::typed(crate::chrome::text::LABEL)));
-                    crate::chrome::fill_text(line, style_title(queued), crate::chrome::ink().text, crate::chrome::text::BODY).insert((StyleTitle, WishOf(id.clone())));
-                });
-            if answered != StyleState::Waiting {
-                header.spawn((
-                    StyleAnswered(answered),
-                    WishOf(id.clone()),
-                    Text::new(style_answer_says(answered)),
-                    TextColor(crate::chrome::ink().dim),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                ));
-            }
-        });
-        if !unfolded {
-            return;
-        }
-        row.spawn((WishBody, WishOf(id.clone()), (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class())))
-            .with_children(|body| {
-                style_line_of(body, "WHY", &id, &queued.why);
-                style_line_of(body, "PAGE", &id, &style_page_says(queued));
-                for edit in &queued.edits {
-                    style_line_of(body, "FROM", &id, &edit.find);
-                    style_line_of(body, "TO", &id, if edit.replace.is_empty() { "(taken out)" } else { &edit.replace });
-                }
-                if let Some(note) = &queued.note {
-                    crate::chrome::fill_text(body, note.clone(), crate::chrome::ink().danger, crate::chrome::text::LABEL);
-                }
-                crate::chrome::rigid_row(body, Some(crate::chrome::Gap::Tight), AlignItems::Stretch)
-                    .with_children(|answers| {
-                        answers.spawn((bevy_gooey::button("Show the page"), StyleShow, WishOf(id.clone()))).observe(show_this_style_page);
-                        if queued.state != StyleState::Waiting {
-                            return;
-                        }
-                        answers.spawn((bevy_gooey::button("Keep"), StyleKeep, WishOf(id.clone()))).observe(keep_this_style_proposal);
-                        answers.spawn((bevy_gooey::button("Discard"), StyleDiscard, WishOf(id.clone()))).observe(discard_this_style_proposal);
-                    });
-            });
-    });
 }
 
 /// **A style row's one-line title**: whose it is and the page it would change.
@@ -795,42 +518,6 @@ fn style_page_says(queued: &crate::style_proposals::QueuedStyle) -> String {
     }
 }
 
-/// One `NAME  words` line of a style row, its own name on it so a test can ask for it.
-fn style_line_of(parent: &mut ChildSpawnerCommands, name: &'static str, id: &str, words: &str) {
-    crate::chrome::rigid_row(parent, None, AlignItems::FlexStart).with_children(|line| {
-        crate::chrome::row_label(line, crate::editor::READOUT_LABEL, name);
-        line.spawn(bevy_gooey::fill_column(0.0)).with_children(|col| {
-            col.spawn((
-                Text::new(words.to_owned()),
-                TextColor(crate::chrome::ink().text),
-                crate::chrome::typed(crate::chrome::text::BODY),
-                StyleField { name },
-                WishOf(id.to_owned()),
-                TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-            ));
-        });
-    });
-}
-
-/// One `NAME  words` line of a row, carrying the field's own name so a test can ask for it.
-fn line_of(parent: &mut ChildSpawnerCommands, name: &'static str, id: &str, words: &str) {
-    crate::chrome::rigid_row(parent, None, AlignItems::FlexStart)
-        .with_children(|line| {
-            crate::chrome::row_label(line, crate::editor::READOUT_LABEL, name);
-            line.spawn(bevy_gooey::fill_column(0.0))
-                .with_children(|col| {
-                    col.spawn((
-                        Text::new(words.to_owned()),
-                        TextColor(crate::chrome::ink().text),
-                        crate::chrome::typed(crate::chrome::text::BODY),
-                        WishField { name },
-                        WishOf(id.to_owned()),
-                        TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-                    ));
-                });
-        });
-}
-
 /// **A press on a row unfolds it**, and a second press folds it again.
 fn unfold_this_row(activate: On<Activate>, rows: Query<&WishOf, With<WishUnfold>>, mut open: Option<ResMut<WishOpenRows>>) {
     let Ok(row) = rows.get(activate.entity) else { return };
@@ -845,6 +532,7 @@ fn unfold_this_row(activate: On<Activate>, rows: Query<&WishOf, With<WishUnfold>
 /// that did not open is not an answer.
 fn open_this_wish(
     activate: On<Activate>,
+    words: Res<Words>,
     buttons: Query<&WishOf, With<WishOpen>>,
     wishes: Option<Res<Wishes>>,
     handbacks: Option<Res<crate::present::HandBacks>>,
@@ -875,10 +563,11 @@ fn open_this_wish(
     };
     let title = queued.wish.title();
     if let Some(state) = state.as_mut() {
-        state.status.note(format!("opening {title} on GitHub{left_out}"));
+        state.status.note(words.format(OPENING, &[("title", title.as_str()), ("left_out", left_out.as_str())]));
     }
     // **Through the one opener**, queued on the world because an opener is a process, not a frame's
     // work — and because a headless run records the address instead of launching a browser.
+    let opened_says = words.format(OPENED, &[("title", title.as_str()), ("left_out", left_out.as_str())]);
     commands.queue(move |world: &mut World| {
         let opened = crate::app_verbs::open_in_this_run(world, &url);
         if let Some(mut wishes) = world.get_resource_mut::<Wishes>()
@@ -891,7 +580,7 @@ fn open_this_wish(
         }
         if let Some(mut state) = world.get_resource_mut::<crate::editor::EditorState>() {
             match opened {
-                Ok(()) => state.status.note(format!("opened {title} on GitHub{left_out}")),
+                Ok(()) => state.status.note(opened_says),
                 Err(reason) => state.status.problem(format!("GitHub did not open: {reason}")),
             }
         }
@@ -901,6 +590,7 @@ fn open_this_wish(
 /// **Discard**: the wish is dropped, and nothing is opened.
 fn discard_this_wish(
     activate: On<Activate>,
+    words: Res<Words>,
     buttons: Query<&WishOf, With<WishDiscard>>,
     mut wishes: Option<ResMut<Wishes>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
@@ -915,7 +605,7 @@ fn discard_this_wish(
     queued.state = WishState::Discarded;
     let title = queued.wish.title();
     if let Some(state) = state.as_mut() {
-        state.status.note(format!("discarded {title}"));
+        state.status.note(words.format(DISCARDED_WISH, &[("title", title.as_str())]));
     }
 }
 
@@ -936,6 +626,7 @@ fn discard_this_wish(
 /// lesson marked kept whose line is not in the file is a claim about a file that is wrong.
 fn keep_this_lesson(
     activate: On<Activate>,
+    words: Res<Words>,
     buttons: Query<&WishOf, With<LessonKeep>>,
     mut lessons: Option<ResMut<crate::present::Lessons>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
@@ -972,11 +663,7 @@ fn keep_this_lesson(
             queued.state = crate::present::LessonState::Kept;
             queued.note = None;
             if let Some(state) = state.as_mut() {
-                state.status.note(if was_allowed {
-                    "kept the lesson, and allowed the guide it is in"
-                } else {
-                    "kept the lesson; the guide is still waiting to be allowed"
-                });
+                state.status.note(words.text(if was_allowed { KEPT_LESSON_ALLOWED } else { KEPT_LESSON_WAITING }));
             }
             // **Only content that was already allowed is granted.** A withheld guide the person has
             // not read stays withheld however many lines they keep.
@@ -999,6 +686,7 @@ fn keep_this_lesson(
 /// **Discard**: the lesson is dropped, and the file is not touched.
 fn discard_this_lesson(
     activate: On<Activate>,
+    words: Res<Words>,
     buttons: Query<&WishOf, With<LessonDiscard>>,
     mut lessons: Option<ResMut<crate::present::Lessons>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
@@ -1013,7 +701,7 @@ fn discard_this_lesson(
     queued.state = crate::present::LessonState::Discarded;
     let title = queued.lesson.lesson.clone();
     if let Some(state) = state.as_mut() {
-        state.status.note(format!("discarded `{title}`"));
+        state.status.note(words.format(DISCARDED_LESSON, &[("title", title.as_str())]));
     }
 }
 
@@ -1039,6 +727,7 @@ fn show_this_style_page(
 /// A page that changed since the proposal was made, or any other refusal, is the row's note and the proposal stays waiting: a change that was not written is not an answer.
 fn keep_this_style_proposal(
     activate: On<Activate>,
+    words: Res<Words>,
     buttons: Query<&WishOf, With<StyleKeep>>,
     mut proposals: Option<ResMut<crate::style_proposals::StyleProposals>>,
     project: Option<Res<crate::project::Project>>,
@@ -1059,7 +748,7 @@ fn keep_this_style_proposal(
             queued.note = None;
             if let Some(state) = state.as_mut() {
                 state.record_logged(line, summary.clone(), false);
-                state.status.note(format!("kept the change: {summary}"));
+                state.status.note(words.format(KEPT_CHANGE, &[("summary", summary.as_str())]));
             }
         }
         Err(why) => {
@@ -1074,6 +763,7 @@ fn keep_this_style_proposal(
 /// **Discard**: the proposal is dropped, and the page is not touched.
 fn discard_this_style_proposal(
     activate: On<Activate>,
+    words: Res<Words>,
     buttons: Query<&WishOf, With<StyleDiscard>>,
     mut proposals: Option<ResMut<crate::style_proposals::StyleProposals>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
@@ -1086,7 +776,7 @@ fn discard_this_style_proposal(
     }
     queued.state = crate::style_proposals::StyleState::Discarded;
     if let Some(state) = state.as_mut() {
-        state.status.note(format!("discarded the change to {}", queued.path));
+        state.status.note(words.format(DISCARDED_CHANGE, &[("path", queued.path.as_str())]));
     }
 }
 
@@ -1202,24 +892,150 @@ fn first_line(text: &str) -> &str {
 
 // ── the status band's chip ──────────────────────────────────────────────────────────────────────
 
-/// **The chip is spawned here, not in `chrome::spawn_status_band`**, for the reason the jobs item is:
-/// everything a wish is — its row, its count, the answers — is one module's, and a band that grew a
-/// row per feature would put the second such feature in a second place.
-fn spawn_the_chip(mut commands: Commands, frame: Res<crate::chrome::Frame>) {
-    let chip = commands
-        .spawn((
-            WishChip,
-            // **Not a `Button`**, deliberately: the editor has many global `Activate` observers, and this is a quiet status item whose one gesture is a click.
-            // `jobs.rs` documents the day a band item on that bus took the application down; gooey's `status_item_quiet` stays off it and `Shown` hides it until a row waits.
-            bevy_gooey::status_item_quiet(String::new()),
-            bevy_gooey::Shown(false),
-            bevy::picking::Pickable::default(),
-            ChipShown(String::new()),
-        ))
-        .observe(open_the_block_on_click)
-        .id();
-    crate::chrome::the_words_of_a_quiet_item_are_a_control(&mut commands, chip, WishChipText);
-    commands.entity(frame.status).add_child(chip);
+/// **The chip's item**: not a `Button`, deliberately: the editor has many global `Activate` observers, and this is a quiet status item whose one gesture is a
+/// click. `jobs.rs` documents the day a band item on that bus took the application down; gooey's `status_item_quiet` stays off it and `Shown` hides it until a
+/// row waits.
+fn make_the_chip(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    let mut commands = world.commands();
+    commands
+        .entity(entity)
+        .insert((bevy_gooey::Shown(false), bevy::picking::Pickable::default(), ChipShown(String::new())))
+        .observe(open_the_block_on_click);
+    crate::chrome::the_words_of_a_quiet_item_are_a_control(&mut commands, entity, WishChipText);
+}
+
+/// Where the chip's view is mounted in the status band: a node that is in the band exactly while the chip is shown.
+#[derive(Component)]
+struct ChipMount;
+
+/// **Mount the chip in the status band the frame just built**, once per frame the editor builds, for the reason the jobs item is: everything a wish is — its
+/// row, its count, the answers — is one module's, and a band that grew a row per feature would put the second such feature in a second place.
+fn mount_the_chip(mut commands: Commands, frame: Option<Res<crate::chrome::Frame>>, mounts: Query<&ChildOf, With<ChipMount>>) {
+    let Some(frame) = frame else { return };
+    if mounts.iter().any(|parent| parent.parent() == frame.status) {
+        return;
+    }
+    commands.spawn((
+        ChipMount,
+        ViewRoot { view: CHIP_VIEW.to_owned() },
+        Node { display: Display::None, ..crate::agent_marks::mount_node() },
+        ChildOf(frame.status),
+    ));
+}
+
+/// **The rows' view, in the container the AGENT block spawns.**
+fn mount_the_rows(mut commands: Commands, lists: Query<Entity, Added<WishRows>>) {
+    for list in &lists {
+        commands.spawn((ViewRoot { view: ROWS_VIEW.to_owned() }, crate::agent_marks::mount_node(), ChildOf(list)));
+    }
+}
+
+/// **What the list reads**: a row per wish, lesson and style proposal, saying everything it is. The search's answer is one line of text in its row, so a
+/// search that comes back changes that line and rebuilds nothing.
+fn rows_state(
+    wishes: Option<Res<Wishes>>,
+    lessons: Option<Res<crate::present::Lessons>>,
+    styles: Option<Res<crate::style_proposals::StyleProposals>>,
+    open: Option<Res<WishOpenRows>>,
+    client: Option<Res<crate::present::AgentClient>>,
+    words: Res<Words>,
+) -> Value {
+    use crate::present::LessonState;
+    use crate::style_proposals::StyleState;
+    let (Some(wishes), Some(open)) = (wishes, open) else {
+        return json!({ "has_wishes": false, "wishes": [], "has_lessons": false, "lessons": [], "has_styles": false, "styles": [] });
+    };
+    let client = client.as_deref().and_then(|c| c.0.as_ref());
+    let wish_rows: Vec<Value> = wishes
+        .queued
+        .iter()
+        .map(|queued| {
+            let id = queued.wish.id.clone();
+            let fields: Vec<Value> = fields_of(queued)
+                .into_iter()
+                .filter(|(name, _)| *name != "TOOL")
+                .enumerate()
+                .map(|(n, (name, text))| json!({ "n": n, "id": id, "name": name, "text": text }))
+                .collect();
+            json!({
+                "id": id,
+                "row": { "id": id, "kind": "wish" },
+                "kind_label": RowKind::Wish.label(),
+                "title": title_of(queued, client),
+                "unfolded": open.is_open(&id),
+                "tool": queued.wish.tool,
+                "tool_name": "TOOL",
+                "answered": queued.state != WishState::Waiting,
+                "state": queued.state.as_str(),
+                "answered_says": words.format(ANSWERED_WISH, &[("state", queued.state.as_str())]),
+                "fields": fields,
+                "search": queued.search.sentence(),
+                "has_note": queued.note.is_some(),
+                "note": queued.note.as_deref().map(|note| words.format(GITHUB_DID_NOT_OPEN, &[("note", note)])).unwrap_or_default(),
+                "waiting": queued.state == WishState::Waiting,
+            })
+        })
+        .collect();
+    let lesson_rows: Vec<Value> = lessons
+        .as_deref()
+        .map(|lessons| lessons.queued.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|queued| {
+            let id = queued.lesson.id.clone();
+            json!({
+                "id": id,
+                "row": { "id": id, "kind": "lesson" },
+                "kind_label": RowKind::Lesson.label(),
+                "title": lesson_title(queued),
+                "unfolded": open.is_open(&id),
+                "answered": queued.state != LessonState::Waiting,
+                "state": match queued.state { LessonState::Waiting => "waiting", LessonState::Kept => "kept", LessonState::Discarded => "discarded" },
+                "answered_says": lesson_answer_says(queued.state),
+                "fields": [{ "n": 0, "id": id, "name": "WHY", "text": queued.lesson.why }],
+                "has_note": queued.note.is_some(),
+                "note": queued.note.clone().unwrap_or_default(),
+                "waiting": queued.state == LessonState::Waiting,
+            })
+        })
+        .collect();
+    let style_rows: Vec<Value> = styles
+        .as_deref()
+        .map(|styles| styles.queued.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|queued| {
+            let id = queued.id.clone();
+            let mut lines: Vec<(&str, String)> = vec![("WHY", queued.why.clone()), ("PAGE", style_page_says(queued))];
+            for edit in &queued.edits {
+                lines.push(("FROM", edit.find.clone()));
+                lines.push(("TO", if edit.replace.is_empty() { words.text(TAKEN_OUT).to_owned() } else { edit.replace.clone() }));
+            }
+            let fields: Vec<Value> = lines.into_iter().enumerate().map(|(n, (name, text))| json!({ "n": n, "id": id, "name": name, "text": text })).collect();
+            json!({
+                "id": id,
+                "row": { "id": id, "kind": "style" },
+                "kind_label": RowKind::Style.label(),
+                "title": style_title(queued),
+                "unfolded": open.is_open(&id),
+                "answered": queued.state != StyleState::Waiting,
+                "state": match queued.state { StyleState::Waiting => "waiting", StyleState::Kept => "kept", StyleState::Discarded => "discarded" },
+                "answered_says": style_answer_says(queued.state),
+                "fields": fields,
+                "has_note": queued.note.is_some(),
+                "note": queued.note.clone().unwrap_or_default(),
+                "waiting": queued.state == StyleState::Waiting,
+            })
+        })
+        .collect();
+    json!({
+        "has_wishes": !wish_rows.is_empty(),
+        "wishes": wish_rows,
+        "has_lessons": !lesson_rows.is_empty(),
+        "lessons": lesson_rows,
+        "has_styles": !style_rows.is_empty(),
+        "styles": style_rows,
+    })
 }
 
 /// **How many rows are waiting**, in words: `2 waiting for you`.
@@ -1240,12 +1056,20 @@ fn follow_the_chip(
     blocks: Query<(), With<crate::night_shift::NightShift>>,
     mut chips: Query<(&mut bevy_gooey::Shown, &mut ChipShown), With<WishChip>>,
     mut texts: Query<&mut Text, With<WishChipText>>,
+    mut mounts: Query<&mut Node, With<ChipMount>>,
 ) {
     let Some(wishes) = wishes else { return };
     let hiding = blocks.is_empty();
     // **Wishes and lessons are one count**: both are rows in the block, and both wait for the person.
     let waiting = crate::activity_bar::waiting_on_you(Some(&wishes), lessons.as_deref(), styles.as_deref());
     let said = if hiding { chip_says(waiting) } else { String::new() };
+    // **The mount stands in the band as the chip does**: a node that is there and empty would still take the band's gap, which the hidden chip never did.
+    let display = if said.is_empty() { Display::None } else { Display::Flex };
+    for mut mount in &mut mounts {
+        if mount.display != display {
+            mount.display = display;
+        }
+    }
     for (mut visible, mut shown) in &mut chips {
         let on = !said.is_empty();
         if visible.0 != on {

@@ -1,0 +1,245 @@
+version: 1
+# The AGENT block (UI-60, #246; HC-25, #792), at the top of the Map's INSPECTOR and at full size in the Agent workspace: when the agent was last
+# heard, whose the newest change is, what it handed back (with the card that answers it, in the block, while one waits), the plan, the two
+# switches and the two buttons, and the containers the wishes, the audit and the agent's questions fill.
+#
+# **The INSPECTOR's own rows**: a label column and a value column that wraps beside it. A bare `label` here was measured one line short of what it
+# drew once it wrapped at this panel's width, and the next line was drawn over it; the rows beside this block are the builders that have been drawn
+# at this width since the readout began, so these are theirs.
+root:
+  widget: column_with
+  id: block
+  class: chrome-gap-tight
+  mark: [night_shift_block]
+  props: {gap: 0.0, shrink: 0.0}
+  children:
+    - widget: chrome_typed
+      id: heading
+      props: {ink: label, role: heading}
+      text: !Word heading
+    - widget: chrome_rigid_row
+      id: heard
+      props: {align: start}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: heard_label
+          mark: [agent_readout_label, agent_no_wrap]
+          props: {ink: label, role: label}
+          text: !Word label_heard
+        - widget: fill_column
+          id: heard_column
+          props: {gap: 0.0}
+          children:
+            - widget: chrome_typed
+              id: heard_text
+              mark: [night_shift_heard, agent_wraps_anywhere]
+              props: {ink: text, role: body}
+              text: !Bind night_shift_state.heard
+    - widget: chrome_rigid_row
+      id: newest
+      props: {align: start}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: newest_label
+          mark: [agent_readout_label, agent_no_wrap]
+          props: {ink: label, role: label}
+          text: !Word label_newest
+        - widget: fill_column
+          id: newest_column
+          props: {gap: 0.0}
+          children:
+            - widget: chrome_typed
+              id: newest_text
+              mark: [night_shift_newest, agent_wraps_anywhere]
+              props: {ink: text, role: body}
+              text: !Bind night_shift_state.newest
+    - widget: chrome_rigid_row
+      id: hand_back
+      props: {align: start}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: hand_back_label
+          mark: [agent_readout_label, agent_no_wrap]
+          props: {ink: label, role: label}
+          text: !Word label_hand_back
+        - widget: fill_column
+          id: hand_back_column
+          props: {gap: 0.0}
+          children:
+            - widget: chrome_typed
+              id: hand_back_text
+              mark: [night_shift_hand_back, agent_wraps_anywhere]
+              props: {ink: text, role: body}
+              text: !Bind night_shift_state.hand_back
+    # The hand-back that waits in the block, right under the HAND-BACK line, where the answers are on screen without scrolling the panel.
+    - widget: column_with
+      id: card
+      when: night_shift_card.waiting
+      class: chrome-gap-tight
+      mark: [night_shift_card]
+      props: {gap: 0.0, shrink: 0.0}
+      children:
+        - widget: chrome_wrapping_row
+          id: answers
+          props: {gap: tight, align: stretch}
+          for: night_shift_card.answers
+          key: item.reply
+          children:
+            - widget: button
+              id: answer
+              mark_bind: {night_shift_answer: item.reply}
+              text: !Bind item.text
+              on_press: {verb: night_shift_answer, bind: {reply: item.reply}}
+        # The turn's before and after, side by side, small. The box is always there: with no pictures it is its caption alone.
+        - widget: row_with
+          id: pictures
+          class: chrome-gap-tight
+          props: {gap: 0.0, align: FlexStart, shrink: 0.0}
+          children:
+            - widget: chrome_text_keeps_its_width
+              id: pictures_label
+              mark: [agent_readout_label, agent_no_wrap]
+              props: {ink: label, role: label}
+              text: !Word label_pictures
+            - widget: fill_column
+              id: pictures_column
+              props: {gap: 0.0}
+              children:
+                - widget: chrome_wrapping_row
+                  id: shots
+                  when: night_shift_card.has_pictures
+                  props: {gap: tight, align: start}
+                  for: night_shift_card.pictures
+                  key: item.key
+                  children:
+                    - widget: column_with
+                      id: shot_column
+                      props: {gap: 0.0, shrink: 0.0}
+                      children:
+                        - widget: sized
+                          id: shot
+                          mark_bind: {night_shift_shot: item.shot}
+                        - widget: chrome_typed
+                          id: shot_label
+                          mark: [agent_wraps_anywhere]
+                          props: {ink: dim, role: body}
+                          text: !Bind item.label
+                - widget: chrome_typed
+                  id: shots_caption
+                  mark: [night_shift_shots_caption, agent_wraps_anywhere]
+                  props: {ink: dim, role: body}
+                  text: !Bind night_shift_card.says
+        - widget: column
+          id: rows
+          when: night_shift_card.has_rows
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          for: night_shift_card.rows
+          key: item.name
+          children:
+            - widget: chrome_rigid_row
+              id: row
+              props: {align: start}
+              children:
+                - widget: chrome_text_keeps_its_width
+                  id: row_label
+                  mark: [agent_readout_label, agent_no_wrap]
+                  props: {ink: label, role: label}
+                  text: !Bind item.name
+                - widget: fill_column
+                  id: row_column
+                  props: {gap: 0.0}
+                  children:
+                    - widget: chrome_typed
+                      id: row_text
+                      mark: [agent_wraps_anywhere]
+                      props: {ink: text, role: body}
+                      text: !Bind item.text
+        # The style lines the work followed (SG-09, #408): each with a link that opens it on the Design page, and a count of the rest.
+        - widget: chrome_rigid_row
+          id: followed
+          when: night_shift_card.has_followed
+          props: {align: start}
+          children:
+            - widget: chrome_text_keeps_its_width
+              id: followed_label
+              mark: [agent_readout_label, agent_no_wrap]
+              props: {ink: label, role: label}
+              text: !Word label_followed
+            - widget: fill_column
+              id: followed_column
+              class: chrome-gap-tight
+              props: {gap: 0.0}
+              children:
+                - widget: column
+                  id: followed_lines
+                  class: chrome-gap-tight
+                  props: {gap: 0.0}
+                  for: night_shift_card.followed
+                  key: item.n
+                  children:
+                    - widget: chrome_wrapping_row
+                      id: followed_line
+                      props: {gap: tight, align: center}
+                      children:
+                        - widget: button
+                          id: link
+                          mark_bind: {night_shift_followed: item.link}
+                          text: !Bind item.label
+                          on_press: {verb: night_shift_open_followed, bind: {path: item.path, line: item.line}}
+                        - widget: chrome_typed
+                          id: link_text
+                          mark: [agent_wraps_anywhere]
+                          props: {ink: text, role: body}
+                          text: !Bind item.text
+                - widget: chrome_typed
+                  id: more
+                  when: night_shift_card.has_more
+                  mark: [agent_wraps_anywhere]
+                  props: {ink: dim, role: body}
+                  text: !Bind night_shift_card.more
+    - widget: chrome_rigid_row
+      id: plan
+      props: {align: start}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: plan_label
+          mark: [agent_readout_label, agent_no_wrap]
+          props: {ink: label, role: label}
+          text: !Word label_plan
+        - widget: fill_column
+          id: plan_column
+          props: {gap: 0.0}
+          children:
+            - widget: chrome_typed
+              id: plan_text
+              mark: [night_shift_plan, agent_wraps_anywhere]
+              props: {ink: text, role: body}
+              text: !Bind night_shift_state.plan
+    - widget: toggle
+      id: pause
+      mark: [night_shift_pause_switch]
+      value: night_shift_state.paused
+      on_change: {verb: night_shift_pause}
+      text: !Word pause
+    - widget: toggle
+      id: here
+      mark: [night_shift_here_switch]
+      value: night_shift_state.here
+      on_change: {verb: night_shift_here}
+      text: !Word here
+    - widget: button
+      id: undo
+      mark: [night_shift_undo]
+      mark_bind: {agent_disabled: night_shift_state.undo_greyed}
+      on_press: {verb: night_shift_undo}
+      text: !Word undo
+    # Look, beside Undo: the block says what the agent did, so "show me" belongs under it (AF-04, #360). It carries the mark and no verb of its own:
+    # `follow::look_at_the_change` answers both this button and the chip's, so the block's Look walks the unseen changes exactly as the chord does.
+    - {widget: button, id: look, mark: [night_shift_look], text: !Word look}
+    # The shared list of rows (#354): one per waiting wish, one per lesson. Its children are `wish_view`'s, so a row that is a wish does not teach this block what a wish is.
+    - {widget: column_with, id: wishes, class: chrome-gap-tight, mark: [wish_view_rows], props: {gap: 0.0, shrink: 0.0}}
+    # The person's audit (DL-07, #466): an empty container, filled on demand by `audit_view` when there is a question to answer.
+    - {widget: column_with, id: audit, class: chrome-gap-tight, mark: [night_shift_audit_slot], props: {gap: 0.0, shrink: 0.0}}
+    # The agent's question about an undo (#744): a row per question with the lines the undo would take and the person's Yes and No, filled by `undo_ask_view`.
+    - {widget: column_with, id: undo_asks, class: chrome-gap-tight, mark: [undo_ask_view_rows], props: {gap: 0.0, shrink: 0.0}}

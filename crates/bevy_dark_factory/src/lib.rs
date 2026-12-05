@@ -43,6 +43,7 @@
 
 pub mod activity_bar;
 pub mod agent_guide;
+pub mod agent_marks;
 pub mod anim_cache;
 pub mod anim_plots;
 pub mod anim_stage;
