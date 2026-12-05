@@ -40,6 +40,7 @@ Leave out `env` unless you moved the port. The server does not start the editor:
 |---|---|
 | `--project <dir>` | the project the editor is working on; a change made while the editor has another one open is refused. **Without it the server follows the editor**: whatever it has open, including none (the Projects home), and `blueprint_open_project` opens one. Tools that read project files from disk (`blueprint_decide`, `blueprint_list_rules`, `blueprint_project_feedback_list`) need it. |
 | `--hide-tools <a,b>` | tool names not served at all, so an agent's tool list does not hold them; a benchmark arm, not a permission. A name this build has no tool for is refused at start. |
+| `--surface project\|editor_dev` | which tools are served; default `project`, any other value exits 2 naming the two. Every tool named `editor_*` is hidden on `project`; `editor_dev` serves every tool. The editor's terminal passes `--surface editor_dev` to the editor development agent only, and an editor built without development mode (`--features bevy_dark_factory/editor_dev`) answers the `editor_*` tools with the build command. |
 | `--emit-docs` | print the generated tool reference to stdout and exit. |
 | `--help` | print the usage and exit. |
 
@@ -55,7 +56,7 @@ ssh <mac> "'/Applications/Dark Factory.app/Contents/MacOS/dark_factory_mcp'"
 
 ## The tools
 
-There are 31 tools — the table below names every one, and a test (`the_readme_names_every_tool`) fails naming any it leaves out — and the set is small on purpose: an agent pays for every tool it is offered, on every turn. The operation tools are a discovery surface. `blueprint_list_operations` says what the editor can do (`query` searches, `operation` answers for one with its parameters and an example), `blueprint_preview_operation` shows what one would change, `blueprint_apply_operation` runs it and records it in the operation log, and `blueprint_undo_operation` takes one back.
+There are 32 tools — the table below names every one, and a test (`the_readme_names_every_tool`) fails naming any it leaves out — and the set is small on purpose: an agent pays for every tool it is offered, on every turn. The operation tools are a discovery surface. `blueprint_list_operations` says what the editor can do (`query` searches, `operation` answers for one with its parameters and an example), `blueprint_preview_operation` shows what one would change, `blueprint_apply_operation` runs it and records it in the operation log, and `blueprint_undo_operation` takes one back.
 
 | group | tools |
 |---|---|
@@ -64,8 +65,8 @@ There are 31 tools — the table below names every one, and a test (`the_readme_
 | See | `blueprint_capture_still`, `blueprint_capture_sequence`, `blueprint_frame_view`, `blueprint_snip` |
 | Style and checks | `blueprint_style`, `blueprint_style_propose`, `blueprint_decide`, `blueprint_volume_report` |
 | Hand back | `blueprint_present`, `blueprint_wish`, `blueprint_lesson` |
-| Reports | `blueprint_feedback_list`, `blueprint_project_feedback_list`, `blueprint_feedback_file_issue` |
-| The editor itself | `blueprint_ui_style_inspect`, `blueprint_relaunch_editor` |
+| Reports | `blueprint_project_feedback_list`; on the `editor_dev` surface also `editor_reports`, `editor_report_file_issue` |
+| The editor itself (the `editor_dev` surface only) | `editor_inspect`, `editor_tree`, `editor_relaunch` |
 
 `blueprint_guide` is the one prose tool: the shipped guide, [`src/guide.md`](https://github.com/dark-incorporated/bevy_dark_factory/blob/main/crates/dark_factory_mcp/src/guide.md), compiled in. It is the same text [`docs/mcp-tools.md`](https://github.com/dark-incorporated/bevy_dark_factory/blob/main/docs/mcp-tools.md) is rendered from, so an agent and a person read one guide. That reference is generated, and a test fails when it does not match the server:
 

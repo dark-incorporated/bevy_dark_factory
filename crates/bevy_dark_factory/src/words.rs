@@ -152,6 +152,8 @@ struct LoadedFile {
     words_line: Option<usize>,
     /// Every word by full name, plural forms flattened.
     entries: BTreeMap<String, Entry>,
+    /// The line each word of the file stands on, by full name (a plural's forms share their key's line).
+    lines: BTreeMap<String, usize>,
 }
 
 /// Whether `name` is a placeholder's name: `[a-z][a-z0-9_]*`.
@@ -193,7 +195,7 @@ fn words_key_line(text: &str) -> Option<usize> {
 }
 
 /// **Read one words file.** `path` is `src/words/<area>.yaml`; `text` its bytes as text.
-fn read_file(path: &str, text: &str) -> Result<(BTreeMap<String, Entry>, Option<usize>), WordsRefusal> {
+fn read_file(path: &str, text: &str) -> Result<ReadFile, WordsRefusal> {
     let refuse = |line: Option<usize>, reason: String| WordsRefusal { path: path.to_owned(), line, reason };
     let area = match path.strip_prefix(WORDS_DIR).and_then(|rest| rest.strip_prefix('/')).and_then(|rest| rest.strip_suffix(".yaml")) {
         Some(area) if is_key(area) && !area.contains('.') => area,
@@ -208,6 +210,7 @@ fn read_file(path: &str, text: &str) -> Result<(BTreeMap<String, Entry>, Option<
         return Err(refuse(lines.get("version").copied(), format!("version {} is not the {WORDS_VERSION} this build reads", file.version)));
     }
     let mut entries = BTreeMap::new();
+    let mut word_lines = BTreeMap::new();
     for (key, entry) in file.words {
         let line = lines.get(&format!("words.{key}")).copied();
         if !is_key(&key) {
@@ -219,12 +222,22 @@ fn read_file(path: &str, text: &str) -> Result<(BTreeMap<String, Entry>, Option<
         };
         for (form, text) in forms {
             let placeholders = placeholders_of(&text).map_err(|reason| refuse(line, format!("`{form}`: {reason}")))?;
+            if let Some(line) = line {
+                word_lines.insert(format!("{area}.{form}"), line);
+            }
             if entries.insert(format!("{area}.{form}"), Entry { text, placeholders }).is_some() {
                 return Err(refuse(line, format!("`{form}` is defined twice: a plural form `<key>.one` or `<key>.other` is also written as a key")));
             }
         }
     }
-    Ok((entries, words_key_line(text)))
+    Ok(ReadFile { entries, words_line: words_key_line(text), lines: word_lines })
+}
+
+/// What reading one words file gives.
+struct ReadFile {
+    entries: BTreeMap<String, Entry>,
+    words_line: Option<usize>,
+    lines: BTreeMap<String, usize>,
 }
 
 /// **Whether `word` is in `files` as its site declares it**, or why not: the word's file, its entry, and its placeholders against
@@ -282,9 +295,9 @@ impl Words {
             let revision = files.revision(path);
             let read = files.text(path).map_err(|reason| WordsRefusal { path: path.to_owned(), line: None, reason }).and_then(|text| read_file(path, text));
             match read {
-                Ok((entries, words_line)) => {
+                Ok(ReadFile { entries, words_line, lines }) => {
                     let sha = files.bytes(path).map(chrome_files::sha256_hex).unwrap_or_default();
-                    words.files.insert(path.to_owned(), LoadedFile { sha, words_line, entries });
+                    words.files.insert(path.to_owned(), LoadedFile { sha, words_line, entries, lines });
                 }
                 Err(refusal) => refusals.push(refusal),
             }
@@ -360,6 +373,12 @@ impl Words {
     /// The text of the word named by its full name, or `None`: for a reader that holds names and not [`Word`]s (a view's `!Word`).
     pub fn get(&self, name: &str) -> Option<&str> {
         self.index.get(name).map(|entry| entry.text.as_str())
+    }
+
+    /// **Where the word named `name` is written**: its file and its line (from 1) in the file in use, or `None` when no file holds it.
+    pub fn origin(&self, name: &str) -> Option<(&str, usize)> {
+        let (path, file) = self.files.iter().find(|(_, file)| file.entries.contains_key(name))?;
+        Some((path.as_str(), *file.lines.get(name)?))
     }
 
     /// **The placeholders of the word named `name`**, sorted, or `None` when no file holds it.
@@ -454,11 +473,11 @@ pub fn sync_words(
         let revision = files.revision(&path);
         let read = files.text(&path).map_err(|reason| WordsRefusal { path: path.clone(), line: None, reason }).and_then(|text| read_file(&path, text));
         let outcome = match read {
-            Ok((entries, words_line)) => {
+            Ok(ReadFile { entries, words_line, lines }) => {
                 let sha = files.bytes(&path).map(chrome_files::sha256_hex).unwrap_or_default();
                 let before = words.files.get(&path).cloned();
                 let mut candidate = words.files.clone();
-                candidate.insert(path.clone(), LoadedFile { sha, words_line, entries });
+                candidate.insert(path.clone(), LoadedFile { sha, words_line, entries, lines });
                 let area = path.strip_prefix(WORDS_DIR).and_then(|rest| rest.strip_prefix('/')).and_then(|rest| rest.strip_suffix(".yaml"));
                 let missing = required.0.iter().filter(|word| word.area() == area).find_map(|word| check_required(&candidate, *word).err());
                 match missing {

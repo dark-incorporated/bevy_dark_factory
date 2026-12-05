@@ -944,7 +944,7 @@ fn spawn_the_files_workspace(mut commands: Commands, frame: Res<Frame>) {
             // the field's own name — gooey puts it beside the field, outside it, and reads it as the
             // control's accessible name — and the placeholder keeps the shape `<path> <value>`, which is
             // what the person types rather than what the field is.
-            // **The field line carries a class of its own** (#542): `blueprint/ui_style_inspect` over the box
+            // **The field line carries a class of its own** (#542): `editor/inspect` over the box
             // answered `classes: ["chrome-panel"]` — the page's card — so the control could not be named,
             // styled or inspected as what it is. The class is the sheet's handle on the row (its inset, its
             // place in the column); the control itself is the `TextInput` inside it.
@@ -962,7 +962,7 @@ fn spawn_the_files_workspace(mut commands: Commands, frame: Res<Frame>) {
 
 /// **The field line's own name**, drawn beside its field and read as the control's accessible name (#599).
 pub const FIELD_LINE_LABEL: &str = "Set a field";
-/// **The class the field line's row carries** (#542), so the sheet can style it and `ui_style_inspect` can name
+/// **The class the field line's row carries** (#542), so the sheet can style it and `editor/inspect` can name
 /// the control rather than the page card it stands on.
 pub const FIELD_LINE_CLASS: &str = "chrome-field-line";
 /// What the field line's placeholder says a person types: `<path> <value>`.

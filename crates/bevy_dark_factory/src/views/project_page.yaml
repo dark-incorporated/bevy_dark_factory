@@ -1,0 +1,209 @@
+version: 1
+# The project page's body (HC-22, #789): the breadcrumb, the Maps and Kits sections and the Agent guide, drawn from the source
+# `project_page_state`. A map and a kit are items of a keyed `for`, so a map an agent makes appears beside the cards that stay; the
+# Agent guide block is one item keyed by the page's `epoch`, so a redraw rebuilds the block (the text area is shown again from the
+# file and the person's unsaved edit) and a keystroke does not.
+root:
+  widget: fill_region_with
+  id: page
+  class: chrome-gap-group
+  mark: [project_page_body]
+  props: {gap: 0.0}
+  children:
+    # The breadcrumb on the home; the project's name alone inside the workbench, where leaving it is Close project.
+    - widget: chrome_gapped_row
+      id: crumbs
+      when: project_page_state.at_home
+      props: {gap: row, align: center}
+      children:
+        - {widget: button, id: back, text: !Word projects, on_press: {verb: project_page_back}}
+        - {widget: label, id: chevron, text: !Glyph "›"}
+        - {widget: heading, id: crumb_name, text: !Bind project_page_state.name}
+    - widget: heading
+      id: title
+      when: project_page_state.in_workspace
+      text: !Bind project_page_state.name
+    - widget: section
+      id: maps
+      text: !Word maps
+      props: {open: true}
+      children:
+        - widget: row_with
+          id: map_grid
+          class: chrome-gap-group project-page-block
+          props: {gap: 0.0, wrap: Wrap}
+          for: project_page_state.map_items
+          key: item.key
+          children:
+            - {widget: button, id: new_map, when: item.is_new, text: !Word new_map, on_press: {verb: project_page_new_map}}
+            # A map that reads: a card that opens it, holding its picture, name, size and counts.
+            - widget: button_box
+              id: card
+              when: item.is_read
+              class: project-page-card
+              mark: [project_page_card_column]
+              mark_bind: {project_page_map_card: item.name}
+              on_press: {verb: project_page_open_map, bind: {name: item.name}}
+              children:
+                - widget: project_page_picture
+                  id: picture
+                  when: item.has_picture
+                  class: project-page-card-line
+                  mark_bind: {project_page_picture_of: item.name}
+                - widget: label
+                  id: name
+                  class: project-page-card-line
+                  mark: [project_page_button_text, project_page_no_pick]
+                  text: !Bind item.name
+                - widget: chrome_typed
+                  id: size
+                  class: project-page-card-line
+                  mark: [project_page_quiet, project_page_sized, project_page_no_pick]
+                  props: {role: label, ink: label}
+                  text: !Format {word: map_size, args: {width: item.width, depth: item.depth, height: item.height}}
+                # Every line but the last leaves a card line's room below it, so the last has nothing after it.
+                - widget: chrome_typed
+                  id: empty_more
+                  when: item.empty_more
+                  class: project-page-card-line
+                  mark: [project_page_quiet, project_page_sized, project_page_no_pick]
+                  props: {role: label, ink: label}
+                  text: !Word pieces_empty
+                - widget: chrome_typed
+                  id: empty_last
+                  when: item.empty_last
+                  mark: [project_page_quiet, project_page_no_pick]
+                  props: {role: label, ink: label}
+                  text: !Word pieces_empty
+                - widget: chrome_typed
+                  id: placed_more
+                  when: item.placed_more
+                  class: project-page-card-line
+                  mark: [project_page_quiet, project_page_sized, project_page_no_pick]
+                  props: {role: label, ink: label}
+                  text: !Format {word: pieces_placed, args: {count: item.pieces}}
+                - widget: chrome_typed
+                  id: placed_last
+                  when: item.placed_last
+                  mark: [project_page_quiet, project_page_no_pick]
+                  props: {role: label, ink: label}
+                  text: !Format {word: pieces_placed, args: {count: item.pieces}}
+                - widget: chrome_typed
+                  id: bash
+                  when: item.has_bash
+                  mark: [project_page_quiet, project_page_no_pick]
+                  props: {role: label, ink: label}
+                  text: !Format {word: pieces_from, args: {bash: item.bash}}
+            # A map that will not read says why, and can be deleted.
+            - widget: sized
+              id: unreadable
+              when: item.is_unreadable
+              class: project-page-card-plain
+              mark: [project_page_card_box, project_page_no_menu]
+              mark_bind: {project_page_map_card: item.name}
+              children:
+                - widget: chrome_typed
+                  id: broken_name
+                  mark: [project_page_quiet]
+                  props: {role: label, ink: label}
+                  text: !Bind item.name
+                - {widget: label, id: broken_label, text: !Word will_not_open}
+                - widget: chrome_typed
+                  id: broken_why
+                  mark: [project_page_quiet]
+                  props: {role: label, ink: label}
+                  text: !Bind item.why
+                - {widget: button, id: broken_delete, text: !Word delete, on_press: {verb: project_page_delete_map, bind: {name: item.name}}}
+    - widget: section
+      id: kits
+      text: !Word kits
+      props: {open: true}
+      children:
+        - widget: column
+          id: kit_list
+          class: chrome-gap-tight project-page-block
+          props: {gap: 0.0}
+          for: project_page_state.kit_items
+          key: item.key
+          children:
+            # A kit's row wraps, because three counted things do not fit the panel (#516): the badge drops to a second line.
+            - widget: button_box
+              id: kit
+              when: item.is_kit
+              mark: [project_page_kit_row_layout]
+              mark_bind: {project_page_kit_row: item.label}
+              on_press: {verb: project_page_open_kit, bind: {label: item.label}}
+              children:
+                - widget: label
+                  id: kit_name
+                  mark: [project_page_button_text, project_page_no_pick]
+                  text: !Bind item.label
+                - widget: chrome_typed
+                  id: kit_pieces
+                  mark: [project_page_quiet, project_page_no_pick]
+                  props: {role: label, ink: label}
+                  text: !Format {word: kit_pieces, args: {count: item.pieces}}
+                # The badge's box is never wider than the line it stands on, and it breaks at a word (#494): the class caps its width
+                # and the mark carries the break.
+                - widget: chrome_typed
+                  id: default_badge
+                  when: item.is_default
+                  class: project-page-badge
+                  mark: [project_page_badge, project_page_no_pick]
+                  props: {role: label, ink: label}
+                  text: !Word default_badge
+            - {widget: button, id: new_kit, when: item.is_new, text: !Word new_kit, on_press: {verb: project_page_new_kit}}
+    # The agent guide (AG-05, #350): the file an agent is given for this project, read here, edited here and allowed here.
+    - widget: section
+      id: guide
+      text: !Word agent_guide
+      mark: [project_page_guide]
+      props: {open: true}
+      children:
+        - widget: column
+          id: guide_list
+          class: chrome-gap-tight project-page-block
+          props: {gap: 0.0}
+          for: project_page_state.guide_blocks
+          key: item.key
+          children:
+            - widget: label
+              id: guide_status
+              mark: [project_page_guide_status]
+              text: !Bind item.status
+            # A file nobody can read is its problem, not an editor: the status line says it.
+            - widget: button
+              id: guide_create
+              when: item.create
+              mark: [project_page_guide_create]
+              text: !Word create_guide
+              on_press: {verb: project_page_guide_create}
+            # A partial view is a label, not a field: nothing typed into a prefix can be written over the whole file.
+            - widget: label
+              id: guide_shown
+              when: item.partial
+              mark: [project_page_guide_shown]
+              text: !Bind item.shown
+            - widget: text_area
+              id: guide_text
+              when: item.editable
+              mark: [project_page_guide_text]
+              props: {rows: 12}
+              text: !Word the_guide
+              value: item.text
+              on_change: {verb: project_page_guide_edited}
+            # The state's own buttons: they come and go in place as the section's state moves, so the area is never rebuilt under a typist.
+            - widget: row
+              id: guide_buttons
+              when: item.editable
+              class: chrome-gap-group
+              mark: [project_page_guide_buttons]
+              props: {gap: 0.0}
+              children:
+                - {widget: button, id: reload, when: item.show_reload, mark: [project_page_submit, project_page_guide_reload], text: !Word reload, on_press: {verb: project_page_guide_reload}}
+                - {widget: button, id: keep_mine, when: item.show_reload, mark: [project_page_guide_keep_mine], text: !Word keep_mine, on_press: {verb: project_page_guide_keep_mine}}
+                - {widget: button, id: allow, when: item.show_allow, mark: [project_page_submit, project_page_guide_allow], text: !Word allow_guide, on_press: {verb: project_page_guide_allow}}
+                - {widget: button, id: trust, when: item.show_trust, mark: [project_page_guide_trust], text: !Word trust_project, on_press: {verb: project_page_guide_trust}}
+                - {widget: button, id: save_waiting, when: item.show_save_waiting, mark: [project_page_guide_save], text: !Word save, on_press: {verb: project_page_guide_save}}
+                - {widget: button, id: save, when: item.show_save, mark: [project_page_submit, project_page_guide_save], text: !Word save, on_press: {verb: project_page_guide_save}}
+                - {widget: button, id: revert, when: item.show_revert, mark: [project_page_guide_revert], text: !Word revert, on_press: {verb: project_page_guide_revert}}

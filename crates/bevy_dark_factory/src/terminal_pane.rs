@@ -569,8 +569,6 @@ impl Plugin for TerminalPanePlugin {
             // **The pane's geometry is the host's once gooey has styled it** (see [`host_the_pane_geometry`]).
             .add_systems(Update, host_the_pane_geometry.after(bevy_gooey::GooeySystems::Style))
             .add_systems(Update, resume_the_agent_that_was_running)
-            // **The editor development agent**: its chord, and the tab a relaunch asks to be restored (`--restore-dev-agent`).
-            .add_systems(Update, (the_chord_opens_the_editor_dev_agent, restore_the_editor_dev_agent))
             // **The status bar carries the terminal's label, and the choice a person makes is kept** (#424).
             .add_systems(
                 OnEnter(crate::screen::Screen::Editor),
@@ -2608,15 +2606,15 @@ fn resume_the_agent_that_was_running(
     }
 }
 
-/// **The session a relaunch asks the new editor to restore** (`--restore-dev-agent <id>`, inserted by `main`): the editor development
-/// agent that asked for the relaunch continues in this editor's terminal. Taken by `restore_the_editor_dev_agent`, once.
+/// **The session a relaunch asks the new editor to restore** (`--restore-dev-agent <id>`, inserted by [`crate::dev_tools::DevToolsPlugin`]): the
+/// editor development agent that asked for the relaunch continues in this editor's terminal. Taken by `restore_the_editor_dev_agent`, once.
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub struct RestoreDevAgent(pub String);
 
 /// **`agent.editor_dev` (`Cmd`/`Ctrl`+`Alt`+`D`) raises the terminal and opens the editor development agent** in the editor's own
 /// checkout. The chord is the terminal's own, read here as its others are ([`crate::chords::Fixed::EditorDevAgent`]).
 #[allow(clippy::too_many_arguments)]
-fn the_chord_opens_the_editor_dev_agent(
+pub(crate) fn the_chord_opens_the_editor_dev_agent(
     keys: Res<ButtonInput<KeyCode>>,
     mut panes: Query<&mut Node, With<TerminalPaneRoot>>,
     mut focus: ResMut<TerminalFocus>,
@@ -2638,7 +2636,7 @@ fn the_chord_opens_the_editor_dev_agent(
 /// **The editor development agent a relaunch carried is opened again**, once the person's settings are in (no shell opens before
 /// them): `omp --restore <id>` continues the turn that asked for the relaunch.
 #[allow(clippy::too_many_arguments)]
-fn restore_the_editor_dev_agent(
+pub(crate) fn restore_the_editor_dev_agent(
     restore: Option<Res<RestoreDevAgent>>,
     mut panes: Query<&mut Node, With<TerminalPaneRoot>>,
     mut focus: ResMut<TerminalFocus>,

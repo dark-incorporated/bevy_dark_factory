@@ -64,6 +64,7 @@ pub mod chrome;
 pub mod chrome_files;
 // **The defaults, settings and dock layouts, read as chrome files** (HC-16, #783).
 pub mod chrome_defaults;
+pub mod chrome_keys;
 // **The editor's faces, read as chrome files** (HC-17, #784).
 pub mod chrome_fonts;
 // **Monokai, Solarized and GitHub as gooey syntax themes**, for the Code colours row (#610).
@@ -83,10 +84,15 @@ pub mod confirm;
 pub mod crowd_preview;
 pub mod decide_labels;
 pub mod decision_model;
+#[cfg(feature = "debugger")]
+pub mod dev_brp;
 // **Development mode** (HC-04, #771): the one thing `main` adds under `cfg!(feature = "editor_dev")`.
 pub mod dev_mode;
+// **The editor's development tools** (HC-06, #773): added by `DevModePlugin`, as `dev_brp` is.
+pub mod dev_tools;
 pub mod devshot;
 pub mod editor;
+pub mod editor_tree;
 pub mod file_outline;
 pub mod files;
 pub mod files_lang;
@@ -233,10 +239,11 @@ pub mod oplog_index;
 pub mod oplog_view;
 pub mod data_view;
 pub mod reference_view;
-// **The editor relaunches itself on a new build, for the editor development agent** (`blueprint/relaunch_editor`).
+// **The editor relaunches itself on a new build, for the editor development agent** (`editor/relaunch`, development mode only).
 pub mod relaunch;
 pub mod reload_files;
 pub mod report;
+pub mod report_inbox;
 pub mod report_issue;
 pub mod ops_play;
 pub mod ops_notes;

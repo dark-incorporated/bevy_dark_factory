@@ -13,11 +13,23 @@ use bevy_gooey::testing::find_by_label;
 use crate::fixtures;
 
 fn editor(name: &str) -> App {
+    editor_in(name, false)
+}
+
+/// The editor in development mode (HC-06, #773): the View menu holds `view.inspect_style` only there.
+fn dev_editor(name: &str) -> App {
+    editor_in(name, true)
+}
+
+fn editor_in(name: &str, development: bool) -> App {
     let root = fixtures::Fixture::new(name)
         .descriptor("site/wall", "alpha")
         .place("site/wall", (0.0, 0.0))
         .build("m");
     let mut app = bevy_dark_factory::harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
+    if development {
+        app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin);
+    }
     for _ in 0..8 {
         app.update();
     }
@@ -45,7 +57,7 @@ fn every_category_has_a_menu() {
 /// is the assertion that the *pair* is right: one row per command, no command twice.
 #[test]
 fn every_command_is_in_exactly_one_menu() {
-    let mut app = editor("menu_bar_every_command");
+    let mut app = dev_editor("menu_bar_every_command");
     let mut rows: Vec<MenuCommand> = {
         let world = app.world_mut();
         let mut q = world.query::<&MenuCommand>();

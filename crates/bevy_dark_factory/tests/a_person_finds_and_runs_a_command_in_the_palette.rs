@@ -20,12 +20,25 @@ use crate::fixtures;
 use crate::settle_support;
 
 fn editor(tag: &str) -> App {
+    editor_in(tag, false)
+}
+
+/// The editor in development mode (HC-06, #773): the whole command registry is listed there, the two development-only
+/// commands (`view.inspect_style`, the editor development agent's chord) included.
+fn dev_editor(tag: &str) -> App {
+    editor_in(tag, true)
+}
+
+fn editor_in(tag: &str, development: bool) -> App {
     let root = fixtures::Fixture::new(&format!("{tag}_{}", std::process::id()))
         .sized_descriptor("fence", "alpha", 2.064, 0.12)
         .build("m");
     let mut app = bevy_dark_factory::harness::build_headless(&root, "m", None)
         .unwrap_or_else(|e| panic!("{e}"));
     app.world_mut().spawn((Window::default(), PrimaryWindow));
+    if development {
+        app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin);
+    }
     for _ in 0..8 {
         app.update();
     }
@@ -183,7 +196,7 @@ fn ctrl_k_opens_the_palette_and_ctrl_k_again_closes_it() {
 /// the author was in when it opened, not the `Typing` the palette's own field puts the editor in.
 #[test]
 fn the_palette_lists_every_command_with_its_chord_and_the_reason_it_cannot_run() {
-    let mut app = editor("palette_rows");
+    let mut app = dev_editor("palette_rows");
     ctrl_shift_p(&mut app);
     let list = app.world().resource::<CommandList>().0.clone();
     assert_eq!(list.len(), commands::all().len(), "one row per registered command");

@@ -33,6 +33,7 @@ use crate::command_run::{Chords, CommandRunPlugin};
 use crate::commands::{self, Command};
 use crate::goto::{Finder, Source};
 use crate::keys::{Context, Live};
+use crate::words::Words;
 
 /// The chords that open (and, while it is open, close) the palette.
 ///
@@ -53,7 +54,12 @@ pub fn chords() -> [(Source, Shortcut); 3] {
 
 /// One command as a palette row: `Category: Title`, its chord, and the reason it cannot run now.
 pub fn row(command: &Command, live: Live) -> PaletteCommand {
-    let row = PaletteCommand::new(command.id, command.title)
+    row_titled(command, live, command.title)
+}
+
+/// **[`row`] with `title` as its title**: the word `commands.<id>` as the running editor's [`Words`] say it now ([`commands::title_in`]).
+fn row_titled(command: &Command, live: Live, title: &str) -> PaletteCommand {
+    let row = PaletteCommand::new(command.id, title)
         .category(capitalised(command.category()))
         .shortcut(command.shortcut_in(live));
     match command.enabled(live) {
@@ -62,9 +68,22 @@ pub fn row(command: &Command, live: Live) -> PaletteCommand {
     }
 }
 
-/// Every command as the palette lists it, judged by the rules the key dispatcher uses in `live`.
+/// Every command as the palette lists it in development mode, judged by the rules the key dispatcher uses in `live`. A release's
+/// palette is [`list_in`] with `false`.
 pub fn list(live: Live) -> Vec<PaletteCommand> {
-    commands::all().iter().map(|c| row(c, live)).collect()
+    list_in(live, true)
+}
+
+/// **The palette's commands in one mode** (HC-06, #773): every command of the registry, less the development-only ones when
+/// `development` is false.
+pub fn list_in(live: Live, development: bool) -> Vec<PaletteCommand> {
+    commands::all_in(development).iter().map(|c| row(c, live)).collect()
+}
+
+/// **[`list_in`] with each title as `words` says it now** (HC-18, #785): what the running editor opens, so an edit to
+/// `src/words/commands.yaml` in development mode is the next list's wording.
+pub fn list_in_words(live: Live, development: bool, words: &Words) -> Vec<PaletteCommand> {
+    commands::all_in(development).iter().map(|c| row_titled(c, live, commands::title_in(words, c))).collect()
 }
 
 fn capitalised(word: &str) -> String {
@@ -87,6 +106,8 @@ fn toggle(
     mut finder: ResMut<Finder>,
     index: Res<crate::goto::GotoIndex>,
     history: Res<bevy_gooey::PaletteHistory>,
+    dev: Option<Res<crate::dev_mode::DevMode>>,
+    words: Res<Words>,
     mut commands: Commands,
 ) {
     // **Which source the chord asks for**: `Cmd`+`P` is everything, the other two are the command
@@ -108,7 +129,7 @@ fn toggle(
         return;
     }
     commands_list.0 = match ask {
-        Source::Commands => list(*live),
+        Source::Commands => list_in_words(*live, dev.is_some(), &words),
         Source::Everything => {
             // **The index is rebuilt by its own system**, on `Update`; this frame's list is the one
             // the person sees first, so it is read from whatever the index holds now and the source
@@ -131,6 +152,7 @@ fn run(
     chosen: On<RunCommand>,
     mut chords: ResMut<Chords>,
     live: Res<Live>,
+    words: Res<Words>,
     state: Option<ResMut<crate::editor::EditorState>>,
 ) {
     // **A goto row is `goto.rs`'s choice, not a command** (NV-05, #382): its observer opens what the
@@ -142,7 +164,7 @@ fn run(
     if let Some(mut state) = state {
         // "Asked for", not "ran": the chord goes down a frame or two from now and the dispatcher
         // judges it then.
-        state.status.note(format!("asked for {} from the palette", command.title));
+        state.status.note(format!("asked for {} from the palette", commands::title_in(&words, &command)));
     }
 }
 
@@ -167,6 +189,8 @@ impl Plugin for CommandPalettePlugin {
         if !app.is_plugin_added::<CommandRunPlugin>() {
             app.add_plugins(CommandRunPlugin);
         }
+        // The rows' titles are words (HC-18, #785).
+        crate::words::ensure(app);
         app.add_systems(
             Update,
             // **The close is read *before* the open**, and that order is the whole of it: the palette

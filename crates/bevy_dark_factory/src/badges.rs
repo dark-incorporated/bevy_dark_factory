@@ -700,6 +700,8 @@ struct Shortcut<'w> {
     /// and optional because a headless harness that never added `EditorUiPlugin` has no gooey plugin
     /// to insert it.
     bindings: Option<Res<'w, bevy_gooey::BindingSettings>>,
+    /// **Whether this is development mode** (HC-06, #773): a release draws no badge for a development-only chord.
+    dev: Option<Res<'w, crate::dev_mode::DevMode>>,
 }
 
 /// The clusters and leader segments a rebuild sweeps.
@@ -726,7 +728,7 @@ fn rebuild_badges(
     // where its badge may go is a fact about the pane, and that is `place_badges`'s question.
     controls: Query<(Entity, &chrome::Control, &ComputedNode, &UiGlobalTransform)>,
 ) {
-    let Shortcut { keyboard, live, skin, bindings } = shortcut;
+    let Shortcut { keyboard, live, skin, bindings, dev } = shortcut;
     let ink = BadgeInk::of(skin.as_deref());
     let Stale { clusters, segs } = stale;
     let want = keys::pressed(&keyboard, *live, keys::Action::Shortcuts);
@@ -784,6 +786,7 @@ fn rebuild_badges(
         .into_iter()
         .chain(keys::badges(keys::Context::Global, stance))
         .filter_map(|b| b.offered())
+        .filter_map(|b| b.in_mode(dev.is_some()))
         .map(|b| b.rebound(&live.3, &spelling))
         .map(|mut b| {
             b.home = resolve(b.home, &on_screen);

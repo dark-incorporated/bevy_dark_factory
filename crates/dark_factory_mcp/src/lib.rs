@@ -17,6 +17,55 @@ pub mod decide;
 pub mod docs;
 pub mod sequence;
 
+/// **The tools a server serves for one kind of agent** (`dark_factory_mcp --surface`, `docs/design/hot-chrome.md` C7; HC-06, #773).
+///
+/// - **`project`**, the default, is the agent that works on a game: every tool named `editor_*` is merged into the hidden list
+///   (`Blueprint::with_hidden`), so it is absent from the agent's tool list and refused if called.
+/// - **`editor_dev`** is the editor development agent, started by the editor's terminal in the editor's own checkout: it serves every
+///   tool.
+///
+/// The `editor_*` tools are the ones aimed at the editor's own interface, and the editor answers them only in development mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Surface {
+    /// An agent working on a project: no `editor_*` tool.
+    #[default]
+    Project,
+    /// The editor development agent: every tool.
+    EditorDev,
+}
+
+/// **The prefix of every tool aimed at the editor's own interface.** A tool that starts with it is served on the `editor_dev`
+/// surface only.
+pub const EDITOR_TOOL_PREFIX: &str = "editor_";
+
+impl Surface {
+    /// The word `--surface` takes for [`Surface::Project`].
+    pub const PROJECT_WORD: &'static str = "project";
+    /// The word `--surface` takes for [`Surface::EditorDev`].
+    pub const EDITOR_DEV_WORD: &'static str = "editor_dev";
+
+    /// **The surface a `--surface` word names**, or the sentence that names the two there are.
+    pub fn parse(word: &str) -> Result<Surface, String> {
+        match word {
+            Self::PROJECT_WORD => Ok(Surface::Project),
+            Self::EDITOR_DEV_WORD => Ok(Surface::EditorDev),
+            other => Err(format!(
+                "`{other}` is not a surface this server has: the surfaces are `{}` and `{}`.",
+                Self::PROJECT_WORD,
+                Self::EDITOR_DEV_WORD
+            )),
+        }
+    }
+
+    /// **The tools this surface does not serve**, out of every tool the build has: on `project`, each one named `editor_*`.
+    pub fn hidden(self, tools: &[String]) -> Vec<String> {
+        match self {
+            Surface::Project => tools.iter().filter(|name| name.starts_with(EDITOR_TOOL_PREFIX)).cloned().collect(),
+            Surface::EditorDev => Vec::new(),
+        }
+    }
+}
+
 /// **How fast `blueprint_decide` answers, in the words the tool's description uses** (#456, #457).
 ///
 /// **The one place the latency is written**: the server's tool description (`main.rs`) and the reference's

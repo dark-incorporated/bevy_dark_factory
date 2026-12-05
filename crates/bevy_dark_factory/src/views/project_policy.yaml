@@ -1,0 +1,27 @@
+version: 1
+# What a kit's policy leaves out and changes (HC-22, #789): one row each with a Remove, and Close. The card is one keyed `for` over its
+# own lines (the title, the empty sentence, an entry, the closing row), so the card keeps its flat run of children and the gap its role gives them.
+root:
+  widget: dialog
+  id: dialog
+  children:
+    - widget: panel
+      id: card
+      for: project_policy_state.lines
+      key: item.key
+      children:
+        - {widget: heading, id: title, when: item.is_title, text: !Format {word: title, args: {kit: item.kit}}}
+        - {widget: label, id: nothing, when: item.is_empty, text: !Word nothing}
+        - widget: row_with
+          id: entry
+          when: item.is_entry
+          class: chrome-gap-group
+          props: {gap: 0.0, align: Center, justify: SpaceBetween}
+          children:
+            - {widget: label, id: shown, text: !Bind item.shown}
+            - {widget: button, id: remove, text: !Word remove, on_press: {verb: project_policy_remove, bind: {n: item.n}}}
+        - widget: chrome_end_row
+          id: actions
+          when: item.is_close
+          children:
+            - {widget: button, id: close, mark: [project_page_submit], text: !Word close, on_press: {verb: project_policy_close}}

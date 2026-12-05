@@ -40,6 +40,8 @@ fn updates(app: &mut App, n: usize) {
 fn editor(tag: &str) -> (App, PathBuf) {
     let root = fixtures::Fixture::new(tag).descriptor("site/wall", "alpha").build("m");
     let mut app = bevy_dark_factory::harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
+    // The reference lists the whole registry in development mode; a release leaves out the two development-only commands (HC-06, #773).
+    app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin);
     let user = root.join(format!("user_config_{tag}_{}/settings.yaml", std::process::id()));
     std::fs::create_dir_all(user.parent().unwrap()).unwrap();
     app.insert_resource(UserSettingsFile(user.clone()));

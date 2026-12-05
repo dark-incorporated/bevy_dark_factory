@@ -22,22 +22,41 @@
 //! `pack_set_excluded` (the one `Shift+R` on the Meshes tab and an agent's `apply` dispatch), so the
 //! file's prose stays, a refusal is shown under the switches, and one log line names the change. Kit
 //! edits stay the operations `kit_create` and `kit_set_authoring` and are not on this screen yet.
+//!
+//! # The screen is a view (HC-22, #789; `docs/design/hot-chrome.md` C4)
+//!
+//! What is drawn is `src/views/project_config.yaml`, with its words in `src/words/project_config.yaml`. It reads the source
+//! `project_config_state`, whose lines this module decides (`refresh`), and calls the verbs `project_config_set_family`,
+//! `project_config_leave_out` and `project_config_close`. **The column of lines is one keyed `for`, keyed by the revision the lines were
+//! read at**, so a change to the file, the verdict or a pack draws every line again: a switch the file refused is drawn as the file says, and not
+//! as the click left it.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use blueprint_model::family::{self, Family};
 use blueprint_model::live::KindVerdict;
 use blueprint_model::reload_check::{self, Check};
-use bevy::ecs::spawn::SpawnIter;
-use bevy_gooey::{Activate, Cancel, ValueChange, button, dialog, heading, label, list, menu, observe, toggle};
+use bevy_gooey::{Cancel, ViewApp as _, ViewCall, ViewRoot, ViewSet};
+use serde_json::{Value, json};
 
 use crate::family_host;
 use crate::live::EditorReloads;
 use crate::project::Project;
 use crate::tiles::ImportState;
+use crate::words::{Word, WordsAppExt as _};
 
-/// How many switches the list shows before it scrolls.
-const FAMILY_ROWS: f32 = 4.5;
+/// The view this screen is drawn from, by its file's stem.
+const VIEW: &str = "project_config";
+
+/// **The words the view draws through a `!Format`**, named here because `tests/every_word_is_drawn_somewhere.rs` reads `!Word` in a view and
+/// no other form; each with the arguments the view fills.
+const FORMAT_WORDS: &[Word] = &[
+    Word("project_config.family_broken(why)"),
+    Word("project_config.not_built_here(name)"),
+    Word("project_config.verdict(said)"),
+    Word("project_config.kit_line(dir,namespace)"),
+    Word("project_config.kit_line_authoring(dir,namespace)"),
+];
 
 /// The reload-contract kind `family.yaml` is.
 pub const KIND: &str = "family_list";
@@ -58,9 +77,6 @@ pub struct ProjectConfigDialog {
 }
 
 /// What the lines were last built from.
-#[derive(Component, Default)]
-struct Built(Option<Snapshot>);
-
 #[derive(Clone, Debug, PartialEq)]
 struct Snapshot {
     dialog: ProjectConfigDialog,
@@ -70,9 +86,14 @@ struct Snapshot {
     left_out: Vec<String>,
 }
 
-/// The column the switches, the verdict and the kits are built into.
-#[derive(Component)]
-struct Lines;
+/// **The lines the screen draws**, and what they were read from. Reset when no screen is open, so the next one reads the file.
+#[derive(Resource, Default)]
+struct ConfigShown {
+    built: Option<Snapshot>,
+    /// How many times the lines were read: each line's key, so a read is a new column.
+    revision: u64,
+    lines: Vec<Value>,
+}
 
 #[derive(SystemParam)]
 struct Writer<'w, 's> {
@@ -146,8 +167,43 @@ pub struct ProjectConfigPlugin;
 
 impl Plugin for ProjectConfigPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<OpenProjectConfig>().add_systems(Update, (open, refresh).chain());
+        crate::view_host::ensure(app);
+        app.require_words(FORMAT_WORDS);
+        app.init_resource::<ConfigShown>();
+        app.add_message::<OpenProjectConfig>()
+            .add_observer(close_on_cancel)
+            .add_systems(Update, (open, refresh).chain().before(ViewSet::Bind));
+        app.add_view_source("project_config_state", config_state);
+        app.add_view_verb("project_config_set_family", |call: In<ViewCall>, mut writer: Writer| {
+            let (name, on) = change_of(&call)?;
+            writer.set(&name, on);
+            Ok(())
+        });
+        app.add_view_verb("project_config_leave_out", |call: In<ViewCall>, mut writer: Writer| {
+            let (name, on) = change_of(&call)?;
+            writer.leave_out(&name, on);
+            Ok(())
+        });
+        app.add_view_verb("project_config_close", |_: In<ViewCall>, dialogs: Query<Entity, With<ProjectConfigDialog>>, mut commands: Commands| {
+            for dialog in &dialogs {
+                commands.entity(dialog).insert(bevy_gooey::Leave);
+            }
+            Ok(())
+        });
     }
+}
+
+/// A switch's change: the crate or pack its row named and what it was switched to.
+fn change_of(call: &ViewCall) -> Result<(String, bool), String> {
+    let name = call.args.get("name").and_then(Value::as_str).ok_or("the switch named nothing")?;
+    let on = call.args.get("value").and_then(Value::as_bool).ok_or("the switch carried no state")?;
+    Ok((name.to_owned(), on))
+}
+
+/// Esc, or the pad's B, closes the screen: the mount of the view the cancelled dialog is in leaves, as the dialog itself did.
+fn close_on_cancel(cancel: On<Cancel>, parents: Query<&ChildOf>, dialogs: Query<(), With<ProjectConfigDialog>>, mut commands: Commands) {
+    let Some(dialog) = std::iter::once(cancel.entity).chain(parents.iter_ancestors(cancel.entity)).find(|entity| dialogs.contains(*entity)) else { return };
+    commands.entity(dialog).insert(bevy_gooey::Leave);
 }
 
 fn open(
@@ -159,44 +215,34 @@ fn open(
     if asks.read().count() == 0 || !existing.is_empty() || project.is_none() {
         return;
     }
-    commands
-        .spawn((dialog(), Name::new("project configuration"), ProjectConfigDialog::default(), Built::default()))
-        .observe(|cancel: On<Cancel>, mut commands: Commands| {
-            commands.entity(cancel.entity).insert(bevy_gooey::Leave);
-        })
-        .with_children(|dialog| {
-            dialog
-                .spawn(bevy_gooey::sized_panel(bevy_gooey::CardWidth::Text(crate::launcher::DIALOG_CARD_TEXT_SIZES)))
-                .with_children(|card| {
-                    card.spawn(heading("Project configuration"));
-                    card.spawn((bevy_gooey::column(0.0), Lines));
-                    card.spawn(menu()).with_children(|actions| {
-                        actions.spawn((
-                            button("Close"),
-                            observe(|_: On<Activate>, dialogs: Query<Entity, With<ProjectConfigDialog>>, mut commands: Commands| {
-                                for dialog in &dialogs {
-                                    commands.entity(dialog).insert(bevy_gooey::Leave);
-                                }
-                            }),
-                        ));
-                    });
-                });
-        });
+    commands.spawn((ViewRoot { view: VIEW.to_owned() }, Name::new("project configuration"), ProjectConfigDialog::default(), crate::project_page::dialog_mount()));
+}
+
+/// **`project_config_state`**: `{ lines: [...] }`, each line one of the screen's parts with every flag the view's `when`s name.
+fn config_state(shown: Res<ConfigShown>) -> Value {
+    json!({ "lines": shown.lines })
 }
 
 fn refresh(
     mut seen: Local<Option<Option<(std::time::SystemTime, u64)>>>,
     project: Option<Res<Project>>,
     reloads: Option<Res<EditorReloads>>,
-    mut dialogs: Query<(Ref<ProjectConfigDialog>, &mut Built)>,
-    lines: Query<Entity, With<Lines>>,
-    mut commands: Commands,
+    dialogs: Query<Ref<ProjectConfigDialog>>,
+    mut shown: ResMut<ConfigShown>,
 ) {
-    let (Ok((dialog, mut built)), Some(project)) = (dialogs.single_mut(), project) else { return };
+    let (Ok(dialog), Some(project)) = (dialogs.single(), project) else {
+        // No screen is open: the next one reads the file.
+        if shown.built.is_some() {
+            let revision = shown.revision;
+            *shown = ConfigShown { revision, ..default() };
+        }
+        *seen = None;
+        return;
+    };
     // The file is read when its size or modification time moved, the screen changed, or it was never read:
     // a `stat` a frame, not a parse a frame.
     let stat = std::fs::metadata(family::path_for_project(&project.root)).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
-    if *seen == Some(stat) && !dialog.is_changed() && !project.is_changed() && built.0.is_some() {
+    if *seen == Some(stat) && !dialog.is_changed() && !project.is_changed() && shown.built.is_some() {
         return;
     }
     *seen = Some(stat);
@@ -209,74 +255,101 @@ fn refresh(
             _ => format!("{}: {}", v.outcome.word(), v.sentence()),
         });
     let left_out = project.policy.exclude.iter().map(|e| e.trim_end_matches('/').to_owned()).collect::<Vec<_>>();
-    let snapshot = Snapshot { dialog: (*dialog).clone(), family: family.clone(), verdict: verdict.clone(), left_out: left_out.clone() };
-    if built.0.as_ref() == Some(&snapshot) {
+    let snapshot = Snapshot { dialog: (*dialog).clone(), family, verdict, left_out };
+    if shown.built.as_ref() == Some(&snapshot) {
         return;
     }
-    let Ok(column) = lines.single() else { return };
-    commands.entity(column).despawn_children();
-    let built_in = family_host::built();
-    let problems = family_host::problems_with(&project.root, &built_in);
-    commands.entity(column).with_children(|lines| {
-        lines.spawn(heading("Family crates"));
-        lines.spawn(label("A project lists the crates it uses in family.yaml; a switch adds or takes one out."));
-        match &family {
-            Err(why) => {
-                lines.spawn(label(format!("{why}. Fix the file by hand: nothing is written until it reads.")));
+    shown.revision += 1;
+    shown.lines = lines_of(shown.revision, &snapshot, &project);
+    shown.built = Some(snapshot);
+}
+
+/// One line of the screen: its key (the revision and its place), with every flag false until the line says which part it is.
+fn line(revision: u64, place: usize) -> serde_json::Map<String, Value> {
+    let Value::Object(line) = json!({
+        "key": format!("{revision}:{place}"), "text": "", "namespace": "", "crates": [], "packs": [],
+        "is_family_heading": false, "is_family_intro": false, "is_family_broken": false, "is_family_list": false, "is_family_problem": false,
+        "is_verdict": false, "is_no_verdict": false, "is_write_problem": false, "is_kits_heading": false, "is_kit": false,
+        "is_kit_authoring": false, "is_packs_heading": false, "is_packs_intro": false, "is_pack_list": false,
+    }) else {
+        unreachable!("a json object literal is an object")
+    };
+    line
+}
+
+/// **The screen's lines** for what was read: the family heading and its switches (or why there are none), what is wrong with the file, the
+/// verdict, the kits and the packs the kit leaves out, in the order they stand.
+fn lines_of(revision: u64, snapshot: &Snapshot, project: &Project) -> Vec<Value> {
+    let mut lines: Vec<serde_json::Map<String, Value>> = Vec::new();
+    let mut add = |flag: &str, set: &dyn Fn(&mut serde_json::Map<String, Value>)| {
+        let mut line = line(revision, lines.len());
+        line.insert(flag.to_owned(), json!(true));
+        set(&mut line);
+        lines.push(line);
+    };
+    add("is_family_heading", &|_| {});
+    add("is_family_intro", &|_| {});
+    match &snapshot.family {
+        Err(why) => add("is_family_broken", &|line| {
+            line.insert("text".to_owned(), json!(why));
+        }),
+        Ok(listed) => {
+            // A list, so the nine switches scroll in a window of any height; a crate this build lacks says so on its own switch.
+            let built_in = family_host::built();
+            let crates: Vec<Value> = family_host::KNOWN
+                .iter()
+                .map(|krate| {
+                    let built = built_in.contains(krate);
+                    json!({ "name": krate, "on": listed.iter().any(|c| c == krate), "built": built, "unbuilt": !built })
+                })
+                .collect();
+            add("is_family_list", &|line| {
+                line.insert("crates".to_owned(), json!(crates));
+            });
+            // What is wrong with what the file lists, in the status line's own words.
+            for problem in family_host::problems_with(&project.root, &built_in) {
+                add("is_family_problem", &|line| {
+                    line.insert("text".to_owned(), json!(problem));
+                });
             }
-            Ok(listed) => {
-                // A list, so the nine switches scroll in a window of any height; a crate this build lacks says so on its own switch.
-                let rows: Vec<_> = family_host::KNOWN
-                    .iter()
-                    .map(|krate| {
-                        let on = listed.iter().any(|c| c == krate);
-                        let name = (*krate).to_owned();
-                        let words = if built_in.contains(krate) { (*krate).to_owned() } else { format!("{krate} (not built here)") };
-                        (toggle(words, on), observe(move |c: On<ValueChange<bool>>, mut w: Writer| w.set(&name, c.value)))
-                    })
-                    .collect();
-                lines.spawn(list(FAMILY_ROWS, Children::spawn(SpawnIter(rows.into_iter()))));
-                // What is wrong with what the file lists, in the status line's own words.
-                for problem in &problems {
-                    lines.spawn(label(problem.clone()));
-                }
-            }
         }
-        lines.spawn(label(match &verdict {
-            Some(said) => format!("family.yaml: {said}"),
-            None => "family.yaml: not changed from here yet".to_owned(),
-        }));
-        if let Some(problem) = &dialog.problem {
-            lines.spawn(label(problem.clone()));
-        }
-        lines.spawn(heading("Kits"));
-        for kit in project.kits.iter() {
-            let dir = kit.dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            let mark = if kit.dir == project.blueprint_dir { " (authoring)" } else { "" };
-            lines.spawn(label(format!("{dir}: provides {}{mark}", kit.namespace)));
-        }
-        lines.spawn(heading("Packs the kit leaves out"));
-        lines.spawn(label("A pack on this list is not offered or labelled; project.yaml keeps its prose when a switch rewrites it."));
-        let assets = project.root.join("assets");
-        let mut folders: Vec<String> = std::fs::read_dir(&assets)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.path().is_dir() && !project.kits.iter().any(|k| k.dir.starts_with(e.path())))
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        folders.extend(left_out.iter().cloned());
-        folders.sort();
-        folders.dedup();
-        let rows: Vec<_> = folders
-            .into_iter()
-            .map(|pack| {
-                let out = left_out.contains(&pack);
-                let name = pack.clone();
-                (toggle(pack, out), observe(move |c: On<ValueChange<bool>>, mut w: Writer| w.leave_out(&name, c.value)))
-            })
-            .collect();
-        lines.spawn(list(FAMILY_ROWS, Children::spawn(SpawnIter(rows.into_iter()))));
+    }
+    match &snapshot.verdict {
+        Some(said) => add("is_verdict", &|line| {
+            line.insert("text".to_owned(), json!(said));
+        }),
+        None => add("is_no_verdict", &|_| {}),
+    }
+    if let Some(problem) = &snapshot.dialog.problem {
+        add("is_write_problem", &|line| {
+            line.insert("text".to_owned(), json!(problem));
+        });
+    }
+    add("is_kits_heading", &|_| {});
+    for kit in project.kits.iter() {
+        let dir = kit.dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let flag = if kit.dir == project.blueprint_dir { "is_kit_authoring" } else { "is_kit" };
+        add(flag, &|line| {
+            line.insert("text".to_owned(), json!(dir));
+            line.insert("namespace".to_owned(), json!(kit.namespace));
+        });
+    }
+    add("is_packs_heading", &|_| {});
+    add("is_packs_intro", &|_| {});
+    let assets = project.root.join("assets");
+    let mut folders: Vec<String> = std::fs::read_dir(&assets)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir() && !project.kits.iter().any(|k| k.dir.starts_with(e.path())))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    folders.extend(snapshot.left_out.iter().cloned());
+    folders.sort();
+    folders.dedup();
+    let packs: Vec<Value> = folders.into_iter().map(|pack| json!({ "name": pack, "on": snapshot.left_out.contains(&pack) })).collect();
+    add("is_pack_list", &|line| {
+        line.insert("packs".to_owned(), json!(packs));
     });
-    built.0 = Some(snapshot);
+    lines.into_iter().map(Value::Object).collect()
 }

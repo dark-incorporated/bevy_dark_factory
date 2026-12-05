@@ -28,24 +28,147 @@
 //!
 //! Esc closes a dialog, and with none open goes back to the grid. Quit is Cmd/Ctrl+Q (`confirm.rs`'s `QuitApp`), never a key a person
 //! presses to leave a dialog.
+//!
+//! # The page is a view (HC-22, #789; `docs/design/hot-chrome.md` C4)
+//!
+//! What is drawn is `src/views/project_page.yaml` (the body), `project_workspace.yaml` (the Project workspace's panel), `project_form.yaml` (the
+//! four dialogs), `project_policy.yaml` (a kit's policy) and the two context-menu overlays `project_map_menu.yaml` and `project_kit_menu.yaml`,
+//! with their words in `src/words/project_*.yaml`. This module is what they read and what they call:
+//!
+//! * **Sources**: `project_page_state` (the project's name, its map and kit items and the guide block), `project_form_state`,
+//!   `project_policy_state` and `project_map_menu_state`. Each reads the resources below and answers JSON; a map an agent makes is a new item of a
+//!   keyed `for` and the cards that stay are patched in place.
+//! * **Verbs**: every button, menu row and field of the views is a verb that writes the [`PageAction`] it always wrote, or the form's field. A verb
+//!   is `<view>_<verb>`, because gooey registers a verb under one identifier and the editor scopes it to the view's area.
+//! * **Marks**: [`PageBody`], [`MapCard`], [`KitRow`], the guide's parts and the dialogs' fields are the components the tests and the page's
+//!   systems find a node by; a view gives them with `mark` and `mark_bind`.
+//! * **Host widgets** (`view_widgets::project_page`): a map card's picture (the page panel's one), a context menu's panel (each menu is an overlay
+//!   of its own) and the *Uses pieces from* choice (the dialog's one), whose options are the project's.
+//!
+//! **The pictures.** A card's picture is a texture, so the page keeps what it drew (`PagePictures`, from the same
+//! caches the home draws from) and `attach_the_pictures` puts each on the box its card's `project_page_picture` node made.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
-use bevy::ecs::hierarchy::ChildSpawner;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::observe;
-use bevy_gooey::{Activate, Cancel, ContextMenu, ContextTarget, FieldProblem, Role, ValueChange, button, choice, context_menu, dialog, heading, label, menu_item, number_field, panel, section, separator, text_input, toast, toast_alert, toggle};
+use bevy_gooey::{Cancel, ContextMenu, ContextTarget, FieldProblem, ViewApp as _, ViewCall, ViewRoot, ViewSet, toast, toast_alert};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
-use crate::catalog::{self, Catalog, Kit, MapEntry, MapSummary, Pending, PolicyEntry, plural, size_in_metres};
+use crate::catalog::{self, Catalog, Kit, MapSummary, Pending, PolicyEntry};
 use crate::confirm::{Asked, Confirm};
 use crate::launcher::{self, HomeContent, Launcher, ProjectPictures, SidebarRoot, SplashArt};
 use crate::project_assets::{self, ProjectRoot};
 use crate::project_index::{FileStamp, OutsideFiles, ProjectIndex, Snapshot as Listing};
 use crate::screen::Screen;
-use crate::ui::submit_button;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 use crate::workspace::Workspace;
 use blueprint_model::trust::{self, TrustStore};
+
+// ── the words ────────────────────────────────────────────────────────────────────────────────────
+
+const OPEN_IN_EDITOR: Word = Word("project_page.open_in_editor(name)");
+const NO_KIT: Word = Word("project_page.no_kit(label)");
+const NO_MAP: Word = Word("project_page.no_map(name)");
+const KIT_UNBOUND: Word = Word("project_page.kit_unbound(label)");
+const KIT_WORKSPACE: Word = Word("project_page.kit_workspace(label)");
+const MAP_UNREADABLE: Word = Word("project_page.map_unreadable(name,why)");
+const REMOVE_ENTRY_TITLE: Word = Word("project_page.remove_entry_title(kit)");
+const REMOVE_ENTRY_BODY: Word = Word("project_page.remove_entry_body(shown)");
+const REMOVE_IT: Word = Word("project_page.remove_it");
+const KEEP_IT: Word = Word("project_page.keep_it");
+const DELETE_TITLE_MAP: Word = Word("project_page.delete_title_map(name)");
+const DELETE_TITLE_KIT: Word = Word("project_page.delete_title_kit(name)");
+const DELETE_BODY_MAP: Word = Word("project_page.delete_body_map");
+const DELETE_BODY_KIT: Word = Word("project_page.delete_body_kit");
+const DELETE_ACCEPT_MAP: Word = Word("project_page.delete_accept_map(name)");
+const DELETE_ACCEPT_KIT: Word = Word("project_page.delete_accept_kit(name)");
+const DELETED: Word = Word("project_page.deleted(name)");
+const GUIDE_KEPT: Word = Word("project_page.guide_kept");
+const GUIDE_SAVED: Word = Word("project_page.guide_saved");
+const GUIDE_CHANGED_SAVE: Word = Word("project_page.guide_changed_save(path)");
+const GUIDE_MOVED_SAVE: Word = Word("project_page.guide_moved_save(path)");
+const GUIDE_SAVE_FIRST: Word = Word("project_page.guide_save_first");
+const GUIDE_MOVED_ALLOW: Word = Word("project_page.guide_moved_allow(path)");
+const GUIDE_ALLOWED: Word = Word("project_page.guide_allowed");
+const GUIDE_TRUSTED: Word = Word("project_page.guide_trusted");
+const GUIDE_WROTE: Word = Word("project_page.guide_wrote(path)");
+const SAVED_AS: Word = Word("project_form.saved_as(name)");
+/// *Every kit*: the first option of a new map's *Uses pieces from* (`view_widgets::project_page`'s `project_page_source_choice`).
+pub const EVERY_KIT: Word = Word("project_form.every_kit");
+const NAME_HINT: Word = Word("project_form.name_hint");
+const NOTE_HINT: Word = Word("project_form.note_hint");
+const NOTHING_USABLE: Word = Word("project_form.nothing_usable");
+const MAP_TAKEN: Word = Word("project_form.map_taken(name)");
+const KIT_TAKEN: Word = Word("project_form.kit_taken(name)");
+const ALREADY_ITS_NAME: Word = Word("project_form.already_its_name");
+const SIZES_POSITIVE: Word = Word("project_form.sizes_positive");
+const NAME_FIRST: Word = Word("project_form.name_first");
+const NO_PATH: Word = Word("project_form.no_path");
+
+/// **Every word this module draws through Rust**: the toasts, the questions and the field problems. A view's own words are named by the view.
+const REQUIRED_WORDS: &[Word] = &[
+    OPEN_IN_EDITOR,
+    NO_KIT,
+    NO_MAP,
+    KIT_UNBOUND,
+    KIT_WORKSPACE,
+    MAP_UNREADABLE,
+    REMOVE_ENTRY_TITLE,
+    REMOVE_ENTRY_BODY,
+    REMOVE_IT,
+    KEEP_IT,
+    DELETE_TITLE_MAP,
+    DELETE_TITLE_KIT,
+    DELETE_BODY_MAP,
+    DELETE_BODY_KIT,
+    DELETE_ACCEPT_MAP,
+    DELETE_ACCEPT_KIT,
+    DELETED,
+    GUIDE_KEPT,
+    GUIDE_SAVED,
+    GUIDE_CHANGED_SAVE,
+    GUIDE_MOVED_SAVE,
+    GUIDE_SAVE_FIRST,
+    GUIDE_MOVED_ALLOW,
+    GUIDE_ALLOWED,
+    GUIDE_TRUSTED,
+    GUIDE_WROTE,
+    SAVED_AS,
+    EVERY_KIT,
+    NAME_HINT,
+    NOTE_HINT,
+    NOTHING_USABLE,
+    MAP_TAKEN,
+    KIT_TAKEN,
+    ALREADY_ITS_NAME,
+    SIZES_POSITIVE,
+    NAME_FIRST,
+    NO_PATH,
+    // The words a view draws through a `!Format` (and the plural forms of the ones that count): `tests/every_word_is_drawn_somewhere.rs`
+    // reads `!Word` in a view and no other form, so a `!Format` word is named here too, with the arguments its view fills.
+    Word("project_page.map_size(width,depth,height)"),
+    Word("project_page.pieces_from(bash)"),
+    Word("project_page.pieces_placed.one(count)"),
+    Word("project_page.pieces_placed.other(count)"),
+    Word("project_page.kit_pieces.one(count)"),
+    Word("project_page.kit_pieces.other(count)"),
+    Word("project_form.map_of(name)"),
+    Word("project_policy.title(kit)"),
+];
+
+/// The views this module draws, by their file's stem (`src/views/<view>.yaml`).
+const PAGE_VIEW: &str = "project_page";
+const WORKSPACE_VIEW: &str = "project_workspace";
+const FORM_VIEW: &str = "project_form";
+const POLICY_VIEW: &str = "project_policy";
+const MAP_MENU_VIEW: &str = "project_map_menu";
+const KIT_MENU_VIEW: &str = "project_kit_menu";
 
 /// The one message every action of the page goes through.
 #[derive(Message, Clone, Debug, PartialEq)]
@@ -121,6 +244,16 @@ pub struct ProjectPage {
     /// breadcrumb back to the home (the editor has a project open and closing it is Close project), the maps' and kits' *open* go through the
     /// editor's own tabs and workspaces, and a map that is open in the editor is not renamed, changed or deleted from under it.
     pub in_workspace: bool,
+    /// **What the guide's text area shows**, as the page last drew: the whole text, or the prefix of whole lines that fits the box. Fixed
+    /// between two draws, so a keystroke (which moves [`GuidePage::editing`] and not this) is never written back into the area it came from.
+    guide_shown: String,
+    /// **Which draw of the guide block this is.** The block is one item of a keyed `for` keyed by this, so a redraw is a new block, with its
+    /// text area shown again from [`Self::guide_shown`], as the hand-built page's rebuilt body was. A rebuild that restores what a person
+    /// entered from state the host holds ([`GuidePage::editing`]) is the pattern of a live reload: "Live reload recreates the entire UI. If you need
+    /// to preserve state or values, store them so the window restores them after recreation." (a web page, home-still document
+    /// `c2a8a78f9c0049c170aa21476d491a52`, so no DOI), and a node of a different identity is unmounted and mounted while one of the same
+    /// identity is patched (10.4230/lipics.ecoop.2020.12).
+    epoch: u64,
 }
 
 impl ProjectPage {
@@ -164,6 +297,19 @@ struct Form {
     source: usize,
     /// Whether a new kit becomes the one new work lands in.
     default: bool,
+    /// **What the fields held when the dialog opened.** The view shows these and never what has been typed since, so a keystroke is not
+    /// written back into the field it came from.
+    opened: Opened,
+}
+
+/// The values a form's fields start from.
+#[derive(Debug, Clone, PartialEq)]
+struct Opened {
+    name: String,
+    metres: [f32; 3],
+    origin: [f32; 3],
+    note: String,
+    default: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -179,24 +325,37 @@ enum FormKind {
 impl Form {
     /// A form of `kind` with nothing typed: a new map is ten metres square and four tall, at the world's origin.
     fn new(kind: FormKind, name: String) -> Form {
-        Form { kind, name, metres: DEFAULT_METRES, origin: [0.0; 3], note: String::new(), source: 0, default: false }
+        Form {
+            kind,
+            name,
+            metres: DEFAULT_METRES,
+            origin: [0.0; 3],
+            note: String::new(),
+            source: 0,
+            default: false,
+            opened: Opened { name: String::new(), metres: DEFAULT_METRES, origin: [0.0; 3], note: String::new(), default: false },
+        }
+    }
+
+    /// This form with what its fields hold now as what they start from.
+    fn opened(mut self) -> Form {
+        self.opened = Opened { name: self.name.clone(), metres: self.metres, origin: self.origin, note: self.note.clone(), default: self.default };
+        self
     }
 }
 
 /// A new map is ten metres square and four tall, as `Map::default` says.
 const DEFAULT_METRES: [f32; 3] = [10.0, 10.0, 4.0];
-/// How far one drag pixel or one key press moves a size, and the least and most a size may be.
-const METRES_STEP: f32 = 0.5;
-const METRES_MIN: f32 = 1.0;
-const METRES_MAX: f32 = 1000.0;
 
-#[derive(Component)]
+/// A dialog of the page, which is the mount of its view: Esc, the pad's B and Cancel close it. **Always a dialog's own entity**, one per dialog
+/// up: the dialog node (`dialog` in the view) is its only child.
+#[derive(Component, Default)]
 pub struct PageDialog;
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct NameField;
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct SavedAs;
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct CreateButton;
 /// A map size field of the New map and Map settings dialogs: width (0), depth (1) or height (2).
 #[derive(Component)]
@@ -205,68 +364,67 @@ pub struct SizeField(pub usize);
 #[derive(Component)]
 pub struct OriginField(pub usize);
 /// The note field of the Map settings dialog.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct NoteField;
 /// The page's body: the breadcrumb and the Maps and Kits sections. `pub` so a test can tell the page apart from the home.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct PageBody;
-#[derive(Component)]
+#[derive(Component, Default)]
 struct MapMenu;
-#[derive(Component)]
+#[derive(Component, Default)]
 struct KitMenu;
 
 /// A map card, by the map's name.
-#[derive(Component)]
+#[derive(Component, Deserialize)]
 pub struct MapCard(pub String);
 
 /// A kit row, by the kit's label.
-#[derive(Component)]
+#[derive(Component, Deserialize)]
 pub struct KitRow(pub String);
+
+/// **The map whose picture a card's box holds**, given by the view's `mark_bind` and read by [`attach_the_pictures`].
+#[derive(Component, Deserialize)]
+struct MapPictureOf(String);
+
+/// A card that is not a button (a map that will not read) is no context-menu target: its one act is its own Delete.
+#[derive(Component, Default)]
+struct NoMenu;
 
 // ── the Agent guide section (AG-05, #350) ─────────────────────────────────────────────────────────
 
 /// The Agent guide section of the project page.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AgentGuide;
 /// The section's status line: `allowed`, `waiting for you` or `missing`.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AgentGuideStatus;
 /// The section's `text_area`, which holds the file's text and the person's unsaved edits. **Drawn only when
 /// the whole guide fits**, so its presence is the field the page can write from.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AgentGuideText;
 
 /// **The read-only prefix the section shows when the guide does not fit.** Deliberately not
 /// [`AgentGuideText`]: nothing typed into a view of part of the file can be written over the whole of it.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AgentGuideShown;
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AgentGuideSave;
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AgentGuideRevert;
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AgentGuideAllow;
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AgentGuideTrust;
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AgentGuideCreate;
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AgentGuideReload;
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AgentGuideKeepMine;
 
-/// **The row the section's state-dependent buttons are in**, filled and refilled by
-/// `fill_the_guide_buttons`.
-#[derive(Component)]
+/// **The row the section's state-dependent buttons are in**: the view's `when`s fill and refill it in place.
+#[derive(Component, Default)]
 pub struct AgentGuideButtons;
-
-/// What a button row was last built for, so it is refilled when — and only when — one of these moves.
-#[derive(Component, Clone, Copy, PartialEq)]
-struct ButtonsFor {
-    state: crate::agent_guide::GuideState,
-    conflict: bool,
-    editing: bool,
-}
 
 /// **What the Agent guide section is holding, and what it last read.**
 ///
@@ -321,7 +479,11 @@ impl Plugin for PageSystemsPlugin {
     fn build(&self, app: &mut App) {
         crate::project_index::ensure_outside(app);
         crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(REQUIRED_WORDS);
+        register_the_views(app);
         app.add_message::<PageAction>()
+            .add_observer(close_the_dialog)
             // **The same page inside the workbench**: spawned when the Project workspace is entered (the frame is rebuilt on every switch,
             // `screen::cross`), and forgotten on the next switch that is not to it.
             .add_systems(
@@ -334,10 +496,13 @@ impl Plugin for PageSystemsPlugin {
             )
             .add_systems(
                 Update,
-                (act, the_guide_section, read_the_guide, answer_the_question, follow_the_files, redraw, fill_the_guide_buttons, show_the_form)
+                (act, the_guide_section, read_the_guide, answer_the_question, follow_the_files, redraw, show_the_form)
                     .chain()
-                    .run_if(page_is_showing),
-            );
+                    .run_if(page_is_showing)
+                    .before(ViewSet::Bind),
+            )
+            .add_systems(Update, (mount_the_page.after(crate::view_host::sync_views), mount_the_workspace_body).chain().before(ViewSet::Bind))
+            .add_systems(Update, (give_the_menus, attach_the_pictures, hint_the_fields).after(ViewSet::Bind));
     }
 }
 
@@ -352,12 +517,547 @@ fn page_is_showing(screen: Option<Res<State<Screen>>>, workspace: Option<Res<Wor
         }
 }
 
-/// The width of the Project workspace's panel, logical px: two map cards and the gap between them.
-const WORKSPACE_PAGE_W: f32 = 560.0;
-
 /// The root of the Project workspace's panel, so a test and the layout can name it.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct WorkspacePage;
+
+/// The scroll list inside the Project workspace's panel, which the page's own view is mounted in.
+#[derive(Component, Default)]
+struct WorkspaceScroll;
+
+// ── the views' marks, sources and verbs ──────────────────────────────────────────────────────────
+
+/// **A mark that gives a form field its index** (the width is 0, the depth 1, the height 2): one type each, because a mark is a name and a
+/// number is not one.
+macro_rules! axis_marks {
+    ($($mark:ident, $hook:ident, $field:ident, $axis:literal;)*) => {$(
+        #[derive(Component, Default)]
+        #[component(on_add = $hook)]
+        struct $mark;
+
+        fn $hook(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+            world.commands().entity(entity).insert($field($axis));
+        }
+    )*};
+}
+
+axis_marks! {
+    WidthField, give_the_width, SizeField, 0;
+    DepthField, give_the_depth, SizeField, 1;
+    HeightField, give_the_height, SizeField, 2;
+    OriginXField, give_the_origin_x, OriginField, 0;
+    OriginYField, give_the_origin_y, OriginField, 1;
+    OriginZField, give_the_origin_z, OriginField, 2;
+}
+
+/// **Register what the page's views name**: their marks, sources and verbs, each by the id the view writes.
+fn register_the_views(app: &mut App) {
+    app.view_mark::<PageBody>("project_page_body")
+        .view_mark::<MapMenu>("project_page_map_menu")
+        .view_mark::<KitMenu>("project_page_kit_menu")
+        .view_mark::<AgentGuide>("project_page_guide")
+        .view_mark::<AgentGuideStatus>("project_page_guide_status")
+        .view_mark::<AgentGuideText>("project_page_guide_text")
+        .view_mark::<AgentGuideShown>("project_page_guide_shown")
+        .view_mark::<AgentGuideButtons>("project_page_guide_buttons")
+        .view_mark::<AgentGuideCreate>("project_page_guide_create")
+        .view_mark::<AgentGuideReload>("project_page_guide_reload")
+        .view_mark::<AgentGuideKeepMine>("project_page_guide_keep_mine")
+        .view_mark::<AgentGuideAllow>("project_page_guide_allow")
+        .view_mark::<AgentGuideTrust>("project_page_guide_trust")
+        .view_mark::<AgentGuideSave>("project_page_guide_save")
+        .view_mark::<AgentGuideRevert>("project_page_guide_revert")
+        .view_mark::<WorkspacePage>("project_workspace_panel")
+        .view_mark::<WorkspaceScroll>("project_workspace_scroll")
+        .view_mark::<NoMenu>("project_page_no_menu")
+        .view_data_mark::<MapCard>("project_page_map_card")
+        .view_data_mark::<KitRow>("project_page_kit_row")
+        .view_data_mark::<MapPictureOf>("project_page_picture_of")
+        .view_mark::<NameField>("project_form_name_field")
+        .view_mark::<NoteField>("project_form_note_field")
+        .view_mark::<SavedAs>("project_form_saved_as")
+        .view_mark::<CreateButton>("project_form_create")
+        .view_mark::<bevy_gooey::DefaultButton>("project_form_default_button")
+        .view_mark::<WidthField>("project_form_width_field")
+        .view_mark::<DepthField>("project_form_depth_field")
+        .view_mark::<HeightField>("project_form_height_field")
+        .view_mark::<OriginXField>("project_form_origin_x_field")
+        .view_mark::<OriginYField>("project_form_origin_y_field")
+        .view_mark::<OriginZField>("project_form_origin_z_field");
+    app.init_resource::<PagePictures>();
+    app.add_view_source("project_page_state", page_state);
+    app.add_view_source("project_form_state", form_state);
+    app.add_view_source("project_policy_state", policy_state);
+    app.add_view_source("project_map_menu_state", map_menu_state);
+
+    // The page's buttons: each writes the action the button wrote before the page was a view.
+    macro_rules! action_verb {
+        ($app:expr, $id:literal, $action:expr) => {
+            $app.add_view_verb($id, |_: In<ViewCall>, mut out: MessageWriter<PageAction>| {
+                out.write($action);
+                Ok(())
+            })
+        };
+    }
+    action_verb!(app, "project_page_back", PageAction::Back);
+    action_verb!(app, "project_page_new_map", PageAction::NewMap);
+    action_verb!(app, "project_page_new_kit", PageAction::NewKit);
+    action_verb!(app, "project_page_guide_create", PageAction::CreateGuide);
+    action_verb!(app, "project_page_guide_save", PageAction::SaveGuide);
+    action_verb!(app, "project_page_guide_revert", PageAction::RevertGuide);
+    action_verb!(app, "project_page_guide_allow", PageAction::AllowGuide);
+    action_verb!(app, "project_page_guide_trust", PageAction::TrustProject);
+    action_verb!(app, "project_page_guide_reload", PageAction::ReloadGuide);
+    action_verb!(app, "project_page_guide_keep_mine", PageAction::KeepMyGuide);
+    app.add_view_verb("project_page_open_map", |call: In<ViewCall>, mut out: MessageWriter<PageAction>| {
+        out.write(PageAction::OpenMap(text_arg(&call, "name")?));
+        Ok(())
+    });
+    app.add_view_verb("project_page_delete_map", |call: In<ViewCall>, mut out: MessageWriter<PageAction>| {
+        out.write(PageAction::DeleteMap(text_arg(&call, "name")?));
+        Ok(())
+    });
+    app.add_view_verb("project_page_open_kit", |call: In<ViewCall>, mut out: MessageWriter<PageAction>| {
+        out.write(PageAction::OpenKit(text_arg(&call, "label")?));
+        Ok(())
+    });
+    app.add_view_verb("project_page_guide_edited", |call: In<ViewCall>, mut out: MessageWriter<PageAction>| {
+        out.write(PageAction::GuideEdited(value_text(&call)?));
+        Ok(())
+    });
+    // The two context menus: a row names its card or kit row through the context target the menu was opened for.
+    app.add_view_verb("project_map_menu_open", on_map_verb(MenuVerb::Open));
+    app.add_view_verb("project_map_menu_rename", on_map_verb(MenuVerb::Rename));
+    app.add_view_verb("project_map_menu_settings", on_map_verb(MenuVerb::Settings));
+    app.add_view_verb("project_map_menu_source", on_map_verb(MenuVerb::Source));
+    app.add_view_verb("project_map_menu_delete", on_map_verb(MenuVerb::Delete));
+    app.add_view_verb("project_kit_menu_open", on_kit_verb(MenuVerb::Open));
+    app.add_view_verb("project_kit_menu_default", on_kit_verb(MenuVerb::MakeDefault));
+    app.add_view_verb("project_kit_menu_policy", on_kit_verb(MenuVerb::Policy));
+    app.add_view_verb("project_kit_menu_delete", on_kit_verb(MenuVerb::Delete));
+    // The form: a field's change is written into the form, and Create and Cancel are its two acts.
+    app.add_view_verb("project_form_set_name", |call: In<ViewCall>, form: Option<ResMut<Form>>| {
+        let text = value_text(&call)?;
+        form.ok_or_else(no_form)?.name = text;
+        Ok(())
+    });
+    app.add_view_verb("project_form_set_note", |call: In<ViewCall>, form: Option<ResMut<Form>>| {
+        let text = value_text(&call)?;
+        form.ok_or_else(no_form)?.note = text;
+        Ok(())
+    });
+    app.add_view_verb("project_form_set_size", |call: In<ViewCall>, form: Option<ResMut<Form>>| {
+        let (axis, value) = (axis_arg(&call)?, value_number(&call)?);
+        form.ok_or_else(no_form)?.metres[axis] = value;
+        Ok(())
+    });
+    app.add_view_verb("project_form_set_origin", |call: In<ViewCall>, form: Option<ResMut<Form>>| {
+        let (axis, value) = (axis_arg(&call)?, value_number(&call)?);
+        form.ok_or_else(no_form)?.origin[axis] = value;
+        Ok(())
+    });
+    app.add_view_verb("project_form_set_source", |call: In<ViewCall>, form: Option<ResMut<Form>>| {
+        let index = call.args.get("value").and_then(Value::as_u64).ok_or("the choice carried no option")?;
+        form.ok_or_else(no_form)?.source = usize::try_from(index).map_err(|e| e.to_string())?;
+        Ok(())
+    });
+    app.add_view_verb("project_form_set_default", |call: In<ViewCall>, form: Option<ResMut<Form>>| {
+        let on = call.args.get("value").and_then(Value::as_bool).ok_or("the switch carried no state")?;
+        form.ok_or_else(no_form)?.default = on;
+        Ok(())
+    });
+    app.add_view_verb("project_form_cancel", |_: In<ViewCall>, mut commands: Commands, dialogs: Query<Entity, With<PageDialog>>| {
+        close(&mut commands, &dialogs);
+        Ok(())
+    });
+    app.add_view_verb(
+        "project_form_create",
+        |_: In<ViewCall>, mut commands: Commands, form: Option<Res<Form>>, page: Option<ResMut<ProjectPage>>, dialogs: Query<Entity, With<PageDialog>>, words: Res<Words>| {
+            let (Some(form), Some(mut page)) = (form, page) else { return Ok(()) };
+            match submit(&form, &page) {
+                Ok(done) => {
+                    close(&mut commands, &dialogs);
+                    page.dirty = true;
+                    if let Done::OpenMap(name) = done {
+                        open_the_map(&mut commands, &page, name);
+                    }
+                }
+                Err(e) => {
+                    commands.spawn(toast_alert(e.said(&words)).sticky());
+                }
+            }
+            Ok(())
+        },
+    );
+    // The policy dialog: a row removes its entry after the question, Close shuts it.
+    app.add_view_verb("project_policy_remove", |call: In<ViewCall>, shown: Option<Res<PolicyShown>>, mut out: MessageWriter<PageAction>| {
+        let n = call.args.get("n").and_then(Value::as_u64).ok_or("the row named no entry")?;
+        let shown = shown.ok_or("no policy is open")?;
+        let entry = usize::try_from(n).ok().and_then(|n| shown.entries.get(n)).ok_or("that entry is gone")?;
+        out.write(PageAction::RemovePolicy { kit: shown.kit.clone(), entry: entry.clone() });
+        Ok(())
+    });
+    app.add_view_verb("project_policy_close", |_: In<ViewCall>, mut commands: Commands, dialogs: Query<Entity, With<PageDialog>>| {
+        close(&mut commands, &dialogs);
+        Ok(())
+    });
+}
+
+fn no_form() -> String {
+    "no dialog is open to take that".to_owned()
+}
+
+/// A verb's text argument, which its node's `bind` or `with` gave.
+fn text_arg(call: &ViewCall, key: &str) -> Result<String, String> {
+    call.args.get(key).and_then(Value::as_str).map(str::to_owned).ok_or_else(|| format!("the call carried no `{key}`"))
+}
+
+/// The text a change carried.
+fn value_text(call: &ViewCall) -> Result<String, String> {
+    call.args.get("value").and_then(Value::as_str).map(str::to_owned).ok_or_else(|| "the change carried no text".to_owned())
+}
+
+/// The number a change carried.
+fn value_number(call: &ViewCall) -> Result<f32, String> {
+    call.args.get("value").and_then(Value::as_f64).map(|v| v as f32).ok_or_else(|| "the change carried no number".to_owned())
+}
+
+/// The index of the field a size or origin change is of: the `with` of its node.
+fn axis_arg(call: &ViewCall) -> Result<usize, String> {
+    let axis = call.args.get("axis").and_then(Value::as_u64).ok_or("the field named no axis")?;
+    usize::try_from(axis).ok().filter(|axis| *axis < 3).ok_or_else(|| format!("there is no axis {axis}"))
+}
+
+/// What a context-menu item of a map or a kit does.
+#[derive(Clone, Copy)]
+enum MenuVerb {
+    Open,
+    Rename,
+    Source,
+    Delete,
+    MakeDefault,
+    Settings,
+    Policy,
+}
+
+#[allow(clippy::type_complexity)]
+fn on_map_verb(verb: MenuVerb) -> impl FnMut(In<ViewCall>, Query<&ChildOf>, Query<&ContextTarget>, Query<&MapCard>, MessageWriter<PageAction>) -> Result<(), String> {
+    move |call, parents, targets, cards, mut out| {
+        let Some(MapCard(name)) = ContextTarget::of(call.node, &parents, &targets).and_then(|e| cards.get(e).ok()) else { return Ok(()) };
+        out.write(match verb {
+            MenuVerb::Open => PageAction::OpenMap(name.clone()),
+            MenuVerb::Rename => PageAction::RenameMap(name.clone()),
+            MenuVerb::Settings => PageAction::MapSettings(name.clone()),
+            MenuVerb::Source => PageAction::NextSource(name.clone()),
+            MenuVerb::Delete => PageAction::DeleteMap(name.clone()),
+            MenuVerb::MakeDefault | MenuVerb::Policy => return Ok(()),
+        });
+        Ok(())
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn on_kit_verb(verb: MenuVerb) -> impl FnMut(In<ViewCall>, Query<&ChildOf>, Query<&ContextTarget>, Query<&KitRow>, MessageWriter<PageAction>) -> Result<(), String> {
+    move |call, parents, targets, rows, mut out| {
+        let Some(KitRow(label)) = ContextTarget::of(call.node, &parents, &targets).and_then(|e| rows.get(e).ok()) else { return Ok(()) };
+        out.write(match verb {
+            MenuVerb::Open => PageAction::OpenKit(label.clone()),
+            MenuVerb::Delete => PageAction::DeleteKit(label.clone()),
+            MenuVerb::MakeDefault => PageAction::MakeDefault(label.clone()),
+            MenuVerb::Policy => PageAction::KitPolicy(label.clone()),
+            MenuVerb::Rename | MenuVerb::Source | MenuVerb::Settings => return Ok(()),
+        });
+        Ok(())
+    }
+}
+
+/// **Give each map card and kit row the context menu of its kind**, and a card or row made after the menu (a map an agent just made) the same
+/// as one made before it. A card that is no target (a map that will not read) is left as it is.
+#[allow(clippy::type_complexity)]
+fn give_the_menus(
+    mut commands: Commands,
+    map_menu: Query<Entity, With<MapMenu>>,
+    kit_menu: Query<Entity, With<KitMenu>>,
+    cards: Query<(Entity, Option<&ContextMenu>), (With<MapCard>, Without<NoMenu>)>,
+    rows: Query<(Entity, Option<&ContextMenu>), With<KitRow>>,
+) {
+    if let Ok(menu) = map_menu.single() {
+        for (card, held) in &cards {
+            if held.map(|held| held.0) != Some(menu) {
+                commands.entity(card).insert(ContextMenu(menu));
+            }
+        }
+    }
+    if let Ok(menu) = kit_menu.single() {
+        for (row, held) in &rows {
+            if held.map(|held| held.0) != Some(menu) {
+                commands.entity(row).insert(ContextMenu(menu));
+            }
+        }
+    }
+}
+
+/// **The pictures the page drew**: each map's own, falling back to the project's, which is the one thing that is honestly about the project
+/// rather than about one of its maps (#506). Kept so a card whose view node was made after the picture was (a map an agent made, a view that
+/// was saved and respawned) still wears it, and so the page mints a texture only when it draws.
+#[derive(Resource, Default)]
+struct PagePictures {
+    maps: HashMap<String, Option<ImageNode>>,
+}
+
+impl PagePictures {
+    /// The picture of the map `name`, or `None` when it has none and the project has none.
+    fn of(&self, name: &str) -> Option<&ImageNode> {
+        self.maps.get(name).and_then(Option::as_ref)
+    }
+}
+
+/// **Draw each map's picture** (#506). It used to be `launcher::project_picture` — the newest portrait in `target/blueprint_thumbs`, which is
+/// a *piece* — handed to every card, so a 32 m street was drawn beside whichever chair was baked last. A map's picture is taken at save time
+/// (`map_thumbs`), and a map never saved since falls back to the project's picture.
+fn draw_pictures(page: &ProjectPage, images: &mut Assets<Image>, splash: Option<(Handle<Image>, Vec2)>, pictures: &mut ProjectPictures, map_pictures: &mut crate::map_thumbs::MapPictures) -> PagePictures {
+    let fallback = launcher::project_picture(&page.root, images, splash, pictures);
+    let maps = page
+        .catalog
+        .maps
+        .iter()
+        .map(|m| {
+            // **No crop**: a map's picture is written at the card's own 16:9 by the capture, so the whole image is the band — the crop
+            // `project_picture` applies exists because a piece's portrait is square.
+            let picture = map_pictures.for_map(images, &page.root, &m.path).map(ImageNode::new);
+            (m.name.clone(), picture.or_else(|| fallback.clone()))
+        })
+        .collect();
+    PagePictures { maps }
+}
+
+/// **Put each card's picture on the box the view made for it.** Run after the view is patched, so a card made this frame has its box and its
+/// map's name; again when the pictures were drawn again.
+fn attach_the_pictures(mut commands: Commands, pictures: Res<PagePictures>, boxes: Query<(Entity, &MapPictureOf, Option<&ImageNode>)>, fresh: Query<(), Added<MapPictureOf>>) {
+    if !pictures.is_changed() && fresh.is_empty() {
+        return;
+    }
+    for (entity, MapPictureOf(map), held) in &boxes {
+        match (pictures.of(map), held) {
+            (Some(picture), Some(held)) if held.image == picture.image && held.rect == picture.rect => {}
+            (Some(picture), _) => {
+                commands.entity(entity).insert(picture.clone());
+            }
+            (None, Some(_)) => {
+                commands.entity(entity).remove::<ImageNode>();
+            }
+            (None, None) => {}
+        }
+    }
+}
+
+/// **The placeholders a text field shows while it is empty**, which are words: the Name field's and the Note field's.
+fn hint_the_fields(mut commands: Commands, words: Res<Words>, names: Query<Entity, Added<NameField>>, notes: Query<Entity, Added<NoteField>>) {
+    for field in &names {
+        commands.entity(field).insert(bevy_gooey::TextHint(words.text(NAME_HINT).to_owned()));
+    }
+    for field in &notes {
+        commands.entity(field).insert(bevy_gooey::TextHint(words.text(NOTE_HINT).to_owned()));
+    }
+}
+
+// ── the sources ──────────────────────────────────────────────────────────────────────────────────
+
+/// **`project_page_state`**: what the page's view shows.
+///
+/// ```text
+/// { at_home, in_workspace, name,
+///   map_items:   [{ key, is_new, is_read, is_unreadable, name, why, width, depth, height, pieces, has_bash, bash, has_picture,
+///                   empty_more, empty_last, placed_more, placed_last }],
+///   kit_items:   [{ key, is_kit, is_new, label, pieces, is_default }],
+///   guide_blocks: [{ key, status, text, shown, create, partial, editable, show_* }] }
+/// ```
+///
+/// A list's `key` is what a card keeps its entity by: a map's name, a kit's label. Every item has every field, so a `when` always has its path.
+fn page_state(page: Option<Res<ProjectPage>>, pictures: Res<PagePictures>) -> Value {
+    let Some(page) = page else {
+        return json!({ "at_home": false, "in_workspace": false, "name": "", "map_items": [], "kit_items": [], "guide_blocks": [] });
+    };
+    let mut maps = vec![map_item("new", true, "", &MapSummary::Unreadable(String::new()), false)];
+    for map in &page.catalog.maps {
+        maps.push(map_item(&format!("map:{}", map.name), false, &map.name, &map.summary, pictures.of(&map.name).is_some()));
+    }
+    let mut kits: Vec<Value> = page
+        .catalog
+        .kits
+        .iter()
+        .map(|kit| kit_item(&format!("kit:{}", kit.label), kit, page.catalog.authoring.as_deref() == Some(kit.label.as_str())))
+        .collect();
+    kits.push(json!({ "key": "new", "is_kit": false, "is_new": true, "label": "", "pieces": 0, "is_default": false }));
+    json!({
+        "at_home": !page.in_workspace,
+        "in_workspace": page.in_workspace,
+        "name": page.name(),
+        "map_items": maps,
+        "kit_items": kits,
+        "guide_blocks": [guide_block(&page)],
+    })
+}
+
+/// How many characters of why a map will not open a card shows.
+const WHY_SHOWN_CHARS: usize = 90;
+
+/// One item of the map grid: the *New map* button, or a map's card.
+fn map_item(key: &str, is_new: bool, name: &str, summary: &MapSummary, has_picture: bool) -> Value {
+    let mut item = json!({
+        "key": key, "is_new": is_new, "is_read": false, "is_unreadable": false, "name": name, "why": "",
+        "width": "", "depth": "", "height": "", "pieces": 0, "has_bash": false, "bash": "", "has_picture": false,
+        "empty_more": false, "empty_last": false, "placed_more": false, "placed_last": false,
+    });
+    if is_new {
+        return item;
+    }
+    match summary {
+        MapSummary::Unreadable(why) => {
+            item["is_unreadable"] = json!(true);
+            item["why"] = json!(launcher::middle_ellipsis(why, WHY_SHOWN_CHARS));
+        }
+        MapSummary::Read { placements, stamps, bounds, bash, .. } => {
+            let pieces = placements + stamps;
+            // A size is said as the numbers print (`10`, `4.5`), so a words file's template is the whole of its wording.
+            item["is_read"] = json!(true);
+            item["width"] = json!(bounds.0.to_string());
+            item["depth"] = json!(bounds.2.to_string());
+            item["height"] = json!(bounds.1.to_string());
+            item["pieces"] = json!(pieces);
+            item["has_bash"] = json!(bash.is_some());
+            item["bash"] = json!(bash.clone().unwrap_or_default());
+            item["has_picture"] = json!(has_picture);
+            // Every line but the last leaves a card line's room below it: the last is the one with nothing after it.
+            let last = bash.is_none();
+            let empty = pieces == 0;
+            item["empty_more"] = json!(empty && !last);
+            item["empty_last"] = json!(empty && last);
+            item["placed_more"] = json!(!empty && !last);
+            item["placed_last"] = json!(!empty && last);
+        }
+    }
+    item
+}
+
+/// One item of the kit list.
+fn kit_item(key: &str, kit: &Kit, is_default: bool) -> Value {
+    json!({ "key": key, "is_kit": true, "is_new": false, "label": kit.label, "pieces": kit.pieces, "is_default": is_default })
+}
+
+/// **The guide block**: the status line, and the parts the section's state offers.
+///
+/// **A file nobody can read is its problem, not an editor**, and a missing one is Create guide. **A partial view is a label, not a field**: nothing
+/// typed into a prefix can be written over the whole file, so past what the box holds the section offers no Save, no Allow, no Revert and no Trust.
+fn guide_block(page: &ProjectPage) -> Value {
+    use crate::agent_guide::GuideState;
+    let held = &page.guide;
+    let view = &held.view;
+    let readable = view.problem.is_none() && view.state != GuideState::Missing;
+    let truncated = !fully_shown(&view.text);
+    let editable = readable && !truncated;
+    let waiting = view.state == GuideState::Waiting;
+    let editing = held.editing.is_some();
+    json!({
+        "key": page.epoch,
+        "status": guide_status(view, held.conflict),
+        "text": page.guide_shown,
+        "shown": page.guide_shown,
+        "create": view.problem.is_none() && view.state == GuideState::Missing,
+        "partial": readable && truncated,
+        "editable": editable,
+        // Reload and Keep mine in a conflict; otherwise Save and Revert, with Allow and Trust beside them while the guide is waiting for the
+        // person. Allow is offered only while there is no unsaved edit: the edit is text on nobody's disk, and granting it would both allow
+        // unread content and drop the edit.
+        "show_reload": editable && held.conflict,
+        "show_allow": editable && !held.conflict && waiting && !editing,
+        "show_trust": editable && !held.conflict && waiting,
+        "show_save_waiting": editable && !held.conflict && waiting,
+        "show_save": editable && !held.conflict && !waiting,
+        "show_revert": editable && !held.conflict,
+    })
+}
+
+/// **`project_form_state`**: which of the dialog's fields the open kind shows, and what each starts from.
+fn form_state(form: Option<Res<Form>>, words: Res<Words>) -> Value {
+    let Some(form) = form else {
+        return json!({
+            "kind_new_map": false, "kind_new_kit": false, "kind_rename": false, "kind_settings": false, "map_name": "",
+            "has_name": false, "has_size": false, "has_source": false, "has_origin": false, "has_note": false, "saved_line": "",
+            "accept_create": false, "accept_rename": false, "accept_save": false,
+            "name": "", "note": "", "width": 0.0, "depth": 0.0, "height": 0.0, "origin_x": 0.0, "origin_y": 0.0, "origin_z": 0.0, "default": false,
+        });
+    };
+    let saved = blueprint_model::naming::to_snake_case(&form.name);
+    let saved_line = if saved.is_empty() { String::new() } else { words.format(SAVED_AS, &[("name", saved.as_str())]) };
+    let map_name = match &form.kind {
+        FormKind::MapSettings(name) => name.clone(),
+        _ => String::new(),
+    };
+    let settings = matches!(form.kind, FormKind::MapSettings(_));
+    let new_map = form.kind == FormKind::NewMap;
+    json!({
+        "kind_new_map": new_map,
+        "kind_new_kit": form.kind == FormKind::NewKit,
+        "kind_rename": matches!(form.kind, FormKind::RenameMap(_)),
+        "kind_settings": settings,
+        "map_name": map_name,
+        "has_name": !settings,
+        "has_size": new_map || settings,
+        "has_source": new_map,
+        "has_origin": settings,
+        "has_note": settings,
+        "saved_line": saved_line,
+        "accept_create": matches!(form.kind, FormKind::NewMap | FormKind::NewKit),
+        "accept_rename": matches!(form.kind, FormKind::RenameMap(_)),
+        "accept_save": settings,
+        "name": form.opened.name,
+        "note": form.opened.note,
+        "width": form.opened.metres[0],
+        "depth": form.opened.metres[1],
+        "height": form.opened.metres[2],
+        "origin_x": form.opened.origin[0],
+        "origin_y": form.opened.origin[1],
+        "origin_z": form.opened.origin[2],
+        "default": form.opened.default,
+    })
+}
+
+/// The policy dialog's kit and its entries, as long as it is up.
+#[derive(Resource, Debug)]
+struct PolicyShown {
+    kit: String,
+    entries: Vec<PolicyEntry>,
+}
+
+/// **`project_map_menu_state`**: `{ has_bashes }`, whether the project declares combinations of kits for a map to draw its pieces from, which is
+/// what *Change where its pieces come from* is offered for.
+fn map_menu_state(page: Option<Res<ProjectPage>>) -> Value {
+    json!({ "has_bashes": page.is_some_and(|page| !page.catalog.bashes.is_empty()) })
+}
+
+/// **`project_policy_state`**: the card's lines, in the order they stand: the title, the sentence for a kit that leaves nothing out, one per entry,
+/// and the closing row.
+fn policy_state(shown: Option<Res<PolicyShown>>) -> Value {
+    let line = |key: String, kind: &str, kit: &str, n: usize, text: &str| {
+        json!({
+            "key": key, "kit": kit, "n": n, "shown": text,
+            "is_title": kind == "title", "is_empty": kind == "empty", "is_entry": kind == "entry", "is_close": kind == "close",
+        })
+    };
+    let Some(shown) = shown else { return json!({ "lines": [] }) };
+    let mut lines = vec![line("title".to_owned(), "title", &shown.kit, 0, "")];
+    if shown.entries.is_empty() {
+        lines.push(line("empty".to_owned(), "empty", &shown.kit, 0, ""));
+    }
+    for (n, entry) in shown.entries.iter().enumerate() {
+        lines.push(line(format!("entry:{n}"), "entry", &shown.kit, n, &entry.shown));
+    }
+    lines.push(line("close".to_owned(), "close", &shown.kit, 0, ""));
+    json!({ "lines": lines })
+}
+
+// ── drawing the page ─────────────────────────────────────────────────────────────────────────────
 
 /// **The page, read from disk**: the catalog, the files it was read from and the guide, as the page is first drawn. A catalog that will not
 /// read is a page with nothing on it and the problem to say so.
@@ -369,21 +1069,62 @@ fn read_the_page(root: PathBuf, state: Option<&crate::editor::EditorState>, stor
     // **The guide is read as the page is built**, not a frame later: the section's first draw is what a
     // person sees, and a first draw that said "allowed" about a project with no guide would be a line that
     // is wrong until something else moved.
-    let mut page = ProjectPage { root, catalog, asking: None, asking_policy: None, dirty: false, seen: None, generation: 0, guide: GuidePage::default(), in_workspace };
+    let mut page = ProjectPage {
+        root,
+        catalog,
+        asking: None,
+        asking_policy: None,
+        dirty: false,
+        seen: None,
+        generation: 0,
+        guide: GuidePage::default(),
+        in_workspace,
+        guide_shown: String::new(),
+        epoch: 0,
+    };
     let view = agent_guide_view(&page, store_root, state.and_then(|s| s.trust.file.clone()).as_deref());
     page.guide.on_disk = view.text.clone();
     page.guide.view = view;
+    page.guide_shown = shown_guide(&page.guide);
     (page, problem)
 }
 
-/// **Spawn the project's page into the Project workspace's panel** (NV-08, #385): the body `fill_page` draws on the home, without the
-/// breadcrumb, in a panel of the left dock. Spawned on demand and not before, for the outliner's reason: its buttons and text boxes are
+/// **What the guide's text area shows**: the file's text, or the person's unsaved edit over it, and when the guide does not all fit the whole lines that
+/// do, never a character cut through the middle of a line — a prefix ending mid-word reads as a damaged file rather than a partial one.
+fn shown_guide(held: &GuidePage) -> String {
+    let view = &held.view;
+    if fully_shown(&view.text) {
+        return held.editing.clone().unwrap_or_else(|| view.text.clone());
+    }
+    view.text
+        .lines()
+        .scan(0usize, |rows, line| {
+            let here = blueprint_model::agent_guide::visual_rows(line, GUIDE_COLUMNS);
+            let fits = *rows + here <= GUIDE_ROWS;
+            if fits {
+                *rows += here;
+            }
+            Some((line, fits))
+        })
+        .take_while(|(_, fits)| *fits)
+        .map(|(line, _)| format!("{line}\n"))
+        .collect()
+}
+
+/// **Say the guide's problem as a toast**, as the section did each time it drew with a file nobody can read: the status line says it too.
+fn say_the_guide_problem(commands: &mut Commands, page: &ProjectPage) {
+    if let Some(problem) = &page.guide.view.problem {
+        commands.spawn(toast_alert(problem.clone()));
+    }
+}
+
+/// **Spawn the project's page into the Project workspace's panel** (NV-08, #385): the view of the panel, in the left dock, and the body in its scroll
+/// list ([`mount_the_workspace_body`]). Spawned on demand and not before, for the outliner's reason: its buttons and text boxes are
 /// entities the screens that count every button in the world would find on the Map. The splash and the picture cache are the home's and
 /// optional: an editor stood up without the home draws the same page, with no splash picture and a cache of its own.
 #[allow(clippy::too_many_arguments)]
 fn spawn_the_workspace_page(
     mut commands: Commands,
-    frame: Res<crate::chrome::Frame>,
     project: Option<Res<crate::project::Project>>,
     mut images: ResMut<Assets<Image>>,
     splash: Option<Res<SplashArt>>,
@@ -397,33 +1138,65 @@ fn spawn_the_workspace_page(
     if let Some(problem) = problem {
         commands.spawn(toast_alert(problem).sticky());
     }
-    let panel = crate::chrome::panel_root(&mut commands, &frame, crate::chrome::Side::Left, WORKSPACE_PAGE_W, true, false, "PROJECT").insert(WorkspacePage).id();
-    let mut scroll = None;
-    commands.entity(panel).with_children(|p| {
-        crate::chrome::title(p, "PROJECT");
-        // FOLLOW-OK: sections of cards and rows, not a list the arrows walk; the scroll exists for HEIGHT, as the Map's inspector's does.
-        scroll = Some(crate::chrome::scroll_list(p, ()).id());
-    });
-    let Some(scroll) = scroll else { return };
+    commands.insert_resource(MountPage::Workspace);
     let mut own_pictures = ProjectPictures::default();
     let mut pictures = pictures;
     let pictures = pictures.as_deref_mut().unwrap_or(&mut own_pictures);
     let mut own_map_pictures = crate::map_thumbs::MapPictures::default();
     let map_pictures = map_pictures.as_deref_mut().unwrap_or(&mut own_map_pictures);
-    spawn_the_page(&mut commands, scroll, &page, &mut images, splash.as_deref().and_then(|s| s.0.clone()), pictures, map_pictures);
+    commands.insert_resource(draw_pictures(&page, &mut images, splash.as_deref().and_then(|s| s.0.clone()), pictures, map_pictures));
+    say_the_guide_problem(&mut commands, &page);
     commands.insert_resource(page);
 }
 
-/// **The page's two context menus and its body, under `parent`, drawn**: the one path the home (`fill_page`) and the Project workspace
-/// (`spawn_the_workspace_page`) both take, so they cannot come to differ.
-fn spawn_the_page(commands: &mut Commands, parent: Entity, page: &ProjectPage, images: &mut Assets<Image>, splash: Option<(Handle<Image>, Vec2)>, pictures: &mut ProjectPictures, map_pictures: &mut crate::map_thumbs::MapPictures) {
-    let map_menu = commands.spawn((context_menu(()), MapMenu, ChildOf(parent))).id();
-    let kit_menu = commands.spawn((context_menu(()), KitMenu, ChildOf(parent))).id();
-    spawn_menus(commands, map_menu, kit_menu, &page.catalog);
-    let body = commands
-        .spawn(((bevy_gooey::fill_region_with(0.0), crate::chrome::Gap::Group.class()), PageBody, ChildOf(parent)))
-        .id();
-    draw_body(commands, body, page, map_menu, kit_menu, images, splash, pictures, map_pictures);
+/// **Where the page's view is to be mounted, once the views are read.** The home's and the workspace's spawns run in `OnEnter`, which in a stepped
+/// editor is before the first `Startup` and so before any view is read (`view_host::sync_views` reads them in `Update`), and gooey builds a
+/// `ViewRoot` the frame it is spawned: a root spawned while `ViewDefs` is empty is refused and never built. So the spawn only says where, and
+/// [`mount_the_page`] spawns the root in `Update` after the views are read.
+#[derive(Resource)]
+enum MountPage {
+    /// Under the home's content column.
+    Home(Entity),
+    /// The Project workspace's panel, in the left dock.
+    Workspace,
+}
+
+/// **Mount the page's view where [`MountPage`] says**, the frame after it is said: the home's body under its content, or the Project workspace's
+/// panel in the left dock, which takes the room the hand-built panel did (`full_height`: it grows into what the dock leaves).
+fn mount_the_page(mut commands: Commands, pending: Option<Res<MountPage>>, frame: Option<Res<crate::chrome::Frame>>) {
+    let Some(pending) = pending else { return };
+    match *pending {
+        MountPage::Home(content) => mount_the_body(&mut commands, content),
+        MountPage::Workspace => {
+            let Some(frame) = frame else { return };
+            commands.spawn((
+                ViewRoot { view: WORKSPACE_VIEW.to_owned() },
+                Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, min_height: Val::Px(0.0), ..default() },
+                Pickable::IGNORE,
+                ChildOf(frame.left),
+            ));
+        }
+    }
+    commands.remove_resource::<MountPage>();
+}
+
+/// **The page's own view and its two context-menu overlays, under `parent`** (the home's content column, or the workspace panel's scroll list). A
+/// menu is a view of its own, mounted where the hand-built menus stood and taking no room (its panel is absolute and hidden until it is opened).
+fn mount_the_body(commands: &mut Commands, parent: Entity) {
+    let Ok(mut parent) = commands.get_entity(parent) else { return };
+    parent.with_children(|parent| {
+        for view in [MAP_MENU_VIEW, KIT_MENU_VIEW] {
+            parent.spawn((ViewRoot { view: view.to_owned() }, Node { position_type: PositionType::Absolute, ..default() }, Pickable::IGNORE));
+        }
+        parent.spawn(ViewRoot { view: PAGE_VIEW.to_owned() });
+    });
+}
+
+/// **The page's own view, in the workspace panel's scroll list**, mounted when the list appears.
+fn mount_the_workspace_body(mut commands: Commands, scrolls: Query<Entity, Added<WorkspaceScroll>>) {
+    for scroll in &scrolls {
+        mount_the_body(&mut commands, scroll);
+    }
 }
 
 /// **A page left behind by the Project workspace goes when another workspace is entered**, so nothing reads a stale catalog.
@@ -466,79 +1239,9 @@ fn fill_page(
 ) {
     let (Some(page), Ok(sidebar), Ok(content)) = (page, sidebar.single(), content.single()) else { return };
     launcher::fill_sidebar(&mut commands, sidebar, &launcher, &splash, updater.as_deref());
-    spawn_the_page(&mut commands, content, &page, &mut images, splash.0.clone(), &mut pictures, &mut map_pictures);
-}
-
-/// The page's body: the breadcrumb, then the Maps section and the Kits section.
-#[allow(clippy::too_many_arguments)]
-fn draw_body(commands: &mut Commands, body: Entity, page: &ProjectPage, map_menu: Entity, kit_menu: Entity, images: &mut Assets<Image>, splash: Option<(Handle<Image>, Vec2)>, pictures: &mut ProjectPictures, map_pictures: &mut crate::map_thumbs::MapPictures) {
-    commands.entity(body).with_children(|body| {
-        if page.in_workspace {
-            // **No breadcrumb inside the workbench**: the project is open, and leaving it is Close project, which asks about unsaved work.
-            body.spawn(heading(page.name()));
-        } else {
-            crate::chrome::gapped_row(body, Some(crate::chrome::Gap::Row), crate::chrome::NO_MARGIN, AlignItems::Center).with_children(|crumbs| {
-                crumbs.spawn((button("Projects"), observe(|_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::Back); })));
-                crumbs.spawn(label("›"));
-                crumbs.spawn(heading(page.name()));
-            });
-        }
-        // **Each map's own picture** (#506). It used to be `launcher::project_picture` — the newest
-        // portrait in `target/blueprint_thumbs`, which is a *piece* — handed to every card, so a 32 m
-        // street was drawn beside whichever chair was baked last. A map's picture is taken at save time
-        // (`map_thumbs`), and a map never saved since falls back to the project's picture, which is the
-        // one thing that is honestly about the project rather than about one of its maps.
-        let fallback = launcher::project_picture(&page.root, images, splash, pictures);
-        let maps = page
-            .catalog
-            .maps
-            .iter()
-            .map(|m| {
-                // **No crop**: a map's picture is written at the card's own 16:9 by the capture, so
-                // the whole image is the band — the crop `project_picture` applies exists because a
-                // piece's portrait is square.
-                let picture = map_pictures
-                    .for_map(images, &page.root, &m.path)
-                    .map(ImageNode::new);
-                (m.clone(), picture.or_else(|| fallback.clone()))
-            })
-            .collect::<Vec<_>>();
-        body.spawn(section(
-            "Maps",
-            true,
-            Children::spawn(bevy::ecs::spawn::SpawnWith(move |parent: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
-                parent
-                    .spawn((
-                        (bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { wrap: Some(FlexWrap::Wrap), ..default() }), crate::chrome::Gap::Group.class()),
-                        bevy_gooey::Spacing { padding: bevy_gooey::Sides::y(crate::chrome::STEP_ROW), ..default() },
-                    ))
-                    .with_children(|grid| {
-                        grid.spawn((button("+ New map"), observe(|_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::NewMap); })));
-                        for (map, picture) in &maps {
-                            map_card(grid, map, picture.clone(), map_menu);
-                        }
-                    });
-            })),
-        ));
-        let kits = page.catalog.kits.clone();
-        let authoring = page.catalog.authoring.clone();
-        body.spawn(section(
-            "Kits",
-            true,
-            Children::spawn(bevy::ecs::spawn::SpawnWith(move |parent: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
-                parent.spawn(((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()), bevy_gooey::Spacing { padding: bevy_gooey::Sides::y(crate::chrome::STEP_ROW), ..default() })).with_children(|rows| {
-                    for kit in &kits {
-                        kit_row(rows, kit, authoring.as_deref() == Some(kit.label.as_str()), kit_menu);
-                    }
-                    rows.spawn((button("+ New kit"), observe(|_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::NewKit); })));
-                });
-            })),
-        ));
-        // **The agent guide** (AG-05, #350): the file an agent is given for this project, read here, edited
-        // here, and allowed here — because a person who answered "not now" to the modal needs a second
-        // place to say yes, and because reading the file is how anybody decides.
-        draw_agent_guide(body, &page.guide);
-    });
+    commands.insert_resource(draw_pictures(&page, &mut images, splash.0.clone(), &mut pictures, &mut map_pictures));
+    say_the_guide_problem(&mut commands, &page);
+    commands.insert_resource(MountPage::Home(content));
 }
 
 /// **What the Agent guide section draws**, read from the file and the store on the frame the page redraws.
@@ -585,7 +1288,8 @@ pub fn agent_guide_view(page: &ProjectPage, store_root: Option<&crate::trusted::
     GuideView { state, text, problem: None, trouble: None }
 }
 
-/// **How many rows the section's `text_area` holds.** gooey's area is fixed-height and clipped.
+/// **How many rows the section's `text_area` holds.** gooey's area is fixed-height and clipped; the view's `rows` is this number
+/// (`tests/the_project_view_reloads_live.rs` holds the two together).
 pub const GUIDE_ROWS: usize = 12;
 
 /// **How many characters wide that area is**, from gooey's own `TEXT_AREA_CHARS` at the pinned revision
@@ -604,6 +1308,10 @@ pub const GUIDE_COLUMNS: usize = 26;
 ///
 /// Public so a test can read the line the section draws without a window, the same way
 /// [`crate::follow::LookChip::of`] is read.
+///
+/// **The sentences here are Rust, not words files, on purpose**: this function and its signature are pinned by
+/// `tests/no_row_joins_two_values_with_a_middle_dot.rs`, which calls it with no `Words`, and a changed signature
+/// fails the whole editor test binary at compile time.
 pub fn guide_status(view: &GuideView, conflict: bool) -> String {
     // **A file nobody can serve says its problem where the state would be**, because "waiting for you" over
     // a file that is too large or not text would be an offer to allow something unusable.
@@ -634,277 +1342,6 @@ pub fn guide_status(view: &GuideView, conflict: bool) -> String {
         );
     }
     format!("{}\n{}", view.state.word(), crate::agent_guide::PROJECT_PATH_SHOWN)
-}
-
-/// **Draw the Agent guide section**: its status line, then the editor, then the state's own buttons.
-///
-/// **The section is drawn from [`GuidePage`]**, not from the file again: an unsaved edit lives there, and a
-/// redraw that re-read the disk under it would be a redraw that threw the person's typing away.
-fn draw_agent_guide(parent: &mut bevy::ecs::relationship::RelatedSpawnerCommands<ChildOf>, held: &GuidePage) {
-    let view = &held.view;
-    // **The whole file or none of it**, and "the whole file" is counted in the rows the box has, not in
-    // characters: the area wraps at [`GUIDE_COLUMNS`] and clips past [`GUIDE_ROWS`], so a short character
-    // count can still hide a payload below the fold. Past either bound the section says how much it is
-    // showing and offers no Save, no Allow, no Revert and no Trust: writing over a file from a view of part
-    // of it is how a guide gets truncated.
-    let truncated = !fully_shown(&view.text);
-    let status = guide_status(view, held.conflict);
-    // **What is shown when it does not all fit**: the whole lines that do, never a character cut through
-    // the middle of a line — a prefix ending mid-word reads as a damaged file rather than a partial one.
-    let text: String = if truncated {
-        view.text
-            .lines()
-            .scan(0usize, |rows, line| {
-                let here = blueprint_model::agent_guide::visual_rows(line, GUIDE_COLUMNS);
-                let fits = *rows + here <= GUIDE_ROWS;
-                if fits {
-                    *rows += here;
-                }
-                Some((line, fits))
-            })
-            .take_while(|(_, fits)| *fits)
-            .map(|(line, _)| format!("{line}\n"))
-            .collect()
-    } else {
-        held.editing.clone().unwrap_or_else(|| view.text.clone())
-    };
-    let state = view.state;
-    let problem = view.problem.clone();
-    parent.spawn((
-        section(
-            "Agent guide",
-            true,
-            Children::spawn(SpawnWith(move |parent: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
-                parent.spawn(((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()), bevy_gooey::Spacing { padding: bevy_gooey::Sides::y(crate::chrome::STEP_ROW), ..default() })).with_children(|rows| {
-                    rows.spawn((label(status.clone()), AgentGuideStatus));
-                    // **A file nobody can read is its problem, not an editor**: saving over it would throw
-                    // away whatever it is, and the person is owed the reason instead.
-                    if let Some(problem) = &problem {
-                        rows.spawn(bevy_gooey::toast_alert(problem.clone()));
-                        return;
-                    }
-                    if state == crate::agent_guide::GuideState::Missing {
-                        rows.spawn((
-                            button("Create guide"),
-                            AgentGuideCreate,
-                            observe(|_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::CreateGuide); }),
-                        ));
-                        return;
-                    }
-                    // **A partial view is a label, not a field.** Drawn as a `text_area` it would take a
-                    // typist's keystrokes into the *prefix*, and `Keep mine` would then write that prefix
-                    // over the whole file — so the partial case shows the same prefix as read-only prose and
-                    // offers nothing else. The status line says what is shown and where to edit the rest.
-                    if truncated {
-                        rows.spawn((label(text.clone()), AgentGuideShown));
-                        return;
-                    }
-                    rows.spawn((
-                        bevy_gooey::text_area("The guide", text.clone(), GUIDE_ROWS),
-                        AgentGuideText,
-                        observe(|change: On<ValueChange<String>>, mut out: MessageWriter<PageAction>| {
-                            out.write(PageAction::GuideEdited(change.value.clone()));
-                        }),
-                    ));
-                    // **The state's own buttons are filled by [`fill_the_guide_buttons`]**, not drawn with the
-                    // section, so a press of the first key — which flips whether there is an edit and so
-                    // whether Allow is offered — changes this row alone and never rebuilds the area under the
-                    // person typing in it.
-                    rows.spawn(((bevy_gooey::row(0.0), crate::chrome::Gap::Group.class()), AgentGuideButtons));
-                });
-            })),
-        ),
-    ));
-}
-
-/// A button row, what it was last built for and what it holds now.
-type ButtonRow = (Entity, Option<&'static ButtonsFor>, Option<&'static Children>);
-
-/// **Fill the Agent guide's button row from what the section holds now**: Reload and Keep mine in a
-/// conflict, otherwise Save and Revert, with Allow and Trust beside them while the guide is waiting for
-/// the person. Allow is offered only while there is no unsaved edit.
-///
-/// **This row alone is rebuilt when the state moves** — not the page body. The first key typed flips
-/// whether there is an edit, and a rebuild of the body at that moment replaced the area under the typist,
-/// so the field lost the keyboard after one character.
-fn fill_the_guide_buttons(mut commands: Commands, page: Option<Res<ProjectPage>>, rows: Query<ButtonRow, With<AgentGuideButtons>>) {
-    let Some(page) = page else { return };
-    let now = ButtonsFor { state: page.guide.view.state, conflict: page.guide.conflict, editing: page.guide.editing.is_some() };
-    let ButtonsFor { state, conflict, editing } = now;
-    for (row, built, children) in &rows {
-        if built == Some(&now) {
-            continue;
-        }
-        for child in children.into_iter().flatten() {
-            commands.entity(*child).try_despawn();
-        }
-        commands.entity(row).try_insert(now).with_children(|row| {
-            if conflict {
-                // **The person says which text wins.** Neither is thrown away until they do.
-                row.spawn((submit_button("Reload"), AgentGuideReload, observe(|_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::ReloadGuide); })));
-                row.spawn((button("Keep mine"), AgentGuideKeepMine, observe(|_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::KeepMyGuide); })));
-            } else if state == crate::agent_guide::GuideState::Waiting {
-                // **A guide nobody has allowed is read before it is allowed**, and both answers
-                // AG-03's modal offers are here, because this is where a person comes back to.
-                //
-                // **No Allow while there is an unsaved edit**: the edit is text on nobody's disk,
-                // and granting it would both allow unread content and drop the edit. Save is the
-                // act that writes it, and the grant follows the save.
-                if !editing {
-                    row.spawn((submit_button("Allow this guide"), AgentGuideAllow, observe(|_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::AllowGuide); })));
-                }
-                row.spawn((button("Trust this project"), AgentGuideTrust, observe(|_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::TrustProject); })));
-                row.spawn((button("Save"), AgentGuideSave, observe(|_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::SaveGuide); })));
-                row.spawn((button("Revert"), AgentGuideRevert, observe(|_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::RevertGuide); })));
-            } else {
-                row.spawn((submit_button("Save"), AgentGuideSave, observe(|_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::SaveGuide); })));
-                row.spawn((button("Revert"), AgentGuideRevert, observe(|_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::RevertGuide); })));
-            }
-        });
-    }
-}
-
-/// A map: its picture, name, size in metres and how many pieces stand in it. One that will not open says why and can be deleted.
-fn map_card(grid: &mut ChildSpawner, map: &MapEntry, picture: Option<ImageNode>, menu: Entity) {
-    let name = map.name.clone();
-    match &map.summary {
-        MapSummary::Unreadable(why) => {
-            let gone = name.clone();
-            grid.spawn((launcher::card_layout(), MapCard(name.clone()))).insert(Role::Card).with_children(|card| {
-                card.spawn(launcher::quiet(name.clone()));
-                card.spawn(label("Will not open"));
-                card.spawn(launcher::quiet(launcher::middle_ellipsis(why, 90)));
-                card.spawn((button("Delete"), observe(move |_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::DeleteMap(gone.clone())); })));
-            });
-        }
-        MapSummary::Read { placements, stamps, bounds, bash, .. } => {
-            let open = name.clone();
-            grid.spawn((
-                // CHROME-OK: a map card is none of chrome's three clickables, it is a gooey button's box holding a picture (bevy_gooey#41)
-                launcher::card_button(),
-                ContextMenu(menu),
-                MapCard(name.clone()),
-                observe(move |_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::OpenMap(open.clone())); }),
-            ))
-            .with_children(|card| {
-                if let Some(picture) = picture {
-                    card.spawn(launcher::thumb_box(picture.image.clone())).insert((picture, launcher::card_line()));
-                }
-                card.spawn((Text::new(name.clone()), Role::ButtonText, launcher::card_line(), Pickable::IGNORE));
-                card.spawn((launcher::quiet(size_in_metres(*bounds)), Role::Sized, launcher::card_line(), Pickable::IGNORE));
-                let pieces = placements + stamps;
-                // Every line but the last leaves `card_line`'s room below it, so the last is the one with nothing after it.
-                let (pieces_line, last) = (if pieces == 0 { "Empty".to_owned() } else { format!("{pieces} {} placed", plural(pieces, "piece")) }, bash.is_none());
-                if last {
-                    card.spawn((launcher::quiet(pieces_line), Pickable::IGNORE));
-                } else {
-                    card.spawn((launcher::quiet(pieces_line), Role::Sized, launcher::card_line(), Pickable::IGNORE));
-                }
-                if let Some(bash) = bash {
-                    card.spawn((launcher::quiet(format!("Pieces from {bash}")), Pickable::IGNORE));
-                }
-            });
-        }
-    }
-}
-
-/// A kit's row: its name, how many pieces it holds, and a badge on the one new work lands in.
-fn kit_row(rows: &mut ChildSpawner, kit: &Kit, is_default: bool, menu: Entity) {
-    let label_text = kit.label.clone();
-    let open = kit.label.clone();
-    rows.spawn((
-        // CHROME-OK: a kit row is none of chrome's three clickables, it is a gooey button's box with a count and a badge: the button's skin pads it and puts its half gap between its
-        // parts, as it did the raw node (the gap and padding the node asked for were overwritten).
-        bevy_gooey::button_box(),
-        // **A kit row wraps, because three counted things do not fit the panel** (#516). A plain
-        // row's children run past its own right edge *and* past the panel's: measured at the
-        // capture's window (2176 x 1406, `ui_scale` 2.4, this page's panel 381 px wide against the
-        // capture's 380), the `Default for new pieces` badge ran `502..694` while its own button
-        // ended at `424` and the panel's content edge stood at `439` — **255 px past the content
-        // edge and 78 px past the button it stands in**. A wrapping row gives the badge a second
-        // line to drop to, the same fix `tiles::shelf_strip` states for the same class.
-        bevy_gooey::RowLayout { align: Some(AlignItems::Center), wrap: Some(FlexWrap::Wrap), ..default() },
-        ContextMenu(menu),
-        KitRow(label_text.clone()),
-        observe(move |_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::OpenKit(open.clone())); }),
-    ))
-    .with_children(|row| {
-        row.spawn((Text::new(label_text), Role::ButtonText, Pickable::IGNORE));
-        row.spawn((launcher::quiet(format!("{} {}", kit.pieces, plural(kit.pieces, "piece"))), Pickable::IGNORE));
-        if is_default {
-            // **The badge's box is never wider than the line it stands on, and it breaks at a word**
-            // — `chrome::chip`'s pairing (#494), whose two halves only work together: without the
-            // `max_width` the `FlexWrap` above has nothing to wrap, and without the break a narrowed
-            // box cuts its own words. `Sizing` carries the cap and the layout carries the break.
-            row.spawn((
-                Text::new("Default for new pieces"),
-                TextColor(crate::chrome::ink().label),
-                Role::Label,
-                Pickable::IGNORE,
-                crate::chrome::typed(crate::chrome::text::LABEL),
-                bevy_gooey::Sizing { max_width: Some(bevy_gooey::Extent::Percent(100.0)), ..default() },
-                TextLayout::new(Justify::Left, LineBreak::WordOrCharacter),
-            ));
-        }
-    });
-}
-
-/// What a context-menu item of a map or a kit does.
-#[derive(Clone, Copy)]
-enum Verb {
-    Open,
-    Rename,
-    Source,
-    Delete,
-    MakeDefault,
-    Settings,
-    Policy,
-}
-
-fn spawn_menus(commands: &mut Commands, map_menu: Entity, kit_menu: Entity, catalog: &Catalog) {
-    let mut maps = vec![("Open", Verb::Open), ("Rename", Verb::Rename), ("Map settings…", Verb::Settings)];
-    if !catalog.bashes.is_empty() {
-        maps.push(("Change where its pieces come from", Verb::Source));
-    }
-    for (text, verb) in maps {
-        commands.spawn((menu_item(text), ChildOf(map_menu))).observe(on_map_verb(verb));
-    }
-    commands.spawn((separator(), ChildOf(map_menu)));
-    commands.spawn((menu_item("Delete"), ChildOf(map_menu))).observe(on_map_verb(Verb::Delete));
-    for (text, verb) in [("Open", Verb::Open), ("Make default for new pieces", Verb::MakeDefault), ("Policy…", Verb::Policy)] {
-        commands.spawn((menu_item(text), ChildOf(kit_menu))).observe(on_kit_verb(verb));
-    }
-    commands.spawn((separator(), ChildOf(kit_menu)));
-    commands.spawn((menu_item("Delete"), ChildOf(kit_menu))).observe(on_kit_verb(Verb::Delete));
-}
-
-#[allow(clippy::type_complexity)]
-fn on_map_verb(verb: Verb) -> impl FnMut(On<Activate>, Query<&ChildOf>, Query<&ContextTarget>, Query<&MapCard>, MessageWriter<PageAction>) {
-    move |activate, parents, targets, cards, mut out| {
-        let Some(MapCard(name)) = ContextTarget::of(activate.entity, &parents, &targets).and_then(|e| cards.get(e).ok()) else { return };
-        out.write(match verb {
-            Verb::Open => PageAction::OpenMap(name.clone()),
-            Verb::Rename => PageAction::RenameMap(name.clone()),
-            Verb::Settings => PageAction::MapSettings(name.clone()),
-            Verb::Source => PageAction::NextSource(name.clone()),
-            Verb::Delete => PageAction::DeleteMap(name.clone()),
-            Verb::MakeDefault | Verb::Policy => return,
-        });
-    }
-}
-
-#[allow(clippy::type_complexity)]
-fn on_kit_verb(verb: Verb) -> impl FnMut(On<Activate>, Query<&ChildOf>, Query<&ContextTarget>, Query<&KitRow>, MessageWriter<PageAction>) {
-    move |activate, parents, targets, rows, mut out| {
-        let Some(KitRow(label)) = ContextTarget::of(activate.entity, &parents, &targets).and_then(|e| rows.get(e).ok()) else { return };
-        out.write(match verb {
-            Verb::Open => PageAction::OpenKit(label.clone()),
-            Verb::Delete => PageAction::DeleteKit(label.clone()),
-            Verb::MakeDefault => PageAction::MakeDefault(label.clone()),
-            Verb::Policy => PageAction::KitPolicy(label.clone()),
-            Verb::Rename | Verb::Source | Verb::Settings => return,
-        });
-    }
 }
 
 /// Esc closes a dialog; with none open and no question up it goes back to the grid. It runs before gooey's own Escape handling, so the Esc
@@ -948,6 +1385,7 @@ fn act(
     mut launcher: Option<ResMut<Launcher>>,
     dialogs: Query<Entity, With<PageDialog>>,
     open: Option<Res<crate::project::OpenMap>>,
+    words: Res<Words>,
 ) {
     let mut confirm = confirm;
     for action in actions.read().cloned() {
@@ -957,7 +1395,7 @@ fn act(
             && let PageAction::RenameMap(name) | PageAction::MapSettings(name) | PageAction::DeleteMap(name) | PageAction::NextSource(name) = &action
             && open.as_ref().is_some_and(|o| &o.map.name == name)
         {
-            commands.spawn(toast_alert(format!("`{name}` is open in the editor, so it is not changed from here: open another map first.")).sticky());
+            commands.spawn(toast_alert(words.format(OPEN_IN_EDITOR, &[("name", name)])).sticky());
             continue;
         }
         match action {
@@ -981,17 +1419,18 @@ fn act(
             PageAction::OpenMap(name) => open_the_map(&mut commands, &page, name),
             PageAction::OpenKit(label) => match page.catalog.kit(&label).map(|k| k.flag.clone()) {
                 None => {
-                    commands.spawn(toast_alert(format!("there is no kit `{label}`")).sticky());
+                    commands.spawn(toast_alert(words.format(NO_KIT, &[("label", &label)])).sticky());
                 }
                 Some(None) => {
-                    commands.spawn(toast_alert(format!("`{label}` is not a bound kit, so there is nothing to open it as.")).sticky());
+                    commands.spawn(toast_alert(words.format(KIT_UNBOUND, &[("label", &label)])).sticky());
                 }
                 // Inside the workbench the kit's pieces are the Kit workspace's, one switch away: the project stays open.
                 // It shows every kit the project holds, not this one alone, and the toast says so.
                 Some(Some(_)) if page.in_workspace => {
+                    let said = words.format(KIT_WORKSPACE, &[("label", &label)]);
                     commands.queue(move |world: &mut World| match crate::screen::cross(world, Workspace::Kit) {
                         Ok(()) => {
-                            world.spawn(toast(format!("The Kit workspace shows every kit of the project, `{label}` among them")));
+                            world.spawn(toast(said));
                         }
                         Err(e) => {
                             world.spawn(toast_alert(e).sticky());
@@ -1007,30 +1446,30 @@ fn act(
                     });
                 }
             },
-            PageAction::NewMap => open_dialog(&mut commands, &page, Form::new(FormKind::NewMap, String::new()), form.as_deref()),
+            PageAction::NewMap => open_dialog(&mut commands, Form::new(FormKind::NewMap, String::new()), form.as_deref()),
             PageAction::NewKit => {
                 let first = page.catalog.kits.is_empty();
-                open_dialog(&mut commands, &page, Form { default: first, ..Form::new(FormKind::NewKit, String::new()) }, form.as_deref());
+                open_dialog(&mut commands, Form { default: first, ..Form::new(FormKind::NewKit, String::new()) }, form.as_deref());
             }
-            PageAction::RenameMap(name) => open_dialog(&mut commands, &page, Form::new(FormKind::RenameMap(name.clone()), name), form.as_deref()),
+            PageAction::RenameMap(name) => open_dialog(&mut commands, Form::new(FormKind::RenameMap(name.clone()), name), form.as_deref()),
             PageAction::MapSettings(name) => match page.catalog.map(&name).map(|m| &m.summary) {
                 Some(MapSummary::Read { bounds, origin, note, .. }) => {
                     let (width, height, depth) = *bounds;
                     let settings = Form { metres: [width, depth, height], origin: [origin.0, origin.1, origin.2], note: note.clone().unwrap_or_default(), ..Form::new(FormKind::MapSettings(name.clone()), name) };
-                    open_dialog(&mut commands, &page, settings, form.as_deref());
+                    open_dialog(&mut commands, settings, form.as_deref());
                 }
                 Some(MapSummary::Unreadable(why)) => {
-                    commands.spawn(toast_alert(format!("`{name}` will not open, so it has no settings to change: {why}")).sticky());
+                    commands.spawn(toast_alert(words.format(MAP_UNREADABLE, &[("name", &name), ("why", why)])).sticky());
                 }
                 None => {
-                    commands.spawn(toast_alert(format!("there is no map `{name}`")).sticky());
+                    commands.spawn(toast_alert(words.format(NO_MAP, &[("name", &name)])).sticky());
                 }
             },
             PageAction::KitPolicy(label) => {
                 if form.is_some() || !dialogs.is_empty() {
                     continue;
                 }
-                match page.catalog.kit(&label).ok_or_else(|| format!("there is no kit `{label}`")).and_then(catalog::policy_entries) {
+                match page.catalog.kit(&label).ok_or_else(|| words.format(NO_KIT, &[("label", &label)])).and_then(catalog::policy_entries) {
                     Ok(entries) => open_policy_dialog(&mut commands, &label, entries),
                     Err(e) => {
                         commands.spawn(toast_alert(e).sticky());
@@ -1041,24 +1480,25 @@ fn act(
                 for dialog in &dialogs {
                     commands.entity(dialog).despawn();
                 }
+                commands.remove_resource::<PolicyShown>();
                 if let Some(confirm) = confirm.as_deref_mut() {
                     confirm.ask(
                         Asked::DeleteEntry,
-                        format!("Remove this from the policy of `{kit}`?"),
-                        format!("{}. Only this line of the kit's policy file goes, and its comments stay.", entry.shown),
-                        "Remove it",
-                        "Keep it",
+                        words.format(REMOVE_ENTRY_TITLE, &[("kit", &kit)]),
+                        words.format(REMOVE_ENTRY_BODY, &[("shown", &entry.shown)]),
+                        words.text(REMOVE_IT),
+                        words.text(KEEP_IT),
                     );
                 }
                 page.asking_policy = Some((kit, entry));
             }
             PageAction::DeleteMap(name) => {
                 let asked = catalog::ask_delete_map(&page.catalog, &name);
-                ask_to_delete(&mut commands, &mut page, confirm.as_deref_mut(), asked);
+                ask_to_delete(&mut commands, &mut page, confirm.as_deref_mut(), &words, asked);
             }
             PageAction::DeleteKit(label) => {
                 let asked = catalog::ask_delete_kit(&page.root, &page.catalog, &label);
-                ask_to_delete(&mut commands, &mut page, confirm.as_deref_mut(), asked);
+                ask_to_delete(&mut commands, &mut page, confirm.as_deref_mut(), &words, asked);
             }
             PageAction::MakeDefault(label) => {
                 if page.catalog.authoring.as_deref() == Some(label.as_str()) {
@@ -1119,20 +1559,20 @@ fn open_the_map(commands: &mut Commands, page: &ProjectPage, name: String) {
 }
 
 /// Raises the delete question for `asked`, or says why it cannot be.
-fn ask_to_delete(commands: &mut Commands, page: &mut ProjectPage, confirm: Option<&mut Confirm>, asked: Result<Pending, String>) {
+fn ask_to_delete(commands: &mut Commands, page: &mut ProjectPage, confirm: Option<&mut Confirm>, words: &Words, asked: Result<Pending, String>) {
     match asked {
         Err(e) => {
             commands.spawn(toast_alert(e).sticky());
         }
         Ok(pending) => {
-            let what = if pending.kit { "kit" } else { "map" };
+            let (title, body, accept) = if pending.kit { (DELETE_TITLE_KIT, DELETE_BODY_KIT, DELETE_ACCEPT_KIT) } else { (DELETE_TITLE_MAP, DELETE_BODY_MAP, DELETE_ACCEPT_MAP) };
             if let Some(confirm) = confirm {
                 confirm.ask(
                     Asked::DeleteEntry,
-                    format!("Delete the {what} `{}`?", pending.name),
-                    if pending.kit { "The whole kit directory goes, with everything in it. This cannot be undone." } else { "The map file is removed. This cannot be undone." },
-                    format!("Delete {what} `{}`", pending.name),
-                    "Keep it",
+                    words.format(title, &[("name", &pending.name)]),
+                    words.text(body),
+                    words.format(accept, &[("name", &pending.name)]),
+                    words.text(KEEP_IT),
                 );
             }
             page.asking = Some(pending);
@@ -1142,12 +1582,12 @@ fn ask_to_delete(commands: &mut Commands, page: &mut ProjectPage, confirm: Optio
 
 /// The answer to the delete question: the thing it named goes, or nothing does. A policy entry's removal is answered here too, and the
 /// policy dialog comes back with what is left.
-fn answer_the_question(mut commands: Commands, mut page: ResMut<ProjectPage>, confirm: Option<ResMut<Confirm>>, mut out: MessageWriter<PageAction>) {
+fn answer_the_question(mut commands: Commands, mut page: ResMut<ProjectPage>, confirm: Option<ResMut<Confirm>>, mut out: MessageWriter<PageAction>, words: Res<Words>) {
     let Some(mut confirm) = confirm else { return };
     let Some(agreed) = confirm.answer(Asked::DeleteEntry) else { return };
     if let Some((label, entry)) = page.asking_policy.take() {
         if agreed {
-            let removed = page.catalog.kit(&label).ok_or_else(|| format!("there is no kit `{label}`")).and_then(|kit| catalog::remove_policy_entry(kit, &entry.row));
+            let removed = page.catalog.kit(&label).ok_or_else(|| words.format(NO_KIT, &[("label", &label)])).and_then(|kit| catalog::remove_policy_entry(kit, &entry.row));
             if let Err(e) = removed {
                 commands.spawn(toast_alert(e).sticky());
             }
@@ -1162,7 +1602,7 @@ fn answer_the_question(mut commands: Commands, mut page: ResMut<ProjectPage>, co
     match catalog::delete_entry(&page.root, &pending) {
         Ok(()) => {
             page.dirty = true;
-            commands.spawn(toast(format!("Deleted `{}`", pending.name)));
+            commands.spawn(toast(words.format(DELETED, &[("name", &pending.name)])));
         }
         Err(e) => {
             commands.spawn(toast_alert(e).sticky());
@@ -1279,9 +1719,11 @@ fn the_guide_section(
     mut page: ResMut<ProjectPage>,
     state: Option<ResMut<crate::editor::EditorState>>,
     store_root: Option<Res<crate::trusted::StoreRoot>>,
+    words: Res<Words>,
 ) {
     for action in actions.read().cloned() {
         let guide = crate::agent_guide::project_file(&page.root);
+        let shown_path = guide.display().to_string();
         // **The person's own store when none is named** (`crate::trusted::store_path`), the same resolution
         // the guide the agent is served uses, so an Allow here is an Allow there.
         let store = state.as_deref().and_then(|s| s.trust.file.clone());
@@ -1292,7 +1734,7 @@ fn the_guide_section(
                 // text, and that arrival must not count as unsaved work.
                 page.guide.editing = (text != page.guide.on_disk).then_some(text);
                 // **No redraw here, ever**: the buttons that change with it (Allow goes while there is an
-                // edit) are refilled in place by [`fill_the_guide_buttons`], because a rebuilt area is a
+                // edit) come and go in place through the view's `when`s, because a rebuilt area is a
                 // field that has lost the keyboard under the person typing in it.
             }
             PageAction::RevertGuide => {
@@ -1316,7 +1758,7 @@ fn the_guide_section(
                         page.guide.editing = None;
                         page.guide.conflict = false;
                         page.dirty = true;
-                        toast_done(&mut commands, "Kept your guide");
+                        toast_done(&mut commands, words.text(GUIDE_KEPT));
                     }
                     Err(e) => toast_failed(&mut commands, e),
                 }
@@ -1326,7 +1768,7 @@ fn the_guide_section(
                 // **A conflict is not written over**, whatever the edit says: the person chooses Reload or
                 // Keep mine first, and that choice is the whole of this state.
                 if page.guide.conflict {
-                    toast_failed(&mut commands, format!("{} changed on disk while you were editing, so nothing was written. Choose Reload or Keep mine.", guide.display()));
+                    toast_failed(&mut commands, words.format(GUIDE_CHANGED_SAVE, &[("path", &shown_path)]));
                     continue;
                 }
                 // **The file moved under the edit**: say so and write nothing. The two buttons on the card
@@ -1342,10 +1784,7 @@ fn the_guide_section(
                     page.guide.on_disk = disk;
                     page.guide.conflict = true;
                     page.dirty = true;
-                    toast_failed(
-                        &mut commands,
-                        format!("{} was changed on disk while you were editing, so nothing was written. Reload it or keep yours.", guide.display()),
-                    );
+                    toast_failed(&mut commands, words.format(GUIDE_MOVED_SAVE, &[("path", &shown_path)]));
                     continue;
                 }
                 match write_and_grant(&guide, &page.root, &text, root_res, store.as_deref()) {
@@ -1354,7 +1793,7 @@ fn the_guide_section(
                         page.guide.editing = None;
                         page.guide.conflict = false;
                         page.dirty = true;
-                        toast_done(&mut commands, "Saved this project's guide");
+                        toast_done(&mut commands, words.text(GUIDE_SAVED));
                     }
                     Err(e) => toast_failed(&mut commands, e),
                 }
@@ -1369,7 +1808,7 @@ fn the_guide_section(
             //   only while the file still holds it; otherwise the conflict is raised and nothing is granted.
             PageAction::AllowGuide => {
                 if let Some(_editing) = &page.guide.editing {
-                    toast_failed(&mut commands, "Save the edit first: Allow grants the file, and this text is not written yet.");
+                    toast_failed(&mut commands, words.text(GUIDE_SAVE_FIRST));
                     continue;
                 }
                 let disk = match read_guide(&guide) {
@@ -1383,16 +1822,13 @@ fn the_guide_section(
                     page.guide.on_disk = disk;
                     page.guide.conflict = true;
                     page.dirty = true;
-                    toast_failed(
-                        &mut commands,
-                        format!("{} was changed on disk since the page read it, so nothing was allowed. Reload it, read it, and allow it then.", guide.display()),
-                    );
+                    toast_failed(&mut commands, words.format(GUIDE_MOVED_ALLOW, &[("path", &shown_path)]));
                     continue;
                 }
                 match grant_in_store(root_res, store.as_deref(), &page.root, &page.guide.on_disk) {
                     Ok(()) => {
                         page.dirty = true;
-                        toast_done(&mut commands, "Allowed this guide");
+                        toast_done(&mut commands, words.text(GUIDE_ALLOWED));
                     }
                     Err(e) => toast_failed(&mut commands, e),
                 }
@@ -1400,7 +1836,7 @@ fn the_guide_section(
             PageAction::TrustProject => match trust_project_in_store(root_res, store.as_deref(), &page.root) {
                 Ok(()) => {
                     page.dirty = true;
-                    toast_done(&mut commands, "Trusted this project, so its guides are served");
+                    toast_done(&mut commands, words.text(GUIDE_TRUSTED));
                 }
                 Err(e) => toast_failed(&mut commands, e),
             },
@@ -1410,7 +1846,7 @@ fn the_guide_section(
                     page.guide.editing = None;
                     page.guide.conflict = false;
                     page.dirty = true;
-                    toast_done(&mut commands, format!("Wrote {}", file.display()));
+                    toast_done(&mut commands, words.format(GUIDE_WROTE, &[("path", &file.display().to_string())]));
                 }
                 Err(e) => toast_failed(&mut commands, e),
             },
@@ -1557,14 +1993,12 @@ fn follow_the_files(project_index: Res<ProjectIndex>, mut outside: ResMut<Outsid
     }
 }
 
-/// Draws the body again from disk after anything changed.
+/// **Draws the page again from disk after anything changed**: the catalog is read again, the pictures are drawn again, and the guide block is
+/// a new one (its text area is shown again from the file and the person's unsaved edit). The cards and rows are patched in place by the view.
 #[allow(clippy::too_many_arguments)]
 fn redraw(
     mut commands: Commands,
     mut page: ResMut<ProjectPage>,
-    body: Query<Entity, With<PageBody>>,
-    map_menu: Query<Entity, With<MapMenu>>,
-    kit_menu: Query<Entity, With<KitMenu>>,
     splash: Option<Res<SplashArt>>,
     mut images: ResMut<Assets<Image>>,
     pictures: Option<ResMut<ProjectPictures>>,
@@ -1574,7 +2008,6 @@ fn redraw(
         return;
     }
     page.dirty = false;
-    let (Ok(body), Ok(map_menu), Ok(kit_menu)) = (body.single(), map_menu.single(), kit_menu.single()) else { return };
     match Catalog::scan(&page.root) {
         Ok(catalog) => page.catalog = catalog,
         Err(e) => {
@@ -1582,106 +2015,49 @@ fn redraw(
             return;
         }
     }
-    commands.entity(body).despawn_children();
     let mut own_pictures = ProjectPictures::default();
     let mut pictures = pictures;
     let pictures = pictures.as_deref_mut().unwrap_or(&mut own_pictures);
     let mut own_map_pictures = crate::map_thumbs::MapPictures::default();
     let map_pictures = map_pictures.as_deref_mut().unwrap_or(&mut own_map_pictures);
-    draw_body(&mut commands, body, &page, map_menu, kit_menu, &mut images, splash.as_deref().and_then(|s| s.0.clone()), pictures, map_pictures);
+    commands.insert_resource(draw_pictures(&page, &mut images, splash.as_deref().and_then(|s| s.0.clone()), pictures, map_pictures));
+    page.guide_shown = shown_guide(&page.guide);
+    page.epoch += 1;
+    say_the_guide_problem(&mut commands, &page);
 }
 
 // ── the dialogs ──────────────────────────────────────────────────────────────────────────────────
 
+/// **The node a dialog's view is mounted on**: the window, so the dialog's own scrim (`dialog`, absolute and a window wide) has a window to fill,
+/// and nothing the pointer stops at.
+pub(crate) fn dialog_mount() -> impl Bundle {
+    (
+        Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
+        Pickable::IGNORE,
+    )
+}
+
 /// Opens the dialog for `form`, unless one is already up.
-fn open_dialog(commands: &mut Commands, page: &ProjectPage, form: Form, existing: Option<&Form>) {
+fn open_dialog(commands: &mut Commands, form: Form, existing: Option<&Form>) {
     if existing.is_some() {
         return;
     }
-    let (title, accent) = match &form.kind {
-        FormKind::NewMap => ("New map", "Create"),
-        FormKind::NewKit => ("New kit", "Create"),
-        FormKind::RenameMap(_) => ("Rename the map", "Rename"),
-        FormKind::MapSettings(_) => ("Map settings", "Save"),
-    };
-    let bashes: Vec<String> = std::iter::once("Every kit".to_owned()).chain(page.catalog.bashes.iter().cloned()).collect();
-    let (kind, first, make_default) = (form.kind.clone(), form.name.clone(), form.default);
-    let (metres, origin, note) = (form.metres, form.origin, form.note.clone());
-    commands.insert_resource(form);
-    let dialog = commands.spawn((dialog(), PageDialog, observe(close_the_dialog))).id();
-    let card = commands.spawn((panel(), ChildOf(dialog))).id();
-    commands.entity(card).with_children(|card| {
-        card.spawn(heading(title));
-        if let FormKind::MapSettings(name) = &kind {
-            // A map's name is changed by Rename, which also moves its file; here it is only what the settings are of.
-            card.spawn(label(format!("Map: {name}")));
-        } else {
-            card.spawn((
-                text_input("Name", first),
-                NameField,
-                bevy_gooey::TextHint("a name".into()),
-                observe(|change: On<ValueChange<String>>, mut form: ResMut<Form>| form.name = change.value.clone()),
-            ));
-            card.spawn((label(""), SavedAs));
-        }
-        if matches!(kind, FormKind::NewMap | FormKind::MapSettings(_)) {
-            for (axis, name) in ["Width", "Depth", "Height"].into_iter().enumerate() {
-                card.spawn((
-                    number_field(format!("{name} (metres)"), metres[axis], METRES_STEP, METRES_MIN..=METRES_MAX),
-                    SizeField(axis),
-                    observe(move |change: On<ValueChange<f32>>, mut form: ResMut<Form>| form.metres[axis] = change.value),
-                ));
-            }
-        }
-        if kind == FormKind::NewMap {
-            card.spawn((choice("Uses pieces from", bashes, 0), observe(|change: On<ValueChange<usize>>, mut form: ResMut<Form>| form.source = change.value)));
-        }
-        if matches!(kind, FormKind::MapSettings(_)) {
-            for (axis, name) in ["x", "y (height)", "z"].into_iter().enumerate() {
-                card.spawn((
-                    number_field(format!("Origin {name} (metres)"), origin[axis], METRES_STEP, -METRES_MAX..=METRES_MAX),
-                    OriginField(axis),
-                    observe(move |change: On<ValueChange<f32>>, mut form: ResMut<Form>| form.origin[axis] = change.value),
-                ));
-            }
-            card.spawn((text_input("Note", note), NoteField, bevy_gooey::TextHint("what this map is for".into()), observe(|change: On<ValueChange<String>>, mut form: ResMut<Form>| form.note = change.value.clone())));
-        }
-        if kind == FormKind::NewKit {
-            card.spawn((toggle("Make it the default for new pieces", make_default), observe(|change: On<ValueChange<bool>>, mut form: ResMut<Form>| form.default = change.value)));
-        }
-        crate::chrome::end_row(card, Some(crate::chrome::Gap::Group)).with_children(|row| {
-            row.spawn((button("Cancel"), observe(|_: On<Activate>, mut commands: Commands, dialogs: Query<Entity, With<PageDialog>>| close(&mut commands, &dialogs))));
-            row.spawn((submit_button(accent), bevy_gooey::DefaultButton, CreateButton, observe(create_clicked)));
-        });
-    });
+    commands.insert_resource(form.opened());
+    commands.spawn((ViewRoot { view: FORM_VIEW.to_owned() }, PageDialog, dialog_mount()));
 }
 
 /// The policy dialog: what the kit `kit_label` leaves out and changes, one row each with a Remove.
 fn open_policy_dialog(commands: &mut Commands, kit_label: &str, entries: Vec<PolicyEntry>) {
-    let dialog = commands.spawn((dialog(), PageDialog, observe(close_the_dialog))).id();
-    let card = commands.spawn((panel(), ChildOf(dialog))).id();
-    commands.entity(card).with_children(|card| {
-        card.spawn(heading(format!("Policy of {kit_label}")));
-        if entries.is_empty() {
-            card.spawn(label("This kit leaves nothing out and changes nothing."));
-        }
-        for entry in entries {
-            let kit = kit_label.to_owned();
-            card.spawn((bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Center), justify: Some(JustifyContent::SpaceBetween), ..default() }), crate::chrome::Gap::Group.class())).with_children(|row| {
-                row.spawn(label(entry.shown.clone()));
-                row.spawn((button("Remove"), observe(move |_: On<Activate>, mut out: MessageWriter<PageAction>| { out.write(PageAction::RemovePolicy { kit: kit.clone(), entry: entry.clone() }); })));
-            });
-        }
-        crate::chrome::end_row(card, None).with_children(|row| {
-            row.spawn((submit_button("Close"), observe(|_: On<Activate>, mut commands: Commands, dialogs: Query<Entity, With<PageDialog>>| close(&mut commands, &dialogs))));
-        });
-    });
+    commands.insert_resource(PolicyShown { kit: kit_label.to_owned(), entries });
+    commands.spawn((ViewRoot { view: POLICY_VIEW.to_owned() }, PageDialog, dialog_mount()));
 }
 
-/// Esc, or the pad's B, closes the dialog.
-fn close_the_dialog(cancel: On<Cancel>, mut commands: Commands) {
-    commands.entity(cancel.entity).despawn();
+/// Esc, or the pad's B, closes the dialog: the mount of the view the cancelled dialog is in.
+fn close_the_dialog(cancel: On<Cancel>, parents: Query<&ChildOf>, dialogs: Query<(), With<PageDialog>>, mut commands: Commands) {
+    let Some(dialog) = std::iter::once(cancel.entity).chain(parents.iter_ancestors(cancel.entity)).find(|entity| dialogs.contains(*entity)) else { return };
+    commands.entity(dialog).despawn();
     commands.remove_resource::<Form>();
+    commands.remove_resource::<PolicyShown>();
 }
 
 fn close(commands: &mut Commands, dialogs: &Query<Entity, With<PageDialog>>) {
@@ -1689,20 +2065,48 @@ fn close(commands: &mut Commands, dialogs: &Query<Entity, With<PageDialog>>) {
         commands.entity(dialog).despawn();
     }
     commands.remove_resource::<Form>();
+    commands.remove_resource::<PolicyShown>();
+}
+
+/// What is wrong with a form, or what a submit refused, as a sentence of the words files.
+#[derive(Debug, PartialEq)]
+enum FormProblem {
+    /// The name leaves nothing usable once it is a file name.
+    Unusable,
+    /// A map of this name is already here.
+    MapTaken(String),
+    /// A kit of this name is already here.
+    KitTaken(String),
+    /// A rename to the name the map has.
+    SameName,
+    /// A size that is not more than zero.
+    Sizes,
+}
+
+impl FormProblem {
+    fn said(&self, words: &Words) -> String {
+        match self {
+            FormProblem::Unusable => words.text(NOTHING_USABLE).to_owned(),
+            FormProblem::MapTaken(name) => words.format(MAP_TAKEN, &[("name", name)]),
+            FormProblem::KitTaken(name) => words.format(KIT_TAKEN, &[("name", name)]),
+            FormProblem::SameName => words.text(ALREADY_ITS_NAME).to_owned(),
+            FormProblem::Sizes => words.text(SIZES_POSITIVE).to_owned(),
+        }
+    }
 }
 
 /// What the form says is wrong, or `None`: an empty name is not wrong yet (nothing has been typed), but is not ready either ([`ready`]).
-fn problem(form: &Form, catalog: &Catalog) -> Option<String> {
+fn problem(form: &Form, catalog: &Catalog) -> Option<FormProblem> {
     let saved = blueprint_model::naming::to_snake_case(&form.name);
     if saved.is_empty() {
-        return (!form.name.trim().is_empty()).then(|| "That leaves nothing usable: use letters or digits.".to_owned());
+        return (!form.name.trim().is_empty()).then_some(FormProblem::Unusable);
     }
     match &form.kind {
-        FormKind::NewMap if catalog.map(&saved).is_some() => Some(format!("A map called `{saved}` is already here.")),
-        FormKind::NewKit if catalog.kit(&saved).is_some() => Some(format!("A kit called `{saved}` is already here.")),
-        FormKind::RenameMap(old) if *old == saved => Some("That is already its name.".to_owned()),
-        FormKind::RenameMap(_) if catalog.map(&saved).is_some() => Some(format!("A map called `{saved}` is already here.")),
-        FormKind::NewMap | FormKind::MapSettings(_) if form.metres.iter().any(|m| !m.is_finite() || *m <= 0.0) => Some("Every size needs to be more than zero.".to_owned()),
+        FormKind::NewMap if catalog.map(&saved).is_some() => Some(FormProblem::MapTaken(saved)),
+        FormKind::NewKit if catalog.kit(&saved).is_some() => Some(FormProblem::KitTaken(saved)),
+        FormKind::RenameMap(old) if *old == saved => Some(FormProblem::SameName),
+        FormKind::RenameMap(_) if catalog.map(&saved).is_some() => Some(FormProblem::MapTaken(saved)),
+        FormKind::NewMap | FormKind::MapSettings(_) if form.metres.iter().any(|m| !m.is_finite() || *m <= 0.0) => Some(FormProblem::Sizes),
         _ => None,
     }
 }
@@ -1720,10 +2124,39 @@ enum Done {
     Refresh,
 }
 
+/// Why a submit did nothing.
+enum Refused {
+    /// The form's own problem.
+    Form(FormProblem),
+    /// Nothing has been typed yet.
+    NameFirst,
+    /// The map was made and its operation did not say where.
+    NoPath,
+    /// An operation's own refusal, as it said it.
+    Operation(String),
+}
+
+impl Refused {
+    fn said(&self, words: &Words) -> String {
+        match self {
+            Refused::Form(problem) => problem.said(words),
+            Refused::NameFirst => words.text(NAME_FIRST).to_owned(),
+            Refused::NoPath => words.text(NO_PATH).to_owned(),
+            Refused::Operation(said) => said.clone(),
+        }
+    }
+}
+
+impl From<String> for Refused {
+    fn from(said: String) -> Self {
+        Refused::Operation(said)
+    }
+}
+
 /// Does what the form asks, through the operations; the page is still the screen before a door.
-fn submit(form: &Form, page: &ProjectPage) -> Result<Done, String> {
+fn submit(form: &Form, page: &ProjectPage) -> Result<Done, Refused> {
     if !ready(form, &page.catalog) {
-        return Err(problem(form, &page.catalog).unwrap_or_else(|| "Name it first.".to_owned()));
+        return Err(problem(form, &page.catalog).map_or(Refused::NameFirst, Refused::Form));
     }
     let saved = blueprint_model::naming::to_snake_case(&form.name);
     match &form.kind {
@@ -1731,7 +2164,7 @@ fn submit(form: &Form, page: &ProjectPage) -> Result<Done, String> {
             let [width, depth, height] = form.metres;
             let origin = blueprint_model::map::Map::default().origin;
             let after = from_the_page(&page.root, "map_create", &serde_json::json!({ "name": form.name, "bounds": [width, height, depth], "origin": [origin.0, origin.1, origin.2], "note": null }))?;
-            let path = after["path"].as_str().map(PathBuf::from).ok_or_else(|| "the map was made but its path was not answered".to_owned())?;
+            let path = after["path"].as_str().map(PathBuf::from).ok_or(Refused::NoPath)?;
             if let Some(bash) = form.source.checked_sub(1).and_then(|i| page.catalog.bashes.get(i)) {
                 catalog::write_bash(&path, Some(bash))?;
             }
@@ -1760,38 +2193,22 @@ fn submit(form: &Form, page: &ProjectPage) -> Result<Done, String> {
     }
 }
 
-fn create_clicked(_: On<Activate>, mut commands: Commands, form: Option<Res<Form>>, mut page: ResMut<ProjectPage>, dialogs: Query<Entity, With<PageDialog>>) {
-    let Some(form) = form else { return };
-    match submit(&form, &page) {
-        Ok(done) => {
-            close(&mut commands, &dialogs);
-            page.dirty = true;
-            if let Done::OpenMap(name) = done {
-                open_the_map(&mut commands, &page, name);
-            }
-        }
-        Err(e) => {
-            commands.spawn(toast_alert(e).sticky());
-        }
-    }
-}
-
-/// Puts the form's words on the dialog every time it changes: what the name is saved as, what is wrong with it, and whether Create is ready.
+/// Puts the form's problem on the dialog every time it changes, and whether Create is ready. What the name is saved as is the view's own line
+/// (`project_form_state.saved_line`).
 fn show_the_form(
     mut commands: Commands,
     form: Option<Res<Form>>,
     page: Res<ProjectPage>,
+    words: Res<Words>,
     name: Query<Entity, With<NameField>>,
     create: Query<Entity, With<CreateButton>>,
-    mut saved_as: Query<&mut Text, With<SavedAs>>,
 ) {
     let Some(form) = form.filter(|f| f.is_changed()) else { return };
-    let saved = blueprint_model::naming::to_snake_case(&form.name);
     let problem = problem(&form, &page.catalog);
     for entity in &name {
         match &problem {
-            Some(text) => {
-                commands.entity(entity).insert(FieldProblem::error(text.clone()));
+            Some(problem) => {
+                commands.entity(entity).insert(FieldProblem::error(problem.said(&words)));
             }
             None => {
                 commands.entity(entity).remove::<FieldProblem>();
@@ -1804,12 +2221,6 @@ fn show_the_form(
             commands.entity(entity).remove::<InteractionDisabled>();
         } else {
             commands.entity(entity).insert(InteractionDisabled);
-        }
-    }
-    let said = if saved.is_empty() { String::new() } else { format!("Saved as {saved}") };
-    for mut text in &mut saved_as {
-        if text.0 != said {
-            text.0.clone_from(&said);
         }
     }
 }
