@@ -41,8 +41,39 @@ fn guide_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide")
 }
 
+/// **The headings a view draws at the top of a panel** (HC-21, #788): a node of `role: title` or `role: heading` whose text is a `!Word`, read from the compiled
+/// `src/views/tiles_*.yaml` and resolved through `src/words/<area>.yaml`. The Tiles and Meshes panels' headings are view words now, so the source scan below no
+/// longer sees them. (Owner exception, 2026-12-05: this test reads the views.)
+fn view_headings() -> Vec<String> {
+    let mut found = Vec::new();
+    let views = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/views");
+    let Ok(entries) = std::fs::read_dir(&views) else { return found };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("tiles_") {
+            continue;
+        }
+        let text = std::fs::read_to_string(entry.path()).unwrap_or_else(|e| panic!("{}: {e}", entry.path().display()));
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !(line.contains("role: title") || line.contains("role: heading")) {
+                continue;
+            }
+            let word = lines[i + 1..].iter().take_while(|l| !l.trim_start().starts_with("- widget:")).find_map(|l| l.trim().strip_prefix("text: !Word "));
+            let Some((area, key)) = word.and_then(|word| word.split_once('.')) else { continue };
+            let words = source(&format!("words/{area}.yaml"));
+            let wanted = format!("  {key}: \"");
+            if let Some(rest) = words.lines().find_map(|l| l.strip_prefix(wanted.as_str()))
+                && let Some(value) = rest.split('"').next()
+            {
+                found.push(value.to_owned());
+            }
+        }
+    }
+    found
+}
+
 /// Every heading the editor draws at the top of a panel: `chrome::title` for a left dock and `chrome::list_heading_in` for a
-/// right one. Read from the source, so a panel added tomorrow is not silently without a "?".
+/// right one. Read from the source, and from the views, so a panel added tomorrow is not silently without a "?".
 fn drawn_panel_headings() -> Vec<String> {
     let mut found = Vec::new();
     for file in ["anim_tab.rs", "compose.rs", "editor.rs", "tiles.rs"] {
@@ -58,6 +89,7 @@ fn drawn_panel_headings() -> Vec<String> {
             }
         }
     }
+    found.extend(view_headings());
     assert!(found.len() >= 5, "the panels' headings are read from the source: found {found:?}");
     found
 }

@@ -105,19 +105,36 @@ fn nobody_spawns_their_own_scroll_container() {
 
 /// **A strip of chips is `chrome`'s or `tiles`'s, and there are exactly two of them.**
 ///
-/// The door strip (`tiles::spawn_tab_strip`) and the shelf strip (`tiles::shelf_strip`) are the two
-/// this editor has, and they are different things: one switches *panels*, the other switches which
+/// The door strip (`tiles::spawn_tab_strip`, which mounts the view `tiles_workspace_strip`) and the shelf strip (the node `strip` of the view `tiles_list`) are the
+/// two this editor has, and they are different things: one switches *panels*, the other switches which
 /// *list* a panel is showing. A third hand-rolled strip is the fifth dialect the audit named.
+///
+/// **The shelf strip is a view's node now** (HC-21, #788; owner exception, 2026-12-05: this test reads the views), so the views are read too: the nodes called
+/// `strip` there are exactly those two.
 #[test]
 fn there_are_exactly_two_strips_and_both_are_named() {
     let src = std::fs::read_to_string(src_dir().join("tiles.rs")).expect("tiles.rs");
-    for wanted in ["fn spawn_tab_strip(", "fn shelf_strip("] {
-        assert!(
-            src.contains(wanted),
-            "`{wanted}` is gone. If a strip was renamed, rename it here too — this test is the \
-             list of strips this editor is allowed to have."
-        );
+    assert!(
+        src.contains("fn spawn_tab_strip("),
+        "`fn spawn_tab_strip(` is gone. If a strip was renamed, rename it here too — this test is the \
+         list of strips this editor is allowed to have."
+    );
+    let mut view_strips: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(src_dir().join("views")).expect("src/views").flatten() {
+        let text = std::fs::read_to_string(entry.path()).expect("a view file");
+        let name = entry.file_name().to_string_lossy().into_owned();
+        for line in text.lines() {
+            if line.trim_start().trim_start_matches("- ").starts_with("id:") && line.contains("strip") {
+                view_strips.push(format!("{name}: {}", line.trim()));
+            }
+        }
     }
+    view_strips.sort();
+    assert_eq!(
+        view_strips,
+        ["tiles_list.yaml: id: strip", "tiles_workspace_strip.yaml: id: strip"],
+        "the strips the views draw are the shelf strip (`tiles_list`) and the door strip (`tiles_workspace_strip`): a third is the fifth dialect"
+    );
     // Anything else building a row of chips out of `Tab`-like markers would be a third.
     let others: Vec<String> = panels()
         .into_iter()

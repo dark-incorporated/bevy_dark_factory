@@ -1,0 +1,76 @@
+# The workspace's strip (HC-21, #788): one tab to each panel this workspace holds, and the cue that names the other workspace.
+# The strip itself is its mount (`view_widgets::tiles::strip_mount`, the tab list and the census control); the view is the row inside it.
+# The source `tiles_workspace_strip_state` says the tabs, the other workspace's name and whether the tab is folded into the chrome bar, which changes the size
+# its words are drawn at (#480): a flat strip's cue is a body, a folded one's is that bar's readout, and each is a variant, because a prop is not a binding.
+version: 1
+root:
+  widget: row
+  id: strip
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  children:
+    # **Gooey's `edge_tab`** (UI-59, #245): the tab's own inset and an edge along its bottom that is always there and lit while the tab is `Selected`, so
+    # changing panel changes a colour and moves no neighbour. **Deliberately not a button**, see `tiles::click_tab`: an `edge_tab` takes no focus and answers no
+    # `Enter`, which is the whole reason it is used. The badge is empty until the anim bench has something stale to say (`tiles::TabBadge`).
+    - widget: row
+      id: tabs
+      class: chrome-gap-tight
+      props: {gap: 0.0}
+      for: tiles_workspace_strip_state.tabs
+      key: item.mode
+      children:
+        - widget: edge_tab
+          id: tab_flat
+          when: tiles_workspace_strip_state.flat
+          mark_bind: {tiles_tab: item.mode}
+          text: !Bind item.label
+          children:
+            - widget: chrome_spaced
+              id: badge_flat
+              mark: [tiles_tab_badge]
+              props: {ink: danger, role: label, margin: {left: {Step: 1}}}
+              text: !Bind item.badge
+        - widget: edge_tab
+          id: tab_folded
+          when: tiles_workspace_strip_state.folded
+          mark: [tiles_tab_in_the_bar]
+          mark_bind: {tiles_tab: item.mode}
+          text: !Bind item.label
+          children:
+            - widget: chrome_spaced
+              id: badge_folded
+              mark: [tiles_tab_badge]
+              props: {ink: danger, role: label, margin: {left: {Step: 1}}}
+              text: !Bind item.badge
+    # **The other door, and the key that reaches it.** The cue is a place, and the place is here (Braem & Egner 2018, `10.1177/0963721418787475`, on Crump &
+    # Logan 2010): the strip is where the editor already says which door is open, so it is where the author looks. It says "the other door", and names it, so the
+    # key is a readiness to switch rather than a direction. The verb leads, so the word after it is a destination and not a fourth tab (`feedback-1793928006124`).
+    # **A click on the name crosses** (`tiles::cross_on_click`): a name that names a place is a name that gets clicked (#288).
+    - widget: chrome_gapped_row
+      id: cue
+      when: tiles_workspace_strip_state.has_other
+      mark: [tiles_other_workspace_mark]
+      props: {gap: row, margin: {left: {Step: 3}}, align: center}
+      children:
+        - widget: chrome_typed
+          id: verb_flat
+          when: tiles_workspace_strip_state.flat
+          props: {ink: muted, role: body}
+          text: !Word tiles.switch_to
+        - widget: chrome_spaced
+          id: name_flat
+          when: tiles_workspace_strip_state.flat
+          mark: [tiles_other_workspace_label]
+          props: {ink: muted, role: body, margin: {right: {Step: 1}}}
+          text: !Bind tiles_workspace_strip_state.other
+        - widget: chrome_typed
+          id: verb_folded
+          when: tiles_workspace_strip_state.folded
+          props: {ink: muted, role: label}
+          text: !Word tiles.switch_to
+        - widget: chrome_spaced
+          id: name_folded
+          when: tiles_workspace_strip_state.folded
+          mark: [tiles_other_workspace_label]
+          props: {ink: muted, role: label, margin: {right: {Step: 1}}}
+          text: !Bind tiles_workspace_strip_state.other

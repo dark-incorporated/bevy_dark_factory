@@ -4933,7 +4933,7 @@ fn rebuild_palette(
                     crate::chrome::fill_text(row, category.to_uppercase(), crate::chrome::ink().label, crate::chrome::text::LABEL);
                     // The count in a non-wrapping column of its own, through the one builder — F6
                     // was this same defect on the Kit door's pack headings.
-                    crate::tiles::count_cell(row, format!("{}", members.len()));
+                    crate::chrome::count_cell(row, format!("{}", members.len()));
                 });
 
                 if folded {
