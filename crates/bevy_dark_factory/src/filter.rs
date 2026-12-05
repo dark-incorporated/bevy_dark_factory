@@ -267,15 +267,18 @@ impl FieldInk {
 /// lays out at 7 px while empty) and the same shape as the four other fields
 /// in the editor — which is the whole of D4.
 pub fn spawn(parent: &mut ChildSpawnerCommands, pane: Pane, skin: Option<&bevy_gooey::GooeySkin>) {
+    let mut boxed = parent.spawn_empty();
+    fill_box(&mut boxed, pane, skin);
+}
+
+/// **A filter box, put on an entity that is already spawned** (HC-21, #788): [`spawn`]'s body, so a host widget of a view
+/// (`view_widgets::tiles`' `tiles_filter_box`) draws the box a hand-built panel did, as the node a view gave it.
+pub fn fill_box(boxed: &mut bevy::ecs::system::EntityCommands, pane: Pane, skin: Option<&bevy_gooey::GooeySkin>) {
     let ink = FieldInk::of(skin);
-    let mut b = crate::chrome::text_field(
-        parent,
-        crate::chrome::FieldWidth::Fill,
-        FilterBox(pane),
-        crate::chrome::text::BODY,
-        (placeholder(pane).to_owned(), ink.quiet),
-        FilterText(pane),
-    );
+    boxed.insert((crate::chrome::text_field_box(crate::chrome::FieldWidth::Fill), FilterBox(pane)));
+    boxed.with_children(|field| {
+        field.spawn(crate::chrome::text_field_readout((placeholder(pane).to_owned(), ink.quiet), crate::chrome::text::BODY, FilterText(pane)));
+    });
     // **Which census control this box *is*, and the one pane that is not one.**
     //
     // One `ControlId::Filter` covers the three list boxes: they live in different tabs' panels, so
@@ -286,7 +289,7 @@ pub fn spawn(parent: &mut ChildSpawnerCommands, pane: Pane, skin: Option<&bevy_g
     // `ControlId::Tags`, and that is where `/`'s badge belongs anyway: one row above the box, on the
     // thing the key narrows.
     if pane != Pane::Tags {
-        b.insert(crate::chrome::Control(crate::keys::ControlId::Filter));
+        boxed.insert(crate::chrome::Control(crate::keys::ControlId::Filter));
     }
 }
 

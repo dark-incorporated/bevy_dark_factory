@@ -3701,7 +3701,7 @@ pub struct TabLabel;
 pub struct TabBadge;
 
 /// Root of the tiles panel, shown and hidden with the mode.
-#[derive(Component)]
+#[derive(Component, Default)]
 struct TilesRoot;
 
 /// Root of the map panel, so the mode can hide it.
@@ -3811,11 +3811,13 @@ pub struct LibraryRow(pub String);
 
 /// The node the candidate list is rebuilt into. `pub` so `tests/headless.rs` can read its scroll
 /// and count its children.
-#[derive(Component)]
+#[derive(Component, Default)]
+#[require(crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Pieces))]
 pub struct CandidateList;
 
 /// The node the selected candidate's detail is rebuilt into.
-#[derive(Component)]
+#[derive(Component, Default)]
+#[require(crate::notice::CopyPane = crate::notice::CopyPane(TILES_PANEL_TABS), crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Detail))]
 struct DetailPane;
 
 /// The candidate standing on the grid, so an author can see what they are about to accept.
@@ -3837,14 +3839,6 @@ pub struct Preview;
 /// already has, so a candidate and a library entry can never name the same file.
 #[derive(Component)]
 pub struct PreviewOf(pub String);
-
-/// The persistent line saying what the scan found.
-#[derive(Component)]
-struct ScanSummary;
-
-/// The transient line saying what just happened.
-#[derive(Component)]
-struct ActionLine;
 
 /// The measured footprint — what the placement rules reserve.
 const FOOTPRINT: Color = Color::srgb(0.35, 0.72, 0.85); // CHROME-OK: world ink — the stage's measurement gizmos are a categorical palette, not panel chrome
@@ -3879,6 +3873,7 @@ impl Plugin for TilesPlugin {
             .init_resource::<LibraryCursor>()
             .init_resource::<AutoScanned>()
             .init_resource::<DrawnRows>()
+            .init_resource::<ShelfStrip>()
             // **The Tiles tab's state**, registered here rather than in its own plugin because both
             // tabs are this file's, and a `Res<T>` a system takes must exist before the first frame —
             // a missing one panics rather than skipping (`CLAUDE.md`).
@@ -3978,7 +3973,9 @@ impl Plugin for TilesPlugin {
                     commit_candidate.in_set(crate::keys::Phase::Act),
                     remove_tile.in_set(crate::keys::Phase::Act),
                     focus_filter.in_set(crate::keys::Phase::Act),
-                    apply_mode,
+                    // **After the views are bound** (HC-21, #788): a panel a saved view file built again starts closed, and opens in the same frame, so layout
+                    // never clamps the scroll the person left to a closed panel's nothing.
+                    apply_mode.after(bevy_gooey::ViewSet::Bind),
                     stage_camera,
                     // **The text fields, last.** `cell_keys` and `commit_candidate` both take
                     // `ResMut<ImportState>` and used to sit in this tuple unordered — so Bevy could
@@ -4012,9 +4009,14 @@ impl Plugin for TilesPlugin {
                                     // notice.
                                     .or_else(resource_exists_and_changed::<
                                         crate::thumbs::Thumbnails,
-                                    >),
+                                    >)
+                                    // **A respawned list is empty** (HC-21, #788): a saved view file builds the list's node again.
+                                    .or_else(any_match_filter::<Added<CandidateList>>),
                             )
-                            .after(keep_selection_on_screen),
+                            .after(keep_selection_on_screen)
+                            // **After the views are bound** (HC-21, #788): a saved view file respawns the list inside the bind, and its rows must be back
+                            // before layout, which clamps the scroll the person left to the empty list's.
+                            .after(bevy_gooey::ViewSet::Bind),
                         // A row spawned this frame is armed this frame.
                         arm_list_rows.after(rebuild_candidates),
                     ),
@@ -4036,6 +4038,9 @@ impl Plugin for TilesPlugin {
                             // first frame after it: `Cmd+O` and `‹ kits & maps` killed the editor
                             // (`leaving_a_door_survives_the_frames_after_it`).
                             .or_else(resource_exists_and_changed::<Project>)
+                            // **A respawned pane is empty** (HC-21, #788): a saved view file builds the pane's node again, and the
+                            // rows `build_detail` drew into the old one went with it.
+                            .or_else(any_match_filter::<Added<DetailPane>>)
                             // **The tag filter, and only the tag filter.** Not
                             // `resource_changed::<Filters>`: one resource holds all four boxes, so
                             // that condition would despawn and respawn this whole pane on every
@@ -4049,8 +4054,10 @@ impl Plugin for TilesPlugin {
                             // descriptor *and* clears the box in the same frame, so that is not a
                             // corner: the next keystroke compared against a needle two edits old.
                             .or_eager(tag_filter_changed),
-                    ),
-                    refresh_lines,
+                    )
+                    // **After the views are bound** (HC-21, #788): the Tiles tab's detail is a view root, which gooey refuses while `ViewDefs` is empty, and a saved view
+                    // file respawns the pane inside the bind, so its content must be back before layout clamps the scroll the person left.
+                    .after(bevy_gooey::ViewSet::Bind),
                     // **Both stages, nested as one.** A system tuple caps at twenty in 0.20, and these
                     // are one idea on two tabs: Meshes stands one mesh up, Tiles stands the tile up
                     // with the grid you steer it by. They are mutually exclusive on the tab.
@@ -4096,7 +4103,44 @@ impl Plugin for TilesPlugin {
             .add_observer(on_tag_chip)
             .add_observer(on_mount_chip)
             .add_observer(on_kit_row)
-            .add_observer(on_new_token_chip);
+            .add_observer(on_new_token_chip)
+            // **The shelf strip's chips are a view's nodes now**, so a click on one reaches the observer by the node's mark and not by a local `observe`.
+            .add_observer(on_shelf_click)
+            .add_systems(Update, mount_the_tiles.after(crate::view_host::sync_views).before(bevy_gooey::ViewSet::Bind).run_if(in_state(crate::screen::Screen::Editor)));
+        // **The inspector panel is a view** (HC-21, #788): `src/views/tiles_inspector.yaml`, its words in `src/words/tiles.yaml`, its two
+        // readouts the source `tiles_inspector_lines`. The marks name the nodes the Rust that fills the pane finds it by.
+        {
+            use crate::view_host::ViewHostAppExt as _;
+            use crate::words::WordsAppExt as _;
+            use bevy_gooey::ViewApp as _;
+            crate::view_host::ensure(app);
+            app.view_mark::<TilesRoot>("tiles_root").view_mark::<DetailPane>("tiles_detail_pane");
+            app.add_view_source("tiles_inspector_lines", tiles_inspector_lines);
+            // **The list's panel is a view too** (`src/views/tiles_list.yaml`): its batch readout (`tiles_list_lines`), its shelf strip (`tiles_list_shelf`),
+            // and the nodes the Rust that fills the list finds it by.
+            app.view_mark::<LabelProgress>("tiles_label_progress")
+                .view_mark::<LabelProgressBar>("tiles_label_progress_bar")
+                .view_mark::<ListHeader>("tiles_list_header")
+                .view_mark::<CandidateList>("tiles_candidate_list")
+                .view_mark::<ShelfHint>("tiles_shelf_hint")
+                .view_data_mark::<ShelfChip>("tiles_shelf_chip");
+            // **The tile in hand** (`src/views/tiles_tile_detail.yaml`), drawn on the Tiles tab where the Meshes tab draws a mesh.
+            app.view_mark::<TileSection>("tiles_section_tile")
+                .view_mark::<GridSection>("tiles_section_grid")
+                .view_mark::<MembersSection>("tiles_section_members")
+                .view_data_mark::<MemberRow>("tiles_member_row");
+            app.add_view_source("tiles_tile_detail_state", tiles_tile_detail);
+            app.add_view_source("tiles_list_lines", tiles_list_lines).add_view_source("tiles_list_shelf", tiles_shelf);
+            app.require_words(&[LABEL_HELD, LABEL_RUNNING, SHELF_CANDIDATES, SHELF_LIBRARY, SHELF_TILES, SHELF_COUNT_OF, MEMBER_AT, MEMBER_AT_YAW])
+                // The tile detail view's `!Format` words: a view's own words are named by the view, but `every_word_is_drawn_somewhere` reads `!Word` only.
+                .require_words(&[
+                    crate::words::Word("tiles.tile_unbounded(id)"),
+                    crate::words::Word("tiles.tile_size(x,y,z)"),
+                    crate::words::Word("tiles.tile_big(nx,nz)"),
+                    crate::words::Word("tiles.grid_steps(n)"),
+                    crate::words::Word("tiles.focus_at(x,y,lift)"),
+                ]);
+        }
     }
 }
 
@@ -4642,144 +4686,55 @@ const TILES_PANEL_TABS: &[Mode] = &[Mode::Meshes, Mode::Tiles];
 fn spawn_tiles_panel(
     mut commands: Commands,
     frame: Res<crate::chrome::Frame>,
-    // **A list heading's ink, from the editor's skin** (UI-02, #210).
-    skin: Option<Res<bevy_gooey::GooeySkin>>,
 ) {
     let _timed = crate::profile::door_span("tiles::spawn_tiles_panel");
-    let heading = crate::chrome::ListHeadingInk::of(skin.as_deref());
-    crate::chrome::panel_root(
-        &mut commands,
-        &frame,
-        crate::chrome::Side::Left,
-        crate::style::metrics().layout.controls_w,
-        // Pinned to the bottom as well, so the detail block below has a bounded height to scroll
-        // inside rather than running off the screen edge the way it did at first.
-        true,
-        // Starts hidden: the editor opens in map mode.
-        true,
-        // What a screen reader calls this panel (UI-30, #224).
-        "CONTROLS",
-    )
-    .insert(TilesRoot)
-    .with_children(|p| {
-        // **`title`, and the panel is named for what it holds.**
-        //
-        // It read `MESHES AND TILES` beside a right panel reading `TILES AND MESHES` — the same
-        // three words reversed, side by side on one screen (the 2026-09-03 audit's F12, decision
-        // D9). A panel is named for its job now: **left = the thing being inspected, right = the
-        // list**, so every door's left dock says `INSPECTOR` and every right dock says what it
-        // lists.
-        //
-        // The builder is the other half of that rule. This door headed *both* its docks with
-        // `title` while Map and Anim headed their right docks with `list_heading` — one role, two
-        // builders, chosen per file. It is **`title` for every left dock, `list_heading` for every
-        // right dock** now: a left panel is a work surface with a name, a list heading is a label
-        // over the rows beneath it, so the loud one goes where there is one word and the quiet one
-        // goes where there are three hundred.
-        crate::chrome::title(p, "INSPECTOR");
-        p.spawn((
-            Text::new(""),
-            TextColor(crate::chrome::ink().dim),
-            crate::chrome::typed(crate::chrome::text::LABEL),
-            // No `Node` of its own any more: `chrome::title` carries the gap below itself and
-            // `panel_root`'s `row_gap` carries the rest. The bare 6 that stood here was one of the
-            // four different margins the audit counted above a heading, one per file (F8).
-            ScanSummary,
-        ));
+    // **Where the two panels' views are to be mounted, once the views are read** (HC-21, #788). This runs in `OnEnter`, which in a stepped editor is
+    // before the first `Startup` and so before any view is read (`view_host::sync_views` reads them in `Update`), and gooey builds a `ViewRoot` the
+    // frame it is spawned: a root spawned while `ViewDefs` is empty is refused and never built. So the spawn only says where, and
+    // [`mount_the_tiles`] spawns the roots in `Update` after the views are read.
+    commands.insert_resource(MountTiles { left: frame.left, right: frame.right });
+}
 
-        // **The detail scrolls.** A candidate's block is a size, a layer, four rows of tag chips and
-        // however many sentences its findings need — variable, and for a mesh with several findings
-        // taller than the panel. Bounded and scrollable beats running off the bottom edge, which is
-        // where the "no facing is derived" note was going. The one builder, and no hand-written
-        // margin of its own any more: `panel_root`'s `row_gap` is the one gap a panel uses, and the
-        // four different margins the audit counted above a heading are what a container-owned gap
-        // removes (F8).
-        //
-        // FOLLOW-OK: content, not a list. `build_detail` and the candidate block draw sections and
-        // prose lines — there is no row here the arrows walk, so there is no selection to keep on
-        // screen. The scroll exists for HEIGHT, and the pane above it (`CandidateList`) is the one
-        // with a selection and has `keep_selection_on_screen`.
-        crate::chrome::scroll_list(
-            p,
-            (
-                DetailPane,
-                crate::notice::CopyPane(TILES_PANEL_TABS),
-                crate::chrome::Control(crate::keys::ControlId::Detail),
-            ),
-        );
+/// **Where the two panels' views are to be mounted**, said by [`spawn_tiles_panel`] and acted on by [`mount_the_tiles`] (HC-21, #788).
+#[derive(Resource)]
+struct MountTiles {
+    /// The left dock, which the controls' panel (`src/views/tiles_inspector.yaml`) stands in.
+    left: Entity,
+    /// The right dock, which the list's panel (`src/views/tiles_list.yaml`) stands in.
+    right: Entity,
+}
 
-        p.spawn((
-            Text::new(""),
-            TextColor(crate::chrome::ink().accent),
-            crate::chrome::typed(crate::chrome::text::LABEL),
-            ActionLine,
+/// **Mount the two panels' views where [`MountTiles`] says**, the frame after it is said. Each mount is the dock's child and carries what
+/// `panel_root` left to the tabs: [`TilesRoot`], so `apply_mode` shows and hides it, and a start closed, because the editor opens in map
+/// mode. It grows into what the dock leaves, as the panel inside it does.
+///
+/// **A live reload recreates the whole panel, so the person's place is state the host keeps** (a web page, home-still c2a8a78f9c0049c170aa21476d491a52: *"Live reload recreates the
+/// entire UI. If you need to preserve state or values, store them so the window restores them after recreation"*): the mounts stay, gooey carries the
+/// selection by node `id`, and the Rust that fills the list and the pane draws them again the frame a view builds them (`Added<CandidateList>`,
+/// `Added<DetailPane>`). A node of another identity is unmounted and mounted, one of the same identity patched (Rijnders et al. 2020,
+/// 10.4230/lipics.ecoop.2020.12): the member rows are keyed by their index.
+///
+/// **The candidate list, in its own panel against the right edge**, is the same shape, the same builders and the same place on screen as the
+/// map tab's palette, so moving between the two tabs does not mean learning a second layout. The list used to be a `max_height: 300` box a
+/// third of the way down the left panel, which a `max_height` inside a panel that is not pinned to the bottom is never reached by: 318
+/// candidates scrolled in a 300 px window. Now it is `chrome_scroll_list` inside a `full_height` panel, which is bounded by construction.
+fn mount_the_tiles(mut commands: Commands, pending: Option<Res<MountTiles>>) {
+    let Some(pending) = pending else { return };
+    for (dock, view) in [(pending.left, INSPECTOR_VIEW), (pending.right, LIST_VIEW)] {
+        // The mount is the panel's dock entry, so it is a ground of its own kind (`headless::every_panel_and_band_is_ground` reads a dock's direct
+        // children): transparent, because the panel inside it is the one that is drawn. Gooey's fill region is a column that grows into what the dock
+        // leaves and may narrow to nothing, which is what the panel's own `full_height` asked of it.
+        commands.spawn((
+            bevy_gooey::ViewRoot { view: view.to_owned() },
+            bevy_gooey::fill_region(),
+            Pickable::IGNORE,
+            crate::chrome::Ground(Color::NONE),
+            TilesRoot,
+            bevy_gooey::ShownFollow::closed(),
+            ChildOf(dock),
         ));
-    });
-
-    // **The candidate list, in its own panel against the right edge** — the same shape, the same
-    // builders and the same place on screen as the map tab's palette, so moving between the two tabs
-    // does not mean learning a second layout.
-    crate::chrome::panel_root(
-        &mut commands,
-        &frame,
-        crate::chrome::Side::Right,
-        crate::style::metrics().layout.list_w,
-        true,
-        true,
-        // What a screen reader calls this panel (UI-30, #224).
-        "TILES",
-    )
-    .insert(TilesRoot)
-    // **`list_heading`, and the panel is named for what it lists.**
-    //
-    // It read `TILES AND MESHES` beside a left panel reading `MESHES AND TILES`. It says `PIECES`
-    // now — one word that covers both pages of this list, is not an anagram of the panel next to
-    // it, and settles the 2026-08-23 argument about which of "tiles" and "meshes" comes first by
-    // not having it: the shelf strip below draws `TILES | MESHES` in the order the author asked
-    // for, and the section headers ("IN LIBRARY", "NOT YET IMPORTED") still carry the live counts.
-    // The heading is the panel's name, not a second count and not a running order.
-    .with_children(|p| {
-        crate::chrome::list_heading_in(p, "PIECES", heading);
-        // **The batch, while it runs** — above the list it is filling. See `paint_label_progress`.
-        // Hidden (through `Shown`) until a walk exists, and a row of room under it when it shows.
-        let mut batch = p.spawn((
-            (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-            LabelProgress,
-            crate::chrome::spacing(crate::chrome::margin_bottom(crate::chrome::STEP_ROW)),
-            bevy_gooey::Shown(false),
-        ));
-        batch.with_children(|b| {
-            b.spawn((
-                Text::new(""),
-                TextColor(crate::chrome::ink().accent),
-                crate::chrome::typed(crate::chrome::text::LABEL),
-                LabelProgressText,
-            ));
-            // The bar is gooey's own `progress`: a trough with a fill whose width is the fraction, a readout where the number
-            // is not the point — the eye reads "how much is left" without reading anything. Its words line stays hidden: the
-            // head and the subject above and below it say what the batch is on.
-            b.spawn((bevy_gooey::progress(0.0), LabelProgressBar));
-            b.spawn((
-                Text::new(""),
-                TextColor(crate::chrome::ink().dim),
-                crate::chrome::typed(crate::chrome::text::HINT),
-                LabelProgressNow,
-            ));
-        });
-        crate::filter::spawn(p, crate::filter::Pane::Candidates, None);
-        // The strip sits OUTSIDE the scroll container, so it cannot scroll away — see [`ListHeader`].
-        // **A gooey column** (UI-59, #245).
-        p.spawn((bevy_gooey::column(0.0), ListHeader));
-        crate::chrome::scroll_list(
-            p,
-            (
-                CandidateList,
-                // One list, two tabs — the Meshes candidates and the Tiles kit walk the same node,
-                // so one id covers both and there is never a second visible claimant.
-                crate::chrome::Control(crate::keys::ControlId::Pieces),
-            ),
-        );
-    });
+    }
+    commands.remove_resource::<MountTiles>();
 }
 
 /// **Enter a panel for the operation that asked for it** (`door_open` with a tab). It is the same entry
@@ -7875,8 +7830,11 @@ fn apply_mode(
     // of both others, and a fourth tab would need three more — this asks each panel which tab it
     // belongs to instead.
     mut panels: PanelQuery<'_, '_>,
+    // **A panel a view built again starts closed** (HC-21, #788): a saved view file respawns the Tiles panel, and its mount stays, so the
+    // mode has not changed and the new panel would stay shut.
+    fresh: Query<(), Added<TilesRoot>>,
 ) {
-    if !mode.is_changed() {
+    if !mode.is_changed() && fresh.is_empty() {
         return;
     }
     for (mut node, is_map, is_tiles, is_anim, is_compose) in &mut panels {
@@ -8338,34 +8296,31 @@ fn draw_preview_footprint(state: Res<ImportState>, project: Res<Project>, mut gi
     }
 }
 
-/// The two one-line readouts, plus the block above them. Cheap enough every frame, and guarded so
-/// they only write on change.
+/// **The view of the Tiles and Meshes panels' left dock** (HC-21, #788): `src/views/tiles_inspector.yaml`.
+pub const INSPECTOR_VIEW: &str = "tiles_inspector";
+
+/// **The view of the Tiles and Meshes tabs' right dock** (HC-21, #788): `src/views/tiles_list.yaml`, the list of pieces.
+pub const LIST_VIEW: &str = "tiles_list";
+
+/// **The two one-line readouts of the left panel**, the source `tiles_inspector_lines`: `{ "summary": .., "action": .. }`. The view
+/// patches each into its text node in place, so a line is written only when it changes.
 ///
 /// The action line is the **receipt** only. It had no colour rule of its own — one fixed colour for
 /// everything it was ever handed — which is why `NOT WRITTEN:` from a failed `persist` looked
 /// exactly like `added \`crate\``. Refusals go to the banner now.
-fn refresh_lines(
-    state: Res<ImportState>,
-    // **Which tab is up, because one of these two readouts belongs to only one of them.**
-    mode: Res<Mode>,
-    mut summaries: Query<&mut Text, (With<ScanSummary>, Without<ActionLine>)>,
-    mut actions: Query<&mut Text, (With<ActionLine>, Without<ScanSummary>)>,
-) {
-    // **The scan summary is the Meshes tab's.** `270 mesh(es) not in the library — 89 with
-    // warnings` is a fact about importing, and it was drawn on the TILES tab too, where it means
-    // nothing and is the first line under the title (the 2026-09-03 review's L3). The panel is
-    // shared between the two tabs; the readout is not.
+///
+/// **The scan summary is the Meshes tab's.** `270 mesh(es) not in the library — 89 with
+/// warnings` is a fact about importing, and it was drawn on the TILES tab too, where it means
+/// nothing and is the first line under the title (the 2026-09-03 review's L3). The panel is
+/// shared between the two tabs; the readout is not.
+///
+/// `Option`, because `Mode` belongs to a door: a frame after the door is dropped, before the panel is, answers two empty lines.
+fn tiles_inspector_lines(state: Option<Res<ImportState>>, mode: Option<Res<Mode>>) -> serde_json::Value {
+    let (Some(state), Some(mode)) = (state, mode) else {
+        return serde_json::json!({ "summary": "", "action": "" });
+    };
     let summary = if *mode == Mode::Meshes { state.summary.as_str() } else { "" };
-    for mut t in &mut summaries {
-        if t.0 != summary {
-            t.0 = summary.to_owned();
-        }
-    }
-    for mut t in &mut actions {
-        if t.0 != state.status.note_text() {
-            t.0 = state.status.note_text().to_owned();
-        }
-    }
+    serde_json::json!({ "summary": summary, "action": state.status.note_text() })
 }
 
 // Rebuild the candidate list.
@@ -8382,7 +8337,7 @@ fn refresh_lines(
 /// `selected_library_id.is_none()` is *"the arrows are walking the candidates"* and
 /// `Build::browsing.is_some()` is *"the tile page is up"* — and `left`/`right` have always moved
 /// between them. What was missing was any way to see which one you were on, or that a third existed.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Shelf {
     /// Measured, not imported. The `NOT YET IMPORTED` packs.
     Candidates,
@@ -8405,107 +8360,92 @@ impl Shelf {
     /// check: a short list under a big number reads as a filter, and a short list under a matching
     /// number reads as the end of the list, and before 2026-09-03 the chip could not tell you which.
     /// Now `MESHES (12 of 90)` while a filter is on and `MESHES (90)` when it is not.
-    fn label(self, library: (usize, usize), candidates: (usize, usize), kit: (usize, usize)) -> String {
+    fn label(self, words: &crate::words::Words, counts: &ShelfStrip) -> String {
         let n = |(shown, total): (usize, usize)| {
-            if shown == total { format!("{shown}") } else { format!("{shown} of {total}") }
+            if shown == total { shown.to_string() } else { words.format(SHELF_COUNT_OF, &[("shown", &shown.to_string()), ("total", &total.to_string())]) }
         };
-        match self {
-            Shelf::Candidates => format!("NOT IMPORTED ({})", n(candidates)),
-            Shelf::Library => format!("MESHES ({})", n(library)),
-            Shelf::Tiles => format!("TILES ({})", n(kit)),
-        }
+        let (word, count) = match self {
+            Shelf::Candidates => (SHELF_CANDIDATES, n(counts.candidates)),
+            Shelf::Library => (SHELF_LIBRARY, n(counts.library)),
+            Shelf::Tiles => (SHELF_TILES, n(counts.kit)),
+        };
+        words.format(word, &[("count", &count)])
     }
 }
 
-/// A chip in the shelf strip, and which shelf it opens.
-#[derive(Component, Clone, Copy)]
-pub struct ShelfChip(pub Shelf);
+/// The strip's words, drawn through Rust because a chip's label is its shelf's name and a count (HC-21, #788).
+const SHELF_CANDIDATES: crate::words::Word = crate::words::Word("tiles.shelf_candidates(count)");
+const SHELF_LIBRARY: crate::words::Word = crate::words::Word("tiles.shelf_library(count)");
+const SHELF_TILES: crate::words::Word = crate::words::Word("tiles.shelf_tiles(count)");
+const SHELF_COUNT_OF: crate::words::Word = crate::words::Word("tiles.shelf_count_of(shown,total)");
 
-/// **The shelves this tab has, as a strip you can read and click.**
-///
-/// # `NOT YET IMPORTED` was a heading at the bottom of the same list
-///
-/// The Meshes tab drew `IN LIBRARY (43)`, its rows, then `NOT YET IMPORTED (696)` and a dozen
-/// collapsed packs — one list doing two jobs, with the second reachable only by scrolling past the
-/// first. Reported at the keyboard, 2026-08-18: *"the not yet imported way at the bottom is not
-/// intuitive."* It is worse than unintuitive: the two halves already have **separate walks** and
-/// **separate cursors**, and `left`/`right` already switched between them. The editor knew they were
-/// two shelves and drew them as one list.
-///
-/// So the strip shows the two shelves *this tab* has — the Meshes tab imports, the Tiles tab
-/// composes — and the list below shows one of them. Every count is of what is shown, per the same
-/// rule the headings kept.
-fn shelf_strip(
-    p: &mut ChildSpawnerCommands,
-    at: Shelf,
+/// **What the shelf strip says**, written by [`rebuild_candidates`] beside the rows it counts, and read by the source `tiles_list_shelf` the view draws it
+/// from (HC-21, #788). Its counts come out of the same builders the ink does, so a strip that says `12 of 90` cannot disagree with the rows under it.
+#[derive(Resource, Default, PartialEq)]
+pub(crate) struct ShelfStrip {
+    /// Which shelf is up; `None` until the rows have been drawn once, and the strip draws nothing until then.
+    at: Option<Shelf>,
+    /// The Tiles tab shows `TILES | MESHES`, the Meshes tab `NOT IMPORTED | MESHES`.
     on_tiles: bool,
+    /// `(shown, total)` for each shelf.
     library: (usize, usize),
     candidates: (usize, usize),
     kit: (usize, usize),
-) {
-    // **Wraps, because two counted chips and a hint do not fit `LIST_W`.** Measured in a capture: `left / right` was clipped at
-    // the panel edge, which is the same class of defect as the kit row that wrapped into its own value column — a fixed
-    // width and content that outgrew it. The hint drops to a second line rather than being cut, and on a wider panel it stays
-    // where it was.
-    crate::chrome::wrapping_row(p, Some(crate::chrome::Gap::Row), crate::chrome::NO_MARGIN, AlignItems::Center)
-    .with_children(|row| {
-        // A tab shows the two shelves its own keys reach: `Meshes` imports (candidates <-> library),
-        // `Tiles` composes (library <-> kit). Drawing all three everywhere would offer a chip whose
-        // key does nothing on this tab, which is the dead-affordance defect the strip has had before.
-        //
-        // **Tiles first on the Tiles tab** (2026-08-23). The author asked for the scroll area to
-        // lead with "tiles" — the panel's own title does, and the strip draws its two chips in the
-        // same order: `TILES | MESHES` on this tab, `NOT IMPORTED | MESHES` on the Meshes tab. The
-        // `right: meshes / left: tiles` hint below keeps naming the drill, so the direction the
-        // keys move is still the direction the chips read.
-        let shown = if on_tiles {
-            [Shelf::Tiles, Shelf::Library].as_slice()
-        } else {
-            &Shelf::ORDER[0..2]
-        };
-        for shelf in shown {
-            let active = *shelf == at;
-            // **The shared chip, and a shelf is genuinely a toggle** — which page is up — so it
-            // stays a `chip` rather than becoming a `button` under the 2026-09-03 shape-carries-
-            // kind decision. It was a hand-rolled box that carried `Hovered` with nothing to
-            // repaint it: a hover sensed and never shown (the audit's F11). `chrome::chip` brings
-            // `RowRest`, so `style_list_rows` gives it rest / hover / pressed / selected /
-            // disabled for free, and one repainter serves every chip in the editor.
-            //
-            // **What moved.** The active word was `ACCENT` and the inactive fill was transparent;
-            // amber now means a live edit and nothing else, and a chip at rest stands on `ROW_BG`
-            // — so "which shelf is up" is carried by the fill step, which is what the ladder is
-            // for.
-            crate::chrome::chip(
-                row,
-                ShelfChip(*shelf),
-                &shelf.label(library, candidates, kit),
-                crate::chrome::text::CONTROL,
-                if active { crate::chrome::ink().text } else { crate::chrome::ink().dim },
-                if active { crate::chrome::ink().row_selected } else { crate::chrome::ink().row_bg },
-                Color::NONE,
-            )
-            .observe(on_shelf_click);
-        }
-        // **The idiom, named once.** `left` and `right` walk the strip in the direction it is drawn,
-        // which is the direction work moves — see [`Shelf::ORDER`]. On the Tiles tab that pair is
-        // the page drill: `right` into the Meshes page, `left` back to the Tiles page.
-        //
-        // **It has a line of its own and wraps in it, so it never runs past the panel** (#468): it was `NoWrap` at its whole width, which at the panel's
-        // drag-resized minimum ended 32 px past the content edge. Its width is the row's (`Sizing`), so it drops under the chips instead of sharing
-        // their line, and breaks at a word when the panel is narrower than the sentence. (A wrapping text with a zero least width was tried first: the row
-        // then put it beside the last chip as a four-line sliver, and drew its glyphs 14 px wider than its box.)
-        row.spawn((
-            Text::new("right: meshes / left: tiles"),
-            TextColor(crate::chrome::ink().label),
-            crate::chrome::typed(crate::chrome::text::HINT),
-            bevy_gooey::Role::Sized,
-            bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Percent(100.0)), ..default() },
-            TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-        ));
-    });
 }
 
+/// **The strip, for the view**, the source `tiles_list_shelf`: `{ shown, first: {shelf, label}, second: {shelf, label}, first_on, first_off, second_on,
+/// second_off }`. A tab shows the two shelves its own keys reach: `Meshes` imports (candidates <-> library), `Tiles` composes (library <-> kit).
+/// Drawing all three everywhere would offer a chip whose key does nothing on this tab, which is the dead-affordance defect the strip has had before.
+///
+/// **Tiles first on the Tiles tab** (2026-08-23). The author asked for the scroll area to lead with "tiles" — the panel's own title does, and the
+/// strip draws its two chips in the same order: `TILES | MESHES` on this tab, `NOT IMPORTED | MESHES` on the Meshes tab.
+fn tiles_shelf(strip: Option<Res<ShelfStrip>>, words: Option<Res<crate::words::Words>>) -> serde_json::Value {
+    // Before the rows have been drawn once the strip draws nothing, and every path the view reads still answers.
+    let nothing = || {
+        serde_json::json!({
+            "shown": false,
+            "first": { "shelf": "Candidates", "label": "" },
+            "second": { "shelf": "Library", "label": "" },
+            "first_on": false,
+            "first_off": false,
+            "second_on": false,
+            "second_off": false,
+        })
+    };
+    let (Some(strip), Some(words)) = (strip, words) else { return nothing() };
+    let Some(at) = strip.at else { return nothing() };
+    let shown = if strip.on_tiles { [Shelf::Tiles, Shelf::Library] } else { [Shelf::ORDER[0], Shelf::ORDER[1]] };
+    let chip = |shelf: Shelf| serde_json::json!({ "shelf": shelf, "label": shelf.label(&words, &strip) });
+    serde_json::json!({
+        "shown": true,
+        "first": chip(shown[0]),
+        "second": chip(shown[1]),
+        "first_on": shown[0] == at,
+        "first_off": shown[0] != at,
+        "second_on": shown[1] == at,
+        "second_off": shown[1] != at,
+    })
+}
+
+/// **The strip's hint, which has a line of its own and wraps in it**, so it never runs past the panel (#468): it was `NoWrap` at its whole width,
+/// which at the panel's drag-resized minimum ended 32 px past the content edge. Its width is the row's (`Sizing`), so it drops under the chips instead
+/// of sharing their line, and breaks at a word when the panel is narrower than the sentence. (A wrapping text with a zero least width was tried
+/// first: the row then put it beside the last chip as a four-line sliver, and drew its glyphs 14 px wider than its box.)
+#[derive(Component, Default)]
+#[component(on_add = lay_the_hint_out)]
+struct ShelfHint;
+
+fn lay_the_hint_out(mut world: bevy::ecs::world::DeferredWorld, bevy::ecs::lifecycle::HookContext { entity, .. }: bevy::ecs::lifecycle::HookContext) {
+    world.commands().entity(entity).insert((
+        bevy_gooey::Role::Sized,
+        bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Percent(100.0)), ..default() },
+        TextLayout::new(Justify::Left, LineBreak::WordBoundary),
+    ));
+}
+
+/// A chip in the shelf strip, and which shelf it opens.
+#[derive(Component, Clone, Copy, serde::Deserialize)]
+pub struct ShelfChip(pub Shelf);
 
 /// **A chip goes where its key goes**, through the same two fields the keys write — so the pointer
 /// and the keyboard cannot come to disagree about which shelf is up.
@@ -8653,18 +8593,13 @@ fn on_kit_row(
     build.browsing = Some(row.0);
 }
 
-/// The batch readout's root, shown only while a walk exists.
-#[derive(Component)]
+/// The batch readout's root, shown only while a walk exists: hidden (through `Shown`) until one does.
+#[derive(Component, Default)]
+#[require(bevy_gooey::Shown = bevy_gooey::Shown(false))]
 struct LabelProgress;
-/// `LABELING 16/778`, or `HELD AT 16/778`.
-#[derive(Component)]
-struct LabelProgressText;
 /// The batch's gooey `progress` bar; its value is the fraction done.
-#[derive(Component)]
+#[derive(Component, Default)]
 struct LabelProgressBar;
-/// The subject in hand right now.
-#[derive(Component)]
-struct LabelProgressNow;
 
 /// **What the batch is doing, where the work is landing.**
 ///
@@ -8676,10 +8611,10 @@ fn paint_label_progress(
     queue: Res<crate::labels::LabelQueue>,
     mut roots: Query<&mut bevy_gooey::Shown, (With<LabelProgress>, Without<LabelProgressBar>)>,
     mut bars: Query<&mut bevy_gooey::Progress, With<LabelProgressBar>>,
-    mut heads: Query<&mut Text, (With<LabelProgressText>, Without<LabelProgressNow>)>,
-    mut nows: Query<&mut Text, (With<LabelProgressNow>, Without<LabelProgressText>)>,
+    // **A readout a view built again starts hidden** (HC-21, #788): a saved view file respawns the panel, and the queue has not changed.
+    fresh: Query<(), Added<LabelProgress>>,
 ) {
-    if !queue.is_changed() {
+    if !queue.is_changed() && fresh.is_empty() {
         return;
     }
     let running = queue.running();
@@ -8698,23 +8633,26 @@ fn paint_label_progress(
             bar.0 = fraction;
         }
     }
-    for mut text in &mut heads {
-        let want = if queue.paused() {
-            format!("HELD AT {done}/{total}   {} resumes", keys::chord(Action::SuggestAll))
-        } else {
-            format!("LABELING {done}/{total}   {} holds", keys::chord(Action::SuggestAll))
-        };
-        if text.0 != want {
-            text.0 = want;
-        }
+}
+
+/// The words of the batch readout, drawn through Rust because the chord in them is the census's.
+const LABEL_HELD: crate::words::Word = crate::words::Word("tiles.label_held(done,total,chord)");
+const LABEL_RUNNING: crate::words::Word = crate::words::Word("tiles.label_running(done,total,chord)");
+
+/// **The two readouts of the batch**, the source `tiles_list_lines`: `{ "head": .., "now": .. }`. The head is `LABELING 16/778   Y holds`, or `HELD AT
+/// 16/778   Y resumes`, and the subject is the one in hand, which is the half a bar cannot say. Both are empty while no walk exists, and the root is
+/// hidden then ([`paint_label_progress`]).
+fn tiles_list_lines(queue: Option<Res<crate::labels::LabelQueue>>, words: Option<Res<crate::words::Words>>) -> serde_json::Value {
+    let (Some(queue), Some(words)) = (queue, words) else {
+        return serde_json::json!({ "head": "", "now": "" });
+    };
+    if !queue.running() {
+        return serde_json::json!({ "head": "", "now": "" });
     }
-    for mut text in &mut nows {
-        // The active subject, which is the half a bar cannot say.
-        let want = queue.current().unwrap_or("").to_owned();
-        if text.0 != want {
-            text.0 = want;
-        }
-    }
+    let (done, total) = queue.progress();
+    let (done, total, chord) = (done.to_string(), total.to_string(), keys::chord(Action::SuggestAll));
+    let head = words.format(if queue.paused() { LABEL_HELD } else { LABEL_RUNNING }, &[("done", &done), ("total", &total), ("chord", &chord)]);
+    serde_json::json!({ "head": head, "now": queue.current().unwrap_or("") })
 }
 
 /// One row of the Tiles page, by index into `project.compositions.compositions` — the same list
@@ -8726,7 +8664,7 @@ struct KitRow(usize);
 /// rows scroll under it. It lived as the first child *inside* the scroll container, so it scrolled
 /// away with the list; reported from the keyboard 2026-08-14. Rebuilt by `rebuild_candidates`
 /// alongside the rows, because the shelf's state (which page, the tile count) changes with them.
-#[derive(Component)]
+#[derive(Component, Default)]
 struct ListHeader;
 
 /// **Which row this panel's lists have highlighted**, as one comparable value.
@@ -9223,7 +9161,8 @@ fn rebuild_candidates(
     filters: Res<crate::filter::Filters>,
     build: Res<crate::build::Build>,
     lists: Query<Entity, With<CandidateList>>,
-    headers: Query<Entity, With<ListHeader>>,
+    // **A list a view built again is empty** (HC-21, #788): a saved view file respawns the panel, and the rows drawn into the old node went with it.
+    fresh: Query<(), Added<CandidateList>>,
     // The panel serves two tabs and they ask different questions of the same list.
     mode: Res<Mode>,
     // A proposal waiting on a human keeps its mesh out of the composing palette — see `composable`.
@@ -9234,6 +9173,7 @@ fn rebuild_candidates(
     // never added `EditorUiPlugin`; `ListInk::of` falls back to the shipped constants there.
     skin: Option<Res<bevy_gooey::GooeySkin>>,
     mut drawn: ResMut<DrawnRows>,
+    mut strip: ResMut<ShelfStrip>,
 ) {
     let on_tiles = *mode == Mode::Tiles;
     let pending = Some(&*suggestions);
@@ -9279,7 +9219,7 @@ fn rebuild_candidates(
     // **The strip is rebuilt with the rows, and only with them.** Its counts come out of the same
     // two builders the ink does, so a strip that says `12 of 90` cannot disagree with the rows
     // under it — and a keystroke that changes nothing the rows say changes nothing on screen.
-    if drawn.0 == ink {
+    if drawn.0 == ink && fresh.is_empty() {
         return;
     }
 
@@ -9322,12 +9262,10 @@ fn rebuild_candidates(
     // prints the bare count.
     let kit = (tiles_n, tiles_n);
 
-    // The strip rides the header node, not the list — frozen above the scroll. See [`ListHeader`].
-    for header in &headers {
-        commands.entity(header).despawn_related::<Children>();
-        commands.entity(header).with_children(|p| {
-            shelf_strip(p, at, on_tiles, in_library, not_imported, kit);
-        });
+    // The strip rides the header node, not the list — frozen above the scroll. See [`ListHeader`]. It is the view's, from the source `tiles_list_shelf`.
+    let said = ShelfStrip { at: Some(at), on_tiles, library: in_library, candidates: not_imported, kit };
+    if *strip != said {
+        *strip = said;
     }
     for list in &lists {
         commands.entity(list).despawn_related::<Children>();
@@ -9409,6 +9347,57 @@ fn arm_list_rows(
     }
 }
 
+/// **The view of the tile in hand** (HC-21, #788): `src/views/tiles_tile_detail.yaml`, mounted in the detail pane on the Tiles tab.
+pub const TILE_DETAIL_VIEW: &str = "tiles_tile_detail";
+
+/// The tile detail's words that carry a number or a chord, drawn through Rust because the source formats the member row and the grid's steps.
+const MEMBER_AT: crate::words::Word = crate::words::Word("tiles.member_at(x,y,lift)");
+const MEMBER_AT_YAW: crate::words::Word = crate::words::Word("tiles.member_at_yaw(x,y,lift,yaw)");
+
+/// What the tile detail reads, the source `tiles_tile_detail_state`. Every path the view names is present in every state, so a state a tile is not in draws
+/// nothing and a path never resolves to a stub.
+#[derive(serde::Serialize, Default)]
+struct TileDetail {
+    /// No tile is open: the heading says what would fill the panel.
+    none: bool,
+    /// The open tile claims no tile (`Envelope::Bounded` is what a tile is).
+    unbounded: bool,
+    /// A tile is open and bounded: its size, its grid and its members.
+    open: bool,
+    id: String,
+    x: String,
+    y: String,
+    z: String,
+    /// The tile has grown past one cell, so a solver cannot place it.
+    big: bool,
+    nx: String,
+    nz: String,
+    has_why: bool,
+    why: String,
+    /// The grid is at its coarsest rung (centre and flush), or deepened to `steps`.
+    flush: bool,
+    stepped: bool,
+    steps: String,
+    has_focus: bool,
+    no_focus: bool,
+    focus_x: String,
+    focus_y: String,
+    focus_lift: String,
+    members_empty: bool,
+    members: Vec<TileMember>,
+}
+
+/// One member row of the open tile.
+#[derive(serde::Serialize)]
+struct TileMember {
+    /// Its index into `Composition::members`: the row's key and what a click focuses.
+    index: usize,
+    focused: bool,
+    plain: bool,
+    what: String,
+    at: String,
+}
+
 /// **The tile in hand** — what the Tiles tab shows where the mesh tab shows a mesh.
 ///
 /// Everything here answers a question the author is about to act on: which mode am I in, what am I
@@ -9416,43 +9405,32 @@ fn arm_list_rows(
 /// feedback half of Compton's grokloop, which Lai et al.'s second pillar asks to keep short — *"the
 /// speed of learning depends on how short the loop is."* A tile you cannot see is a loop with the
 /// feedback removed.
-fn build_detail(p: &mut ChildSpawnerCommands, build: &crate::build::Build, project: &Project) {
-    // `text::Role`, not `f32` — this closure was the last size laundering path in the crate, and it
-    // was carrying a `12.0` that appears nowhere on the type scale (the 2026-09-03 audit, F17).
-    let line = |p: &mut ChildSpawnerCommands,
-                text: String,
-                colour: Color,
-                role: crate::chrome::text::Role| {
-        p.spawn((Text::new(text), TextColor(colour), crate::chrome::typed(role)));
-    };
+///
+/// **The TILE heading is drawn once, above the branches**, because every branch opens with it — including the one that says "press N to start one",
+/// which is exactly the line `N`'s badge should land on. It carries the anchor the tile-verbs badge onto.
+fn tiles_tile_detail(build: Option<Res<crate::build::Build>>, project: Option<Res<Project>>, words: Option<Res<crate::words::Words>>) -> serde_json::Value {
+    let mut detail = TileDetail { none: true, ..default() };
+    if let (Some(build), Some(project), Some(words)) = (build, project, words) {
+        detail = describe_tile(&build, &project, &words);
+    }
+    serde_json::to_value(detail).unwrap_or_else(|why| serde_json::json!({ "none": true, "error": why.to_string() }))
+}
 
-    // **The TILE heading is spawned once, above the branches**, because every branch opens with
-    // it — including the one that says "press N to start one", which is exactly the line `N`'s
-    // badge should land on. It carries the anchor the tile-verbs badge onto.
-    crate::chrome::section(p, "TILE").insert(crate::chrome::Control(crate::keys::ControlId::Tile));
+fn describe_tile(build: &crate::build::Build, project: &Project, words: &crate::words::Words) -> TileDetail {
     let Some(comp) = build.open.as_ref() else {
-        line(
-            p,
-            "no tile open — press N to start one".to_owned(),
-            crate::chrome::ink().accent,
-            crate::chrome::text::LABEL,
-        );
-        return;
+        return TileDetail { none: true, ..default() };
     };
     let blueprint_model::composition::Envelope::Bounded { size } = comp.envelope else {
-        line(p, format!("`{}` claims no tile", comp.id), crate::chrome::ink().danger, crate::chrome::text::LABEL);
-        return;
+        return TileDetail { unbounded: true, id: comp.id.clone(), ..default() };
     };
-
-    // Was a bare `12.0`, a size nothing else in the editor used. The open tile's id is the loudest
-    // thing in this block and `BODY` is the readable default, so it takes the role it always meant.
-    line(p, comp.id.clone(), crate::chrome::ink().text, crate::chrome::text::BODY);
-    line(
-        p,
-        format!("{:.2} x {:.2} x {:.2} m", size.0, size.1, size.2),
-        crate::chrome::ink().dim,
-        crate::chrome::text::HINT,
-    );
+    let mut detail = TileDetail {
+        open: true,
+        id: comp.id.clone(),
+        x: format!("{:.2}", size.0),
+        y: format!("{:.2}", size.1),
+        z: format!("{:.2}", size.2),
+        ..default()
+    };
     // **Whether a solver can place this, said where the size is said.**
     //
     // `grammar::from_compositions` skips anything that is not one cell across, so a group that has
@@ -9466,79 +9444,43 @@ fn build_detail(p: &mut ChildSpawnerCommands, build: &crate::build::Build, proje
     // has to be able to see that they are not.
     if !crate::build::is_one_cell(size) {
         let (nx, nz) = crate::build::tiles_across(size);
-        line(
-            p,
-            format!("{nx} x {nz} tiles — hand-stamped, too big to generate"),
-            crate::chrome::ink().accent,
-            crate::chrome::text::HINT,
-        );
+        detail.big = true;
+        detail.nx = nx.to_string();
+        detail.nz = nz.to_string();
         // **And which member did it.** The line above is a consequence; on a tile with six members
         // it left the author to find the cause by opening each one. A delta asks for the
         // delta, and the delta here is a named piece and a distance.
         if let Some(why) = crate::build::what_made_it_big(&comp.members, &project.library, size) {
-            line(p, why, crate::chrome::ink().dim, crate::chrome::text::HINT);
+            detail.has_why = true;
+            detail.why = why;
         }
     }
-
     // **The grid, and where you are on it.** The ladder is the focused piece's own span, deepened
     // in thirds by `J` — so what an author reads here is steps between centre and flush, not cells
     // of a lattice the piece can land beside.
-    // The grid verbs' badge home — the rung line under this heading is what `J` and `[`/`]`
-    // change, and with no tile open the section is absent, which `badges::resolve` answers by
-    // sending them to the legend.
-    crate::chrome::section(p, "GRID")
-        .insert(crate::chrome::Control(crate::keys::ControlId::Grid));
-    let n = project
-        .lattice
-        .snap_divisor
-        .saturating_pow(build.depth)
-        .max(1);
-    line(
-        p,
-        match build.depth {
-            0 => "centre and flush — J for thirds".to_owned(),
-            _ => format!("centre to flush in {n} steps — J deepens, and wraps"),
-        },
-        crate::chrome::ink().text,
-        crate::chrome::text::LABEL,
-    );
+    if build.depth == 0 {
+        detail.flush = true;
+    } else {
+        detail.stepped = true;
+        detail.steps = project.lattice.snap_divisor.saturating_pow(build.depth).max(1).to_string();
+    }
     // **Where the arrows are, which is where the focused member is** — there is no cursor beside it
     // to report. This used to print `build.at`, a derived cell index written only by the nudge and so
     // stale after every drop, removal and undo; and its writer measured signed rungs from the tile's
     // centre while this read whole cells from the tile's minimum corner, so on a nudged tile it named
     // a cell that does not exist and a corner half an envelope from the piece it claimed to describe.
-    match build.open.as_ref().and_then(|c| c.members.get(build.focus)) {
+    match comp.members.get(build.focus) {
         Some(m) => {
-            line(
-                p,
-                format!("focus ({:+.3}, {:+.3}) at {:.3} m", m.at.0, m.at.1, m.lift),
-                crate::chrome::ink().accent,
-                crate::chrome::text::LABEL,
-            );
+            detail.has_focus = true;
+            detail.focus_x = format!("{:+.3}", m.at.0);
+            detail.focus_y = format!("{:+.3}", m.at.1);
+            detail.focus_lift = format!("{:.3}", m.lift);
         }
         // The drop lands in the middle whatever the rung, so an empty tile can say exactly where.
-        None => line(
-            p,
-            "empty — the next drop lands centred".to_owned(),
-            crate::chrome::ink().accent,
-            crate::chrome::text::LABEL,
-        ),
+        None => detail.no_focus = true,
     }
-
-    // The member-verbs' badge home: the list whose `>` focus marker is their readout.
-    crate::chrome::section(p, "MEMBERS")
-        .insert(crate::chrome::Control(crate::keys::ControlId::Members));
-    if comp.members.is_empty() {
-        line(
-            p,
-            "nothing yet — pick a piece in the list and press Enter".to_owned(),
-            crate::chrome::ink().accent,
-            crate::chrome::text::LABEL,
-        );
-        return;
-    }
+    detail.members_empty = comp.members.is_empty();
     for (i, m) in comp.members.iter().enumerate() {
-        let focused = i == build.focus;
         // Angle brackets for a hole, so a row that is a *place for* something never reads as a thing
         // that is there — the same shape `compose::describe_member` uses.
         let what = match &m.body {
@@ -9546,29 +9488,43 @@ fn build_detail(p: &mut ChildSpawnerCommands, build: &crate::build::Build, proje
             blueprint_model::composition::Body::Composition { id } => format!("[{id}]"),
             blueprint_model::composition::Body::Slot { accepts } => format!("<{accepts}>"),
         };
-        let yaw = if m.yaw == 0.0 {
-            String::new()
+        let (x, y, lift) = (format!("{:+.2}", m.at.0), format!("{:+.2}", m.at.1), format!("{:.2}", m.lift));
+        let at = if m.yaw == 0.0 {
+            words.format(MEMBER_AT, &[("x", &x), ("y", &y), ("lift", &lift)])
         } else {
-            format!(" yaw {:.0}", m.yaw)
+            words.format(MEMBER_AT_YAW, &[("x", &x), ("y", &y), ("lift", &lift), ("yaw", &format!("{:.0}", m.yaw))])
         };
         // **A list, in the shape every other list in this editor uses** — and the last one that was
         // not. It was a bare `Text` with `>` written into the string and `ACCENT` for the focused
         // row: no `Node`, no `Button`, no `Hovered`, no observer, so the one list `Del`, `R` and
         // `,`/`.` all act on was the one list the pointer could not touch (the 2026-09-03 review's
-        // T6). The Tiles-page row had exactly this defect fixed seven hundred lines up, and said so.
-        //
-        // Selection is the row's fill and its accent rail now, so the ASCII marker goes with the
+        // T6). Selection is the row's fill and its accent rail now, so the ASCII marker goes with the
         // amber — a cursor drawn into the text as well would be one fact said twice.
-        crate::chrome::list_row(p, focused, MemberRow(i)).with_children(|row| {
-            crate::chrome::fill_text(row, what, crate::chrome::ink().text, crate::chrome::text::LABEL);
-            count_cell(row, format!("({:+.2}, {:+.2}) +{:.2}{yaw}", m.at.0, m.at.1, m.lift));
-        });
+        let focused = i == build.focus;
+        detail.members.push(TileMember { index: i, focused, plain: !focused, what, at });
     }
+    detail
 }
 
 /// A clickable member row of the open tile, carrying its index into `Composition::members`.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, serde::Deserialize)]
 struct MemberRow(usize);
+
+/// **The TILE heading**, the anchor the tile-verbs badge onto (`ControlId::Tile`).
+#[derive(Component, Default)]
+#[require(crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Tile))]
+struct TileSection;
+
+/// **The GRID heading**, the grid verbs' badge home — the rung line under it is what `J` and `[`/`]` change, and with no tile open the section is
+/// absent, which `badges::resolve` answers by sending them to the legend.
+#[derive(Component, Default)]
+#[require(crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Grid))]
+struct GridSection;
+
+/// **The MEMBERS heading**, the member-verbs' badge home: the list whose focus rail is their readout.
+#[derive(Component, Default)]
+#[require(crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Members))]
+struct MembersSection;
 
 /// **Clicking a member focuses it**, which is the single write `,`/`.` make — so the pointer and
 /// the keyboard move one cursor rather than two. `Build` is `Option<ResMut>` because this is a
@@ -9623,7 +9579,6 @@ struct DetailInputs<'w, 's> {
     suggestions: Option<Res<'w, crate::labels::Suggestions>>,
     project: Res<'w, Project>,
     mode: Res<'w, Mode>,
-    build: Res<'w, crate::build::Build>,
     // The tag block narrows by typing, so the pane that draws it has to know what was typed.
     filters: Res<'w, crate::filter::Filters>,
     /// **The running skin** (UI-02, #210): this pane draws a model-written label in
@@ -9725,7 +9680,6 @@ fn rebuild_detail(detail: DetailInputs<'_, '_>) {
         suggestions,
         project,
         mode,
-        build,
         filters,
         panes,
         skin,
@@ -9756,7 +9710,8 @@ fn rebuild_detail(detail: DetailInputs<'_, '_>) {
             // different subjects but the same shape of thing, and two panes would be two layouts to
             // keep in step. Which subject is the tab's to say.
             if *mode == Mode::Tiles {
-                build_detail(p, &build, &project);
+                // **The tile in hand is a view** (HC-21, #788): `src/views/tiles_tile_detail.yaml`, from the source `tiles_tile_detail_state`.
+                p.spawn((bevy_gooey::ViewRoot { view: TILE_DETAIL_VIEW.to_owned() }, Node { flex_direction: FlexDirection::Column, ..default() }));
                 return;
             }
             // **The pane follows the focus, not the candidate list.** It used to return here unless a

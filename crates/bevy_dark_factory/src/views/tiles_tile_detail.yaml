@@ -1,0 +1,119 @@
+# The tile in hand (HC-21, #788): what the Tiles tab shows in the left panel's detail pane where the Meshes tab shows a mesh.
+# Everything here answers a question the author is about to act on: what am I building, how big is a cell, where is the cursor, what is in the tile.
+# The source is `tiles_tile_detail`; every path it names is there in every state, so a state a tile is not in draws nothing.
+version: 1
+root:
+  widget: column
+  id: detail
+  class: chrome-scroll
+  props: {gap: 0.0}
+  children:
+    # The TILE heading is drawn once, above the branches, because every branch opens with it, including the one that says to press N: it is
+    # the anchor the tile-verbs badge onto.
+    - widget: chrome_section
+      id: tile_heading
+      mark: [tiles_section_tile]
+      text: !Word tiles.tile_heading
+    - widget: chrome_typed
+      id: none
+      when: tiles_tile_detail_state.none
+      props: {ink: accent, role: label}
+      text: !Word tiles.tile_none
+    - widget: chrome_typed
+      id: unbounded
+      when: tiles_tile_detail_state.unbounded
+      props: {ink: danger, role: label}
+      text: !Format {word: tiles.tile_unbounded, args: {id: tiles_tile_detail_state.id}}
+    - widget: chrome_typed
+      id: tile_id
+      when: tiles_tile_detail_state.open
+      props: {ink: text, role: body}
+      text: !Bind tiles_tile_detail_state.id
+    - widget: chrome_typed
+      id: size
+      when: tiles_tile_detail_state.open
+      props: {ink: dim, role: hint}
+      text: !Format {word: tiles.tile_size, args: {x: tiles_tile_detail_state.x, y: tiles_tile_detail_state.y, z: tiles_tile_detail_state.z}}
+    # Whether a solver can place this, said where the size is said: accent, not danger, because nothing is wrong.
+    - widget: chrome_typed
+      id: big
+      when: tiles_tile_detail_state.big
+      props: {ink: accent, role: hint}
+      text: !Format {word: tiles.tile_big, args: {nx: tiles_tile_detail_state.nx, nz: tiles_tile_detail_state.nz}}
+    - widget: chrome_typed
+      id: big_why
+      when: tiles_tile_detail_state.has_why
+      props: {ink: dim, role: hint}
+      text: !Bind tiles_tile_detail_state.why
+    - widget: chrome_section
+      id: grid_heading
+      when: tiles_tile_detail_state.open
+      mark: [tiles_section_grid]
+      text: !Word tiles.grid_heading
+    - widget: chrome_typed
+      id: grid_flush
+      when: tiles_tile_detail_state.flush
+      props: {ink: text, role: label}
+      text: !Word tiles.grid_flush
+    - widget: chrome_typed
+      id: grid_steps
+      when: tiles_tile_detail_state.stepped
+      props: {ink: text, role: label}
+      text: !Format {word: tiles.grid_steps, args: {n: tiles_tile_detail_state.steps}}
+    - widget: chrome_typed
+      id: focus
+      when: tiles_tile_detail_state.has_focus
+      props: {ink: accent, role: label}
+      text: !Format {word: tiles.focus_at, args: {x: tiles_tile_detail_state.focus_x, y: tiles_tile_detail_state.focus_y, lift: tiles_tile_detail_state.focus_lift}}
+    - widget: chrome_typed
+      id: focus_empty
+      when: tiles_tile_detail_state.no_focus
+      props: {ink: accent, role: label}
+      text: !Word tiles.focus_empty
+    # The member-verbs' badge home: the list whose focus rail is their readout.
+    - widget: chrome_section
+      id: members_heading
+      when: tiles_tile_detail_state.open
+      mark: [tiles_section_members]
+      text: !Word tiles.members_heading
+    - widget: chrome_typed
+      id: members_empty
+      when: tiles_tile_detail_state.members_empty
+      props: {ink: accent, role: label}
+      text: !Word tiles.members_empty
+    # A list in the shape every other list in this editor uses: selection is the row's fill and its accent rail, so the focused row is the one that
+    # is `selected`. A click on a row focuses it (`on_member_row`).
+    - widget: column
+      id: members
+      class: chrome-scroll
+      props: {gap: 0.0}
+      for: tiles_tile_detail_state.members
+      key: item.index
+      children:
+        - widget: chrome_list_row
+          id: member_focused
+          when: item.focused
+          mark_bind: {tiles_member_row: item.index}
+          props: {selected: true}
+          children:
+            - widget: chrome_fill_text
+              id: what_focused
+              props: {ink: text, role: label}
+              text: !Bind item.what
+            - widget: count_text
+              id: at_focused
+              class: tiles-tile-detail-count
+              text: !Bind item.at
+        - widget: chrome_list_row
+          id: member_plain
+          when: item.plain
+          mark_bind: {tiles_member_row: item.index}
+          children:
+            - widget: chrome_fill_text
+              id: what_plain
+              props: {ink: text, role: label}
+              text: !Bind item.what
+            - widget: count_text
+              id: at_plain
+              class: tiles-tile-detail-count
+              text: !Bind item.at

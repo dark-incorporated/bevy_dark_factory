@@ -240,5 +240,9 @@ rules:
   ".terminal-bar": {gap: !Step 0, padding: {x: !Step 2}}
   ".terminal-float": {gap: !Step 0, padding: !Step 0}
   ".tiles-note-field": {margin: {bottom: !Step 1}}
+  # **The batch readout** above the list it fills: a row of room under it when it shows (`chrome::STEP_ROW`).
+  ".tiles-list-batch": {margin: {bottom: !Step 1}}
+  # **A trailing count in a list row**, in a column of its own: a row step off the name beside it (`tiles::count_cell`).
+  ".tiles-tile-detail-count": {margin: {left: !Step 1}}
   # The style inspector (`Cmd+Alt+I`): its lines a tight step apart, a pad in, never wider than a reading column.
   ".style-inspect-panel": {gap: !Step 0, padding: !Step 2, max_width: !Px 520}
