@@ -512,7 +512,12 @@ pub struct WordsPlugin;
 impl Plugin for WordsPlugin {
     fn build(&self, app: &mut App) {
         chrome_files::ensure(app);
-        app.init_resource::<RequiredWords>().init_resource::<Words>().add_systems(
+        // **The words are in the world before the first schedule runs**, so a `PreStartup` system that names one (the dock panels' tab titles,
+        // `ui::register_the_shell_panels`) reads its text and not its name: a stepped editor is never `finish`ed without a device, and
+        // would otherwise hold no word until `sync_words` ran. This load checks no required word: `finish` does (and refuses the build), and
+        // `sync_words` does for a saved file.
+        let preloaded = Words::load(app.world().resource::<ChromeFiles>(), &[]).unwrap_or_default();
+        app.init_resource::<RequiredWords>().insert_resource(preloaded).add_systems(
             Update,
             // A revision [`chrome_files::ChromeFollowPlugin`] writes this frame is read at the next: the follower reads the disk
             // on a 100 ms sweep, so a frame is not the delay.
