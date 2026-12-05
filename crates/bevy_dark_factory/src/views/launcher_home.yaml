@@ -64,6 +64,7 @@ root:
               props: {hint: launcher.filter_hint}
               value: launcher_home_state.filter
               on_change: {verb: launcher_home_filter}
+            # FOLLOW-OK: a grid of cards the Projects home keeps no selection of: a card is reached by focus, and the hand-built grid had no follower either; the scroll exists for HEIGHT.
             - widget: chrome_scroll_list
               id: grid_scroll
               when: launcher_home_state.has_rows
@@ -145,6 +146,7 @@ root:
       props: {gap: 0.0}
       children:
         # The page scrolls, the way the Projects grid does: ten entries with their pictures are taller than the box a small window leaves.
+        # FOLLOW-OK: news entries are read, not selected: there is no selection to keep on screen; the scroll exists for HEIGHT.
         - widget: chrome_scroll_list
           id: news_scroll
           mark: [launcher_news_scroll]

@@ -1194,8 +1194,12 @@ fn remount_the_page_after_a_reload(
     content: Query<(), Added<HomeContent>>,
     bodies: Query<(), With<PageBody>>,
     pending: Option<Res<MountPage>>,
-    screen: Res<State<Screen>>,
+    screen: Option<Res<State<Screen>>>,
 ) {
+    // A headless app that has no `Screen` state has no page to put back.
+    let Some(screen) = screen else {
+        return;
+    };
     if *screen.get() == Screen::Project && !content.is_empty() && bodies.is_empty() && pending.is_none() {
         commands.insert_resource(MountPage::Home);
     }
