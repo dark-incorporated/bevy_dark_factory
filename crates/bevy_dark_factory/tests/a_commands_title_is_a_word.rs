@@ -110,6 +110,12 @@ fn open_editor(name: &str, development: bool) -> Editor {
     editor
 }
 
+/// **The revision of the newest verdict on the words file**, `0` when none: taken before a write, so a wait can tell a verdict on the
+/// write from the one every chrome file gets at start-up (HC-11).
+fn verdict_revision(app: &App) -> u64 {
+    app.world().resource::<ChromeVerdicts>().latest(WORDS_FILE).map_or(0, |v| v.revision)
+}
+
 fn words_path(editor: &Editor) -> std::path::PathBuf {
     editor.checkout.join(CRATE_DIR).join(WORDS_FILE)
 }
@@ -122,9 +128,10 @@ fn a_saved_title_reaches_the_palette_and_a_missing_one_is_refused_by_name() {
     let shipped = shipped_file();
     let saved = shipped.replacen("edit.undo: \"Undo\"", "edit.undo: \"Take the last step back\"", 1);
     assert_ne!(saved, shipped, "the file states the title it is edited at");
+    let before = verdict_revision(&editor.app);
     std::fs::write(words_path(&editor), &saved).expect("a saved title");
     let seen = pump_until(&mut editor.app, SHOWN_WITHIN, |app| {
-        app.world().resource::<ChromeVerdicts>().latest(WORDS_FILE).is_some_and(|v| v.outcome == ChromeOutcome::Applied)
+        app.world().resource::<ChromeVerdicts>().latest(WORDS_FILE).is_some_and(|v| v.revision > before && v.outcome == ChromeOutcome::Applied)
     });
     assert!(seen.is_some(), "never saw the saved titles applied");
     assert_eq!(palette_title(&mut editor.app, "edit.undo"), "Take the last step back", "the palette lists the title as saved");
@@ -133,9 +140,12 @@ fn a_saved_title_reaches_the_palette_and_a_missing_one_is_refused_by_name() {
     // A file that lacks a command's word is refused naming the word, and the last good titles stay.
     let without = saved.replacen("  edit.redo: \"Redo\"\n", "", 1);
     assert_ne!(without, saved, "the file states the title it drops");
+    let before = verdict_revision(&editor.app);
     std::fs::write(words_path(&editor), &without).expect("a file without a title");
     let refused = pump_until(&mut editor.app, SHOWN_WITHIN, |app| {
-        app.world().resource::<ChromeVerdicts>().latest(WORDS_FILE).is_some_and(|v| matches!(&v.outcome, ChromeOutcome::Refused { reason, .. } if reason.contains("commands.edit.redo")))
+        app.world().resource::<ChromeVerdicts>().latest(WORDS_FILE).is_some_and(|v| {
+            v.revision > before && matches!(&v.outcome, ChromeOutcome::Refused { reason, .. } if reason.contains("commands.edit.redo"))
+        })
     });
     assert!(refused.is_some(), "never saw the missing `commands.edit.redo` refused by name");
     assert_eq!(palette_title(&mut editor.app, "edit.redo"), "Redo", "the last good title stays in use");
@@ -146,8 +156,9 @@ fn a_saved_title_reaches_the_palette_and_a_missing_one_is_refused_by_name() {
 fn a_release_reads_no_saved_title() {
     let mut editor = open_editor("a_commands_title_release", false);
     let saved = shipped_file().replacen("edit.undo: \"Undo\"", "edit.undo: \"Take the last step back\"", 1);
+    let start_up = verdict_revision(&editor.app);
     std::fs::write(words_path(&editor), saved).expect("a saved title");
-    let moved = pump_until(&mut editor.app, SHOWN_WITHIN, |app| app.world().resource::<ChromeVerdicts>().latest(WORDS_FILE).is_some());
+    let moved = pump_until(&mut editor.app, SHOWN_WITHIN, |app| verdict_revision(app) > start_up);
     assert!(moved.is_none(), "a release read a title from a checkout");
     assert_eq!(palette_title(&mut editor.app, "edit.undo"), "Undo", "the palette lists the compiled title");
 }
