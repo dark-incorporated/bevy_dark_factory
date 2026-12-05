@@ -217,7 +217,7 @@ rules:
   # The Map's readout: `RELATIONS` (9 glyphs of the label face) and 4 px of air. `chrome-` because the Night Shift's and the wishes' readouts share it.
   ".chrome-readout-label": {min_width: !Px 58}
   ".chrome-col-wrapping.chrome-readout-label": {width: !Px 58}
-  ".tiles-placement-label": {min_width: !Px 48}
+  ".tiles-mesh-detail-placement-label": {min_width: !Px 48}
   # The Map's PLACE palette (HC-19, #786): a group's band stands a row step off the row above with a chip-like inset, its fold mark has a lane, and a count stands a row step off its group's name.
   ".map-palette-band": {gap: !Step 1, margin: {top: !Step 1}, padding: {x: !Px 6, y: !Step 0}}
   ".map-palette-fold": {width: !Px 16}
@@ -255,7 +255,7 @@ rules:
   ".agent-view-title": {margin: {bottom: !Step 1}}
   ".terminal-bar": {gap: !Step 0, padding: {x: !Step 2}}
   ".terminal-float": {gap: !Step 0, padding: !Step 0}
-  ".tiles-note-field": {margin: {bottom: !Step 1}}
+  ".tiles-mesh-detail-note-field": {margin: {bottom: !Step 1}}
   # **The batch readout** above the list it fills: a row of room under it when it shows (`chrome::STEP_ROW`).
   ".tiles-list-batch": {margin: {bottom: !Step 1}}
   # **A trailing count in a list row**, in a column of its own: a row step off the name beside it (`tiles::count_cell`).

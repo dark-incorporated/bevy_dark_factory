@@ -665,6 +665,7 @@ mod the_look_command_frames_the_change;
 mod the_minimap_is_laid_out_when_a_file_opens;
 mod the_map_keeps_its_reserve_at_the_smallest_window;
 mod the_map_opens_framed;
+mod the_mesh_detail_is_a_view;
 mod the_meshes_pane_names_modules_that_do_not_nest;
 mod the_meshes_pane_names_the_standards_a_piece_breaks;
 mod the_meshes_pane_says_how_sure_the_labels_are;
