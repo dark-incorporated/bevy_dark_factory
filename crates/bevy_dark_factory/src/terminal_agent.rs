@@ -56,7 +56,7 @@ impl AgentKind {
 
 /// **The editor development agent's own folder** under [`AgentSetup::files`], so its `mcp.json` and omp extension never
 /// overwrite the project agent's.
-const EDITOR_DEV_DIR: &str = "editor_dev";
+pub(crate) const EDITOR_DEV_DIR: &str = "editor_dev";
 /// **What the editor types into an editor development tab once its agent connected**: the checkout's own command
 /// (`.omp/commands/editor-dev.md`). Typed after `blueprint/agent_hello` rather than given on the launch line, so it is one path
 /// whether or not omp expands a slash command passed as an argument.

@@ -58,10 +58,25 @@ impl ReportInbox {
     }
 }
 
+impl ReportInbox {
+    /// **The report an agent has been handed and has not acknowledged**: `editor/state`'s `open_report`.
+    pub fn open_report(&self) -> Option<&str> {
+        self.handed.values().next().map(String::as_str)
+    }
+}
+
 /// **The kind of agent the tab with `token` is**, or why there is none.
 fn kind_of(world: &mut World, token: &str) -> Result<AgentKind, String> {
     let mut terminal = world.get_resource_mut::<Terminal>().ok_or("the editor has no terminal")?;
     terminal.agent_with_token_mut(token).map(|post| post.kind).ok_or_else(|| format!("no agent tab of this editor has the token {token}"))
+}
+
+/// **Refuse a tab that is not an editor development agent's**, saying what it may not do.
+pub(crate) fn require_editor_dev(world: &mut World, token: &str, what: &str) -> Result<(), String> {
+    if kind_of(world, token)? != AgentKind::EditorDev {
+        return Err(format!("only the editor dev agent may {what}: this tab is the project's agent"));
+    }
+    Ok(())
 }
 
 /// **`editor/report_inbox`: the newest developer report this agent has not been handed.**

@@ -310,7 +310,7 @@ pub struct Candidate {
 
 /// **A selector as the surgery names it**: `rules['.chrome-panel']`, because a key with a dot is bracket-quoted (C7).
 fn rule_path(selector: &str) -> String {
-    format!("rules['{selector}']")
+    blueprint_model::yaml::key_path("rules", selector)
 }
 
 /// **How many nodes carry the class a plain `.class` selector names**, or `None` for a selector that is more than one class.
@@ -354,7 +354,7 @@ pub fn candidates(world: &World, picked: Entity, classed: Option<Entity>) -> Res
             kind: "word",
             edit: Some(CandidateEdit {
                 file: word.file.clone(),
-                at: format!("words.{}", word.key.split_once('.').map_or(word.key.as_str(), |(_, key)| key)),
+                at: blueprint_model::yaml::key_path("words", word.key.split_once('.').map_or(word.key.as_str(), |(_, key)| key)),
                 value_now: world.get_resource::<crate::words::Words>().and_then(|words| words.get(&word.key)).map_or(Value::Null, |text| Value::String(text.to_owned())),
             }),
             file: Some(word.file),

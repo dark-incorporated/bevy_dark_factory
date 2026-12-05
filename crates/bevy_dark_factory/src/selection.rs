@@ -51,6 +51,13 @@ impl Selection {
         self.ids.is_empty()
     }
 
+    /// **Put a set back that was kept across a relaunch** (HC-15): `ids`, primary first, which the caller has already taken the lock to.
+    /// [`Selection::follow`] keeps the others for as long as that primary stays the lock's.
+    pub fn restore(&mut self, ids: Vec<String>) {
+        self.primary = ids.first().cloned();
+        self.ids = ids;
+    }
+
     /// **The set the lock anchors**: the lock's piece first, then whatever else was selected and is
     /// still on the map. Called every frame, and it writes only on a difference.
     ///

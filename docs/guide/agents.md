@@ -236,7 +236,27 @@ The answer also carries `art`, **the art under the node's words**: the picture b
 
 `editor_tree` reads the editor's interface as a tree of named nodes. One line per node by default (`ref  widget .classes  "text"  [x,y,w,h]  file:line`), cut by depth first (`depth`, default 3: a cut node leaves one line with its parent ref, how many children it has and the first three), then by `max_nodes` (default 200, at most 1000) and `max_chars` (default 20000, at most 45000: a client saves a result longer than 50,000 characters to a file, so a larger value is refused). A hand-built subtree with no view in it is one line with its node count. The last line says `shown N of M nodes`, and a truncated answer's `next` is passed back as `after` to continue it. A ref is a name that survives an edit: `<view>/<id>`, `<view>/<id>[<key>]` for a node a `for` repeats, `<view>@<path>` for a node with no id, `hand:<index>v<generation>` for a node no view spawned; a ref that names nothing now is refused with the instruction to read the tree again. `view`, `ref` or `at` (`[x, y]`) scopes it; `include` is `visible` (default) or `all`; `format: "detailed"` answers each node's full record as structured content; `find` (`text`, `word`, `class`, `widget`, `file`) lists at most 20 matches, each with its path from the root.
 
+`editor_patch` changes the editor's own chrome files and says what the editor made of the change.
+Each edit is one `op` (`set`, `replace`, `add_item`, `remove_item`, `add_entry`, `set_entry`, `remove_entry`, or `create`, which makes a new file only under `src/views/` or `src/words/`) at a path the walk spells, the one `editor_inspect` and `editor_tree` name (`root.children[2].class`, `words.title`).
+A key that holds a `.` is bracket-quoted (`rules['.chrome-chip'].fill`), and `#<id>.<field>` is the view node with that `id`, so an `add_item` that shifts later indices cannot send a later edit to the wrong node; `expect: {id, widget}` refuses an edit that would land on another node.
+Before a byte is written the whole new text is read by its file kind's own reader and checks (a style layer and its sum, a view and its words, sources and verbs, a words file, a defaults file), and a refusal writes nothing.
+It answers `{verdict: "refused", written: false, kind, file, path, line, reason, candidates, file_sha256, next}`, where `candidates` are the five nearest valid names and `next` is the call to make.
+`changes: [{file, edits}]` writes several files all or none with one `patch_id`, because a new label is a words file and a view file.
+A byte-equal edit answers `unchanged`, and `dry_run: true` answers the verdict without writing.
+The editor answers a written patch `pending`, and the tool waits up to two seconds for the readers' verdict of that revision, so one call is one answer: `applied`, `unchanged`, or `refused` when the file was written and its reader refused it (the last good content stays in use).
+`editor_undo` puts a patch back, byte for byte, unless the value the patch wrote is no longer the value at that path, and it survives `editor_relaunch` because its journal is a file beside the settings.
+`editor_state` lists what the editor made of each chrome file (`path`, `revision`, `outcome`, `reason`, `line`), whether a newer build is waiting (`relaunch.binary_newer`), and with `list` the names a view may use: `widgets` with their argument names, `verbs`, `sources`, `marks`, and `words` with their placeholders.
+
 `editor_relaunch` is the editor development agent's (the `editor dev` tab `Option+Cmd+D` opens, which runs `.omp/commands/editor-dev.md`; the chord and the tab exist only in an `editor_dev` build): after `cargo build -p bevy_dark_factory --features bevy_dark_factory/editor_dev`, it saves as `Cmd+S` does, starts the new build on the same arguments and quits, and the new editor restores the agent's omp session in its terminal (`--restore-dev-agent`). It is served on the `editor_dev` surface only. It is refused, saying why, for any other agent, before the agent has said its session, and when there is no new build (`no new build: ...`).
+
+**A relaunch brings back the person's place.**
+Before it queues the save, `editor_relaunch` writes `<data dir>/agents/editor_dev/restore-view.yaml` (`version: 1`, `workspace`, `map`, `camera`, `view_height_m` and `selection`).
+`camera` is where the map camera stood and looked (`translation` and `forward`) and `view_height_m` is the zoom, which the pose has no field for.
+`selection` is the placement ids, the primary first.
+The new editor reads the file at start-up, crosses to the saved workspace, waits for the map to open, puts the camera and the selection back once and deletes the file.
+A placement the new build does not find is dropped and the status line names it.
+A file that does not read, or a map that does not open within a minute, is said in the log and the file is deleted, so it is never applied to a later session.
+A relaunch is refused, saying why, when the editor has no agents folder to keep the file in.
 
 A snip is a note with a picture of its region. Press Cmd+\ in the editor, drag a rectangle, type a line, and press Enter. Press Escape to cancel. The rectangle is one `Region` anchor on a `note_add` draft in the open map, and the crop of the window inside it is the note's `picture`, written beside the notes file as `note-picture-<ms>.png`. **Nothing is written under `target/loop/captures/snips/`**, and there is no `blueprint_list_snips`: an agent reads the rectangle and the picture's path from `blueprint_state note=<id>`. The note is logged and undoable like any other.
 
@@ -312,6 +332,15 @@ The agent's extension asks the editor for a report every second (`editor/report_
 The message starts a turn when the agent is idle and lands at the next step boundary when it is busy (omp's `aside` delivery).
 Each report is handed over once: the extension then says it was handed (`editor/report_ack`), which stamps `delivered` in the report's clock file (`feedback-<ms>_clock.jsonl`, beside the report's other files).
 A report saved before the clock existed has no clock file and is never handed over, and a project agent is handed nothing.
+
+**The loop is timed from the report to the person's verdict.**
+Each step adds a line to the report's clock file: `reported`, `delivered`, `first_write`, `applied`, `relaunched`, `proof` and `verdict`.
+`first_write` is the agent's first patch to a chrome file after delivery, and a person's own save of a file in the checkout is not one.
+`applied` carries `apply_ms`, the time from that write to the editor's reading and using it.
+`relaunched` is a relaunch the agent asked for, and `proof` is a still or a snip taken on the `editor_dev` surface; both may repeat, and the last `proof` is the one the person looked at.
+When the person has answered, the agent closes the report with `editor_report_close id=<id> verdict=fixed` (or `not_fixed`), which adds `verdict` and answers the clock.
+`editor_reports` gives each timed report a `clock`: the marks and `wait_s` (reported to delivered), `work_s` (delivered to the last proof) and `look_s` (the last proof to the verdict).
+The marks go to the newest report that was delivered and has no verdict, so a report filed while another is open takes over from it.
 
 `blueprint_decide` asks a decision model a typed question and returns a probability for every answer. Give it `check` (a named check: `floating`, `clipping`, `out_of_area`, `blank_frame` or `toast_visible`, from the editor's built-ins with the project's `assets/blueprint/checks.yaml` over them, read on every call) or `questions` (ad-hoc `noul`, `choice` and `score` questions; `check` and `questions` are not given together), with `view: true` for the editor's current picture, `images` (stills from `blueprint_capture_still`, by path or fingerprint, at most four and each at most 8 MiB: any other file is refused, so a model, local or remote, is never sent a file the agent merely named), and `facts`. A check missing a picture or the facts is refused and names what is missing. A finding is advisory: it changes no map data and never blocks or undoes an operation. The answer names the `model`, its `model_source` (`reported` when the endpoint named it, `configured` when it is the model the request itself named), `where` it ran and `latency_ms`. The model is the person's `decision_model` setting, one per call with no fallback: Local (d3-flash on the LAN) is the default, and Remote (Perplexity through OpenRouter, which needs `OPENROUTER_API_KEY`) sends pictures off the LAN and is refused when that key is missing. How many questions to ask, what makes a good one and what to do with the answers is the guide's section above.
 

@@ -1,7 +1,7 @@
 //! **The project surface has no `editor_*` tool** (HC-06, #773; `docs/design/hot-chrome.md` C7).
 //!
-//! The tools aimed at the editor's own interface (`editor_inspect`, `editor_relaunch`, `editor_reports`, `editor_report_file_issue`)
-//! are the editor development agent's. `dark_factory_mcp --surface project|editor_dev` says which agent a server is for: `project`, the
+//! The tools aimed at the editor's own interface (every tool named `editor_*`) are the editor development agent's. The server's own lists
+//! say which they are: no test here names one. `dark_factory_mcp --surface project|editor_dev` says which agent a server is for: `project`, the
 //! default, hides every tool named `editor_*` (absent from the list and refused if called), and `editor_dev` serves every tool. Any
 //! other word exits 2 naming the two. And when an editor built without development mode answers "method not found" to an `editor/*`
 //! command, the server says how to build one with it.
@@ -9,13 +9,23 @@
 //! The server is started as a subprocess and spoken to over stdio, as an agent's client does.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
-/// The four tools that exist only on the `editor_dev` surface.
-const EDITOR_TOOLS: [&str; 4] = ["editor_inspect", "editor_relaunch", "editor_reports", "editor_report_file_issue"];
+/// **The tools only the `editor_dev` surface serves**, as the server itself lists them: what its `editor_dev` list has that its `project`
+/// list has not. No name is written here, so a row that adds an editor tool does not break the test.
+fn editor_only_tools() -> Vec<String> {
+    let project = Server::start(&[], closed_port(), &[]).tools();
+    let mut dev = Server::start(&["--surface", "editor_dev"], closed_port(), &[]).tools();
+    dev.retain(|name| !project.contains(name));
+    dev.sort_unstable();
+    dev
+}
 
 /// A local port with nothing listening on it: bind an ephemeral port, then let it go.
 fn closed_port() -> u16 {
@@ -99,12 +109,14 @@ fn editor_tools_in(tools: &[String]) -> Vec<&str> {
 /// **The default surface, and `--surface project`, serve no `editor_*` tool**, and a call to one is refused as an unknown tool is.
 #[test]
 fn the_project_surface_has_no_editor_tools() {
+    let editor_only = editor_only_tools();
+    assert!(!editor_only.is_empty(), "the `editor_dev` surface serves tools the project surface does not");
     for args in [&[][..], &["--surface", "project"][..]] {
         let mut server = Server::start(args, closed_port(), &[]);
         let tools = server.tools();
         assert!(tools.iter().any(|name| name == "blueprint_state"), "the project tools are served with {args:?}: {tools:?}");
         assert_eq!(editor_tools_in(&tools), Vec::<&str>::new(), "no editor_* tool is listed with {args:?}");
-        for name in EDITOR_TOOLS {
+        for name in &editor_only {
             let answered = server.request("tools/call", json!({"name": name, "arguments": {}}));
             let refused = answered.get("error").is_some() || answered["result"]["isError"] == json!(true);
             assert!(refused, "`{name}` is refused on the project surface with {args:?}: {answered}");
@@ -112,19 +124,21 @@ fn the_project_surface_has_no_editor_tools() {
     }
 }
 
-/// **`--surface editor_dev` serves every tool**: the project's and the four `editor_*`.
+/// **`--surface editor_dev` serves every tool**: the project's and every `editor_*` one, and the tools it serves are the ones the server
+/// documents.
 #[test]
 fn the_editor_dev_surface_serves_every_tool() {
-    let mut project = Server::start(&[], closed_port(), &[]);
-    let project_tools = project.tools();
-    let mut dev = Server::start(&["--surface", "editor_dev"], closed_port(), &[]);
-    let dev_tools = dev.tools();
-    let mut editor = editor_tools_in(&dev_tools);
-    editor.sort_unstable();
-    let mut wanted = EDITOR_TOOLS.to_vec();
-    wanted.sort_unstable();
-    assert_eq!(editor, wanted, "the editor development agent is served the four editor_* tools");
-    assert_eq!(dev_tools.len(), project_tools.len() + EDITOR_TOOLS.len(), "and every tool the project surface has besides");
+    let mut project_tools = Server::start(&[], closed_port(), &[]).tools();
+    let mut dev_tools = Server::start(&["--surface", "editor_dev"], closed_port(), &[]).tools();
+    project_tools.sort_unstable();
+    dev_tools.sort_unstable();
+    let added: Vec<&str> = dev_tools.iter().map(String::as_str).filter(|name| !project_tools.iter().any(|p| p == name)).collect();
+    assert!(!added.is_empty(), "the editor development agent is served tools the project surface lacks");
+    assert_eq!(added, editor_tools_in(&dev_tools), "what the `editor_dev` surface adds to the project surface is exactly its `editor_*` tools");
+    assert!(project_tools.iter().all(|name| dev_tools.contains(name)), "and every tool the project surface has besides");
+    let mut documented: Vec<&str> = dark_factory_mcp::docs::TOOLS.iter().map(|tool| tool.name).collect();
+    documented.sort_unstable();
+    assert_eq!(dev_tools.iter().map(String::as_str).collect::<Vec<_>>(), documented, "the `editor_dev` surface serves every tool the reference documents");
 }
 
 /// **Any other surface exits 2 and names the two there are.**
@@ -141,39 +155,65 @@ fn a_surface_that_is_not_one_exits_two_naming_the_two() {
     assert!(said.contains("everything") && said.contains("`project`") && said.contains("`editor_dev`"), "it names the word and the two surfaces: {said}");
 }
 
+/// **The fake editor's answer to one call**: the request is read whole (head and `Content-Length` bytes), then a JSON-RPC "method not
+/// found" is written, as an editor built without development mode does. Returns the method asked.
+fn answer_method_not_found(mut stream: TcpStream) -> String {
+    // The accepted socket is blocking on Linux and non-blocking on the BSDs, where it inherits the listener's mode.
+    stream.set_nonblocking(false).expect("a blocking socket");
+    let mut head = Vec::new();
+    let mut byte = [0_u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).expect("the request's head");
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8_lossy(&head).to_lowercase();
+    let length: usize = head
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length:").map(|n| n.trim().parse().expect("a length")))
+        .expect("the request has a body");
+    let mut body = vec![0_u8; length];
+    stream.read_exact(&mut body).expect("the request's body");
+    let asked: Value = serde_json::from_slice(&body).expect("a JSON-RPC request");
+    let answer = json!({"jsonrpc": "2.0", "id": asked["id"], "error": {"code": -32601, "message": format!("Method `{}` not found", asked["method"].as_str().unwrap_or_default())}}).to_string();
+    write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len()).expect("the answer");
+    asked["method"].as_str().unwrap_or_default().to_owned()
+}
+
+/// How often the fake editor looks for a call while it waits for the test to finish.
+const FAKE_EDITOR_POLL: Duration = Duration::from_millis(5);
+
 /// **An editor built without development mode answers an `editor/*` command with "method not found", and the server says how to build
 /// one that has it** — not that the editor is down, and not that the command is a typo.
+///
+/// **The fake editor serves every call until the test is done**, not the first: after the handshake the server greets the editor
+/// (`blueprint/agent_hello`) on a connection of its own, and which of the two connections arrives first is a race. A fake that served
+/// one call and dropped its listener answered the greeting, left `editor/inspect` to a closed port, and the call came back as a reset.
 #[test]
 fn an_editor_without_development_mode_is_told_how_to_build_one() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a fake editor's port");
     let port = listener.local_addr().expect("its address").port();
+    listener.set_nonblocking(true).expect("a polling listener");
+    let done = Arc::new(AtomicBool::new(false));
+    let fake_done = Arc::clone(&done);
     let fake = std::thread::spawn(move || {
-        // One call is enough: the tool asks `editor/inspect` once and gets a refusal, so it does not poll.
-        let (mut stream, _) = listener.accept().expect("the server calls the editor");
-        let mut head = Vec::new();
-        let mut byte = [0_u8; 1];
-        while !head.ends_with(b"\r\n\r\n") {
-            stream.read_exact(&mut byte).expect("the request's head");
-            head.push(byte[0]);
+        let mut asked = Vec::new();
+        while !fake_done.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((stream, _)) => asked.push(answer_method_not_found(stream)),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(FAKE_EDITOR_POLL),
+                Err(e) => panic!("the fake editor's accept: {e}"),
+            }
         }
-        let head = String::from_utf8_lossy(&head).to_lowercase();
-        let length: usize = head
-            .lines()
-            .find_map(|line| line.strip_prefix("content-length:").map(|n| n.trim().parse().expect("a length")))
-            .expect("the request has a body");
-        let mut body = vec![0_u8; length];
-        stream.read_exact(&mut body).expect("the request's body");
-        let asked: Value = serde_json::from_slice(&body).expect("a JSON-RPC request");
-        let answer = json!({"jsonrpc": "2.0", "id": asked["id"], "error": {"code": -32601, "message": format!("Method `{}` not found", asked["method"].as_str().unwrap_or_default())}}).to_string();
-        write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len()).expect("the answer");
-        asked["method"].as_str().unwrap_or_default().to_owned()
+        asked
     });
     let mut server = Server::start(&["--surface", "editor_dev"], port, &[]);
     let answered = server.request("tools/call", json!({"name": "editor_inspect", "arguments": {}}));
+    done.store(true, Ordering::Release);
+    let asked = fake.join().expect("the fake editor");
     let said = answered.to_string();
     assert!(
         said.contains("this editor was built without development mode: build it with cargo build -p bevy_dark_factory --features editor_dev"),
         "the server says how to build the editor with development mode: {said}"
     );
-    assert_eq!(fake.join().expect("the fake editor"), "editor/inspect", "the server asked for the editor's own command");
+    assert!(asked.iter().any(|method| method == "editor/inspect"), "the server asked for the editor's own command: {asked:?}");
 }

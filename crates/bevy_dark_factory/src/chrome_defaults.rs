@@ -352,6 +352,15 @@ pub fn read_the_defaults(
     }
 }
 
+/// **Whether the defaults file `path` would read as `text`**: `None` for a path that is no defaults file, and otherwise `Ok` or the
+/// refusal with its line. The check `editor/patch` makes before it writes.
+pub fn check(path: &str, text: &str) -> Option<Result<(), DefaultsRefusal>> {
+    if path == SETTINGS_FILE {
+        return Some(read_settings(path, text).map(drop));
+    }
+    path.strip_prefix(LAYOUT_DIR).is_some_and(|rest| rest.starts_with('/')).then(|| read_layout(path, text).map(drop))
+}
+
 enum Read {
     Settings(Box<EditorSettings>),
     Layout(DockLayout),

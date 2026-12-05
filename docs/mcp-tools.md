@@ -93,7 +93,7 @@ The server speaks the Model Context Protocol over **stdio**, and reaches the run
 
 **Three tools that are not part of a task.** `blueprint_open_project` opens a project folder in the running editor, from any screen including the Projects home, and is the first call when they name a project rather than a map. `blueprint_jobs_stop` asks a background job such as the palette's thumbnail bake to stop, and `blueprint_self_test` is Dark Factory's power-on self test, run once when its own terminal starts you: it reads the state, counts the operations, takes one picture and returns them.
 
-**Tools for the editor's own interface, not the project, present only on the `editor_dev` surface.** `editor_inspect` names, for a point of `blueprint_capture_still`'s picture or a `ref` from `editor_tree`, the style sheet rules that made the editor's interface look the way it does there, each with its file and line, and which view file and line, which word and which route drew it (`candidates` lists every place an edit could go): the editor reads those files live in a development build, so an edit to the named line is drawn at once. `editor_tree` reads the interface as a bounded tree of named nodes (`view`, `ref` or `at` scopes it, `find` looks for a node by text, word, class, widget or file) and says what a cut left out. `editor_relaunch` is only the editor development agent's: after `cargo build -p bevy_dark_factory --features bevy_dark_factory/editor_dev` it relaunches the editor on the new build and restores your session there; any other agent is refused. An editor built without development mode answers neither.
+**Tools for the editor's own interface, not the project, present only on the `editor_dev` surface.** `editor_inspect` names, for a point of `blueprint_capture_still`'s picture or a `ref` from `editor_tree`, the style sheet rules that made the editor's interface look the way it does there, each with its file and line, and which view file and line, which word and which route drew it (`candidates` lists every place an edit could go): the editor reads those files live in a development build, so an edit to the named line is drawn at once. `editor_tree` reads the interface as a bounded tree of named nodes (`view`, `ref` or `at` scopes it, `find` looks for a node by text, word, class, widget or file) and says what a cut left out. `editor_relaunch` is only the editor development agent's: after `cargo build -p bevy_dark_factory --features bevy_dark_factory/editor_dev` it relaunches the editor on the new build and restores your session there; any other agent is refused. `editor_patch` changes those files for you and says what the editor made of the change: each edit is one `op` at a path (`root.children[2].class`, `words.title`, and `rules['.chrome-chip'].fill` for a key with a dot), the whole new text is read by its file kind's own reader before a byte is written, and a refusal writes nothing and names the next call (`kind`, `path`, `line`, `candidates`, `next`); `changes` writes several files all or none. `editor_undo` puts a patch back unless the value it wrote has moved, and `editor_state` lists each file's verdict, whether a newer build is waiting, and the names a view may use (`list`: widgets, verbs, sources, marks, words). An editor built without development mode answers neither.
 
 **A bug you cannot fix is filed, not described.** `editor_report_file_issue` (the `editor_dev` surface) takes the capture you already made and files it as a GitHub issue on the project's repository, with the still, the operations and the facts attached: say the title and what you saw, and it returns the issue's URL. Use it when a defect is in the editor rather than in what you were asked to build — a hand-back sentence about a bug nobody files is a bug nobody fixes.
 
@@ -268,9 +268,49 @@ The editor's own interface as a bounded tree of named nodes. By default one line
 | `destructiveHint` | false |
 | `idempotentHint` | true |
 
+### `editor_patch`
+
+Change the editor's own chrome files (style sheets in src/style, views in src/views, words in src/words, defaults in src/defaults, relative to crates/bevy_dark_factory/) and see the editor change about a second later. Each edit is `op` at `at`: set (one scalar, keeping its kind), replace (one value of any shape), add_item, remove_item, add_entry, set_entry, remove_entry, or create (a new file under src/views/ or src/words/ only). `at` is the walk's path as editor_inspect and editor_tree name it (`root.children[2].class`, `words.title`); a key with a `.` is bracket-quoted (`rules['.chrome-chip'].fill`); `#<id>.<field>` is the view node with that id, which an earlier add_item cannot shift. `expect` {id, widget} refuses the edit when the node at `at` is another. Before a byte is written the whole new text is read by its file kind's own reader and checks: a refusal answers {verdict: refused, written: false, kind, file, path, line, reason, candidates (at most 5 nearest valid names), file_sha256, next}, and `next` says the call to make; kind is one of parse, unknown_widget, unknown_prop, unknown_source, unknown_verb, unknown_word, literal_text, class_scope, path_not_found, stale_expect, binary_file, compiled_source, needs_rust (a source, verb or widget that only Rust can add: add it in the area's plugin, build with --features bevy_dark_factory/editor_dev, run editor_relaunch, send the edit again). `changes` [{file, edits}] writes several files all or none with one patch_id (a new label needs a words file and a view file); a byte-equal edit answers unchanged; dry_run answers the verdict without writing. The answer is {patch_id, verdict: applied|unchanged|pending|refused, file, line, files [{file, revision, outcome}], diff, drawn}: `applied` is the reader's verdict of the revision written, and `pending` means no reader had decided it within 2 s (read editor_state). Undo with editor_undo. Refused with `development mode reads no checkout` when the editor has no source checkout.
+
+| annotation | value |
+|---|---|
+| `readOnlyHint` | false |
+| `destructiveHint` | false |
+| `idempotentHint` | false |
+
+### `editor_undo`
+
+Put the files of an editor_patch back as they were before it (the newest patch, or `patch_id`). Refused, saying which path, when the value the patch wrote is no longer the value at that path (someone edited it since: the guard is the value, not the whole file), or when `if_revision` is not the file's revision. The journal is a file, so an undo survives editor_relaunch. A file a patch created is removed by hand, not by undo. Answers {restored: file, files, undone, verdict} with the readers' verdict of the restored revision.
+
+| annotation | value |
+|---|---|
+| `readOnlyHint` | false |
+| `destructiveHint` | false |
+| `idempotentHint` | false |
+
+### `editor_state`
+
+What the editor made of each chrome file it reads: {source (`checkout` or `compiled`), digest, files [{path, revision, current_revision, outcome (applied|unchanged|refused), reason?, line?, at_ms}], relaunch {binary_newer, binary_age_s}, open_report?}. A refused file keeps its last good content in use, and the line is where its reader stopped. With `list` (widgets, verbs, sources, marks or words) the registry's names with the argument names of a widget and the placeholders of a word, for one `area` when given: the names a view or an editor_patch may use. A read.
+
+| annotation | value |
+|---|---|
+| `readOnlyHint` | true |
+| `destructiveHint` | false |
+| `idempotentHint` | true |
+
 ### `editor_relaunch`
 
 Relaunch the editor on the build you just made. Call only after `cargo build -p bevy_dark_factory --features bevy_dark_factory/editor_dev` succeeded. Your process is killed and this session is restored in the new editor, where you continue by verifying with blueprint_capture_still. Refused, saying why, when there is no new build (`no new build: ...`), when this session has not been recorded yet, or from any agent but the editor's own development agent.
+
+| annotation | value |
+|---|---|
+| `readOnlyHint` | false |
+| `destructiveHint` | false |
+| `idempotentHint` | false |
+
+### `editor_report_close`
+
+Close a report the person filed about Dark Factory, once they have looked at your fix: id is the report's stem (the id in the message that handed it over) and verdict is fixed or not_fixed, what the person said. Adds the verdict to the report's clock and answers the clock: the marks (reported, delivered, first_write, applied, relaunched, proof, verdict) and wait_s, work_s, look_s and apply_ms. Refused, saying why, for a report that was not handed to an agent or already has its verdict, and from any agent but the editor's own development agent.
 
 | annotation | value |
 |---|---|
@@ -340,7 +380,7 @@ The fastest way to check how your work looks: one still and up to eight question
 
 ### `editor_reports`
 
-The reports the person filed about Dark Factory itself, newest first: each one's name, when it was taken, which screen and which project were up, the window's shape, each thing that was pointed at (a node of the interface with its chain of roles and text, and, in `chrome`, what drew it when a view did: the view, path, file and line, the classes and style sheet rules with their lines, the word and the route an edit takes, with the SHA-256 and revision of the view file in use; a dragged area, the whole screen, or a point in the map with its cell and the piece there), the relation between every two of them worked out from their rectangles (contains, overlaps, touches or apart, the overlap in square pixels, and which is drawn in front), the note the person typed, and the editor's log tail. Each entry names its whole picture and the same picture with every pick outlined and every overlap washed, and the newest picture comes back as an image. It reads files the editor wrote, so it needs no editor running and changes nothing. Returns how many reports there are, how many are shown, and each .json file in the folder that is not a report or has no picture, with the reason. With id (a report's stem, the id in the message that handed it over) the answer is that one report whether or not it is among the newest, and its picture comes back as the image; an id the folder does not hold is refused.
+The reports the person filed about Dark Factory itself, newest first: each one's name, when it was taken, which screen and which project were up, the window's shape, each thing that was pointed at (a node of the interface with its chain of roles and text, and, in `chrome`, what drew it when a view did: the view, path, file and line, the classes and style sheet rules with their lines, the word and the route an edit takes, with the SHA-256 and revision of the view file in use; a dragged area, the whole screen, or a point in the map with its cell and the piece there), the relation between every two of them worked out from their rectangles (contains, overlaps, touches or apart, the overlap in square pixels, and which is drawn in front), the note the person typed, and the editor's log tail. Each entry names its whole picture and the same picture with every pick outlined and every overlap washed, and the newest picture comes back as an image. It reads files the editor wrote, so it needs no editor running and changes nothing. Returns how many reports there are, how many are shown, and each .json file in the folder that is not a report or has no picture, with the reason. With id (a report's stem, the id in the message that handed it over) the answer is that one report whether or not it is among the newest, and its picture comes back as the image; an id the folder does not hold is refused. A report the editor timed carries its clock: the marks (reported, delivered, first_write, applied, relaunched, proof, verdict) and wait_s, work_s, look_s and apply_ms.
 
 | annotation | value |
 |---|---|

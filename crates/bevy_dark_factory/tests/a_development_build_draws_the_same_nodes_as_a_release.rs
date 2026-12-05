@@ -1,8 +1,13 @@
-//! **An unedited checkout draws what a release draws** (HC-04, #771; `docs/design/hot-chrome.md` C2): development mode changes
-//! where the chrome is read from, never what it says, so the node tree a development build lays out for the checkout it was
-//! built from equals a release's, node for node.
+//! **An unedited checkout draws what a release draws** (HC-04, #771; `docs/design/hot-chrome.md` C2): the node tree a development
+//! build lays out for the checkout it was built from equals a release's, node for node.
+//!
+//! **Development mode changes where the chrome is read from, never what it says; the one thing it adds is the row of a command that
+//! exists only in development mode (HC-06, #773).** The View menu lists `commands::all_in(development)`, so a development build's
+//! carries the row for `view.inspect_style` and a release's does not. Those rows (each with its children) are skipped when the tree
+//! is walked; every other node is compared, and the counts must still be equal.
 
 use bevy::prelude::*;
+use bevy_dark_factory::{commands, menu_bar::MenuCommand};
 
 use crate::fixtures;
 use crate::settle_support;
@@ -11,9 +16,15 @@ use crate::settle_support;
 const BLINKING: [&str; 1] = ["terminal caret"];
 
 /// One line per node, depth-first from each root: its style, its text and its laid-out size, with no entity ids.
+///
+/// **A menu row of a command that exists only in development mode is left out, with its children** (`commands::is_dev_only`): the row
+/// carries its command ([`MenuCommand`]), so it is found by that and not by a count.
 fn tree(app: &mut App) -> Vec<String> {
     fn walk(world: &World, entity: Entity, depth: usize, out: &mut Vec<String>) {
         let Some(node) = world.get::<Node>(entity) else { return };
+        if world.get::<MenuCommand>(entity).is_some_and(|row| commands::is_dev_only(commands::id_of(row.0))) {
+            return;
+        }
         let text = world.get::<Text>(entity).map(|t| t.0.clone());
         let size = world.get::<bevy::ui::ComputedNode>(entity).map(|c| (c.size() * c.inverse_scale_factor()).round());
         let name = world.get::<Name>(entity).map(|n| n.as_str().to_owned());

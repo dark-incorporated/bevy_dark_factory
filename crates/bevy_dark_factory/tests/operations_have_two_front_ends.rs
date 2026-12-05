@@ -204,11 +204,22 @@ fn every_mcp_tool_is_prefixed_and_unique() {
         "no MCP tool names were found in the server's source, so the rule is being enforced \
          against nothing"
     );
+    // **The tools only the `editor_dev` surface serves are the server's own answer** (`Surface::hidden`: what the default surface
+    // hides), not a list typed here, so a row that adds an editor tool breaks nothing. Each is `editor_`-prefixed; any other tool
+    // is `blueprint_`-prefixed. Not "any `editor_` name": a name the surface does not hide fails.
+    use dark_factory_mcp::{EDITOR_TOOL_PREFIX, Surface};
+    let editor_dev_only = Surface::Project.hidden(&names);
+    for name in &editor_dev_only {
+        assert!(
+            name.starts_with(EDITOR_TOOL_PREFIX),
+            "the default surface hides `{name}`, which is not prefixed with `{EDITOR_TOOL_PREFIX}`."
+        );
+    }
     for name in &names {
         assert!(
-            name.starts_with("blueprint_"),
-            "the MCP tool `{name}` is not prefixed with `blueprint_`, and the prefix is what keeps \
-             this server's namespace separate from every other the agent has connected to."
+            name.starts_with("blueprint_") || editor_dev_only.contains(name),
+            "the MCP tool `{name}` is not prefixed with `blueprint_` and is not one only the `editor_dev` surface serves {editor_dev_only:?}, \
+             and the prefix is what keeps this server's namespace separate from every other the agent has connected to."
         );
     }
     let mut sorted = names.clone();

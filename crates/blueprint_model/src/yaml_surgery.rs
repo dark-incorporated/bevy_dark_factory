@@ -55,7 +55,7 @@
 
 use crate::data_files::Bounds;
 use crate::problem::Problem;
-use crate::yaml::{self, Node, NodeKind, Style, Walk};
+use crate::yaml::{self, Node, NodeKind, Segment, Style, Walk};
 
 /// **A value an edit writes**, which is the shape's own kind and not a text: a caller says what it
 /// means, and the kind check is this module's.
@@ -365,9 +365,9 @@ fn dash_on_line(text: &str, byte: usize) -> Option<usize> {
 
 /// **The item path a `parent[i].key` path belongs to**: `placements[0]`.
 fn item_of_path(path: &str) -> Option<String> {
-    let key = path.rfind('.')?;
-    let parent = &path[..key];
-    parent.ends_with(']').then(|| parent.to_owned())
+    let steps = yaml::segments(path)?;
+    let [.., (_, Segment::Index(_)), (_, Segment::Key(_))] = steps.as_slice() else { return None };
+    yaml::parent_path(path).map(str::to_owned)
 }
 
 /// **The next entry of the item at `item_path`**, whose own lines start at or after `from`: the next
@@ -924,13 +924,7 @@ fn is_flow(text: &str, node: &Node) -> bool {
 
 /// Whether `path` is one level under `parent`: `parent[3]`, `parent.key`, and not `parent[3].at`.
 fn is_direct_child(path: &str, parent: &str) -> bool {
-    let Some(rest) = path.strip_prefix(parent) else { return false };
-    if rest.starts_with('[') {
-        let Some(close) = rest.find(']') else { return false };
-        return rest[1..close].chars().all(|c| c.is_ascii_digit()) && !rest[close + 1..].starts_with(['.', '[']);
-    }
-    let Some(key) = rest.strip_prefix('.') else { return false };
-    !key.is_empty() && !key.contains(['.', '[', ']'])
+    path.strip_prefix(parent).and_then(yaml::one_step).is_some()
 }
 
 /// The column a node's own key starts at, or the line's indentation when it has no key.
@@ -943,16 +937,12 @@ fn key_column(text: &str, node: &Node) -> usize {
 
 /// Whether `path` is one item of the sequence at `parent`.
 fn is_item_of(path: &str, parent: &str) -> bool {
-    let Some(rest) = path.strip_prefix(parent) else { return false };
-    let Some(index) = rest.strip_prefix('[') else { return false };
-    index.trim_end_matches(']').chars().all(|c| c.is_ascii_digit()) && index.ends_with(']') && !index.contains('.')
+    matches!(path.strip_prefix(parent).and_then(yaml::one_step), Some(Segment::Index(_)))
 }
 
 /// Whether `path` is one entry of the mapping at `parent`.
 fn is_entry_of(path: &str, parent: &str) -> bool {
-    let Some(rest) = path.strip_prefix(parent) else { return false };
-    let Some(key) = rest.strip_prefix('.') else { return false };
-    !key.is_empty() && !key.contains(['.', '[', ']'])
+    matches!(path.strip_prefix(parent).and_then(yaml::one_step), Some(Segment::Key(_)))
 }
 
 /// The file name a refusal carries: this module edits text a caller names, and the caller's own reader

@@ -33,5 +33,9 @@ impl Plugin for DevModePlugin {
         app.add_plugins(crate::dev_brp::DevBrpPlugin);
         // HC-13: a Cmd+D report reaches the open editor development agent without a typed command.
         app.add_plugins(crate::report_inbox::ReportInboxPlugin);
+        // HC-14: the report loop is timed from the report to the person's verdict.
+        app.add_plugins(crate::loop_clock::LoopClockPlugin);
+        // HC-15: a relaunch brings back the person's workspace, camera and selection.
+        app.add_plugins(crate::restore_view::RestoreViewPlugin);
     }
 }

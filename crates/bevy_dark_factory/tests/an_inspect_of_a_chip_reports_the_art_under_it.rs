@@ -135,6 +135,12 @@ fn staged(tag: &str) -> Option<(App, Entity)> {
     }
     let root = snow_room(tag);
     let mut app = harness::build_stepped_at(&root, "m", None, bevy_dark_factory::tiles::Mode::default(), Device::Real).unwrap_or_else(|e| panic!("{e}"));
+    // **Development mode, built by hand** (HC-06, #773): the art reader is part of the development tools, which `DevModePlugin`
+    // adds. The app is on a real device, so it is already finished and `add_plugins` refuses (which `DevToolsPlugin` does for
+    // its own two plugins); `DevModePlugin` is `DevMode`, `ChromeFollowPlugin` (built where the lever needs it) and
+    // `DevToolsPlugin`, whose part this file needs is `StyleInspectPlugin`, the art reader's home, so it is built here.
+    app.insert_resource(bevy_dark_factory::dev_mode::DevMode);
+    Plugin::build(&bevy_dark_factory::style_inspect::StyleInspectPlugin, &mut app);
     settle_support::until(&mut app, "the hill drawn", |app| {
         let world = app.world_mut();
         world.query::<&bevy_dark_factory::terrain_view::Surface>().iter(world).any(|s| *s == bevy_dark_factory::terrain_view::Surface::Volume)
@@ -366,9 +372,9 @@ fn a_chip_at_a_tenth_alpha_over_snow_flips_the_verdict() {
     let checkout = checkout(&root);
     app.insert_resource(bevy_dark_factory::settings::UserSettingsFile(checkout.join("settings.yaml")));
     // The copied sheet is read from the checkout, which only development mode does (HC-04, #771). `staged` is on a real
-    // device, so its app is already finished and `add_plugins` refuses; `DevModePlugin` is `DevMode` and `ChromeFollowPlugin`,
-    // so both are put in by hand.
-    app.insert_resource(bevy_dark_factory::dev_mode::DevMode);
+    // device, so its app is already finished and `add_plugins` refuses; `DevModePlugin` is `DevMode`, `ChromeFollowPlugin` and
+    // `DevToolsPlugin`, of which `staged` has put in `DevMode` and the tools (so the art can be read), so the chrome files are
+    // put in by hand here.
     Plugin::build(&bevy_dark_factory::chrome_files::ChromeFollowPlugin, &mut app);
     settle_support::until(&mut app, "the chip's plate thinned", |app| app.world().get::<BackgroundColor>(chip).is_some_and(|plate| srgb(plate.0)[3] < THIN_PLATE_ALPHA_MAX));
 

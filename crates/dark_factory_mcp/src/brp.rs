@@ -15,8 +15,23 @@ use serde_json::{Value, json};
 pub const INSPECT_COMMAND: &str = "editor/inspect";
 /// **The editor's interface tree command**, which only a development-mode editor registers (HC-10, #777).
 pub const TREE_COMMAND: &str = "editor/tree";
+/// **The editor's checked patch command**, which only a development-mode editor registers (HC-11, #778).
+pub const PATCH_COMMAND: &str = "editor/patch";
+/// **The editor's undo command** (HC-11, #778).
+pub const UNDO_COMMAND: &str = "editor/undo";
+/// **The editor's state command** (HC-11, #778): each chrome file's verdict, and the registry's names.
+pub const STATE_COMMAND: &str = "editor/state";
+/// **How long `editor_patch` waits for the readers' verdict of the revision it wrote**, milliseconds. A BRP handler is one system run and
+/// cannot wait for the frame that reads the file, so the tool polls `editor/state` for it (the precedent is `editor_inspect`'s art poll).
+pub const PATCH_POLL_BUDGET_MS: u64 = 2000;
+/// **How long the tool waits between two looks at `editor/state`**, milliseconds.
+pub const PATCH_POLL_MS: u64 = 50;
 /// **The editor's relaunch command**, which only a development-mode editor registers.
 pub const RELAUNCH_COMMAND: &str = "editor/relaunch";
+/// **The clock-mark command** (HC-14, #781): a still or a snip was taken for the open report.
+pub const CLOCK_MARK_COMMAND: &str = "editor/clock_mark";
+/// **The close command** (HC-14, #781): the person's verdict on a report.
+pub const REPORT_CLOSE_COMMAND: &str = "editor/report_close";
 /// **The prefix of every BRP command that exists only in a development-mode editor.**
 pub const DEV_COMMAND_PREFIX: &str = "editor/";
 /// **What an `editor/*` command that the editor does not know means**: the editor is up, so this is not a typo and not a missing
@@ -48,6 +63,9 @@ const MUTATING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60)
 /// **The methods that do work**, so they get [`MUTATING_TIMEOUT`]. Everything else is a read.
 const MUTATING_METHODS: &[&str] = &[
     "blueprint/operation_apply",
+    // **A patch reads every file it touches with its own reader before it writes** (HC-11, #778): work, not a read.
+    "editor/patch",
+    "editor/undo",
     "blueprint/operation_undo",
     "blueprint/capture_sequence_start",
     // **The project guard runs before every mutation, so it is on the mutation's clock.** It is a
