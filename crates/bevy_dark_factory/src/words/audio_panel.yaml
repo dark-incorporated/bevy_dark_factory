@@ -1,0 +1,11 @@
+version: 1
+words:
+  audition: "Audition cue"
+  nothing_played: "nothing has played yet"
+  auditioning: "auditioning `{cue}`"
+  needs_stores: "Audition needs the sound crate's stores and the asset server, and this editor has not built them"
+  no_cue: "no cue is selected to audition"
+  has_no_sound: "`{cue}` has no sound: {keys}. Put {them} at {paths} in the project's `assets/audio/` folder"
+  it: "it"
+  them: "them"
+  bad_file: "family/bevy_siren.yaml: {problem}"

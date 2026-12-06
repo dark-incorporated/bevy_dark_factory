@@ -1,0 +1,31 @@
+version: 1
+requires: [bevy_elements]
+# The settings of each family crate the project lists (UI-57, #243; UX-18, #746; HC-31, #798), one block a crate at the foot of the Map door's
+# INSPECTOR: a heading, and under it either gooey's reflected inspector over each of the crate's settings resources (a crate this build holds the
+# types of) or the crate's settings file as its own text (a crate it holds none of, or one whose type refused the file). The blocks and what each holds
+# are the source `family_panel_state`; a block is kept by its crate and how it is drawn, so a crate whose file stops reading is drawn the other way.
+root:
+  widget: column
+  id: blocks
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  for: family_panel_state.blocks
+  key: item.key
+  children:
+    - widget: column
+      id: block
+      class: chrome-gap-tight
+      mark_bind: {family_panel_block: item.block}
+      props: {gap: 0.0}
+      children:
+        - {widget: chrome_typed, id: heading, props: {ink: label, role: heading}, text: !Bind item.heading}
+        - widget: column
+          id: inspectors
+          class: chrome-gap-tight
+          when: item.fields
+          props: {gap: 0.0}
+          for: item.inspectors
+          key: item.key
+          children:
+            - {widget: column, id: inspector, mark_bind: {family_panel_inspector: item.inspector}, props: {gap: 0.0}}
+        - {widget: label, id: file, when: item.plain, mark_bind: {family_panel_file: item.file}, text: !Bind item.text}

@@ -1,0 +1,7 @@
+version: 1
+words:
+  inspector: "INSPECTOR"
+  water: "WATER"
+  forest: "FOREST"
+  lights: "LIGHTS"
+  audio: "AUDIO"

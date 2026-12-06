@@ -1,0 +1,23 @@
+version: 1
+# The Game UI preview panel (UI-03, #211; HC-31, #798): View > Game UI preview puts it into the Map door's INSPECTOR, mounted on a node that carries the
+# project's skin as a `SkinScope` (`ui_skin::ProjectSkinScope`), so the widgets below it are drawn from the game's skin while the rest of the window keeps the
+# editor's own. The frame (the heading and the line that says whose palette this is) is the editor's; the sample screen is what a game's screen is made of,
+# on gooey's own widgets, each taking its colour from the skin it stands under.
+root:
+  widget: column
+  id: panel
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  children:
+    - {widget: chrome_typed, id: heading, props: {ink: label, role: heading}, text: !Word heading}
+    - {widget: chrome_typed, id: note, mark: [game_ui_preview_note], props: {ink: label, role: hint}, text: !Bind game_ui_preview_state.note}
+    # A gooey panel: its padding, gap, frame and radius are the skin's (the raw node's own 12 px and 3 px were overwritten by the skin's panel).
+    - widget: panel
+      id: sample
+      children:
+        - {widget: heading, id: sample_heading, text: !Word sample_heading}
+        - {widget: label, id: sample_words, text: !Word sample_words}
+        - {widget: primary_button, id: sample_primary, mark: [game_ui_preview_primary], text: !Word sample_primary}
+        - {widget: button, id: sample_plain, mark: [game_ui_preview_plain], text: !Word sample_plain}
+        - {widget: toggle, id: sample_toggle, mark: [game_ui_preview_toggle], props: {on: true}, text: !Word sample_toggle}
+        - {widget: meter, id: sample_meter, props: {value: 0.6, max: 1.0}}

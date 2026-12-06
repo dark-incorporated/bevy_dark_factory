@@ -1,0 +1,10 @@
+version: 1
+words:
+  heading: "GAME UI PREVIEW"
+  note_shipped: "Drawn from this project's family/bevy_gooey.yaml. The editor's own panels keep their palette."
+  note_editors: "This project ships no family/bevy_gooey.yaml, so this is the editor's own palette. Edit a game skin's accent and the buttons here follow it."
+  sample_heading: "A game's own screen"
+  sample_words: "Words a player reads, in the game's own ink."
+  sample_primary: "Play"
+  sample_plain: "Settings"
+  sample_toggle: "Sound"

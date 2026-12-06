@@ -993,4 +993,5 @@ mod the_settings_view_reloads_live;
 mod the_settings_words_are_the_catalogue;
 mod the_tiles_strip_and_rows_reload_live;
 mod the_tiles_view_reloads_live;
+mod the_world_view_reloads_live;
 mod without_development_mode_the_editor_reads_only_compiled_chrome;

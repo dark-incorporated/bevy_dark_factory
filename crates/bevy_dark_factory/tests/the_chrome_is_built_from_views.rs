@@ -29,8 +29,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("anim_watch.rs", 1),
     // HC-36
     ("app_verbs.rs", 10),
-    // HC-31
-    ("audio_panel.rs", 3),
     // HC-36
     ("audit_view.rs", 11),
     // HC-28
@@ -68,12 +66,8 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("dock_float.rs", 5),
     // HC-36
     ("empty_state.rs", 4),
-    // HC-31
-    ("environment.rs", 7),
     // HC-36
     ("family_host.rs", 2),
-    // HC-31
-    ("family_panel.rs", 3),
     // HC-33
     ("file_outline.rs", 2),
     // HC-33
@@ -85,8 +79,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("files_panel.rs", 18),
     // HC-28
     ("follow.rs", 9),
-    // HC-31
-    ("game_ui_preview.rs", 10),
     // HC-34
     ("game_view.rs", 16),
     // HC-36
@@ -181,10 +173,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("view_lease.rs", 1),
     // HC-36
     ("words.rs", 2),
-    // HC-31
-    ("workspace_panels.rs", 9),
-    // HC-31
-    ("world_lists.rs", 3),
 ];
 
 #[test]

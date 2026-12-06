@@ -56,10 +56,28 @@ pub const COMMAND_VERB_PREFIX: &str = "command_";
 /// **The props that carry words.** A string in one of them is a literal text, which a view does not hold.
 pub const TEXT_PROPS: [&str; 3] = ["options", "name", "value"];
 
-/// **The feature tags this build has**, for a view's `requires`: the host does not check a view that needs a tag the build lacks.
-/// The behaviour is built fully at HC-31; until then a tag is on only where a Cargo feature says so.
+/// **The feature tags this build has**, for a view's `requires`: the host does not read, check or spawn a view that needs a tag the build
+/// lacks (`docs/design/hot-chrome.md` C3, HC-31, #798). A tag is the name of a Cargo feature of this crate, so a family-only panel
+/// (`environment.yaml`, `audio_panel.yaml`, `family_panel.yaml`) is a view of the builds that have its crate and nothing at all of the
+/// others, and never a refusal of a source or a verb that build does not register. A tag that names no feature of this crate is off:
+/// an unknown tag is a view nobody can draw, not one that is drawn anywhere.
 fn tag_is_on(tag: &str) -> bool {
-    tag == "debugger" && cfg!(feature = "debugger")
+    /// Each tag with whether this build has the feature it names.
+    const TAGS: [(&str, bool); 12] = [
+        ("debugger", cfg!(feature = "debugger")),
+        ("bevy_carnage", cfg!(feature = "bevy_carnage")),
+        ("bevy_elements", cfg!(feature = "bevy_elements")),
+        ("bevy_flora", cfg!(feature = "bevy_flora")),
+        ("bevy_light_grid", cfg!(feature = "bevy_light_grid")),
+        ("bevy_lights", cfg!(feature = "bevy_lights")),
+        ("bevy_orca", cfg!(feature = "bevy_orca")),
+        ("bevy_siren", cfg!(feature = "bevy_siren")),
+        ("bevy_society", cfg!(feature = "bevy_society")),
+        ("bevy_speech_bubbles", cfg!(feature = "bevy_speech_bubbles")),
+        ("bevy_stigmergy", cfg!(feature = "bevy_stigmergy")),
+        ("isomesh", cfg!(feature = "isomesh")),
+    ];
+    TAGS.iter().any(|(name, on)| *name == tag && *on)
 }
 
 /// **A view file that did not read, or did not pass a check.**

@@ -1,0 +1,46 @@
+version: 1
+requires: [bevy_elements]
+# The ENVIRONMENT section of the World workspace (#98; HC-31, #798): the clock scrubber, the forced weather, the season and the climate, four rows of
+# buttons. A press runs the verb `environment_act` with the button's action (`environment::EnvAction`, by its serde name): the clock buttons hold the
+# preview's clock and write no file, the weather, season and climate buttons are `family_set`, one undo step each.
+root:
+  widget: column
+  id: section
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  children:
+    - {widget: chrome_section, id: heading, text: !Word heading}
+    - widget: chrome_wrapping_row
+      id: hours
+      props: {gap: tight, align: stretch}
+      children:
+        - {widget: button, id: hour_6, text: !Word hour_6, on_press: {verb: environment_act, with: {action: {Scrub: 6.0}}}}
+        - {widget: button, id: hour_12, text: !Word hour_12, on_press: {verb: environment_act, with: {action: {Scrub: 12.0}}}}
+        - {widget: button, id: hour_18, text: !Word hour_18, on_press: {verb: environment_act, with: {action: {Scrub: 18.5}}}}
+        - {widget: button, id: hour_23, text: !Word hour_23, on_press: {verb: environment_act, with: {action: {Scrub: 23.0}}}}
+        - {widget: button, id: run, text: !Word run, on_press: {verb: environment_act, with: {action: ReleaseClock}}}
+    - widget: chrome_wrapping_row
+      id: weather
+      props: {gap: tight, align: stretch}
+      children:
+        - {widget: button, id: clear, text: !Word weather_clear, on_press: {verb: environment_act, with: {action: {Force: Clear}}}}
+        - {widget: button, id: fog, text: !Word weather_fog, on_press: {verb: environment_act, with: {action: {Force: Fog}}}}
+        - {widget: button, id: rain, text: !Word weather_rain, on_press: {verb: environment_act, with: {action: {Force: Rain}}}}
+        - {widget: button, id: release, text: !Word release, on_press: {verb: environment_act, with: {action: ReleaseWeather}}}
+    - widget: chrome_wrapping_row
+      id: seasons
+      props: {gap: tight, align: stretch}
+      children:
+        - {widget: button, id: spring, text: !Word season_spring, on_press: {verb: environment_act, with: {action: {Month: 3}}}}
+        - {widget: button, id: summer, text: !Word season_summer, on_press: {verb: environment_act, with: {action: {Month: 6}}}}
+        - {widget: button, id: autumn, text: !Word season_autumn, on_press: {verb: environment_act, with: {action: {Month: 9}}}}
+        - {widget: button, id: winter, text: !Word season_winter, on_press: {verb: environment_act, with: {action: {Month: 12}}}}
+    - widget: chrome_wrapping_row
+      id: climates
+      props: {gap: tight, align: stretch}
+      children:
+        - {widget: button, id: temperate, text: !Word climate_temperate, on_press: {verb: environment_act, with: {action: {Climate: Temperate}}}}
+        - {widget: button, id: alpine, text: !Word climate_alpine, on_press: {verb: environment_act, with: {action: {Climate: Alpine}}}}
+        - {widget: button, id: desert, text: !Word climate_desert, on_press: {verb: environment_act, with: {action: {Climate: Desert}}}}
+        - {widget: button, id: tropical, text: !Word climate_tropical, on_press: {verb: environment_act, with: {action: {Climate: Tropical}}}}
+        - {widget: button, id: tundra, text: !Word climate_tundra, on_press: {verb: environment_act, with: {action: {Climate: Tundra}}}}

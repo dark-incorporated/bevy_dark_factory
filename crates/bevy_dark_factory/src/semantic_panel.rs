@@ -715,11 +715,12 @@ fn on_row_audition(
     mut panel: ResMut<SemanticPanel>,
     mut plays: MessageWriter<bevy_siren::Play>,
     mut stores: Stores,
+    words: Res<crate::words::Words>,
     mut state: ResMut<EditorState>,
 ) {
     let Ok(RowAuditionButton(asset, bus)) = buttons.get(activate.entity) else { return };
     let asset = *asset;
-    let asked = audition(&panel, asset, bus, &mut plays, &mut stores, &mut state);
+    let asked = audition(&panel, asset, bus, &mut plays, &mut stores, &words, &mut state);
     panel.auditions.insert(asset, asked);
 }
 
@@ -729,6 +730,7 @@ fn audition(
     bus: &str,
     plays: &mut MessageWriter<bevy_siren::Play>,
     stores: &mut Stores,
+    words: &crate::words::Words,
     state: &mut EditorState,
 ) -> Asked {
     let Stores { sounds: Some(sounds), table: Some(table), server: Some(server) } = stores else {
@@ -751,7 +753,7 @@ fn audition(
     let bus = cue.bus_name().to_owned();
     table.insert(cue);
     sounds.load_table(server, table, AUDIO_DIR);
-    crate::audio_panel::start_audition(&cue_name, sounds, table, server, plays, state);
+    crate::audio_panel::start_audition(&cue_name, sounds, table, server, plays, words, state);
     Asked::Started { cue: cue_name, bus }
 }
 

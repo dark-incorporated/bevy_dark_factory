@@ -1,0 +1,50 @@
+version: 1
+requires: [bevy_siren]
+# The AUDIO section of the Sound workspace (S-01; HC-31, #798): the heading, **Audition**, then the three lists the module note says it draws (#557) --
+# one row per bus from the crate's mix, every cue with the selected one marked, and the tail of the crate's log. The cue column is `world_lists`' own
+# list (#392, #600), not a column of this panel: its source `common_cues` names the cues from the project's file in both builds and marks the one
+# `world_lists::SelectedCue` holds, the same value Audition reads.
+root:
+  widget: column
+  id: section
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  children:
+    - {widget: chrome_section, id: heading, text: !Word workspace_panels.audio}
+    - {widget: button, id: audition, mark: [audio_panel_audition_button], text: !Word audition, on_press: {verb: audio_panel_audition}}
+    - widget: column
+      id: buses
+      class: chrome-gap-tight
+      mark: [audio_panel_bus_list]
+      props: {gap: 0.0}
+      for: audio_panel_buses.rows
+      key: item.n
+      children:
+        - {widget: chrome_typed, id: bus_row, mark: [agent_wraps_anywhere], props: {ink: text, role: body}, text: !Bind item.text}
+    - widget: column
+      id: cues
+      class: chrome-gap-tight
+      mark: [world_lists_cues]
+      props: {gap: 0.0}
+      for: common_cues.rows
+      key: item.n
+      children:
+        - {widget: chrome_typed, id: cue_row, mark: [agent_wraps_anywhere], props: {ink: text, role: body}, text: !Bind item.text}
+    - widget: column
+      id: cue_uses
+      class: chrome-gap-tight
+      mark: [world_lists_cue_uses]
+      props: {gap: 0.0}
+      for: common_cue_uses.rows
+      key: item.n
+      children:
+        - {widget: chrome_typed, id: use_row, mark: [agent_wraps_anywhere], props: {ink: text, role: body}, text: !Bind item.text}
+    - widget: column
+      id: log
+      class: chrome-gap-tight
+      mark: [audio_panel_log_tail]
+      props: {gap: 0.0}
+      for: audio_panel_log.rows
+      key: item.n
+      children:
+        - {widget: chrome_typed, id: log_row, mark: [agent_wraps_anywhere], props: {ink: text, role: body}, text: !Bind item.text}
