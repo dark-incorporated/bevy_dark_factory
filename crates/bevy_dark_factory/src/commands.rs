@@ -160,6 +160,11 @@ pub fn title_in<'a>(words: &'a Words, command: &Command) -> &'a str {
     TITLE_WORDS.get(command.id).map_or(command.title, |word| words.text(*word))
 }
 
+/// **Every command's title as `words` says it now**, by command id: what a bar that draws a row or a tooltip for many commands at once reads in one pass ([`title_in`] for one).
+pub fn titles_in(words: &Words) -> HashMap<&'static str, String> {
+    TITLE_WORDS.iter().map(|(id, word)| (*id, words.text(*word).to_owned())).collect()
+}
+
 /// **The id and the compiled title of every action.**
 ///
 /// Titles are verb-first sentence case and say what the key does in this action's own words, not the group's shared caption:

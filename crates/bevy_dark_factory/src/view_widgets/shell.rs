@@ -30,8 +30,8 @@ use crate::keys::Live;
 use bevy_gooey::view::NoProps;
 use crate::icons;
 use crate::one_line::OneLineMount;
-use crate::toolbar::{LABELLED_BUTTON, PLACE_ICON, ToolModes, Toolbar, ToolbarAtlas, ToolbarCommand, shown, tools};
-use crate::menu_bar::{self, ActivityBarItem, DrawnWith, EditorMenuBar, LineMenu, LineTitle, MenuCommand, NothingToChoose, RowWords, Slot, StatisticsItem};
+use crate::toolbar::{LABELLED_BUTTON, ModeTip, ModeTips, PLACE_ICON, ToolModes, Toolbar, ToolbarAtlas, ToolbarCommand, shown, tools};
+use crate::menu_bar::{self, ActivityBarItem, DrawnWith, EditorMenuBar, LineMenu, LineTitle, MenuCommand, NothingToChoose, RowWord, RowWords, Slot, StatisticsItem};
 use crate::words::Words;
 use crate::activity_bar::{ActivityBar, ActivityStrip, ActivityTabs, BAR_NAME};
 use crate::chrome::{self, Side};
@@ -436,15 +436,16 @@ pub(crate) fn rebuild_the_line_menu(world: &mut World, bar: Entity) {
 }
 
 /// **A tick row**: a check item with its marker and the observer that acts on it.
-fn tick(menu: &mut RelatedSpawner<ChildOf>, marker: impl Bundle, label: &str, on: bool, observer: impl Bundle) {
-    menu.spawn((marker, bevy_gooey::check_item(label, on), observer));
+fn tick(menu: &mut RelatedSpawner<ChildOf>, marker: impl Bundle, word: RowWord, label: &str, on: bool, observer: impl Bundle) {
+    menu.spawn((marker, word, bevy_gooey::check_item(label, on), observer));
 }
 
 /// **A setting's tick** (#302): choosing it writes `key` to the user's settings file, which the editor reads back as it reads an edit made by hand.
-fn setting_tick(menu: &mut RelatedSpawner<ChildOf>, marker: impl Bundle, label: &str, on: bool, key: &'static str) {
+fn setting_tick(menu: &mut RelatedSpawner<ChildOf>, marker: impl Bundle, word: RowWord, label: &str, on: bool, key: &'static str) {
     tick(
         menu,
         marker,
+        word,
         label,
         on,
         bevy_gooey::observe(move |change: On<bevy_gooey::ValueChange<bool>>, file: Option<Res<crate::settings::UserSettingsFile>>| {
@@ -462,7 +463,7 @@ fn menu_slot(menu: &mut RelatedSpawner<ChildOf>, slot: Slot, live: Live, ticks: 
     match slot {
         Slot::Command(action) => {
             let command = commands::command(action);
-            menu.spawn((MenuCommand(action), bevy_gooey::menu_item(command.title).with_shortcut(command.shortcut_in(live))));
+            menu.spawn((MenuCommand(action), bevy_gooey::menu_item(words.title_of(&command)).with_shortcut(command.shortcut_in(live))));
         }
         Slot::Guide => {
             for page in crate::help::PAGES {
@@ -485,7 +486,7 @@ fn menu_slot(menu: &mut RelatedSpawner<ChildOf>, slot: Slot, live: Live, ticks: 
                     (verb, item)
                 })
                 .collect();
-            menu.spawn(bevy_gooey::submenu(words.open_recent.as_str(), Children::spawn(SpawnIter(rows.into_iter()))));
+            menu.spawn((RowWord(|words| &words.open_recent), bevy_gooey::submenu(words.open_recent.as_str(), Children::spawn(SpawnIter(rows.into_iter())))));
         }
         Slot::Separator => {
             menu.spawn(bevy_gooey::separator());
@@ -505,7 +506,7 @@ fn menu_slot(menu: &mut RelatedSpawner<ChildOf>, slot: Slot, live: Live, ticks: 
             // **An empty list is a sentence, not an empty submenu.** A person who has kept none reads
             // what the verb above does instead of opening a menu with nothing in it.
             if names.is_empty() {
-                menu.spawn((NothingToChoose, bevy_gooey::menu_item(words.no_arrangements.as_str())));
+                menu.spawn((NothingToChoose, RowWord(|words| &words.no_arrangements), bevy_gooey::menu_item(words.no_arrangements.as_str())));
             } else {
                 let rows: Vec<_> = names
                     .into_iter()
@@ -514,29 +515,29 @@ fn menu_slot(menu: &mut RelatedSpawner<ChildOf>, slot: Slot, live: Live, ticks: 
                         (verb, bevy_gooey::menu_item(name))
                     })
                     .collect();
-                menu.spawn(bevy_gooey::submenu(words.arrangements.as_str(), Children::spawn(SpawnIter(rows.into_iter()))));
+                menu.spawn((RowWord(|words| &words.arrangements), bevy_gooey::submenu(words.arrangements.as_str(), Children::spawn(SpawnIter(rows.into_iter())))));
             }
         }
-        Slot::NightShift => tick(menu, crate::night_shift::NightShiftItem, &words.show_agent, false, bevy_gooey::observe(crate::night_shift::toggle_the_night_shift)),
-        Slot::PauseAgent => tick(menu, crate::night_shift::PauseItem, &words.pause_agent, false, bevy_gooey::observe(crate::night_shift::toggle_the_pause)),
-        Slot::FollowAgent => tick(menu, crate::night_shift::FollowItem, &words.follow_agent, true, bevy_gooey::observe(crate::night_shift::toggle_the_follow)),
-        Slot::LeftPanel => tick(menu, crate::shell_view::LeftPanelItem, &words.show_left_panel, true, bevy_gooey::observe(crate::shell_view::toggle_the_left_panel)),
-        Slot::Zen => tick(menu, crate::shell_view::ZenItem, &words.zen_mode, false, bevy_gooey::observe(crate::shell_view::toggle_zen)),
-        Slot::ReloadPanel => tick(menu, crate::shell_view::ReloadPanelItem, &words.show_reload_panel, false, bevy_gooey::observe(crate::shell_view::toggle_the_reload_panel)),
-        Slot::Outliner => tick(menu, crate::outliner::OutlinerItem, &words.show_outliner, false, bevy_gooey::observe(crate::outliner::toggle_the_outliner)),
+        Slot::NightShift => tick(menu, crate::night_shift::NightShiftItem, RowWord(|words| &words.show_agent), &words.show_agent, false, bevy_gooey::observe(crate::night_shift::toggle_the_night_shift)),
+        Slot::PauseAgent => tick(menu, crate::night_shift::PauseItem, RowWord(|words| &words.pause_agent), &words.pause_agent, false, bevy_gooey::observe(crate::night_shift::toggle_the_pause)),
+        Slot::FollowAgent => tick(menu, crate::night_shift::FollowItem, RowWord(|words| &words.follow_agent), &words.follow_agent, true, bevy_gooey::observe(crate::night_shift::toggle_the_follow)),
+        Slot::LeftPanel => tick(menu, crate::shell_view::LeftPanelItem, RowWord(|words| &words.show_left_panel), &words.show_left_panel, true, bevy_gooey::observe(crate::shell_view::toggle_the_left_panel)),
+        Slot::Zen => tick(menu, crate::shell_view::ZenItem, RowWord(|words| &words.zen_mode), &words.zen_mode, false, bevy_gooey::observe(crate::shell_view::toggle_zen)),
+        Slot::ReloadPanel => tick(menu, crate::shell_view::ReloadPanelItem, RowWord(|words| &words.show_reload_panel), &words.show_reload_panel, false, bevy_gooey::observe(crate::shell_view::toggle_the_reload_panel)),
+        Slot::Outliner => tick(menu, crate::outliner::OutlinerItem, RowWord(|words| &words.show_outliner), &words.show_outliner, false, bevy_gooey::observe(crate::outliner::toggle_the_outliner)),
         // **View ▸ Show outline** (SG-04, #403): spawned on demand, for the outliner's reason.
-        Slot::FileOutline => tick(menu, crate::file_outline::OutlineItem, &words.show_outline, false, bevy_gooey::observe(crate::file_outline::toggle_the_outline)),
+        Slot::FileOutline => tick(menu, crate::file_outline::OutlineItem, RowWord(|words| &words.show_outline), &words.show_outline, false, bevy_gooey::observe(crate::file_outline::toggle_the_outline)),
         // **View ▸ Show library** (UI-52, #238): the library as a grid of portraits, with its own search and a tag row.
-        Slot::Library => tick(menu, crate::library_browser::LibraryItem, &words.show_library, false, bevy_gooey::observe(crate::library_browser::toggle_the_library)),
+        Slot::Library => tick(menu, crate::library_browser::LibraryItem, RowWord(|words| &words.show_library), &words.show_library, false, bevy_gooey::observe(crate::library_browser::toggle_the_library)),
         // **View ▸ Game UI preview** (UI-03, #211): the one place a project's game skin is drawn.
-        Slot::GameUi => tick(menu, crate::game_ui_preview::GameUiPreviewItem, &words.game_ui_preview, false, bevy_gooey::observe(crate::game_ui_preview::toggle_the_preview)),
+        Slot::GameUi => tick(menu, crate::game_ui_preview::GameUiPreviewItem, RowWord(|words| &words.game_ui_preview), &words.game_ui_preview, false, bevy_gooey::observe(crate::game_ui_preview::toggle_the_preview)),
         // **View ▸ Light map** (UI-80, #254). Gated with the slot: a build without the overlay has no row that looks live and does nothing.
         #[cfg(feature = "bevy_light_grid")]
-        Slot::LightMap => tick(menu, crate::light_overlay::LightMapItem, &words.light_map, false, bevy_gooey::observe(crate::light_overlay::on_light_map_item)),
+        Slot::LightMap => tick(menu, crate::light_overlay::LightMapItem, RowWord(|words| &words.light_map), &words.light_map, false, bevy_gooey::observe(crate::light_overlay::on_light_map_item)),
         // **View ▸ Show style areas** (SG-06, #405): a tick for the overlay that outlines the open map's areas. Off by default.
-        Slot::StyleAreas => tick(menu, crate::design_areas::StyleAreasItem, &words.show_style_areas, false, bevy_gooey::observe(crate::design_areas::on_style_areas_item)),
-        Slot::ActivityBar => setting_tick(menu, ActivityBarItem, &words.show_activity_bar, ticks.activity_bar, "show_activity_bar"),
-        Slot::Statistics => setting_tick(menu, StatisticsItem, &words.show_statistics, ticks.statistics, "show_statistics"),
+        Slot::StyleAreas => tick(menu, crate::design_areas::StyleAreasItem, RowWord(|words| &words.show_style_areas), &words.show_style_areas, false, bevy_gooey::observe(crate::design_areas::on_style_areas_item)),
+        Slot::ActivityBar => setting_tick(menu, ActivityBarItem, RowWord(|words| &words.show_activity_bar), &words.show_activity_bar, ticks.activity_bar, "show_activity_bar"),
+        Slot::Statistics => setting_tick(menu, StatisticsItem, RowWord(|words| &words.show_statistics), &words.show_statistics, ticks.statistics, "show_statistics"),
     }
 }
 
@@ -568,7 +569,7 @@ struct LineWordProps {
 /// A chip, as the band's `Terminal` label is: one click is its gesture. **It may be squeezed, and its own word may not wrap** (NS-25, #727): at 1024 x 640 a shrinking chip wrapped
 /// `Art NN%` onto two lines and hung 3.7 px below the window, so the chip gives way (`TextFlow { shrink: 1.0 }`) **and** its word stays on one line, clipping at the chip's own width.
 /// The band is itself hand-built (`chrome.rs`), so the chip is made here, as one host widget's worth, until the band is a view.
-pub fn spawn_the_art_share_chip(band: &mut ChildSpawnerCommands, marker: impl Bundle, words: &str, tip: String) {
+pub fn spawn_the_art_share_chip(band: &mut ChildSpawnerCommands, marker: impl Bundle, words: &str, tip: String) -> Entity {
     let ink = chrome::ink();
     let mut chip = chrome::chip(band, marker, words, chrome::text::CONTROL, ink.text, ink.bar_bg, ink.panel_edge);
     // Queued after `chrome::chip`'s own command, so the word it rewrote exists by the time this runs.
@@ -582,6 +583,7 @@ pub fn spawn_the_art_share_chip(band: &mut ChildSpawnerCommands, marker: impl Bu
         }
     });
     chip.insert((Name::new("art share"), bevy_gooey::TextFlow { shrink: Some(1.0), ..default() }, bevy_gooey::Tooltip::new(tip)));
+    id
 }
 
 /// **The workspace mark's box**: placed in the viewport's bottom-left corner, a pad in and one pad above the compass's square (`compass_px`), drawn over the art and counted against it
@@ -639,42 +641,42 @@ fn make_the_toolbar(world: &mut World, id: Entity) {
     // button at the bar's left end slides along the button's edge; a button nearer the edge than that margin makes every below-the-button place count as clipped, so the
     // box was put *beside* the button, over its neighbours.
     let edge = world.resource::<bevy_gooey::GooeySkin>().gap;
-    let place_title = world.resource::<Words>().text(crate::toolbar::PLACE_TITLE).to_owned();
+    // **The words are read as they stand now**, and `crate::toolbar::redraw_the_toolbar_words` keeps them equal to the files after: a bar drawn again after a saved word says it.
+    let (place_title, titles) = {
+        let words = world.resource::<Words>();
+        (words.text(crate::toolbar::PLACE_TITLE).to_owned(), commands::titles_in(words))
+    };
     // **The bar is the mount's own node**: the tests, the fold and a switch that keeps the bar all know the `Toolbar` as the frame's child that holds the buttons, so the buttons are
     // the mount's children and this view node, which is the mount's first, stays an empty one that takes no room.
     let Some(mount) = world.get::<ChildOf>(id).map(ChildOf::parent) else { return };
     if let Ok(mut here) = world.get_entity_mut(id) {
-        here.insert(bevy_gooey::Shown::closed());
+        here.insert(bevy_gooey::ShownFollow::closed());
     }
     let Ok(mut node) = world.get_entity_mut(mount) else { return };
     // **The buttons are added to the mount's children, never in place of them**: the view's own node is one, and a mount that lost it would have its view built again.
     node.insert((Toolbar, bevy_gooey::toolbar(())));
     node.with_related_entities::<ChildOf>(move |parent: &mut RelatedSpawner<ChildOf>| {
+                let title_of = |command: &commands::Command| titles.get(command.id).map_or(command.title, String::as_str).to_owned();
+                let source = |index: usize| bevy_gooey::IconSource::Atlas { image: image.clone(), layout: layout.clone(), index };
                 // **The tool modes are one gooey toggle group** (UI-37, #231): a group of options of
                 // which exactly one is on, which is a tool mode exactly. Its value is written from
                 // `EditorState` every frame by [`the_group_follows_the_armed_tool`], and a choice it
                 // reports is handed to the same chord queue every other button uses.
-                let mut modes = parent.spawn((
-                    ToolModes,
-                    bevy_gooey::toggle_group(
-                        std::iter::once(icons::index(PLACE_ICON).map(|index| {
-                            bevy_gooey::GroupOption::icon(
-                                bevy_gooey::IconSource::Atlas { image: image.clone(), layout: layout.clone(), index },
-                                bevy_gooey::Tooltip::new(place_title.clone()),
-                            )
-                        }))
-                        .flatten()
-                        .chain(tools().iter().filter_map(|(id, _)| {
-                            let command = commands::by_id(id)?;
-                            let index = icons::index(command.id)?;
-                            Some(bevy_gooey::GroupOption::icon(
-                                bevy_gooey::IconSource::Atlas { image: image.clone(), layout: layout.clone(), index },
-                                bevy_gooey::Tooltip::new(command.title).with_shortcut(command.shortcut),
-                            ))
-                        })),
-                        0,
-                    ),
-                ));
+                //
+                // Each option's tooltip is recorded beside it ([`ModeTips`]), so a saved word reaches it in place.
+                let mut options = Vec::new();
+                let mut mode_tips = Vec::new();
+                if let Some(index) = icons::index(PLACE_ICON) {
+                    options.push(bevy_gooey::GroupOption::icon(source(index), bevy_gooey::Tooltip::new(place_title.clone())));
+                    mode_tips.push(ModeTip::Place);
+                }
+                for (id, _) in tools().iter() {
+                    let Some(command) = commands::by_id(id) else { continue };
+                    let Some(index) = icons::index(command.id) else { continue };
+                    options.push(bevy_gooey::GroupOption::icon(source(index), bevy_gooey::Tooltip::new(title_of(&command)).with_shortcut(command.shortcut)));
+                    mode_tips.push(ModeTip::Command(command.id));
+                }
+                let mut modes = parent.spawn((ToolModes, ModeTips(mode_tips), bevy_gooey::toggle_group(options, 0)));
                 // The group stands off the window's edge by that gap, in logical px (`Space::Px`).
                 modes.insert(bevy_gooey::Spacing { margin: chrome::margin_left(bevy_gooey::Space::Px(edge)), ..default() });
                 // **The one labelled button that is not a mode stands with the modes**, before the
@@ -693,10 +695,7 @@ fn make_the_toolbar(world: &mut World, id: Entity) {
                     parent.spawn((
                         ToolbarCommand(command.id),
                         bevy_gooey::ButtonVariant::Ghost,
-                        bevy_gooey::icon_button(
-                            bevy_gooey::IconSource::Atlas { image: image.clone(), layout: layout.clone(), index },
-                            bevy_gooey::Tooltip::new(command.title).with_shortcut(command.shortcut),
-                        ),
+                        bevy_gooey::icon_button(source(index), bevy_gooey::Tooltip::new(title_of(&command)).with_shortcut(command.shortcut)),
                     ));
                 }
                 parent.spawn(bevy_gooey::toolbar_separator());
@@ -714,10 +713,7 @@ fn make_the_toolbar(world: &mut World, id: Entity) {
                     parent.spawn((
                         ToolbarCommand(command.id),
                         bevy_gooey::ButtonVariant::Ghost,
-                        bevy_gooey::icon_button(
-                            bevy_gooey::IconSource::Atlas { image: image.clone(), layout: layout.clone(), index },
-                            bevy_gooey::Tooltip::new(command.title).with_shortcut(command.shortcut),
-                        ),
+                        bevy_gooey::icon_button(source(index), bevy_gooey::Tooltip::new(title_of(&command)).with_shortcut(command.shortcut)),
                     ));
                     if command.id == "file.save" {
                         parent.spawn(bevy_gooey::toolbar_separator());

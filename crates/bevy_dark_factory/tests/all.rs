@@ -649,6 +649,7 @@ mod the_left_pane_reflows_when_the_divider_moves;
 mod the_scrollbar_is_not_drawn_while_the_pane_slides;
 mod the_picker_says_when_there_is_no_chooser;
 mod the_shortcut_overlay_answers_to_k;
+mod the_shell_bars_keep_words_and_art_live;
 mod the_shell_bars_reload_live;
 mod the_shell_can_be_staged_on_every_panel;
 mod the_shell_collapses_through_gooeys_collapse_split;
