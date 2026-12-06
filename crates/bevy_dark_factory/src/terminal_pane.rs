@@ -293,7 +293,7 @@ fn float_the_find_frame(mut world: DeferredWorld, HookContext { entity, .. }: Ho
         .insert((bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), align: Some(AlignItems::Center), ..default() }, Pickable::default(), Name::new("terminal find")));
 }
 
-/// The find box's `n of m`. It is words the writer [`count_the_matches`] keeps, and never a target.
+/// The find box's `n of m`. It is words the writer `count_the_matches` keeps, and never a target.
 #[derive(Component, Reflect, Default)]
 #[reflect(Component)]
 #[component(on_add = ignore_the_pointer)]
@@ -507,7 +507,7 @@ fn say_the_led(mut world: DeferredWorld, HookContext { entity, .. }: HookContext
     world.commands().entity(entity).insert(bevy_gooey::Led(state));
 }
 
-/// **The bar's LEDs are drawn at a chip's size, and the card's at a row's** (#422): marks of the pane's view that name [`PaneLed`]'s role.
+/// **The bar's LEDs are drawn at a chip's size, and the card's at a row's** (#422): marks of the pane's view that name the role an LED's words are drawn at (`PaneLed`).
 #[derive(Component, Default)]
 #[component(on_add = size_like_a_chip)]
 pub struct TerminalLedControl;
