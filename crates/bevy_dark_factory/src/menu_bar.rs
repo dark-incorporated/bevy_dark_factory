@@ -161,6 +161,8 @@ pub(crate) struct RowWords {
     pub(crate) show_statistics: String,
     /// What the line's first control says when the pointer rests on it.
     pub(crate) line_tip: String,
+    /// **Every command's title**, by command id ([`commands::titles_in`]): the rows of the commands say these, not the compiled titles.
+    pub(crate) titles: std::collections::HashMap<&'static str, String>,
 }
 
 impl RowWords {
@@ -185,6 +187,53 @@ impl RowWords {
             show_activity_bar: say(SHOW_ACTIVITY_BAR),
             show_statistics: say(SHOW_STATISTICS),
             line_tip: say(LINE_TIP),
+            titles: commands::titles_in(words),
+        }
+    }
+}
+
+impl RowWords {
+    /// **The title a command's row says**: the word of `src/words/commands.yaml` as it stands, the compiled one only for a command no word names.
+    pub(crate) fn title_of<'a>(&'a self, command: &'a Command) -> &'a str {
+        self.titles.get(command.id).map_or(command.title, String::as_str)
+    }
+}
+
+/// **Which of the [`RowWords`] a row says**, on the row: [`redraw_the_menu_words`] reads it back so a saved word reaches a row that is already drawn, in place, without
+/// the menu being drawn again (an open menu stays open).
+#[derive(Component, Clone, Copy)]
+pub(crate) struct RowWord(pub(crate) for<'a> fn(&'a RowWords) -> &'a str);
+
+/// **A saved word reaches the rows of the bars already drawn**: the rows that say a word of `src/words/menu_bar.yaml`, the rows of the commands (a word of
+/// `src/words/commands.yaml`) and the line's one tooltip. Each row's label is rewritten where it stands, only when it differs, so the bar's nodes, its observers and
+/// a menu a person has open are what they were.
+fn redraw_the_menu_words(
+    words: Res<Words>,
+    said: Query<(&RowWord, &Children)>,
+    commanded: Query<(&MenuCommand, &Children)>,
+    mut labels: Query<(&bevy_gooey::Role, &mut Text)>,
+    mut tips: Query<&mut bevy_gooey::Tooltip, With<LineTitle>>,
+) {
+    let row_words = RowWords::read(&words);
+    let mut say = |kids: &Children, want: &str| {
+        for kid in kids.iter() {
+            if let Ok((role, mut text)) = labels.get_mut(kid)
+                && matches!(role, bevy_gooey::Role::MenuText)
+                && text.0 != want
+            {
+                text.0 = want.to_owned();
+            }
+        }
+    };
+    for (word, kids) in &said {
+        say(kids, (word.0)(&row_words));
+    }
+    for (row, kids) in &commanded {
+        say(kids, row_words.title_of(&commands::command(row.0)));
+    }
+    for mut tip in &mut tips {
+        if tip.text != row_words.line_tip {
+            tip.text.clone_from(&row_words.line_tip);
         }
     }
 }
@@ -224,6 +273,7 @@ impl Plugin for MenuBarPlugin {
                 .run_if(in_state(Screen::Editor)),
         )
         .add_systems(Update, restock_the_line_menu.after(FrameSystems).run_if(in_state(Screen::Editor)))
+        .add_systems(Update, redraw_the_menu_words.after(FrameSystems).run_if(in_state(Screen::Editor)).run_if(resource_changed::<Words>))
         .add_observer(on_menu_item_activate);
     }
 }

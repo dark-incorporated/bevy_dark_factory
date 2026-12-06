@@ -73,6 +73,7 @@ impl Plugin for ToolbarPlugin {
         app.require_words(REQUIRED_WORDS);
         app.add_systems(OnEnter(crate::screen::Screen::Editor), decode_the_sheet)
         .add_systems(Update, follow_the_sheet)
+        .add_systems(Update, redraw_the_toolbar_words.run_if(in_state(crate::screen::Screen::Editor)).run_if(resource_changed::<Words>))
         .add_systems(
             Update,
             (
@@ -188,6 +189,54 @@ fn logical_rect(node: &ComputedNode, at: &UiGlobalTransform) -> Rect {
 /// tool that is armed.
 #[derive(Component)]
 pub struct ToolModes;
+
+/// **Whose words an option of the tool modes' tooltip says**, so a saved word reaches it without the group being drawn again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ModeTip {
+    /// The Place option: [`PLACE_TITLE`].
+    Place,
+    /// A tool's own option: the title of the command with this id.
+    Command(&'static str),
+}
+
+/// **The tooltips of a tool modes group's options, in the options' order** ([`ModeTip`]).
+#[derive(Component)]
+pub(crate) struct ModeTips(pub(crate) Vec<ModeTip>);
+
+/// **A saved word redraws the bar's tooltips in place**: the Place option's and every command's title ([`commands::titles_in`]). The buttons and the group are the nodes
+/// they were, so nothing a person has hovered or pressed is drawn again. A tooltip is written only when its words differ.
+fn redraw_the_toolbar_words(
+    words: Res<Words>,
+    groups: Query<(&ModeTips, &Children)>,
+    buttons: Query<(Entity, &ToolbarCommand)>,
+    mut tips: Query<&mut bevy_gooey::Tooltip>,
+) {
+    let titles = commands::titles_in(&words);
+    let mut say = |entity: Entity, text: &str| {
+        if let Ok(mut tip) = tips.get_mut(entity)
+            && tip.text != text
+        {
+            tip.text = text.to_owned();
+        }
+    };
+    for (modes, options) in &groups {
+        for (which, option) in modes.0.iter().zip(options.iter()) {
+            match which {
+                ModeTip::Place => say(option, words.text(PLACE_TITLE)),
+                ModeTip::Command(id) => {
+                    if let Some(title) = titles.get(id) {
+                        say(option, title);
+                    }
+                }
+            }
+        }
+    }
+    for (button, command) in &buttons {
+        if let Some(title) = titles.get(command.0) {
+            say(button, title);
+        }
+    }
+}
 
 /// **The commands the toolbar shows, in order**, with the tool modes first because they are what a
 /// person reaches for while placing: the list is [`icons::TOOLBAR`]'s, so a command on the bar always
