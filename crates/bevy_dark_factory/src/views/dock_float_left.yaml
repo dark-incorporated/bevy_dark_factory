@@ -1,0 +1,18 @@
+version: 1
+# The left dock's two buttons, at its top corner (UX-43, #765; HC-27, #794): `Pin` or `Unpin` by the dock's state, and `Fold`.
+# Their pair is the mount (`view_widgets::shell::pins_mount`), placed in the dock and shown by `dock_float::show_the_dock_pins`.
+# A Folded dock has nothing to fold: only the peek's pin is offered, so the fold button is kept and closed (`shell_shown`), not taken out.
+root:
+  widget: row
+  id: pair
+  class: chrome-dock-pair
+  props: {gap: 0.0}
+  children:
+    - widget: button
+      id: pin
+      mark_bind: {dock_float_pin: dock_float_left_state.side, shell_tip: dock_float_left_state.pin_tip}
+      text: !Bind dock_float_left_state.pin
+    - widget: button
+      id: fold
+      mark_bind: {shell_shown: dock_float_left_state.fold, dock_float_fold: dock_float_left_state.side, shell_tip: dock_float_left_state.fold_tip}
+      text: !Word dock_float.fold

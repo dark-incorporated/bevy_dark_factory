@@ -1,0 +1,11 @@
+version: 1
+words:
+  # The pin button on a Docked dock: it floats the dock over the room, and gives the room its width.
+  unpin: "Unpin"
+  unpin_tip: "Unpin: float this panel over the room, and give the room its width"
+  # The pin button on a Floating or a peeking dock: it docks the dock again.
+  pin: "Pin"
+  pin_tip: "Pin: dock this panel and take its width from the room"
+  # The fold button: the dock goes to its rail at the window's edge.
+  fold: "Fold"
+  fold_tip: "Fold this panel to the rail at the window's edge"

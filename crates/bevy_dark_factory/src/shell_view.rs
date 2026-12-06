@@ -265,14 +265,14 @@ impl Plugin for ShellViewPlugin {
                     toggle_on_the_chords,
                     collapse_the_left_pane.after(FrameSystems),
                     give_the_bottom_dock_its_room.after(FrameSystems),
-                    crate::shell_rails::keep_the_rails.after(FrameSystems),
+                    crate::shell_rails::keep_the_rails.after(FrameSystems).after(crate::view_host::sync_views),
                     crate::shell_rails::peek_the_right_dock,
                     fold_the_shell.after(FrameSystems),
                     // **The one line stands while the bands are folded** (UX-46, #768): spawned before the Art control is placed, so the control
                     // moves into it in the frame the fold is made, and taken down after the control has left it.
                     crate::one_line::keep_the_line_up,
                     crate::shell_rails::show_the_rails,
-                    crate::dock_float::keep_the_dock_pins.after(FrameSystems),
+                    crate::dock_float::keep_the_dock_pins.after(FrameSystems).after(crate::view_host::sync_views),
                     crate::dock_float::float_the_docks,
                     crate::dock_float::show_the_dock_pins,
                     crate::dock_float::measure_the_cover,

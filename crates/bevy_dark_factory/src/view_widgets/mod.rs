@@ -47,6 +47,7 @@ pub mod notes;
 pub mod overlays;
 pub mod project_page;
 pub mod settings;
+pub mod shell;
 pub mod tiles;
 pub mod world;
 
@@ -100,6 +101,8 @@ pub fn register(app: &mut App) {
         world::register(&mut registry);
         // The navigation gizmo's arms and dots (HC-28, #795).
         compass::register(&mut registry);
+        // The shell's mounts, marks and icon button (HC-27, #794).
+        shell::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);

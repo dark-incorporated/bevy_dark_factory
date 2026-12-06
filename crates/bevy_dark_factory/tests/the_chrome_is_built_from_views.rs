@@ -22,7 +22,6 @@ use crate::chrome_scan_support as scan;
 /// each preceded by the row that owns it. Measured on 2026-12-05 by this test over the tree at HC-09.
 const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-27
-    ("activity_bar.rs", 2),
     // HC-36
     ("agent_guide.rs", 2),
     // HC-36
@@ -57,7 +56,7 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-30
     ("design_view.rs", 30),
     // HC-27
-    ("dock_float.rs", 5),
+
     // HC-36
     ("empty_state.rs", 4),
     // HC-36
@@ -78,7 +77,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("help.rs", 2),
     // HC-25
     // HC-27
-    ("inspector_view.rs", 6),
     // HC-36
     ("issue_compose_panel.rs", 19),
     // HC-25
@@ -113,7 +111,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("ops_pool.rs", 1),
     // HC-27
     // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
-    ("outliner.rs", 6),
     // HC-32
     // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
     ("palette_menu.rs", 4),
@@ -125,7 +122,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-36
     ("present.rs", 1),
     // HC-27
-    ("problems_view.rs", 10),
     // HC-35
     ("profile.rs", 8),
     // HC-36
@@ -137,11 +133,9 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-32
     ("semantic_panel.rs", 8),
     // HC-27
-    ("session.rs", 7),
     // HC-29
     // HC-29: 35 since HC-06 added the development-only editor_source row (#773); that row converts with the screen.
     // HC-27
-    ("shell_rails.rs", 2),
     // HC-27
     ("shell_view.rs", 7),
     // HC-36
@@ -160,7 +154,7 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-36
     ("trusted.rs", 2),
     // HC-27
-    ("ui.rs", 2),
+
     // HC-36
     ("view_lease.rs", 1),
     // HC-36

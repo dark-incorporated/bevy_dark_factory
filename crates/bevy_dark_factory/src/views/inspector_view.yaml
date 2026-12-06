@@ -1,0 +1,34 @@
+version: 1
+# The Map door's pose block, at the top of the INSPECTOR panel while something is selected (UI-50, #236; NS-23, #716; HC-27, #794).
+# The pose is gooey's reflect inspector over the selection (the one host widget); the history is **the newest changes that touched the selected piece**: who made each one, the operation's own one-line result, the note that caused it, **Look** and **Undo**.
+# The rows come from the same index the agent's `blueprint_read_oplog {object}` reads, so a person and an agent see one history of one thing.
+root:
+  widget: column
+  id: block
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  children:
+    - {widget: chrome_typed, id: pose_heading, props: {role: heading, ink: label}, text: !Word pose}
+    - {widget: shell_pose_inspector, id: pose}
+    - {widget: chrome_typed, id: history_heading, props: {role: heading, ink: label}, text: !Word history}
+    # FOLLOW-OK: at most seven rows of one piece's history (`HISTORY_STRIP_ROWS`); it stands in the panel's own scroll and walks nothing.
+    - widget: column
+      id: rows
+      class: chrome-gap-tight
+      props: {gap: 0.0}
+      for: inspector_view_state.rows
+      key: item.n
+      children:
+        - {widget: chrome_spaced, id: none, when: item.none, mark: [inspector_view_row], props: {ink: dim, role: body, wrap: word_or_character}, text: !Word none}
+        - widget: chrome_gapped_row
+          id: row
+          when: item.is_row
+          props: {gap: tight, align: start}
+          children:
+            - widget: fill_column
+              id: words
+              props: {gap: 0.0}
+              children:
+                - {widget: chrome_spaced, id: line, mark: [inspector_view_row], props: {ink: text, role: body, wrap: word_or_character}, text: !Bind item.line}
+            - {widget: button, id: look, class: inspector-view-button, mark_bind: {inspector_view_look: item.look}, text: !Word look}
+            - {widget: button, id: undo, class: inspector-view-button, mark_bind: {inspector_view_undo: item.undo}, text: !Word undo}

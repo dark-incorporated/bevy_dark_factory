@@ -840,7 +840,7 @@ pub fn section_bundle(label: &str) -> impl Bundle {
 }
 
 /// Which edge a panel is pinned to.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize)]
 pub enum Side {
     Left,
     Right,
@@ -5347,4 +5347,25 @@ pub fn shortcut_hint(parent: &mut ChildSpawnerCommands, back: &str) {
         // this is the loop closing: the line that tells you about `K` is where `K` labels itself.
         Control(keys::ControlId::Hint),
     ));
+}
+
+/// A [`bevy_gooey::button`] that is the screen's primary action: gooey's [`bevy_gooey::ButtonVariant::Submit`] (the accent fill,
+/// lifting under the pointer; UI-R03, #333). A screen has at most one. This replaced the editor's own marker and repaint
+/// system, which existed only because gooey had one kind of button (dark-incorporated/bevy_gooey#40).
+pub fn submit_button(text: impl Into<String>) -> impl Bundle {
+    (bevy_gooey::button(text), bevy_gooey::ButtonVariant::Submit)
+}
+
+/// **The rail a selected button draws down its leading edge**, pinned to its own button's corner the way a kit's row draws it: placed at the corner,
+/// the sheet's `layout.select_rail_w` wide and the button tall. It has a `Role` like every gooey node, and follows the ink its painter writes (`InkFollow`).
+pub fn selected_rail() -> impl Bundle {
+    (
+        bevy_gooey::placed_at(0.0, 0.0),
+        bevy_gooey::Sizing {
+            width: Some(bevy_gooey::Extent::Px(crate::style::metrics().layout.select_rail_w)),
+            height: Some(bevy_gooey::Extent::Percent(100.0)),
+            ..default()
+        },
+        bevy_gooey::InkFollow,
+    )
 }

@@ -650,6 +650,7 @@ mod the_shell_can_be_staged_on_every_panel;
 mod the_shell_collapses_through_gooeys_collapse_split;
 mod the_shell_dock_builds_nothing_over_the_viewport;
 mod the_shell_is_a_gooey_dock;
+mod the_shell_view_reloads_live;
 mod the_theme_reaches_the_editors_own_labels;
 mod the_viewport_keeps_the_arrow_keys;
 mod the_status_band_counts_the_set_in_hand;

@@ -1,0 +1,8 @@
+version: 1
+# The menu a layer row of the outliner names: the layer hidden whole, or shown again (UI-51, #237; HC-27, #794).
+root:
+  widget: context_menu
+  id: menu
+  mark: [outliner_layer_menu]
+  children:
+    - {widget: menu_item, id: hide_layer, text: !Word outliner.hide_layer, on_press: {verb: outliner_layer_menu_hide}}

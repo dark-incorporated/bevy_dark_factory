@@ -3241,6 +3241,8 @@ impl Plugin for EditorPlugin {
         // relaunch a successful build makes.
         app.add_plugins(crate::build_view::BuildPlugin);
         app.add_plugins(crate::shell_view::ShellViewPlugin);
+        app.add_plugins(crate::shell_rails::ShellRailsPlugin);
+        app.add_plugins(crate::dock_float::DockFloatPlugin);
         // **The documents each workspace has open** (NV-04, #381): tabs, restored with the project.
         app.add_plugins(crate::session::SessionPlugin);
         app.add_observer(drop_a_piece_on_the_map);

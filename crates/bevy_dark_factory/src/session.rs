@@ -42,10 +42,14 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 use bevy::picking::events::PointerClick;
+use bevy_gooey::{ViewApp as _, ViewRoot};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::editor::EditorState;
 use crate::project::{OpenMap, Project};
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 use crate::workspace::Workspace;
 
 /// The version of `session.yaml` this editor reads and writes. A file of another version is refused by
@@ -54,6 +58,15 @@ pub const VERSION: u32 = 1;
 
 /// The file's name, inside the project's own directory under the data directory.
 pub const FILE: &str = "session.yaml";
+
+/// The strip's view: `src/views/session.yaml`.
+const VIEW: &str = "session";
+
+/// What the status line says when a tab's document is gone from the project: the document's name.
+const CLOSED_GONE: Word = Word("session.closed_gone(name)");
+
+/// Every word Rust says here, for the plugin's `require_words`.
+const REQUIRED_WORDS: &[Word] = &[CLOSED_GONE];
 
 /// **How many closed tabs "reopen" remembers** per workspace. Old enough to be forgotten is old enough
 /// not to be wanted, and the file should not grow for ever.
@@ -440,6 +453,7 @@ pub fn close_the_missing(
     project: Option<Res<Project>>,
     open: Option<Res<OpenMap>>,
     mut state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
     mut tick: Local<u32>,
 ) {
     // Every 30th frame is plenty for a file deleted by hand, and costs nothing when settled.
@@ -464,7 +478,7 @@ pub fn close_the_missing(
     for (workspace, doc) in gone {
         session.close(workspace, &doc);
         if let Some(state) = state.as_deref_mut() {
-            state.status.note(format!("closed the tab for {}: it is gone from the project", doc.name));
+            state.status.note(words.format(CLOSED_GONE, &[("name", &doc.name)]));
         }
     }
 }
@@ -678,7 +692,8 @@ pub fn tab_keys(world: &mut World) {
 pub struct DocumentStrip;
 
 /// One tab: the document it holds, so a click reaches it by identity and never by index.
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
 pub struct DocumentTab(pub Doc);
 
 /// A tab's name.
@@ -686,121 +701,58 @@ pub struct DocumentTab(pub Doc);
 pub struct DocumentName;
 
 /// The dot a tab with unsaved edits wears.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct DirtyDot;
 
 /// A tab's close button.
-#[derive(Component)]
+#[derive(Component, Deserialize)]
+#[serde(transparent)]
 pub struct DocumentClose(pub Doc);
 
-/// What the strip last drew, so a settled editor rebuilds nothing.
-#[derive(Default, PartialEq)]
-pub struct Drawn {
-    workspace: Option<Workspace>,
-    tabs: Vec<(Doc, bool)>,
-    active: Option<usize>,
-}
-
-/// **Draw the tab strip when the workspace has tabs to choose between** ([`STRIP_FROM`]), and take it
-/// away when it has not. Rebuilt only when what it shows changed.
+/// **Keep the strip standing while the workspace has tabs to choose between** ([`STRIP_FROM`]), and take it away when it has not.
+/// The strip is a mount with its view on it (`view_widgets::shell::session_strip_mount`), spawned after the views are read; what it
+/// shows is `session_state`'s, and the view patches in place, so a settled editor rebuilds nothing.
 pub fn draw_the_tabs(
     mut commands: Commands,
     workspace: Option<Res<Workspace>>,
     session: Res<Session>,
-    open: Option<Res<OpenMap>>,
     frame: Option<Res<crate::chrome::Frame>>,
-    existing: Query<Entity, With<DocumentStrip>>,
-    mut drawn: Local<Drawn>,
+    existing: Query<(Entity, Option<&ChildOf>), With<DocumentStrip>>,
 ) {
     let (Some(workspace), Some(frame)) = (workspace, frame) else {
         return;
     };
-    let tabs = session.tabs(*workspace);
-    let dirty = |doc: &Doc| doc.kind == Kind::Map && open.as_ref().is_some_and(|o| o.map.name == doc.name && o.dirty());
-    let want = Drawn {
-        workspace: Some(*workspace),
-        tabs: if tabs.open.len() >= STRIP_FROM { tabs.open.iter().map(|d| (d.clone(), dirty(d))).collect() } else { Vec::new() },
-        active: tabs.active,
-    };
-    // A strip entity that is gone (the frame was rebuilt by a switch) is drawn again.
-    let present = !existing.is_empty();
-    if *drawn == want && (present || want.tabs.is_empty()) {
-        return;
+    let wanted = session.tabs(*workspace).open.len() >= STRIP_FROM;
+    // A strip that is not in this frame (the frame was rebuilt by a switch) is gone with it, or taken down here.
+    let mut standing = false;
+    for (strip, parent) in &existing {
+        if wanted && !standing && parent.map(ChildOf::parent) == Some(frame.door_strip) {
+            standing = true;
+        } else {
+            commands.entity(strip).despawn();
+        }
     }
-    for entity in &existing {
-        commands.entity(entity).despawn();
+    if wanted && !standing {
+        let strip = commands.spawn((ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::shell::session_strip_mount())).id();
+        commands.entity(frame.door_strip).add_child(strip);
     }
-    if want.tabs.is_empty() {
-        *drawn = want;
-        return;
-    }
-    let ink = crate::chrome::ink();
-    let strip = commands
-        .spawn((
-            DocumentStrip,
-            (bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Stretch), ..default() }), crate::chrome::Gap::Tight.class()),
-            bevy_gooey::Spacing { margin: crate::chrome::margin_left(crate::chrome::STEP_GROUP), ..default() },
-            bevy::a11y::AccessibilityNode::from(accesskit::Node::new(accesskit::Role::TabList)),
-        ))
-        .id();
-    commands.entity(frame.door_strip).add_child(strip);
-    for (doc, is_dirty) in want.tabs.iter() {
-        // **Gooey's `edge_tab`** (#645), the same widget `tiles.rs` builds its strip from: the tab's own
-        // inset and a bottom edge that is *always laid out* and lit only while the tab is `Selected`, so
-        // changing document changes a colour and moves no neighbour. It carries `Role::EdgeTab`, and with
-        // it the skin's styling and a `Hovered` state -- neither of which the hand-built row could show,
-        // because its colour was baked at spawn.
-        //
-        // **It takes no focus and answers no `Enter`**, which is why the click stays an observer rather
-        // than an `Activate`: a document tab is reached with the pointer.
-        let mut chip = commands.spawn((
-            bevy_gooey::edge_tab(doc.name.clone()),
-            DocumentTab(doc.clone()),
-            bevy::prelude::AccessibleLabel::new(doc.name.clone()),
-        ));
-        // `edge_tab` spawns its label as a child, so the marker goes on that text rather than on a
-        // second one -- a tab that drew the name twice would measure twice.
-        tag_the_words(&mut chip, DocumentName);
-        chip.with_children(|c| {
-            if *is_dirty {
-                c.spawn((
-                    DirtyDot,
-                    Text::new("\u{25CF}"),
-                    TextColor(ink.accent),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                ));
-            }
-            c.spawn((
-                DocumentClose(doc.clone()),
-                Text::new("\u{00D7}"),
-                TextColor(ink.muted),
-                crate::chrome::typed(crate::chrome::text::TAB),
-            ))
-            .observe(click_close);
-        })
-        .observe(click_tab);
-        let chip = chip.id();
-        commands.entity(strip).add_child(chip);
-    }
-    *drawn = want;
 }
 
-/// **A marker on a widget's own words.** `edge_tab` spawns its label as a child, so a marker for the tab's
-/// name cannot go in the bundle. This queues it onto the first `Text` among the widget's children, which is
-/// the one the bundle spawned -- the same helper `tiles.rs` uses, and for the same reason: the panel tags
-/// before it adds any child of its own.
-fn tag_the_words<B: Bundle>(widget: &mut EntityCommands, markers: B) {
-    widget.queue(move |mut entity: EntityWorldMut| {
-        let id = entity.id();
-        entity.world_scope(|world| {
-            let words = world
-                .get::<Children>(id)
-                .and_then(|children| children.iter().find(|child| world.get::<Text>(*child).is_some()));
-            if let Some(words) = words {
-                world.entity_mut(words).insert(markers);
-            }
-        });
-    });
+/// **What the strip says** (`src/views/session.yaml`): a tab for each open document of the workspace, once it has [`STRIP_FROM`] of them.
+/// A tab carries the document it holds, so a click reaches it by identity and never by index, and whether the document has unsaved edits.
+fn session_state(workspace: Option<Res<Workspace>>, session: Res<Session>, open: Option<Res<OpenMap>>) -> Value {
+    let Some(workspace) = workspace else { return json!({ "tabs": [] }) };
+    let tabs = session.tabs(*workspace);
+    if tabs.open.len() < STRIP_FROM {
+        return json!({ "tabs": [] });
+    }
+    let dirty = |doc: &Doc| doc.kind == Kind::Map && open.as_ref().is_some_and(|o| o.map.name == doc.name && o.dirty());
+    let tabs: Vec<Value> = tabs
+        .open
+        .iter()
+        .map(|doc| json!({ "key": format!("{}:{}", doc.kind.label(), doc.name), "doc": doc, "name": doc.name, "dirty": dirty(doc) }))
+        .collect();
+    json!({ "tabs": tabs })
 }
 
 /// **The tab's look is gooey's; all this decides is which tab is `Selected`.** `Role::EdgeTab`'s skin arm
@@ -841,11 +793,12 @@ fn click_tab(click: On<PointerClick>, tabs: Query<&DocumentTab>, mut commands: C
 }
 
 fn click_close(mut click: On<PointerClick>, closes: Query<&DocumentClose>, mut commands: Commands) {
-    // The close button is inside the tab: the tab must not also be chosen by the same click.
-    click.propagate(false);
+    // **This observer is global, so it sees every click**: only a click on a close button is stopped here.
     let Ok(DocumentClose(doc)) = closes.get(click.entity) else {
         return;
     };
+    // The close button is inside the tab: the tab must not also be chosen by the same click.
+    click.propagate(false);
     let doc = doc.clone();
     commands.queue(move |world: &mut World| {
         let Some(workspace) = world.get_resource::<Workspace>().copied() else {
@@ -860,10 +813,19 @@ pub struct SessionPlugin;
 
 impl Plugin for SessionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Session>().add_systems(
+        crate::words::ensure(app);
+        app.init_resource::<Session>()
+            .view_mark::<DirtyDot>("session_dirty_dot")
+            .view_data_mark::<DocumentTab>("session_tab")
+            .view_data_mark::<DocumentClose>("session_close")
+            .add_view_source("session_state", session_state)
+            .require_words(REQUIRED_WORDS)
+            .add_observer(click_tab)
+            .add_observer(click_close)
+            .add_systems(
             Update,
             (
-                (restore, follow_the_open_map, close_the_missing, save, draw_the_tabs, select_the_tab).chain(),
+                (restore, follow_the_open_map, close_the_missing, save, draw_the_tabs.after(crate::view_host::sync_views), select_the_tab).chain(),
                 tab_keys,
             )
                 .run_if(in_state(crate::screen::Screen::Editor)),

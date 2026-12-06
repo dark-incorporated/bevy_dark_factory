@@ -36,12 +36,33 @@
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_gooey::{FocusRegion, IconSource, IconTab, SideTab, TabsValue, Tooltip, ValueChange};
+use bevy_gooey::{IconTab, TabsValue, Tooltip, ValueChange, ViewRoot};
 
-use crate::chrome::{Frame, ink};
+use crate::chrome::Frame;
 use crate::keys::Action;
 use crate::screen::Screen;
+use crate::words::{Word, Words, WordsAppExt as _};
 use crate::workspace::Workspace;
+
+/// The bar's view: `src/views/activity_bar.yaml`.
+const VIEW: &str = "activity_bar";
+
+/// What a tab's tooltip says while its chord cannot fire: who has the keys.
+const TYPING: Word = Word("activity_bar.typing");
+const OTHER_SCREEN: Word = Word("activity_bar.other_screen");
+/// The tooltip of a tab whose chord cannot fire: the workspace, why, and the way in.
+const REFUSED: Word = Word("activity_bar.refused(title,who)");
+
+/// Every word Rust says here, for the plugin's `require_words`.
+const REQUIRED_WORDS: &[Word] = &[TYPING, OTHER_SCREEN, REFUSED];
+
+/// **What the bar draws when it is spawned**: each tab's workspace and badge (`0` is none) and the tab that is lit. Written by
+/// `keep_the_activity_bar` the frame it spawns the bar; the strip (`view_widgets::shell`) is built from it, as gooey's tabs take their badges once.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct ActivityTabs {
+    pub shown: Vec<(Workspace, usize)>,
+    pub selected: usize,
+}
 
 /// The name a screen reader and a test find the bar by.
 pub const BAR_NAME: &str = "Activity bar";
@@ -68,9 +89,10 @@ pub struct ActivityBarPlugin;
 
 impl Plugin for ActivityBarPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        crate::words::ensure(app);
+        app.init_resource::<ActivityTabs>().require_words(REQUIRED_WORDS).add_systems(
             Update,
-            (keep_the_activity_bar, describe_the_tabs, keep_the_tooltips_true, follow_the_workspace)
+            (keep_the_activity_bar.after(crate::view_host::sync_views), describe_the_tabs, keep_the_tooltips_true, follow_the_workspace)
                 .chain()
                 .after(crate::chrome::FrameSystems)
                 .run_if(in_state(Screen::Editor)),
@@ -147,7 +169,6 @@ fn keep_the_activity_bar(
     mut commands: Commands,
     frame: Option<Res<Frame>>,
     workspace: Option<Res<Workspace>>,
-    atlas: Option<Res<crate::toolbar::ToolbarAtlas>>,
     wants: Wants,
     mut bars: Query<(Entity, &mut ActivityBar)>,
 ) {
@@ -180,41 +201,9 @@ fn keep_the_activity_bar(
     }
 
     let selected = workspace.and_then(|w| shown.iter().position(|(shown, _)| *shown == *w)).unwrap_or(0);
-    let tabs: Vec<SideTab> = shown
-        .iter()
-        .map(|(workspace, count)| {
-            let tab = SideTab::new(workspace.title()).count(*count);
-            match atlas.as_deref().and_then(|atlas| {
-                crate::icons::index(workspace.icon())
-                    .map(|index| IconSource::Atlas { image: atlas.image.clone(), layout: atlas.layout.clone(), index })
-            }) {
-                Some(source) => tab.icon(source),
-                None => tab,
-            }
-        })
-        .collect();
-
-    let strip = commands
-        .spawn((bevy_gooey::side_tabs_icons(tabs, selected), ActivityStrip(shown.iter().map(|(w, _)| *w).collect())))
-        .observe(go_to_the_workspace)
-        .id();
-    let bar = commands
-        .spawn((
-            ActivityBar { frame: frame.root, shown },
-            // A column of the tabs, as tall as the frame, that never gives way, with the edge it shares with the docks along its right.
-            bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Stretch), shrink: Some(0.0), ..default() }),
-            bevy_gooey::Sizing { height: Some(bevy_gooey::Extent::Percent(100.0)), ..default() },
-            bevy_gooey::BorderPx(bevy_gooey::Sides { right: Some(crate::style::metrics().layout.edge_w), ..default() }),
-            bevy_gooey::InkOverride { edge: Some(ink().panel_edge), ..default() },
-            BackgroundColor(ink().bar_bg),
-            BorderColor::all(ink().panel_edge),
-            // **A focus region of its own, so F6 reaches it** (UI-35, #229): viewport → bar → docks and
-            // back. The arrows move between its tabs, which is what `ArrowPolicy::Navigate` is.
-            FocusRegion::navigate(),
-            AccessibleLabel::new(BAR_NAME),
-        ))
-        .add_child(strip)
-        .id();
+    // The bar is a mount with its view on it (`view_widgets::shell::activity_bar_mount`); the view's strip reads what to draw from `ActivityTabs`.
+    commands.insert_resource(ActivityTabs { shown: shown.clone(), selected });
+    let bar = commands.spawn((ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::shell::activity_bar_mount(frame.root, shown))).id();
     commands.entity(frame.body).insert_children(0, &[bar]);
 }
 
@@ -223,7 +212,7 @@ fn keep_the_activity_bar(
 ///
 /// Deferred, because the switch takes the whole `World`; the `EditorState` check is for the reason
 /// `tiles::cross_on_click` has it: an observer fires on every screen.
-fn go_to_the_workspace(change: On<ValueChange<usize>>, strips: Query<&ActivityStrip>, mut commands: Commands) {
+pub(crate) fn go_to_the_workspace(change: On<ValueChange<usize>>, strips: Query<&ActivityStrip>, mut commands: Commands) {
     let Ok(strip) = strips.get(change.source) else { return };
     let Some(workspace) = strip.0.get(change.value).copied() else { return };
     commands.queue(move |world: &mut World| {
@@ -248,6 +237,7 @@ fn go_to_the_workspace(change: On<ValueChange<usize>>, strips: Query<&ActivitySt
 fn describe_the_tabs(
     mut commands: Commands,
     live: Option<Res<crate::keys::Live>>,
+    words: Res<Words>,
     tabs: Query<(Entity, &ChildOf), Added<IconTab>>,
     lists: Query<(&Children, &ChildOf)>,
     strips: Query<&ActivityStrip>,
@@ -259,7 +249,7 @@ fn describe_the_tabs(
         let Some(action) = Action::ALL.into_iter().find(|a| a.workspace() == Some(workspace)) else { continue };
         let command = crate::commands::command(action);
         let shortcut = live.as_deref().map_or(command.shortcut, |live| command.shortcut_in(*live));
-        let tooltip = Tooltip::new(tooltip_words(workspace, live.as_deref())).with_shortcut(shortcut);
+        let tooltip = crate::view_widgets::shell::tab_tooltip(tooltip_words_in(&words, workspace, live.as_deref()), shortcut);
         commands.entity(tab).insert(tooltip);
     }
 }
@@ -269,18 +259,19 @@ fn describe_the_tabs(
 /// so after the keys went back to the editor.
 fn keep_the_tooltips_true(
     live: Option<Res<crate::keys::Live>>,
+    words: Res<Words>,
     tabs: Query<(Entity, &ChildOf, &mut Tooltip)>,
     lists: Query<(&Children, &ChildOf)>,
     strips: Query<&ActivityStrip>,
 ) {
-    if live.as_ref().is_none_or(|live| !live.is_changed()) {
+    if live.as_ref().is_none_or(|live| !live.is_changed()) && !words.is_changed() {
         return;
     }
     for (tab, parent, mut tooltip) in tabs {
         let Ok((siblings, list_parent)) = lists.get(parent.parent()) else { continue };
         let Ok(strip) = strips.get(list_parent.parent()) else { continue };
         let Some(workspace) = siblings.iter().position(|s| s == tab).and_then(|i| strip.0.get(i)).copied() else { continue };
-        let said = tooltip_words(workspace, live.as_deref());
+        let said = tooltip_words_in(&words, workspace, live.as_deref());
         if tooltip.text != said {
             tooltip.text = said;
         }
@@ -293,6 +284,11 @@ fn keep_the_tooltips_true(
 /// (#483 changes nothing a person sees unless they are typing). While the editor is [`crate::keys::Context::Typing`], it names who has
 /// the keys: a shell that holds them is the case the owner's report is about, and a text field is the same gate.
 pub fn tooltip_words(workspace: Workspace, live: Option<&crate::keys::Live>) -> String {
+    tooltip_words_in(Words::compiled(), workspace, live)
+}
+
+/// **[`tooltip_words`] in `words`**: the one place a tab's tooltip is said (`src/words/activity_bar.yaml`).
+fn tooltip_words_in(words: &Words, workspace: Workspace, live: Option<&crate::keys::Live>) -> String {
     let Some(action) = Action::ALL.into_iter().find(|a| a.workspace() == Some(workspace)) else {
         return workspace.title().to_owned();
     };
@@ -300,12 +296,8 @@ pub fn tooltip_words(workspace: Workspace, live: Option<&crate::keys::Live>) -> 
     if !refused {
         return workspace.title().to_owned();
     }
-    let who = if live.is_some_and(|live| live.0 == crate::keys::Context::Typing) {
-        "the terminal or a text field has the keys"
-    } else {
-        "this screen does not take it"
-    };
-    format!("{} — {}: click instead", workspace.title(), who)
+    let who = if live.is_some_and(|live| live.0 == crate::keys::Context::Typing) { words.text(TYPING) } else { words.text(OTHER_SCREEN) };
+    words.format(REFUSED, &[("title", workspace.title()), ("who", who)])
 }
 
 /// **The indicator is on the workspace that is open**, whichever way it was reached — a key, the menu, the

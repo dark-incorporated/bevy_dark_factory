@@ -1,0 +1,5 @@
+version: 1
+words:
+  # What a rail's tooltip says: the way in.
+  left_tip: "Show the left panel — rest the pointer here to peek"
+  right_tip: "Show the right panel — rest the pointer here to peek"

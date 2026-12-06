@@ -34,33 +34,63 @@
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::time::Real;
-use bevy_gooey::{Activate, IconSource, Role, SplitPeek, SplitPeekSettings, SplitSaved, Tooltip};
+use bevy_gooey::{Activate, Role, SplitPeek, SplitPeekSettings, SplitSaved, ViewApp as _, ViewRoot};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::chrome::{Floats, Frame, PanelWidth, ShellSplit, Side};
 use crate::dock_float::FloatingDock;
 use crate::shell_view::ShellView;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **How wide a rail is**, design px. The brief's ceiling is 48 and the target audit's floor for one icon is 24, so
 /// 36 holds a 28-px button with 4 px of air each side, and is 43 px at the interface scale of 1.2.
 pub const RAIL_W_PX: f32 = 36.0;
 
-/// **How big a rail's icon button is**, design px: a target above the audit's 24-px floor (`every_target_is_big_enough_or_spaced`).
-const RAIL_BUTTON_PX: f32 = 28.0;
-
 /// How far the first icon stands below the rail's top edge, design px.
-const RAIL_TOP_PAD_PX: f32 = 8.0;
+pub(crate) const RAIL_TOP_PAD_PX: f32 = 8.0;
 
-/// The icon a dock's rail draws, from the editor's own atlas (`icons::ICONS`): the library for the left dock, where a
-/// workspace puts what it places, and the inspector for the right, where it puts what it edits.
-const LEFT_ICON: &str = "panel.library";
-const RIGHT_ICON: &str = "panel.inspector";
+/// The rail's views: `src/views/shell_rails_left.yaml` and `shell_rails_right.yaml`. Each draws the icon of the dock it stands for, from the
+/// editor's own atlas (`icons::ICONS`): the library for the left dock, where a workspace puts what it places, and the inspector for the right,
+/// where it puts what it edits.
+const LEFT_VIEW: &str = "shell_rails_left";
+const RIGHT_VIEW: &str = "shell_rails_right";
+
+/// What a rail's tooltip says: the way in.
+const LEFT_TIP: Word = Word("shell_rails.left_tip");
+const RIGHT_TIP: Word = Word("shell_rails.right_tip");
+
+/// Every word Rust says here, for the plugin's `require_words`.
+const REQUIRED_WORDS: &[Word] = &[LEFT_TIP, RIGHT_TIP];
+
+pub struct ShellRailsPlugin;
+
+impl Plugin for ShellRailsPlugin {
+    fn build(&self, app: &mut App) {
+        crate::words::ensure(app);
+        app.add_view_source("shell_rails_left_state", shell_rails_left_state)
+            .add_view_source("shell_rails_right_state", shell_rails_right_state)
+            .require_words(REQUIRED_WORDS);
+    }
+}
+
+/// **What a rail says** (`src/views/shell_rails_*.yaml`): its side, which `RailButton` carries, and its tooltip.
+fn shell_rails_left_state(words: Res<Words>) -> Value {
+    json!({ "side": "Left", "tip": words.text(LEFT_TIP) })
+}
+
+/// The right rail's (`shell_rails_right.yaml`).
+fn shell_rails_right_state(words: Res<Words>) -> Value {
+    json!({ "side": "Right", "tip": words.text(RIGHT_TIP) })
+}
 
 /// **A rail**, and the dock it stands for.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DockRail(pub Side);
 
 /// **The rail's icon button**: a click on it docks the dock the rail stands for ([`open_the_dock_a_rail_stands_for`]).
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
 pub struct RailButton(pub Side);
 
 /// **Which frame a rail belongs to** (the root's entity), so a rail of a frame a door change has despawned is never
@@ -85,7 +115,8 @@ pub fn keep_the_rails(
     roles: Query<&Role>,
     mut commands: Commands,
 ) {
-    let (Some(frame), Some(atlas)) = (frame, atlas) else { return };
+    // The icons are cells of the atlas: the rails wait for the sheet to be decoded.
+    let (Some(frame), Some(_atlas)) = (frame, atlas) else { return };
     if rails.iter().any(|rail| rail.0 == frame.root) {
         return;
     }
@@ -96,60 +127,20 @@ pub fn keep_the_rails(
     else {
         return;
     };
-    let left = spawn_rail(&mut commands, Side::Left, frame.root, &atlas);
+    let left = spawn_rail(&mut commands, Side::Left, frame.root);
     commands.entity(pane).add_child(left);
-    let right = spawn_rail(&mut commands, Side::Right, frame.root, &atlas);
+    let right = spawn_rail(&mut commands, Side::Right, frame.root);
     commands.entity(frame.body).add_child(right);
 }
 
-/// One rail: a column [`RAIL_W_PX`] wide in the bands' own ground, holding one icon button.
-fn spawn_rail(commands: &mut Commands, side: Side, root: Entity, atlas: &crate::toolbar::ToolbarAtlas) -> Entity {
-    let ink = crate::chrome::ink();
-    let (name, icon, tip, edge) = match side {
-        Side::Left => ("Left rail", LEFT_ICON, "Show the left panel — rest the pointer here to peek", bevy_gooey::Sides { right: Some(1.0), ..default() }),
-        Side::Right => ("Right rail", RIGHT_ICON, "Show the right panel — rest the pointer here to peek", bevy_gooey::Sides { left: Some(1.0), ..default() }),
+/// One rail: its mount (`view_widgets::shell::rail_mount`) with its view standing on it. `ViewDefs` must be read, so the system that spawns
+/// it runs after `view_host::sync_views`.
+fn spawn_rail(commands: &mut Commands, side: Side, root: Entity) -> Entity {
+    let view = match side {
+        Side::Left => LEFT_VIEW,
+        Side::Right => RIGHT_VIEW,
     };
-    let rail = commands
-        .spawn((
-            Name::new(name),
-            AccessibleLabel::new(name),
-            DockRail(side),
-            RailOf(root),
-            bevy_gooey::column_with(0.5, bevy_gooey::RowLayout { align: Some(AlignItems::Center), shrink: Some(0.0), ..default() }),
-            bevy_gooey::Sizing {
-                width: Some(bevy_gooey::Extent::Px(RAIL_W_PX)),
-                height: Some(bevy_gooey::Extent::Percent(100.0)),
-                ..default()
-            },
-            bevy_gooey::Spacing {
-                padding: bevy_gooey::Sides { top: Some(bevy_gooey::Space::Px(RAIL_TOP_PAD_PX)), ..default() },
-                ..default()
-            },
-            bevy_gooey::BorderPx(edge),
-            BackgroundColor(ink.bar_bg),
-            crate::chrome::Ground(ink.bar_bg),
-            crate::chrome::BandGround,
-            BorderColor::all(ink.panel_edge),
-            bevy_gooey::InkFollow,
-            // **A rail is interface**: the pointer on it is not on the map, and the pointer resting on it is what
-            // opens the dock (`Hovered` is true for the entity and everything under it).
-            Hovered::default(),
-            bevy::picking::Pickable::default(),
-        ))
-        .id();
-    if let Some(index) = crate::icons::index(icon) {
-        commands.entity(rail).with_child((
-            RailButton(side),
-            Name::new(format!("{name} button")),
-            bevy_gooey::Sizing {
-                width: Some(bevy_gooey::Extent::Px(RAIL_BUTTON_PX)),
-                height: Some(bevy_gooey::Extent::Px(RAIL_BUTTON_PX)),
-                ..default()
-            },
-            bevy_gooey::icon_button(IconSource::Atlas { image: atlas.image.clone(), layout: atlas.layout.clone(), index }, Tooltip::new(tip)),
-        ));
-    }
-    rail
+    commands.spawn((ViewRoot { view: view.to_owned() }, crate::view_widgets::shell::rail_mount(side, root))).id()
 }
 
 /// **A click on a rail's icon docks the dock behind it.** The same thing `Cmd+B` does for the left, and the View menu's
