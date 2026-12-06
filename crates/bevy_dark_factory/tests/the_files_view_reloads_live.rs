@@ -1,9 +1,11 @@
-//! **The Files workspace is drawn from views, and a word or a class saved in the checkout redraws it, with the person's place kept** (HC-33, #800; `docs/design/hot-chrome.md`
-//! C4, C5).
+//! **The Files and Game workspaces are drawn from views, and a word or a class saved in the checkout redraws them, with the person's place kept** (HC-33, #800; HC-34, #801;
+//! `docs/design/hot-chrome.md` C4, C5).
 //!
 //! In development mode the Files panel is open on a project with a file active, so the tree's selection stands on that file. One word of
 //! `src/words/files_panel.yaml` is saved with other text and the panel says the new text; one class of `src/views/files_panel.yaml` is saved as another and the
-//! panel is drawn again, a new tree under the saved class with the same file selected. A release (no `DevModePlugin`) reads the compiled files and nothing the checkout says.
+//! panel is drawn again, a new tree under the saved class with the same file selected. The Game workspace's panel (`src/views/game_view.yaml`) is drawn again
+//! the same way, and the texts its writers keep (the status of a game that is not running) are there again, in the new nodes. A release (no `DevModePlugin`)
+//! reads the compiled files and nothing the checkout says.
 
 use crate::fixtures;
 
@@ -12,6 +14,7 @@ use bevy_dark_factory::chrome_files::{CRATE_DIR, ChromeFiles, ChromeOutcome, Chr
 use bevy_dark_factory::command_run::Chords;
 use bevy_dark_factory::commands;
 use bevy_dark_factory::files::{self, FilesTree, TreeNames};
+use bevy_dark_factory::game_view::{GameRootPane, GameStatus};
 use bevy_dark_factory::keys::Live;
 use bevy_dark_factory::project::Project;
 use bevy_dark_factory::workspace::Workspace;
@@ -23,6 +26,8 @@ use crate::settle_support;
 
 const FILES_WORDS: &str = "src/words/files_panel.yaml";
 const FILES_VIEW: &str = "src/views/files_panel.yaml";
+const GAME_WORDS: &str = "src/words/game_view.yaml";
+const GAME_VIEW: &str = "src/views/game_view.yaml";
 
 /// The word the person's agent changes in the Files panel, as the shipped file writes it and as the agent writes it.
 const SHIPPED_FILES_WORD: &str = "title: \"FILES\"";
@@ -33,6 +38,13 @@ const SAVED_FILES_TITLE: &str = "PROJECT FILES";
 const SHIPPED_FILES_CLASS: &str = "      id: region\n";
 const SAVED_FILES_CLASS: &str = "      id: region\n      class: chrome-gap-group\n";
 const SAVED_CLASS_NAME: &str = "chrome-gap-group";
+
+/// The same two edits in the Game panel.
+const SHIPPED_GAME_WORD: &str = "title: \"GAME\"";
+const SAVED_GAME_WORD: &str = "title: \"THE GAME\"";
+const SAVED_GAME_TITLE: &str = "THE GAME";
+const SHIPPED_GAME_CLASS: &str = "id: play_block\n          class: chrome-gap-tight";
+const SAVED_GAME_CLASS: &str = "id: play_block\n          class: chrome-gap-group";
 
 /// The file the person has open in the Files workspace.
 const PAGE: &str = "notes/readme.md";
@@ -134,6 +146,38 @@ fn a_word_and_a_class_saved_in_the_checkout_redraw_the_files_panel_and_keep_its_
         let verdict = editor.app.world().resource::<ChromeVerdicts>().of_revision(file, revision).expect("a verdict on the saved revision").clone();
         assert_eq!(verdict.outcome, ChromeOutcome::Applied, "{file} is applied");
     }
+}
+
+#[test]
+fn a_word_and_a_class_saved_in_the_checkout_redraw_the_game_panel_and_its_writers_fill_it_again() {
+    let _ = fixtures::DEFAULT_KIT;
+    let mut editor = editor("game_view_reloads_live", true, None);
+    go_to(&mut editor.app, "workspace.game", Workspace::Game);
+    let drawn = pump_until(&mut editor.app, SHOWN_WITHIN, |app| node(app, "game_view", "pane").is_some() && !status_text(app).is_empty());
+    assert!(drawn.is_some(), "the Game panel never drew from its view, or its writers never filled the status");
+    let pane = node(&mut editor.app, "game_view", "pane").expect("the panel's pane");
+    let status = status_text(&mut editor.app);
+
+    save(&editor, &[(GAME_WORDS, SHIPPED_GAME_WORD, SAVED_GAME_WORD), (GAME_VIEW, SHIPPED_GAME_CLASS, SAVED_GAME_CLASS)]);
+    let redrawn = pump_until(&mut editor.app, SHOWN_WITHIN, |app| {
+        texts_of(app, "game_view").iter().any(|t| t == SAVED_GAME_TITLE) && node(app, "game_view", "pane").is_some_and(|now| now != pane)
+    });
+    assert!(redrawn.is_some(), "the saved word and class never redrew the Game panel: {:?}", texts_of(&mut editor.app, "game_view"));
+    let block = node(&mut editor.app, "game_view", "play_block").expect("the PLAY block");
+    let class = editor.app.world().get::<StyleClass>(block).expect("the block has a class");
+    assert!(class.has(SAVED_CLASS_NAME), "the PLAY block wears the saved class: {class:?}");
+    let filled = pump_until(&mut editor.app, SHOWN_WITHIN, |app| status_text(app) == status);
+    assert!(filled.is_some(), "the new status node was never written by its writer: {:?} against {status:?}", status_text(&mut editor.app));
+    assert!(
+        editor.app.world_mut().query_filtered::<Entity, With<GameRootPane>>().iter(editor.app.world()).count() == 1,
+        "one pane, the new one"
+    );
+}
+
+/// What the Game panel's status line says.
+fn status_text(app: &mut App) -> String {
+    let world = app.world_mut();
+    world.query_filtered::<&Text, With<GameStatus>>().iter(world).map(|text| text.0.clone()).collect::<Vec<_>>().join("")
 }
 
 #[test]

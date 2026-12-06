@@ -60,8 +60,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("empty_state.rs", 4),
     // HC-36
     ("family_host.rs", 2),
-    // HC-34
-    ("game_view.rs", 16),
     // HC-36
     ("help.rs", 2),
     // HC-25
@@ -94,8 +92,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("ops_brp.rs", 4),
     // HC-36
     ("ops_people.rs", 1),
-    // HC-34
-    ("ops_play.rs", 3),
     // HC-36
     ("ops_pool.rs", 1),
     // HC-27

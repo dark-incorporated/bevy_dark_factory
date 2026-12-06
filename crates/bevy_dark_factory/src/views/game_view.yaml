@@ -1,0 +1,88 @@
+version: 1
+# The Game workspace's panel (NV-09, #386; HC-34, #801): Play and Stop (the existing `play` and `play_stop` commands: there is no second launcher), Show window, the game's
+# status, the build section and its errors, the game's log, and a live read-only view of its state over BRP: the named entities (one button each), the chosen entity's
+# components, an Open file button for each component an entity file of the project sets (NV-07, #384), the resources and the frame line.
+# The panel's texts are written by `game_view::draw_the_game` (every frame, each only when it moves) and its rows are drawn from sources: the entities from
+# `game_view_state`, the Open file rows from `game_view_field_rows`. The build section is `build_view`'s, put in its slot the frame the slot is built.
+# The panel is as wide as the sheet's `controls_w`, as every left dock is.
+root:
+  widget: chrome_panel_root
+  id: panel
+  mark: [game_view_root]
+  props: {side: left, width_metric: controls, full_height: true}
+  text: !Word title
+  children:
+    - {widget: chrome_spaced, id: title, props: {role: title, ink: text, wrap: word_or_character, margin: {bottom: {Step: 1}}}, text: !Word title}
+    # FOLLOW-OK: a stack of buttons, lines and fields, not a list the arrows walk: the scroll exists for height.
+    - widget: chrome_scroll_list
+      id: pane
+      mark: [game_view_pane]
+      children:
+        - widget: column
+          id: play_block
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: play_heading, text: !Word play_heading}
+            - widget: row
+              id: play_row
+              class: chrome-gap-tight
+              props: {gap: 0.0}
+              children:
+                - {widget: button, id: play, mark_bind: {game_view_play_button: game_view_state.play}, text: !Word play}
+                - {widget: button, id: stop, mark_bind: {game_view_play_button: game_view_state.stop}, text: !Word stop}
+            - widget: row
+              id: window_row
+              class: chrome-gap-tight
+              props: {gap: 0.0}
+              children:
+                - {widget: button, id: show_window, mark: [game_view_show_window], text: !Word show_window}
+            - {widget: chrome_typed, id: status, mark: [game_view_status], props: {ink: text, role: body, wrap: word_or_character}, text: !Glyph ""}
+        - widget: column
+          id: build_block
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: column, id: build_slot, class: chrome-gap-tight, mark: [game_view_build_slot], props: {gap: 0.0}}
+            - {widget: chrome_typed, id: build_errors, mark: [game_view_build_errors], props: {ink: dim, role: body, wrap: word_or_character}, text: !Glyph ""}
+        - widget: column
+          id: log_block
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: log_heading, text: !Word log_heading}
+            - {widget: chrome_typed, id: log, mark: [game_view_log], props: {ink: text, role: body, wrap: word_or_character}, text: !Glyph ""}
+        - widget: column
+          id: state_block
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_section, id: state_heading, text: !Word state_heading}
+            # One button for each named entity: choosing it shows the entity's components.
+            - widget: column
+              id: entities
+              class: chrome-gap-tight
+              mark: [game_view_entities]
+              props: {gap: 0.0}
+              for: game_view_state.entities
+              key: item.id
+              children:
+                - {widget: button, id: entity, mark_bind: {game_view_entity_button: item.id}, text: !Bind item.name}
+            - {widget: chrome_typed, id: fields, mark: [game_view_fields], props: {ink: text, role: body, wrap: word_or_character}, text: !Glyph ""}
+            # One Open file row for each component of the chosen entity that an entity file of the project sets: the component, and the button that opens the file at the line.
+            - widget: column
+              id: field_files
+              class: chrome-gap-tight
+              mark: [game_view_field_files]
+              props: {gap: 0.0}
+              for: game_view_field_rows.rows
+              key: item.component
+              children:
+                - widget: chrome_gapped_row
+                  id: field_file
+                  props: {gap: tight, align: center}
+                  children:
+                    - {widget: chrome_typed, id: component, props: {ink: dim, role: body}, text: !Bind item.component}
+                    - {widget: button, id: open_file, mark_bind: {game_view_field_file_button: item.file}, text: !Word open_file}
+            - {widget: chrome_typed, id: resources, mark: [game_view_resources], props: {ink: dim, role: body, wrap: word_or_character}, text: !Glyph ""}
+            - {widget: chrome_typed, id: frame, mark: [game_view_frame], props: {ink: dim, role: body, wrap: word_or_character}, text: !Glyph ""}

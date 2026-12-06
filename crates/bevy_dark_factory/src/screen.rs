@@ -879,6 +879,8 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // process-global and its record names the project's root, so a switch keeps it and another project's game is
     // never shown (`game_view::watch_the_game` starts again when the root differs).
     ("bevy_dark_factory::game_view::GameView", Ownership::Project),
+    // **`Project`, as the game view it follows**: the Open file rows of the chosen entity (HC-34, #801), read from the project's entity files.
+    ("bevy_dark_factory::game_view::FieldRows", Ownership::Project),
     // **`Session`: a Look is carried out on the Map after the switch it asked for**, and a switch resets every workspace's own state
     // (NV-10, #387, `agent_view::PendingLook`).
     ("bevy_dark_factory::agent_view::PendingLook", Ownership::Session),
