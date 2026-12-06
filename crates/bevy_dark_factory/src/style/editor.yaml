@@ -142,6 +142,7 @@ metrics:
     loading.progress_after_s: 10.0  # from here the loading screen shows a percent-done bar
     loading.settle_cap_s: 10.0      # the most the "Preparing the view" band stays after the editor is entered, whatever the frames do
     environment.clock_walk_s: 1.0   # seconds an edit of the clock's hour alone takes to walk there (the sky's exposure adapts over 1.5 s, so a step would flash it)
+    terminal.caret_period_s: 1.0    # seconds the terminal's caret takes to blink once: half of it lit and half dark, the platform convention
     files.diagnose_idle_s: 0.15     # seconds the code editor waits after the last key before it reads the text again for errors (a wave under a half-typed word would flash)
 
 # Class rules, like CSS: `".selector": {property: value}`. A step (`!Step n`) is the skin's `spacing` scale
@@ -270,8 +271,15 @@ rules:
   ".project-page-badge": {max_width: !Percent 100}
   ".project-workspace-title": {margin: {bottom: !Step 1}}
   ".agent-view-title": {margin: {bottom: !Step 1}}
-  ".terminal-bar": {gap: !Step 0, padding: {x: !Step 2}}
-  ".terminal-float": {gap: !Step 0, padding: !Step 0}
+  # **The terminal's pane** (HC-35, #802). The bar is the window wide and 24 logical px tall, fixed like the chrome's two bars and for the same reason: a bar that changed height with its
+  # content would move the shell under the person's hands; its parts are centred, a gap apart and a pad in from each end, and it clips what does not fit (#497: the window wins).
+  ".terminal-pane-bar": {gap: !Step 0, padding: {x: !Step 2}, width: !Percent 100, height: !Px 24, clip: true}
+  ".terminal-pane-tabs, .terminal-pane-rows": {gap: !Step 0}
+  # What floats over the grid (the find box, the self-test card): its parts a gap apart and an inset in, and the find box as wide as room for a query of a few words, its count and its close button.
+  # The card takes the width its longest row needs, from room for the first check's row up to the terminal's own width, so every row is one line while there is room for it (feedback-1794089256357).
+  ".terminal-pane-float": {gap: !Step 0, padding: !Step 0}
+  ".terminal-pane-find": {width: !Px 300}
+  ".terminal-pane-card": {min_width: !Px 320, max_width: !Percent 100}
   ".tiles-mesh-detail-note-field": {margin: {bottom: !Step 1}}
   # **The batch readout** above the list it fills: a row of room under it when it shows (`chrome::STEP_ROW`).
   ".tiles-list-batch": {margin: {bottom: !Step 1}}

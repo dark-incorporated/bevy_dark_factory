@@ -1,0 +1,145 @@
+version: 1
+# The terminal's pane (#314; HC-35, #802): a compact dock across the bottom of the editor's window. The node it stands on is the mount (`view_widgets::terminal::pane_root`: its height is the
+# person's drag, remembered by the `Terminal`); this is what it holds: the grip, dragged to resize; the bar, the pane's name then a chip for each tab, the move chip, the agent's LED and the
+# `Start agent`, `+` and `x` chips (what the room holds is `terminal_pane::bar_plan`'s); and the grid, which is the one host widget (`terminal_grid`: its rows are the shell's screen). Over the
+# grid stand the find box, the self-test card and the invitation, each while the terminal says it is open, and each placed at the body's top right or centred in it.
+root:
+  widget: fill_region_with
+  id: pane
+  props: {gap: 0.0}
+  children:
+    - {widget: sized, id: grip, mark: [terminal_pane_grip], props: {width: {Percent: 100.0}, height: {Px: 4.0}}}
+    - widget: row_with
+      id: bar
+      class: terminal-pane-bar
+      mark: [terminal_pane_bar]
+      props: {gap: 0.0, align: Center, shrink: 0.0}
+      children:
+        - {widget: chrome_typed, id: heading, props: {role: heading, ink: label}, text: !Word title}
+        # A chip for each tab the room holds: the drawn one is filled and edged in the accent, the others are flat and edgeless, and every button keeps its outline, so the two shapes are not mistaken.
+        # The strip takes what the chips leave, so the controls after it sit on the right the way every other bar in this editor puts them (a spacer of its own would be one more node).
+        - widget: row
+          id: tabs
+          class: terminal-pane-tabs
+          mark: [terminal_pane_tabs]
+          props: {gap: 0.0}
+          for: terminal_pane_state.tabs
+          key: item.index
+          children:
+            - widget: chrome_chip
+              id: tab_drawn
+              when: item.active
+              mark_bind: {terminal_pane_tab: item.index, shell_tip: item.tip}
+              props: {role: control, ink: accent, fill: row_selected, border: accent}
+              text: !Bind item.name
+            - widget: chrome_chip
+              id: tab_idle
+              when: item.idle
+              mark_bind: {terminal_pane_tab: item.index, shell_tip: item.tip}
+              props: {role: control, ink: text, fill: bar_bg, border: clear}
+              text: !Bind item.name
+        # The move chip only when it would do something, and only for a shell: it names the folder it would move to, and its tooltip shows the command it types.
+        - widget: chrome_chip
+          id: go_to
+          when: terminal_pane_state.go_to
+          mark: [terminal_pane_cd_chip]
+          mark_bind: {shell_tip: terminal_pane_state.go_to_tip}
+          props: {role: control, ink: accent, fill: bar_bg, border: panel_edge}
+          text: !Bind terminal_pane_state.go_to_text
+        # The agent's LED: one LED with one word for as long as the settings choose an agent, dark while no agent tab is drawn. Once there is a tab it is also the control that brings the self test
+        # back, and its tooltip carries the sentence and any failure's reason.
+        - widget: row_with
+          id: led_status
+          when: terminal_pane_state.led_post
+          class: chrome-gap-tight
+          mark: [terminal_pane_status_chip]
+          mark_bind: {shell_tip: terminal_pane_state.led_tip}
+          props: {gap: 0.0, align: Center}
+          children:
+            - widget: led
+              id: status_dot
+              mark: [terminal_pane_agent_led, terminal_pane_led_control]
+              mark_bind: {terminal_pane_led_state: terminal_pane_state.led_state}
+              text: !Bind terminal_pane_state.led_name
+        - widget: led
+          id: led_bare
+          when: terminal_pane_state.led_bare
+          mark: [terminal_pane_agent_led, terminal_pane_led_control]
+          mark_bind: {terminal_pane_led_state: terminal_pane_state.led_state}
+          text: !Bind terminal_pane_state.led_name
+        - widget: chrome_chip
+          id: start_agent
+          when: terminal_pane_state.start_agent
+          mark: [terminal_pane_agent_chip]
+          mark_bind: {shell_tip: terminal_pane_state.start_agent_tip}
+          props: {role: control, ink: accent, fill: bar_bg, border: panel_edge}
+          text: !Word start_agent
+        - widget: chrome_chip
+          id: new_tab
+          mark: [terminal_pane_new_tab]
+          mark_bind: {shell_tip: terminal_pane_state.new_tab_tip}
+          props: {role: control, ink: text, fill: bar_bg, border: panel_edge}
+          text: !Glyph "+"
+        - widget: chrome_chip
+          id: close_tab
+          mark: [terminal_pane_close_tab]
+          mark_bind: {shell_tip: terminal_pane_state.close_tab_tip}
+          props: {role: control, ink: danger, fill: bar_bg, border: panel_edge}
+          text: !Word close_tab
+    - widget: terminal_grid
+      id: body
+      children:
+        # The find box floats over the scrollback it searches, as VS Code's terminal find does: a query field, its `n of m` and a close button, over the top right of the body.
+        - widget: placed
+          id: find
+          when: terminal_pane_state.find_open
+          class: terminal-pane-float terminal-pane-find
+          mark: [terminal_pane_find_frame]
+          children:
+            - {widget: text_input, id: query, mark: [terminal_pane_find_box], props: {hint: terminal_pane.find_hint}, text: !Glyph "", on_change: {verb: terminal_pane_query}}
+            - {widget: chrome_typed, id: count, mark: [terminal_pane_find_count], props: {ink: muted, role: label, wrap: no_wrap}, text: !Glyph ""}
+            - {widget: button, id: close, text: !Glyph "×", on_press: {verb: terminal_pane_close_find}}
+        # The self-test card (#421): the harness, then one row for each check, each starting with a small LED in the row's state and the check's sentence beside it, and the agent's LED as the
+        # verdict they add up to. There is no `OK`, `FAIL` or `SKIP`: a row's LED keeps its accessible state name and draws its dot. The card takes the width its longest row needs.
+        - widget: placed
+          id: card
+          when: terminal_pane_state.card
+          class: terminal-pane-float terminal-pane-card
+          mark: [terminal_pane_card]
+          children:
+            - {widget: chrome_typed, id: card_heading, mark: [terminal_pane_card_heading], props: {ink: text, role: label}, text: !Bind terminal_pane_state.card_heading}
+            - widget: column
+              id: checks
+              class: terminal-pane-rows
+              props: {gap: 0.0}
+              for: terminal_pane_state.card_rows
+              key: item.index
+              children:
+                - widget: row_with
+                  id: check
+                  class: chrome-gap-tight
+                  props: {gap: 0.0, align: Center}
+                  children:
+                    - widget: led
+                      id: check_dot
+                      mark: [terminal_pane_led_label]
+                      mark_bind: {terminal_pane_led_state: item.led, terminal_pane_card_row_led: item.index}
+                      text: !Bind item.label
+                    - {widget: chrome_typed, id: sentence, mark_bind: {terminal_pane_card_row: item.index}, props: {ink: text, role: label}, text: !Bind item.text}
+            - {widget: chrome_typed, id: servers, when: terminal_pane_state.card_servers_shown, mark: [terminal_pane_card_heading], props: {ink: muted, role: label}, text: !Bind terminal_pane_state.card_servers}
+            - widget: led
+              id: verdict
+              mark: [terminal_pane_card_led, terminal_pane_led_label]
+              mark_bind: {terminal_pane_led_state: terminal_pane_state.card_led}
+              text: !Word agent_led
+        # The invitation: a button in the middle of the empty terminal that starts the agent. No agent starts by itself, because a session costs tokens to warm up: the press opens the agent tab.
+        - widget: cover
+          id: invite
+          when: terminal_pane_state.invite
+          mark: [terminal_pane_invite]
+          children:
+            - widget: chrome_chip
+              id: invoke
+              mark: [terminal_pane_invoke]
+              props: {role: control, ink: accent, fill: bar_bg, border: panel_edge}
+              text: !Word start_agent

@@ -563,7 +563,7 @@ impl AgentPost {
     }
 
     /// The chip's words, one sentence per state. **The one writer**: the terminal pane's
-    /// `fill_the_bar` puts these on the chip and nothing rewrites them, so what a person reads and
+    /// `terminal_pane::terminal_pane_state` puts these on the chip and nothing rewrites them, so what a person reads and
     /// what [`AgentPost::chip`] answers are one string rather than two that agree.
     pub fn chip_words(&self) -> String {
         let name = self.harness.name();

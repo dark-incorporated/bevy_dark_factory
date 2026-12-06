@@ -1,0 +1,12 @@
+version: 1
+# The terminal's context menu (HC-35, #802): Copy, Paste and Clear, an overlay of its own, opened by gooey at the pointer when the body is right-clicked. The body names it through its
+# `ContextMenu` (`terminal_pane::give_the_body_its_menu`), as the project page's cards name theirs. A menu item that looks live and does nothing is what `commands.rs`'s `enabled`
+# exists to prevent: Copy takes the selection and does nothing when there is none.
+root:
+  widget: context_menu
+  id: menu
+  mark: [terminal_menu_panel]
+  children:
+    - {widget: menu_item, id: copy, text: !Word copy, on_press: {verb: terminal_menu_copy}}
+    - {widget: menu_item, id: paste, text: !Word paste, on_press: {verb: terminal_menu_paste}}
+    - {widget: menu_item, id: clear, text: !Word clear, on_press: {verb: terminal_menu_clear}}

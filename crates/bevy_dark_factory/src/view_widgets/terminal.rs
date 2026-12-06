@@ -147,6 +147,20 @@ fn grid(e: &mut EntityCommands) {
     });
 }
 
+/// **What floats over the grid stands on**: gooey's placed node at the body's top right (`body_inset().y` down, a panel's inset in), a hairline edge, in the editor's own colours (`InkFollow`),
+/// above the rows and the caret, which are its siblings. The find box and the self-test card are two views' nodes that float over the rows it searches and the shell it reports on; neither
+/// is a panel `chrome::Frame` places. **`placed` is `Pickable::IGNORE`**: the card is that (the pointer goes through it to the shell), and the find box puts `Pickable::default()` back over it.
+pub fn float() -> impl Bundle {
+    (
+        bevy_gooey::placed(UiRect { top: Val::Px(crate::terminal_view::body_inset().y), right: Val::Px(chrome::space(chrome::STEP_PAD)), ..UiRect::all(Val::Auto) }),
+        bevy_gooey::BorderPx(bevy_gooey::Sides::all(crate::style::metrics().layout.edge_w)),
+        bevy_gooey::InkFollow,
+        BackgroundColor(chrome::ink().bar_bg),
+        BorderColor::all(chrome::ink().panel_edge),
+        ZIndex(2),
+    )
+}
+
 /// **Register this file's widgets.**
 pub fn register(r: &mut ViewRegistry) {
     r.widget("terminal_grid", |e, _: &NoProps, _| grid(e));

@@ -62,27 +62,23 @@ root:
           props: {ink: dim, role: label}
           text: !Format {word: tally_dropped, args: {shown: console_state.shown, total: console_state.total, dropped: console_state.dropped, max: console_state.max}}
     - {widget: chrome_typed, id: details, mark: [console_details], props: {ink: text, role: label}, text: !Bind console_state.details}
+    # The chip is the details pane's, so it is there while the open line names a piece, and not otherwise.
+    - widget: chrome_chip
+      id: piece
+      when: console_state.has_piece
+      mark_bind: {console_piece_chip: console_state.piece}
+      props: {role: label, ink: accent, fill: row_bg, border: panel_edge}
+      text: !Format {word: select_piece, args: {piece: console_state.piece}}
+      on_press: {verb: console_select_piece, bind: {piece: console_state.piece}}
     - widget: column
       id: rows
       mark: [console_rows]
       props: {gap: 0.5}
+      for: console_state.rows
+      key: item.id
       children:
-        # The chip is the details pane's, so it is there while the open line names a piece, and not otherwise.
-        - widget: chrome_chip
-          id: piece
-          when: console_state.has_piece
-          mark_bind: {console_piece_chip: console_state.piece}
-          props: {role: label, ink: accent, fill: row_bg, border: panel_edge}
-          text: !Format {word: select_piece, args: {piece: console_state.piece}}
-          on_press: {verb: console_select_piece, bind: {piece: console_state.piece}}
-        - widget: column
-          id: lines
-          props: {gap: 0.5}
-          for: console_state.rows
-          key: item.id
+        - widget: chrome_quiet_row
+          id: row
+          mark_bind: {console_row: item.id, console_row_open: item.open}
           children:
-            - widget: chrome_quiet_row
-              id: row
-              mark_bind: {console_row: item.id, console_row_open: item.open}
-              children:
-                - {widget: chrome_typed, id: text, mark_bind: {console_row_level: item.level}, props: {role: label}, text: !Bind item.text}
+            - {widget: chrome_typed, id: text, mark_bind: {console_row_level: item.level}, props: {role: label}, text: !Bind item.text}

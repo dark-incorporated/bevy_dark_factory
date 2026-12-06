@@ -36,14 +36,88 @@
 //! cell outside its rect: a clipped terminal loses the right-hand end of every error message with no
 //! way to scroll to it.
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
 use bevy::input::keyboard::{KeyCode, KeyboardInput};
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
+use bevy_gooey::{LedState, ViewApp as _, ViewCall, ViewRoot, ViewSet};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::chrome;
+use crate::style::{Timing, TimingAppExt as _};
 use crate::terminal::Terminal;
 use crate::terminal_agent::AgentKind;
 use crate::terminal_view::CellMetrics;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
+
+/// The pane's view (`src/views/terminal_pane.yaml`, HC-35, #802): the grip, the bar, and over the grid the find box, the self-test card and the invitation.
+const PANE_VIEW: &str = "terminal_pane";
+/// The terminal's context menu (`src/views/terminal_menu.yaml`): Copy, Paste and Clear, an overlay of its own.
+const MENU_VIEW: &str = "terminal_menu";
+/// The status band's label (`src/views/terminal_status.yaml`): the pane's name and its chord, one click from raising it.
+const STATUS_VIEW: &str = "terminal_status";
+
+// **The words the pane's writers say** (`src/words/terminal_pane.yaml`). The pane's title, its buttons' names, the find box's hint, the menu's rows and the invitation are the views';
+// these are the ones Rust fills a tooltip, a tab or a sentence with.
+/// A tab's tooltip, for an agent's and for a shell's.
+const TIP_TAB_AGENT: Word = Word("terminal_pane.tip_tab_agent(label)");
+const TIP_TAB_SHELL: Word = Word("terminal_pane.tip_tab_shell(label)");
+/// The move chip's words and its tooltip.
+const GO_TO: Word = Word("terminal_pane.go_to(folder)");
+const TIP_GO_TO: Word = Word("terminal_pane.tip_go_to(command)");
+/// What a project is called when the shell has no folder to name.
+const THE_OPEN_PROJECT: Word = Word("terminal_pane.the_open_project");
+/// The `Start agent` chip's tooltip, the `+` chip's and the `x` chip's.
+const TIP_START_AGENT: Word = Word("terminal_pane.tip_start_agent(agent,folder)");
+const TIP_NEW_TAB: Word = Word("terminal_pane.tip_new_tab(folder)");
+const TIP_CLOSE_TAB: Word = Word("terminal_pane.tip_close_tab(chord)");
+/// What the agent's LEDs are called, beside the dot and before its state word (`Agent off`, `Agent busy`, `Agent live`, `Agent failed`). It is also the LED's accessible name, so a reader
+/// of the screen hears what is live and not only that something is.
+const AGENT_LED: Word = Word("terminal_pane.agent_led");
+/// One row of the self-test card: a check's name and what it found.
+const CARD_ROW: Word = Word("terminal_pane.card_row(label,detail)");
+/// The find box's hint: the muted words its field shows while it is empty. A prop of the view, which names the word, so the editor names it here.
+const FIND_HINT: Word = Word("terminal_pane.find_hint");
+/// The find box's `n of m`, with a plus past the cap, and its `No results`.
+const FIND_COUNT: Word = Word("terminal_pane.find_count(current,total)");
+const FIND_COUNT_CAPPED: Word = Word("terminal_pane.find_count_capped(current,total)");
+const FIND_NONE: Word = Word("terminal_pane.find_none");
+/// The status band's label and its tooltip, and what the next press does.
+const STATUS_LABEL: Word = Word("terminal_pane.status_label(chord)");
+const STATUS_TIP: Word = Word("terminal_pane.status_tip(next,chord)");
+const NEXT_MAXIMISE: Word = Word("terminal_pane.next_maximise");
+const NEXT_HIDE: Word = Word("terminal_pane.next_hide");
+const NEXT_QUARTER: Word = Word("terminal_pane.next_quarter");
+/// A raise or a lower that could not be kept, and a resume that could not be looked up: said on the status line and in the pane.
+const NOT_SAVED: Word = Word("terminal_pane.not_saved(why)");
+const RESUME_FAILED: Word = Word("terminal_pane.resume_failed(why)");
+/// Every word Rust fills, for `require_words`.
+const REQUIRED_WORDS: &[Word] = &[
+    TIP_TAB_AGENT,
+    TIP_TAB_SHELL,
+    GO_TO,
+    TIP_GO_TO,
+    THE_OPEN_PROJECT,
+    TIP_START_AGENT,
+    TIP_NEW_TAB,
+    TIP_CLOSE_TAB,
+    AGENT_LED,
+    FIND_HINT,
+    CARD_ROW,
+    FIND_COUNT,
+    FIND_COUNT_CAPPED,
+    FIND_NONE,
+    STATUS_LABEL,
+    STATUS_TIP,
+    NEXT_MAXIMISE,
+    NEXT_HIDE,
+    NEXT_QUARTER,
+    NOT_SAVED,
+    RESUME_FAILED,
+];
 
 /// **The pane's resting height**, logical px — about twenty rows, which is a compiler error and the
 /// five lines of context around it. A person's drag replaces it for the session.
@@ -83,12 +157,12 @@ impl TerminalPlacement {
         }
     }
 
-    /// What the status bar's tooltip says the next press will do, because a cycle has no state to see (#492).
-    pub fn next_press_words(self) -> &'static str {
+    /// The word that says what the next press will do, because a cycle has no state to see (#492): the status bar's tooltip says it.
+    pub fn next_press_word(self) -> Word {
         match self.next() {
-            Self::Maximised => "the next press makes the terminal cover the window",
-            Self::Collapsed => "the next press hides the terminal",
-            Self::Quarter => "the next press lowers the terminal to a quarter at the bottom",
+            Self::Maximised => NEXT_MAXIMISE,
+            Self::Collapsed => NEXT_HIDE,
+            Self::Quarter => NEXT_QUARTER,
         }
     }
 }
@@ -120,15 +194,11 @@ pub const TERMINAL_MAX_H: f32 = 640.0;
 /// identical, only the column count differs — but it is what the compactness test asserts against.
 pub const TERMINAL_NARROW_COLS: u16 = 60;
 
-/// The pane's own bar height, logical px. Fixed, like [`chrome`]'s two bars and for the same reason:
-/// a bar that changed height with its content would move the shell under the person's hands.
-const TERMINAL_BAR_H: f32 = 24.0;
+/// **How long the caret takes to blink once**, in the sheet (`metrics.timing`, HC-35, #802): half of it lit and half of it dark, the platform convention.
+pub const CARET_PERIOD: Timing = Timing("terminal.caret_period_s");
 
-/// The grip's thickness, logical px.
-const TERMINAL_GRIP_H: f32 = 4.0;
-
-/// How long the caret stays lit, in seconds — half a second each way, the platform convention.
-const CARET_PERIOD: f32 = 1.0;
+/// The shortest cycle a caret is given, in seconds: a sheet that asked for less would make a flicker of it.
+const CARET_PERIOD_FLOOR_S: f32 = 0.05;
 
 /// The caret's width as a bar, logical px. Two, because one pixel on a HiDPI surface is invisible and
 /// three is a letter.
@@ -146,9 +216,6 @@ pub(crate) const CARET_OUTLINE_W: f32 = 1.0;
 /// drawn in that cell's own ink, so the letter under the caret reads as it does anywhere else.
 pub(crate) const CARET_BLOCK_ALPHA: f32 = 0.5;
 
-/// The find box's width, logical px: room for a query of a few words, its count and its close button.
-const FIND_BOX_W: f32 = 300.0;
-
 /// **The pane's root.** The one marker every query here keys on.
 ///
 /// `Reflect`, like `chrome::ViewportSlot`, because **BRP is how an agent looks at this editor**: a
@@ -159,10 +226,15 @@ const FIND_BOX_W: f32 = 300.0;
 #[reflect(Component)]
 pub struct TerminalPaneRoot;
 
-/// The bar, so the chips can be rebuilt without walking the tree.
-#[derive(Component, Reflect)]
+/// The bar. A mark of the pane's view; it is clipped and ruled by the sheet's `.terminal-pane-bar`, and carries the window's own ground, over which a chip is read.
+#[derive(Component, Reflect, Default)]
 #[reflect(Component)]
+#[component(on_add = dress_the_bar)]
 pub struct TerminalBar;
+
+fn dress_the_bar(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert((BackgroundColor(chrome::ink().bar_bg), Pickable::default(), Name::new("terminal bar")));
+}
 
 /// The node the rows are rebuilt into.
 #[derive(Component, Reflect)]
@@ -200,19 +272,36 @@ pub struct TerminalCaretGlyph;
 
 /// **The find box** over the terminal's body (#321): the row of the query field. The field is
 /// bevy_gooey's `text_input`, so its value is the row's `TextInputValue`.
-#[derive(Component, Reflect)]
+#[derive(Component, Reflect, Default)]
 #[reflect(Component)]
 pub struct TerminalFindBox;
 
-/// The find box's frame, which holds the field, the count and the close button.
-#[derive(Component, Reflect)]
+/// The find box's frame, which holds the field, the count and the close button. A mark of the pane's view, standing over the body's top right.
+///
+/// It takes the pointer on its padding and edge, so a click there is the box's and does not fall to the shell beneath: `Pickable::default()`, put over the `Pickable::IGNORE` a `placed`
+/// node carries.
+#[derive(Component, Reflect, Default)]
 #[reflect(Component)]
+#[component(on_add = float_the_find_frame)]
 pub struct TerminalFindFrame;
 
-/// The find box's `n of m`.
-#[derive(Component, Reflect)]
+fn float_the_find_frame(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world
+        .commands()
+        .entity(entity)
+        .insert(crate::view_widgets::terminal::float())
+        .insert((bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), align: Some(AlignItems::Center), ..default() }, Pickable::default(), Name::new("terminal find")));
+}
+
+/// The find box's `n of m`. It is words the writer [`count_the_matches`] keeps, and never a target.
+#[derive(Component, Reflect, Default)]
 #[reflect(Component)]
+#[component(on_add = ignore_the_pointer)]
 pub struct TerminalFindCount;
+
+fn ignore_the_pointer(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert((Pickable::IGNORE, Name::new("terminal find count")));
+}
 
 /// **Find, open or not, and whether its box has the keys** (#321).
 ///
@@ -261,17 +350,36 @@ impl TerminalFind {
 #[reflect(Component, Default)]
 pub struct TerminalDock;
 
-/// The grip, dragged to resize the pane.
-#[derive(Component, Reflect)]
+/// The grip, dragged to resize the pane. A mark of the pane's view: its thickness is the view's, and it never shrinks.
+#[derive(Component, Reflect, Default)]
 #[reflect(Component)]
+#[component(on_add = dress_the_grip)]
 pub struct TerminalGrip;
 
-/// A chip in the bar, and the tab it stands for.
-#[derive(Component, Clone, Copy)]
+fn dress_the_grip(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert((
+        bevy_gooey::TextFlow { shrink: Some(0.0), ..default() },
+        BackgroundColor(chrome::ink().panel_edge),
+        Pickable::default(),
+        Name::new("terminal grip"),
+    ));
+}
+
+/// **The strip the bar's tabs stand in**: it takes the room the chips leave, so the controls after it sit on the right. A mark of the pane's view.
+#[derive(Component, Default)]
+#[component(on_add = take_the_room_that_is_left)]
+pub struct TerminalTabs;
+
+fn take_the_room_that_is_left(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(bevy_gooey::TextFlow { grow: Some(1.0), ..default() });
+}
+
+/// A chip in the bar, and the tab it stands for. A data mark of the pane's view.
+#[derive(Component, Clone, Copy, Deserialize)]
 pub struct TerminalTabChip(pub usize);
 
 /// The `+` chip: another shell, started in the open project.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct TerminalNewTab;
 
 /// **The move chip, "Go to `<folder>`": move the drawn shell to the project the editor is pointed at now.**
@@ -281,21 +389,21 @@ pub struct TerminalNewTab;
 /// instead: it types `cd '<root>'` into the shell, which is a keystroke the person could type
 /// themselves, and the shell's own history records it. Offered for a shell only: an agent tab's input is a
 /// prompt for the agent, not a shell (feedback-1794230949329).
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct TerminalCdChip;
 
 /// The `×` chip: close the tab being drawn, and with it its shell.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct TerminalCloseTab;
 
 /// **The status bar's `Terminal Cmd+J` label** (#424): one click raises the pane, as the chord does. The pane starts collapsed on
 /// every screen, so this is where a person who has not met the chord finds it; the label says the chord too.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct TerminalStatusLabel;
 
 /// **What the status bar's terminal label says**: `Terminal`, and the chord that raises and lowers the pane on this platform.
 pub fn status_label_words() -> String {
-    format!("Terminal {}", chord_words(&crate::chords::chord(crate::chords::Fixed::TerminalCollapse)))
+    Words::compiled().format(STATUS_LABEL, &[("chord", &chord_words(&crate::chords::chord(crate::chords::Fixed::TerminalCollapse)))])
 }
 
 /// **A chord as the editor spells it on screen**: in words, `Cmd+J` on a mac and `Ctrl+J` elsewhere, as the status band's hint does
@@ -306,23 +414,13 @@ pub fn chord_words(chord: &bevy_gooey::Shortcut) -> String {
 
 /// **What the label's tooltip says** (#492): a cycle has no state to see, so the tooltip names what the next press will do.
 pub fn status_tooltip_words(placement: TerminalPlacement) -> String {
-    format!("{} — {}", placement.next_press_words(), chord_words(&crate::chords::chord(crate::chords::Fixed::TerminalCollapse)))
-}
-
-/// **The label's tooltip follows the pane's position** (#492): the chord cycles, so the one place a person can read what the next
-/// press means has to be rewritten as the pane moves. It writes only a change.
-fn the_label_says_what_the_next_press_does(terminal: Res<Terminal>, mut labels: Query<&mut bevy_gooey::Tooltip, With<TerminalStatusLabel>>) {
-    let want = status_tooltip_words(terminal.placement());
-    for mut tip in &mut labels {
-        if tip.text != want {
-            tip.text.clone_from(&want);
-        }
-    }
+    let words = Words::compiled();
+    words.format(STATUS_TIP, &[("next", words.text(placement.next_press_word())), ("chord", &chord_words(&crate::chords::chord(crate::chords::Fixed::TerminalCollapse)))])
 }
 
 /// **The `Agent` chip**: another agent tab, in the open project. Shown while the settings choose an
 /// agent (`terminal_agent`) and the pane is not the one inviting the first (see `offers_another_agent`).
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct TerminalAgentChip;
 
 /// **Does the bar offer the `Agent` chip?** Only when it adds something: the settings choose an agent and
@@ -337,43 +435,107 @@ fn offers_another_agent(terminal: &Terminal) -> bool {
 /// **The `Invoke Agent` button**, in the middle of an empty terminal while the settings choose an
 /// agent. No agent starts by itself, because a session costs tokens to warm up: the press opens the
 /// agent tab, and until then the pane costs nothing.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct TerminalInvokeButton;
 
 /// The node that holds [`TerminalInvokeButton`] over the body, so the button stands in its middle. Enter
-/// presses the button while the terminal holds the keyboard.
-#[derive(Component)]
+/// presses the button while the terminal holds the keyboard. A mark of the pane's view: gooey's `cover`, its button centred in it.
+///
+/// **Not `Pickable::IGNORE`** (which `cover` is): it skips an entity and everything below it, and the button is below it; `Pickable::default()` puts that back, and a click beside the
+/// button bubbles to the pane, which takes the keyboard.
+#[derive(Component, Default)]
+#[component(on_add = centre_the_invitation)]
 pub struct TerminalInvite;
+
+fn centre_the_invitation(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world
+        .commands()
+        .entity(entity)
+        .insert((
+            bevy_gooey::RowLayout { align: Some(AlignItems::Center), justify: Some(JustifyContent::Center), ..default() },
+            ZIndex(2),
+            Pickable::default(),
+            Name::new("terminal invitation"),
+        ));
+}
 
 /// **The drawn agent tab's status chip**: `omp connected · 22 tools`, or what is still checking or
 /// failed. A click brings the self-test card back, and asks a failed omp test again.
-#[derive(Component)]
+#[derive(Component, Default)]
+#[component(on_add = take_the_pointer)]
 pub struct TerminalAgentStatusChip;
 
+fn take_the_pointer(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert((Pickable::default(), Name::new("terminal agent status")));
+}
+
 /// **The self-test card** over the terminal's top right, while an agent tab's checks run and for a
-/// moment after.
-#[derive(Component)]
+/// moment after. A mark of the pane's view; **the pointer goes through it to the shell** (`placed` is `Pickable::IGNORE`, which the card is).
+#[derive(Component, Default)]
+#[component(on_add = float_the_card)]
 pub struct TerminalAgentCard;
 
+fn float_the_card(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(crate::view_widgets::terminal::float()).insert(Name::new("terminal agent card"));
+}
+
 /// **A row of the self-test card**, and which of the four checks it draws, so a theme edit can repaint
-/// its ink without rebuilding the card: `None` is the card's own heading.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+/// its ink without rebuilding the card: `None` is the card's own heading. The heading is a unit mark of the view, a check's sentence a data mark.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Deserialize)]
 pub struct TerminalAgentCardRow(pub Option<usize>);
 
-/// What both of the agent's LEDs are called, beside the dot and before its state word (`Agent off`, `Agent busy`, `Agent live`,
-/// `Agent failed`). It is also the LED's accessible name, so a reader of the screen hears what is live and not only that
-/// something is.
-const AGENT_LED_LABEL: &str = "Agent";
+/// How many characters the bar's LED name takes, for the bar's width estimate ([`bar_plan`]): the word `terminal_pane.agent_led`, in characters.
+const AGENT_LED_CHARS: usize = 5;
 
 /// **The agent's LED in the bar** (feedback-1794230412409: *"where are the LEDs?"*), on the status chip's row and before it, for as
 /// long as the settings choose an agent: dark while no agent tab is drawn, and [`crate::terminal_agent::AgentPost::led`] in light
 /// once there is one. It stays when the self-test card goes.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct TerminalAgentLed;
 
 /// **The agent's LED at the foot of the self-test card**: the verdict the four checks above it add up to.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct TerminalAgentCardLed;
+
+/// **An LED's state, from a source**: the view binds it, and the LED (`bevy_gooey::Led`) says it. A data mark of the pane's view.
+#[derive(Component, Clone, Copy, Deserialize)]
+#[component(on_insert = say_the_led)]
+pub struct TerminalLedState(pub LedState);
+
+fn say_the_led(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    let Some(state) = world.get::<TerminalLedState>(entity).map(|led| led.0) else { return };
+    world.commands().entity(entity).insert(bevy_gooey::Led(state));
+}
+
+/// **The bar's LEDs are drawn at a chip's size, and the card's at a row's** (#422): marks of the pane's view that name [`PaneLed`]'s role.
+#[derive(Component, Default)]
+#[component(on_add = size_like_a_chip)]
+pub struct TerminalLedControl;
+
+fn size_like_a_chip(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(PaneLed(chrome::text::CONTROL));
+}
+
+/// See [`TerminalLedControl`]: the card's LEDs read at a row's size.
+#[derive(Component, Default)]
+#[component(on_add = size_like_a_row)]
+pub struct TerminalLedLabel;
+
+fn size_like_a_row(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(PaneLed(chrome::text::LABEL));
+}
+
+/// **The node the terminal's context menu is mounted on**, and the menu's panel in it.
+#[derive(Component, Default)]
+pub struct TerminalMenuMount;
+
+/// The context menu's panel, a mark of the menu's view.
+#[derive(Component, Default)]
+pub struct TerminalMenu;
+
+/// **The status band's label** is a node of the status view: a mount of its own in the band.
+#[derive(Component, Default)]
+struct TerminalStatusMount;
 
 /// **An LED of this pane, and the type role its words are drawn at** (#422): the bar's at a chip's ([`chrome::text::CONTROL`]), the
 /// card's at a row's ([`chrome::text::LABEL`]). `bevy_gooey::led` sizes its words from the skin's own text size, which is not the
@@ -384,13 +546,6 @@ struct PaneLed(chrome::text::Role);
 /// The LED dot's side as a share of its word's size, which is `bevy_gooey`'s own (`LED_TEXT_SIZES`): the dot keeps its relation to the
 /// word when the word takes the editor's size.
 const LED_DOT_SIZES: f32 = 1.1;
-
-/// The least the card is wide, logical pixels: wide enough for the first check's row (`OK Tools server: dark_factory_mcp
-/// on port 15702`), so the card does not start narrower than that and grow row by row.
-///
-/// **The card takes the width its longest row needs** (feedback-1794089256357): from this up to the terminal's own width (`max_width` 100%), so every row is one line while there is
-/// room for it, and only in a terminal narrower than a row does a row wrap, as any text does. It was a fixed 320 px, and a longer row broke onto a second line.
-const AGENT_CARD_MIN_W: f32 = 320.0;
 
 /// **The terminal has the keyboard**, which is the one state this feature must not get wrong.
 ///
@@ -485,6 +640,40 @@ pub struct TerminalPanePlugin;
 
 impl Plugin for TerminalPanePlugin {
     fn build(&self, app: &mut App) {
+        crate::view_host::ensure(app);
+        app.require_words(REQUIRED_WORDS).require_timings(&[CARET_PERIOD]);
+        app.view_mark::<TerminalGrip>("terminal_pane_grip")
+            .view_mark::<TerminalBar>("terminal_pane_bar")
+            .view_mark::<TerminalTabs>("terminal_pane_tabs")
+            .view_mark::<TerminalCdChip>("terminal_pane_cd_chip")
+            .view_mark::<TerminalAgentStatusChip>("terminal_pane_status_chip")
+            .view_mark::<TerminalAgentLed>("terminal_pane_agent_led")
+            .view_mark::<TerminalAgentChip>("terminal_pane_agent_chip")
+            .view_mark::<TerminalNewTab>("terminal_pane_new_tab")
+            .view_mark::<TerminalCloseTab>("terminal_pane_close_tab")
+            .view_mark::<TerminalFindFrame>("terminal_pane_find_frame")
+            .view_mark::<TerminalFindBox>("terminal_pane_find_box")
+            .view_mark::<TerminalFindCount>("terminal_pane_find_count")
+            .view_mark::<TerminalAgentCard>("terminal_pane_card")
+            .view_mark::<TerminalAgentCardRow>("terminal_pane_card_heading")
+            .view_mark::<TerminalAgentCardLed>("terminal_pane_card_led")
+            .view_mark::<TerminalInvite>("terminal_pane_invite")
+            .view_mark::<TerminalInvokeButton>("terminal_pane_invoke")
+            .view_mark::<TerminalLedControl>("terminal_pane_led_control")
+            .view_mark::<TerminalLedLabel>("terminal_pane_led_label")
+            .view_mark::<TerminalMenu>("terminal_menu_panel")
+            .view_mark::<TerminalStatusLabel>("terminal_status_label")
+            .view_data_mark::<TerminalTabChip>("terminal_pane_tab")
+            .view_data_mark::<TerminalAgentCardRow>("terminal_pane_card_row")
+            .view_data_mark::<TerminalCardRowLed>("terminal_pane_card_row_led")
+            .view_data_mark::<TerminalLedState>("terminal_pane_led_state");
+        app.add_view_source("terminal_pane_state", terminal_pane_state)
+            .add_view_source("terminal_status_state", terminal_status_state)
+            .add_view_verb("terminal_pane_query", the_query_changed)
+            .add_view_verb("terminal_pane_close_find", close_find_on_click)
+            .add_view_verb("terminal_menu_copy", copy_the_selection)
+            .add_view_verb("terminal_menu_paste", paste_the_clipboard)
+            .add_view_verb("terminal_menu_clear", clear_the_scrollback);
         app.init_resource::<TerminalFocus>()
             .init_resource::<TerminalPane>()
             .init_resource::<TerminalFind>()
@@ -536,7 +725,6 @@ impl Plugin for TerminalPanePlugin {
                     fit_the_pane_to_the_window,
                     step_aside_for_the_key_overlay,
                     count_the_matches,
-                    keep_the_agent_on_screen,
                     measure_the_bar,
                 )
                     .run_if(the_pane_is_up),
@@ -570,13 +758,10 @@ impl Plugin for TerminalPanePlugin {
             .add_systems(Update, host_the_pane_geometry.after(bevy_gooey::GooeySystems::Style))
             .add_systems(Update, resume_the_agent_that_was_running)
             // **The status bar carries the terminal's label, and the choice a person makes is kept** (#424).
-            .add_systems(
-                OnEnter(crate::screen::Screen::Editor),
-                spawn_the_status_label.after(chrome::FrameSystems).after(chrome::spawn_status_band),
-            )
+            .add_systems(Update, mount_the_status_label.after(crate::view_host::sync_views).before(ViewSet::Bind).run_if(in_state(crate::screen::Screen::Editor)))
             .add_systems(Update, keep_the_pane_choice)
-            // **The status label's tooltip names what the next press does** (#492), because a cycle has no state to see.
-            .add_systems(Update, the_label_says_what_the_next_press_does.after(crate::terminal_view::TerminalChordSet))
+            // **The pane's views are mounted from `Update` once the views are read**, on the pane the frame built: a root spawned before any view is read is never built.
+            .add_systems(Update, (mount_the_pane_views, give_the_body_its_menu).chain().after(crate::view_host::sync_views).before(ViewSet::Bind))
             .add_observer(the_label_flips_the_pane)
             .add_observer(a_click_takes_the_keyboard)
             .add_observer(a_click_elsewhere_gives_it_back)
@@ -672,8 +857,10 @@ fn dock_on_every_screen(
     focus.release();
 }
 
-/// Build the pane under `parent`, returning its root. **The one place a pane is made**, raised unless
-/// the person collapsed it.
+/// Build the pane under `parent`, returning its root. **The one place a pane is made**, raised unless the person collapsed it.
+///
+/// What is built here is the node the pane stands on ([`crate::view_widgets::terminal::pane_root`]) and the mount of its context menu; the grip, the bar, the grid and what floats
+/// over it are the view `terminal_pane`, mounted on the root by [`mount_the_pane_views`] once the views are read.
 fn build_the_pane(
     commands: &mut Commands,
     parent: Entity,
@@ -682,211 +869,84 @@ fn build_the_pane(
     // The index in `parent`'s children the pane goes at — the status band's, so the band stays last.
     before: usize,
 ) -> Entity {
-    let root = commands
-        .spawn((
-            // The pane root: a gooey sized column the window wide, `height` tall (at least `TERMINAL_MIN_H`), that never shrinks (the height is the person's, and a body that
-            // shrank it would turn a remembered 320 px into whatever the docks left over), with a 1 px edge on top. The initial lengths are gooey's (`Sizing`); from the first
-            // frame on the host owns them (`HostGeometry`, added by [`host_the_pane_geometry`]), because the grip, the window's fit and the maximise write `height` and the
-            // maximise writes `position_type` and the insets. **Collapsed is `Display::None`, written by the host's systems and followed by gooey (`ShownFollow`)**, and it
-            // starts closed when the person left it so: a hidden-but-laid-out pane would still take its height out of the screen.
-            bevy_gooey::sized(bevy_gooey::Sizing {
-                width: Some(bevy_gooey::Extent::Percent(100.0)),
-                height: Some(bevy_gooey::Extent::Px(height)),
-                min_height: Some(bevy_gooey::Extent::Px(TERMINAL_MIN_H)),
-                ..default()
-            }),
-            bevy_gooey::RowLayout { shrink: Some(0.0), ..default() },
-            bevy_gooey::BorderPx(bevy_gooey::Sides { top: Some(crate::style::metrics().layout.edge_w), ..default() }),
-            bevy_gooey::InkFollow,
-            BackgroundColor(chrome::ink().panel_bg),
-            BorderColor::all(chrome::ink().panel_edge),
-            // **`Pickable::default()`, not `IGNORE`.** The body has to be clickable to take the
-            // keyboard and draggable to select — and `IGNORE` skips an entity *and everything below
-            // it*, the trap `chrome::spawn_frame` records for the shell split's divider.
-            Pickable::default(),
-            TerminalPaneRoot,
-            // **Its layer among its siblings** (#426): the pane stands where the frame puts it. While it covers the window it is a `GlobalZIndex` layer
-            // over the map's overlays ([`apply_the_maximise`], #435).
-            ZIndex(0),
-            Name::new("terminal"),
-        ))
-        .id();
+    let root = commands.spawn(crate::view_widgets::terminal::pane_root(height)).id();
     if terminal.is_collapsed() {
         commands.entity(root).insert(bevy_gooey::ShownFollow::closed());
     } else {
         commands.entity(root).insert(bevy_gooey::ShownFollow);
     }
-
-    let grip = commands
-        .spawn((
-            // The grip: a gooey sized box the pane wide and `TERMINAL_GRIP_H` tall that never shrinks (the column's stretch gives it the width).
-            bevy_gooey::sized(bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Percent(100.0)), height: Some(bevy_gooey::Extent::Px(TERMINAL_GRIP_H)), ..default() }),
-            bevy_gooey::TextFlow { shrink: Some(0.0), ..default() },
-            BackgroundColor(chrome::ink().panel_edge),
-            TerminalGrip,
-            Pickable::default(),
-            Name::new("terminal grip"),
-        ))
-        .id();
-
-    let bar = commands
-        .spawn((
-            // The bar: a gooey row the pane wide and `TERMINAL_BAR_H` tall, its parts centred, its gap and its inset from each end the sheet's `.terminal-bar`, never shrinking,
-            // and clipping what does not fit (#497: the window wins; the Invoke button stays inside it).
-            bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Center), shrink: Some(0.0), ..default() }),
-            bevy_gooey::StyleClass::of("terminal-bar"),
-            bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Percent(100.0)), height: Some(bevy_gooey::Extent::Px(TERMINAL_BAR_H)), clip: Some(true), ..default() },
-            BackgroundColor(chrome::ink().bar_bg),
-            TerminalBar,
-            Pickable::default(),
-            Name::new("terminal bar"),
-        ))
-        .id();
-
-    let menu = build_the_menu(commands);
-    let body_node = commands
-        .spawn((
-            // The body: a gooey sized column that grows into what the bar and the grip leave (no least height), **clipped, and not a `ScrollArea`**. The scrollback belongs to the
-            // emulator (`TerminalScreen::scroll`): a layout scroll would move the *drawn* rows while the shell's history lives in the grid, which is two answers to one question;
-            // `clip` is what stops a row painting over the status band. The body's inset on each side (neither is a step of the scale).
-            bevy_gooey::sized(bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Percent(100.0)), min_height: Some(bevy_gooey::Extent::Px(0.0)), clip: Some(true), ..default() }),
-            bevy_gooey::RowLayout { direction: Some(FlexDirection::Column), ..default() },
-            bevy_gooey::TextFlow { grow: Some(1.0), ..default() },
-            bevy_gooey::Spacing {
-                padding: bevy_gooey::Sides {
-                    top: Some(bevy_gooey::Space::Px(crate::terminal_view::body_inset().y)),
-                    right: Some(bevy_gooey::Space::Px(crate::terminal_view::body_inset().x)),
-                    bottom: Some(bevy_gooey::Space::Px(crate::terminal_view::body_inset().y)),
-                    left: Some(bevy_gooey::Space::Px(crate::terminal_view::body_inset().x)),
-                },
-                ..default()
-            },
-            BackgroundColor(chrome::ink().panel_bg),
-            TerminalBody,
-            // **A right-click offers the three things a terminal's clipboard needs.** A shell with no
-            // way to copy its output is a toy; gooey's `context_menu` is the editor's one menu
-            // machinery, so this is the same widget every other menu uses.
-            bevy_gooey::ContextMenu(menu),
-            Pickable::default(),
-            // **A key the shell is reading goes no further** (#316): with the keyboard in the shell,
-            // [`hold_the_keyboard`] puts the screen's input focus on this body, and this stops every
-            // focused key here, so Bevy's Tab navigation (an observer on the window) and a field's own
-            // key handling never see it.
-            bevy_gooey::observe(
-                |mut key: On<bevy::input_focus::FocusedInput<bevy::input::keyboard::KeyboardInput>>| {
-                    key.propagate(false);
-                },
-            ),
-            Name::new("terminal body"),
-        ))
-        .id();
-
-    let caret = commands
-        .spawn((
-            // The caret is not a panel: it marks one cell of the shell's grid, exactly as a list's scrollbar overlay sits on its viewport, and `draw_the_terminal` moves it, writing its own
-            // left, top, width and height each frame (`HostGeometry`). `placed` is `Pickable::IGNORE`, which the caret is.
-            bevy_gooey::placed(UiRect::all(Val::Auto)),
-            bevy_gooey::HostGeometry,
-            BackgroundColor(chrome::ink().accent),
-            BorderColor::all(chrome::ink().accent),
-            // **Above the rows, its siblings** (#320): a block caret is a tint over its cell with the
-            // cell's character drawn on it, in that cell's own ink ([`TerminalCaretGlyph`]), so the
-            // letter stays crisp through the tint rather than being dimmed by it.
-            ZIndex(1),
-            TerminalCaret,
-            Name::new("terminal caret"),
-            children![(
-                Text::new(String::new()),
-                TextColor(chrome::ink().text),
-                TextLayout::no_wrap(),
-                crate::terminal_view::terminal_font(1.0),
-                TerminalCaretGlyph,
-                Pickable::IGNORE,
-                Name::new("terminal caret glyph"),
-            )],
-        ))
-        .id();
-
-    // **The row the cell is measured from** ([`TerminalCellProbe`]): over the body's corner, hidden, never picked. Its size is
-    // `terminal_view`'s to keep, as the rows' is.
-    let probe = commands
-        .spawn((
-            bevy_gooey::placed_at(0.0, 0.0),
-            Text::new(CELL_PROBE),
-            TextLayout::no_wrap(),
-            crate::terminal_view::terminal_font(1.0),
-            Visibility::Hidden,
-            TerminalCellProbe,
-            Name::new("terminal cell probe"),
-        ))
-        .id();
-    commands.entity(body_node).add_children(&[caret, probe]);
-    commands.entity(root).add_children(&[grip, bar, body_node]);
-    // **Above the status band, below the body.** `insert_children` at the band's index keeps the band
-    // at the foot of the window, where it has been since the frame was written; an `add_child` would
-    // put the terminal under it. `insert_children` clamps the index, so `usize::MAX` is "last".
+    // **The terminal's context menu**: a root of the screen, where the hand-built menu stood, named by the body's `ContextMenu` once both are built ([`give_the_body_its_menu`]).
+    commands.spawn((crate::view_widgets::terminal::menu_mount(), TerminalMenuMount));
+    // **Above the status band, below the body.** `insert_children` at the band's index keeps the band at the foot of the window, where it has been since the frame was written; an
+    // `add_child` would put the terminal under it. `insert_children` clamps the index, so `usize::MAX` is "last".
     commands.entity(parent).insert_children(before, &[root]);
-    fill_the_bar(commands, bar, terminal);
     root
 }
 
-/// **The terminal's context menu**: Copy, Paste, Clear.
-///
-/// Built once per pane and named by the body's [`bevy_gooey::ContextMenu`], so a right-click anywhere in
-/// the scrollback opens it at the pointer — gooey's own behaviour, not a second implementation.
-///
-/// **Copy takes the selection, and says so when there is none** by staying disabled rather than
-/// silently doing nothing: a menu item that looks live and does nothing is the failure mode
-/// `commands.rs`'s `enabled` exists to prevent. It reads the selection when the menu opens, which is
-/// what `On<Add<ContextTarget>>` is for.
-fn build_the_menu(commands: &mut Commands) -> Entity {
-    commands
-        .spawn(bevy_gooey::context_menu(children![
-            (
-                bevy_gooey::menu_item("Copy"),
-                bevy_gooey::observe(copy_the_selection),
-            ),
-            (
-                bevy_gooey::menu_item("Paste"),
-                bevy_gooey::observe(paste_the_clipboard),
-            ),
-            (
-                bevy_gooey::menu_item("Clear"),
-                bevy_gooey::observe(clear_the_scrollback),
-            ),
-        ]))
-        .id()
+/// **Mount the pane's views on what the frame built**, after the views are read: the pane's own, and its context menu's. A root spawned before any view is read is never built, which
+/// is why the nodes are made at the door and the views a frame later.
+fn mount_the_pane_views(
+    mut commands: Commands,
+    panes: Query<Entity, (With<TerminalPaneRoot>, Without<ViewRoot>)>,
+    menus: Query<Entity, (With<TerminalMenuMount>, Without<ViewRoot>)>,
+) {
+    for pane in &panes {
+        commands.entity(pane).insert(ViewRoot { view: PANE_VIEW.to_owned() });
+    }
+    for menu in &menus {
+        commands.entity(menu).insert(ViewRoot { view: MENU_VIEW.to_owned() });
+    }
+}
+
+/// **A right-click on the body offers the three things a terminal's clipboard needs.** A shell with no way to copy its output is a toy; gooey's `context_menu` is the editor's one menu
+/// machinery, so this is the same widget every other menu uses, named by the body's `ContextMenu` and opened by gooey at the pointer. The body and the menu are two views' nodes, so
+/// the link is made here, and again for a body or a menu that is built again.
+fn give_the_body_its_menu(
+    mut commands: Commands,
+    menus: Query<Entity, With<TerminalMenu>>,
+    bodies: Query<(Entity, Option<&bevy_gooey::ContextMenu>), With<TerminalBody>>,
+) {
+    let Ok(menu) = menus.single() else { return };
+    for (body, held) in &bodies {
+        if held.map(|held| held.0) != Some(menu) {
+            commands.entity(body).insert(bevy_gooey::ContextMenu(menu));
+        }
+    }
+}
+
+/// **Mount the status band's label** once the editor's frame stands and the views are read: the last thing in the band (#424), a view of its own. Only while there is none, so a door
+/// that swept the band is the frame this stands a new one in.
+fn mount_the_status_label(mut commands: Commands, frame: Option<Res<chrome::Frame>>, mounts: Query<(), With<TerminalStatusMount>>) {
+    let Some(frame) = frame else { return };
+    if mounts.is_empty() {
+        commands.spawn((ViewRoot { view: STATUS_VIEW.to_owned() }, TerminalStatusMount, crate::view_widgets::block_mount(), ChildOf(frame.status)));
+    }
 }
 
 /// Copy the selection to the system clipboard.
-fn copy_the_selection(
-    _click: On<bevy_gooey::Activate>,
-    terminal: Option<Res<Terminal>>,
-) {
+fn copy_the_selection(_: In<ViewCall>, terminal: Option<Res<Terminal>>) -> Result<(), String> {
     let Some(terminal) = terminal else {
-        return;
+        return Ok(());
     };
     let Some(tab) = terminal.tab() else {
-        return;
+        return Ok(());
     };
     let Some(text) = tab.screen().selection_text() else {
-        return;
+        return Ok(());
     };
     if let Ok(mut clipboard) = arboard::Clipboard::new() {
         let _ = clipboard.set_text(text);
     }
+    Ok(())
 }
 
 /// Paste the clipboard, bracketed when the child asked for it.
-fn paste_the_clipboard(
-    _click: On<bevy_gooey::Activate>,
-    mut terminal: ResMut<Terminal>,
-) {
+fn paste_the_clipboard(_: In<ViewCall>, mut terminal: ResMut<Terminal>) -> Result<(), String> {
     let Ok(mut clipboard) = arboard::Clipboard::new() else {
-        return;
+        return Ok(());
     };
     let Ok(text) = clipboard.get_text() else {
-        return;
+        return Ok(());
     };
     let bracketed = terminal
         .tab()
@@ -900,25 +960,21 @@ fn paste_the_clipboard(
         bytes.extend_from_slice(text.as_bytes());
     }
     terminal.write(&bytes);
+    Ok(())
 }
 
 /// **Clear the scrollback** — the shell's history, not its screen: the pane keeps showing what is
 /// live, and the lines above stop costing anything to keep.
-fn clear_the_scrollback(_click: On<bevy_gooey::Activate>, mut terminal: ResMut<Terminal>) {
+fn clear_the_scrollback(_: In<ViewCall>, mut terminal: ResMut<Terminal>) -> Result<(), String> {
     if let Some(tab) = terminal.tab_mut() {
         tab.screen_mut().clear_scrollback();
     }
+    Ok(())
 }
 
-/// What the `x` chip's tooltip says, before its chord.
-const TIP_CLOSE_TAB: &str = "Close this session and end its shell";
-
 /// **The folder a new session starts in, by name**: what the bar's tooltips and the move chip call the open project.
-fn project_folder(terminal: &Terminal) -> String {
-    terminal
-        .next_cwd()
-        .file_name()
-        .map_or_else(|| "the open project".to_owned(), |name| name.to_string_lossy().into_owned())
+fn project_folder(terminal: &Terminal, words: &Words) -> String {
+    terminal.next_cwd().file_name().map_or_else(|| words.text(THE_OPEN_PROJECT).to_owned(), |name| name.to_string_lossy().into_owned())
 }
 
 /// The most characters a tab's name takes in the bar (#448): a longer name is cut and ends in an ellipsis, so one tab, named by a whole path (a custom agent's
@@ -1001,15 +1057,15 @@ pub fn bar_plan(room: Option<f32>, wants: &BarWants) -> BarPlan {
     };
     let width = |plan: &BarPlan| -> f32 {
         let tight = chrome::space(chrome::STEP_TIGHT);
-        let always = 2.0 * chrome::space(chrome::STEP_PAD) + word_width("Terminal".len()) + tight + chip_width(1) * 2.0;
+        let always = 2.0 * chrome::space(chrome::STEP_PAD) + word_width(BAR_TITLE_CHARS) + tight + chip_width(1) * 2.0;
         let led = if wants.led {
-            tight + word_width(LED_WORD_CHARS) + word_width(1) * 2.0 + if plan.led_name { word_width(AGENT_LED_LABEL.len()) } else { 0.0 }
+            tight + word_width(LED_WORD_CHARS) + word_width(1) * 2.0 + if plan.led_name { word_width(AGENT_LED_CHARS) } else { 0.0 }
         } else {
             0.0
         };
         let tabs: f32 = plan.tabs.iter().map(|at| chip_width(wants.tabs[*at].chars().count())).sum();
         let go_to = if plan.go_to { wants.go_to.as_ref().map_or(0.0, |words| chip_width(words.chars().count())) } else { 0.0 };
-        let start = if plan.start_agent { chip_width(START_AGENT.chars().count()) } else { 0.0 };
+        let start = if plan.start_agent { chip_width(START_AGENT_CHARS) } else { 0.0 };
         always + led + tabs + go_to + start
     };
     // The first three are one step each; the tabs go one at a time.
@@ -1034,13 +1090,13 @@ pub fn bar_plan(room: Option<f32>, wants: &BarWants) -> BarPlan {
 }
 
 /// What the bar wants, read from the terminal: the one place the bar's contents are decided.
-fn bar_wants(terminal: &Terminal) -> BarWants {
+fn bar_wants(terminal: &Terminal, words: &Words) -> BarWants {
     let labels: Vec<&str> = terminal.tabs().iter().map(|tab| tab.label()).collect();
     let want = terminal.next_cwd();
     let go_to = terminal
         .tab()
         .is_some_and(|tab| tab.agent().is_none() && tab.wants_cd_to(&want))
-        .then(|| format!("Go to {}", project_folder(terminal)));
+        .then(|| words.format(GO_TO, &[("folder", &project_folder(terminal, words))]));
     let post = terminal.tab().and_then(|tab| tab.agent());
     BarWants {
         tabs: tab_names(&labels),
@@ -1051,116 +1107,11 @@ fn bar_wants(terminal: &Terminal) -> BarWants {
     }
 }
 
-/// What the bar's `Start agent` chip says, and the invitation's button with it: one word for one action.
-const START_AGENT: &str = "Start agent";
+/// How many characters the bar's `Start agent` chip says, for the width estimate ([`bar_plan`]): the word `terminal_pane.start_agent`, which the invitation's button says with it.
+const START_AGENT_CHARS: usize = 11;
 
-/// **The bar** (#423): the pane's name, then its tabs (named for the program in each), then on the right the agent's LED, `Start
-/// agent`, `+` and `x`. Every item says what it is without a hover: a tab is a tab, the LED is one light with one word, a button is
-/// a verb. A failed agent's reason is the LED's tooltip and the card's, never a chip here.
-fn fill_the_bar(commands: &mut Commands, bar: Entity, terminal: &Terminal) {
-    let wants = bar_wants(terminal);
-    let plan = bar_plan(terminal.bar_room(), &wants);
-    commands.entity(bar).despawn_children();
-    commands.entity(bar).with_children(|bar| {
-        chrome::list_heading(bar, "Terminal");
-
-        let folder = project_folder(terminal);
-        // **A tab is a tab, and a button is a button** (#423): the drawn tab is filled and edged in the accent, the others are flat and
-        // edgeless, and every button (`Go to`, `Start agent`, `+`, `x`) keeps its outline, so the two shapes are not mistaken.
-        // `chrome::chip` carries `RowRest`, so rest / hover / pressed are painted by `style_list_rows` without this pane knowing what
-        // hover looks like.
-        for index in &plan.tabs {
-            let tab = &terminal.tabs()[*index];
-            let active = *index == terminal.active();
-            let ink = if active { chrome::ink().accent } else { chrome::ink().text };
-            let fill = if active { chrome::ink().row_selected } else { chrome::ink().bar_bg };
-            let edge = if active { chrome::ink().accent } else { Color::NONE };
-            let kind = if tab.agent().is_some() { "agent" } else { "shell" };
-            chrome::chip(bar, TerminalTabChip(*index), &wants.tabs[*index], chrome::text::CONTROL, ink, fill, edge)
-                .insert(bevy_gooey::Tooltip::new(format!("Show this {kind} session: {} is running in it", tab.label())));
-        }
-        // **The move chip only when it would do something, and only for a shell.** It names the folder it would move to, so a
-        // person reads where it goes rather than trusting a verb, and it says "Go to" and not `cd`: what it types is a shell
-        // command, and the tooltip shows it. An agent tab is not a shell: `cd '<root>'` typed into the agent's prompt is a message
-        // to the agent, so the chip is never offered there (feedback-1794230949329: *"'cd lavender_hills' doesn't make a lot of
-        // sense"*). With no open project, or a shell already in it, there is nothing to offer and no chip.
-        if plan.go_to {
-            let want = terminal.next_cwd();
-            chrome::chip(
-                bar,
-                TerminalCdChip,
-                &format!("Go to {folder}"),
-                chrome::text::CONTROL,
-                chrome::ink().accent,
-                chrome::ink().bar_bg,
-                chrome::ink().panel_edge,
-            )
-            .insert(bevy_gooey::Tooltip::new(format!(
-                "Move this shell into the open project: types cd {} for you",
-                crate::terminal_agent::shell_quote(&want.to_string_lossy())
-            )));
-        }
-        // A spacer, so the controls sit on the right the way every other bar in this editor puts them.
-        bar.spawn(bevy_gooey::spacer());
-        // **The agent's LED**: one LED with one word (`off`, `busy`, `live`, `failed`) for as long as the settings choose an agent,
-        // dark while no agent tab is drawn. Once there is a tab the LED is also the control that brings the self test back, and its
-        // tooltip carries the sentence and any failure's reason: no second chip repeats it in words (#423).
-        let post = terminal.tab().and_then(|tab| tab.agent());
-        if wants.led {
-            let state = post.map_or(bevy_gooey::LedState::Off, |post| post.led());
-            let name = if plan.led_name { AGENT_LED_LABEL } else { "" };
-            match post {
-                Some(post) => {
-                    bar.spawn((
-                        (bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Center), ..default() }), chrome::Gap::Tight.class()),
-                        Pickable::default(),
-                        TerminalAgentStatusChip,
-                        bevy_gooey::Tooltip::new(post.led_tooltip()),
-                        Name::new("terminal agent status"),
-                    ))
-                    .with_children(|status| {
-                        status.spawn((bevy_gooey::led(name, state), TerminalAgentLed, PaneLed(chrome::text::CONTROL)));
-                    });
-                }
-                None => {
-                    bar.spawn((bevy_gooey::led(name, state), TerminalAgentLed, PaneLed(chrome::text::CONTROL)));
-                }
-            }
-        }
-        if plan.start_agent {
-            chrome::chip(
-                bar,
-                TerminalAgentChip,
-                START_AGENT,
-                chrome::text::CONTROL,
-                chrome::ink().accent,
-                chrome::ink().bar_bg,
-                chrome::ink().panel_edge,
-            )
-            .insert(bevy_gooey::Tooltip::new(format!("Start another {} session in {folder}", terminal.agent().name())));
-        }
-        chrome::chip(
-            bar,
-            TerminalNewTab,
-            "+",
-            chrome::text::CONTROL,
-            chrome::ink().text,
-            chrome::ink().bar_bg,
-            chrome::ink().panel_edge,
-        )
-        .insert(bevy_gooey::Tooltip::new(format!("Open a new shell in {folder}")));
-        chrome::chip(
-            bar,
-            TerminalCloseTab,
-            "x",
-            chrome::text::CONTROL,
-            chrome::ink().danger,
-            chrome::ink().bar_bg,
-            chrome::ink().panel_edge,
-        )
-        .insert(bevy_gooey::Tooltip::new(format!("{TIP_CLOSE_TAB}: {}", chord_words(&crate::chords::chord(crate::chords::Fixed::TerminalCloseTab)))));
-    });
-}
+/// How many characters the bar's heading says, for the width estimate: the word `terminal_pane.title`.
+const BAR_TITLE_CHARS: usize = 8;
 
 /// **`Ctrl+\`` raises the pane, or lowers it when it already has the keys.**
 ///
@@ -1330,25 +1281,6 @@ fn cycle_the_pane(panes: &mut Query<&mut Node, With<TerminalPaneRoot>>, focus: &
     }
 }
 
-/// **Build the status bar's terminal label** (#424), the last thing in the band, as the editor's frame is entered.
-fn spawn_the_status_label(mut commands: Commands, frame: Option<Res<chrome::Frame>>) {
-    let Some(frame) = frame else {
-        return;
-    };
-    commands.entity(frame.status).with_children(|band| {
-        chrome::chip(
-            band,
-            TerminalStatusLabel,
-            &status_label_words(),
-            chrome::text::CONTROL,
-            chrome::ink().text,
-            chrome::ink().bar_bg,
-            chrome::ink().panel_edge,
-        )
-        .insert(bevy_gooey::Tooltip::new(status_tooltip_words(TerminalPlacement::Collapsed)));
-    });
-}
-
 /// **A click on the status bar's label raises the pane, or lowers it, as the chord does** (#424). It is outside the pane, so
 /// [`a_click_elsewhere_gives_it_back`] leaves it alone: the click is this one's.
 fn the_label_flips_the_pane(
@@ -1373,6 +1305,7 @@ fn the_label_flips_the_pane(
 /// settings file: a headless test that raises the pane never writes the real config.
 fn keep_the_pane_choice(
     terminal: Res<Terminal>,
+    words: Res<Words>,
     file: Option<Res<crate::settings::UserSettingsFile>>,
     settings: Option<Res<crate::settings::EditorSettings>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
@@ -1393,7 +1326,7 @@ fn keep_the_pane_choice(
         Ok(())
     }) && let Some(state) = state.as_deref_mut()
     {
-        state.status.problem(format!("the terminal's state was not saved: {why}"));
+        state.status.problem(words.format(NOT_SAVED, &[("why", &why.to_string())]));
     }
 }
 
@@ -1408,8 +1341,6 @@ fn show(node: &mut Node, terminal: &mut Terminal, collapsed: bool) {
 fn close_the_tab_on_its_chord(
     keys: Res<ButtonInput<KeyCode>>,
     terminal: ResMut<Terminal>,
-    bar: Query<Entity, With<TerminalBar>>,
-    mut commands: Commands,
 ) {
     let chord = crate::chords::chord(crate::chords::Fixed::TerminalCloseTab);
     if !chord.just_pressed(&keys) {
@@ -1417,7 +1348,6 @@ fn close_the_tab_on_its_chord(
     }
     let mut terminal = terminal;
     terminal.close_active();
-    redraw_the_bar(&mut commands, &bar, &terminal);
 }
 
 /// **Command+K, with the shell holding the keys, clears the terminal** (#326): the prompt's line becomes
@@ -1433,132 +1363,8 @@ fn clear_on_its_chord(keys: Res<ButtonInput<KeyCode>>, focus: Res<TerminalFocus>
     }
 }
 
-/// **Primary+F, with the shell holding the keys, opens find** (#321), or gives the keys back to a box
-/// already open. The chord is the pane's: `terminal_view::type_keys` never sends it to the shell.
-fn open_find_on_its_chord(
-    keys: Res<ButtonInput<KeyCode>>,
-    focus: Res<TerminalFocus>,
-    mut find: ResMut<TerminalFind>,
-    bodies: Query<Entity, With<TerminalBody>>,
-    mut commands: Commands,
-) {
-    if !focus.holds() || !crate::chords::chord(crate::chords::Fixed::TerminalFind).just_pressed(&keys) {
-        return;
-    }
-    let Some(body) = bodies.iter().next() else {
-        return;
-    };
-    if !find.open {
-        spawn_the_find_box(&mut commands, body);
-    }
-    find.open = true;
-    find.in_box = true;
-}
-
-/// **The find box**: a query field, its `n of m` and a close button, over the top right of the body,
-/// where VS Code's terminal puts its find widget. It covers the newest output's right-hand end only
-/// while it is open, and the matches it finds are scrolled into view below it.
-fn spawn_the_find_box(commands: &mut Commands, body: Entity) {
-    let frame = commands
-        .spawn((
-            // The find box floats over the scrollback it searches, as VS Code's terminal find does; it is not a panel `chrome::Frame` places: placed in the body's top right
-            // (`body_inset().y` down, a panel's inset in), `FIND_BOX_W` wide, its parts' gap and its inset the sheet's `.terminal-float`, a hairline edge, in the editor's own colours (`InkFollow`).
-            bevy_gooey::placed(UiRect { top: Val::Px(crate::terminal_view::body_inset().y), right: Val::Px(chrome::space(chrome::STEP_PAD)), ..UiRect::all(Val::Auto) }),
-            bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(FIND_BOX_W)), ..default() },
-            bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), align: Some(AlignItems::Center), ..default() },
-            bevy_gooey::StyleClass::of("terminal-float"),
-            bevy_gooey::BorderPx(bevy_gooey::Sides::all(crate::style::metrics().layout.edge_w)),
-            bevy_gooey::InkFollow,
-            BackgroundColor(chrome::ink().bar_bg),
-            BorderColor::all(chrome::ink().panel_edge),
-            // Above the rows and the caret, which are its siblings.
-            ZIndex(2),
-            TerminalFindFrame,
-            Name::new("terminal find"),
-            children![
-                (
-                    bevy_gooey::text_input("", ""),
-                    bevy_gooey::TextHint("Find".into()),
-                    TerminalFindBox,
-                    bevy_gooey::observe(the_query_changed),
-                ),
-                (
-                    Text::new(String::new()),
-                    TextColor(chrome::ink().muted),
-                    TextLayout::no_wrap(),
-                    chrome::typed(chrome::text::LABEL),
-                    TerminalFindCount,
-                    Pickable::IGNORE,
-                    Name::new("terminal find count"),
-                ),
-                (bevy_gooey::button("×"), bevy_gooey::observe(close_find_on_click)),
-            ],
-        ))
-        // **Not `Pickable::IGNORE`, which `placed` is**: the frame takes the pointer on its padding and edge, so a click there is the box's and does not
-        // fall to the shell beneath. Inserted after the spawn, not listed in the tuple: `placed` already carries a `Pickable`, and a bundle that holds one
-        // component twice panics at spawn in bevy_ecs 0.20 (as `spawn_the_invitation` does).
-        .insert(Pickable::default())
-        .id();
-    commands.entity(body).add_child(frame);
-}
-
-/// **The self-test card** (#421): the harness, then one row per check, each starting with a small LED in the row's state (passed is
-/// live, failed is failed, skipped is off, and a check still running is busy) and the check's sentence beside it, in the check's ink,
-/// and the agent's LED as the verdict they add up to. There is no `OK`, `FAIL` or `SKIP`: a row's LED keeps its accessible state name
-/// ([`quiet_the_row_leds`] hides the word it draws, not the word). Floats where the find box does, and the pointer goes through it to
-/// the shell.
-///
-/// **The ink is the running skin's** (UI-02, #210, slice 6a): every sentence carries
-/// [`TerminalAgentCardRow`], so [`dress_the_agent_tab`] repaints the card when a project's skin changes
-/// without the card being rebuilt.
-fn spawn_the_agent_card(commands: &mut Commands, body: Entity, post: &crate::terminal_agent::AgentPost) {
-    let ink = crate::terminal_agent::AgentInk::of(None);
-    let sentence = |words: String, ink: Color, which: TerminalAgentCardRow| {
-        (Text::new(words), TextColor(ink), chrome::typed(chrome::text::LABEL), which, Pickable::IGNORE)
-    };
-    let card = commands
-        .spawn((
-            // The self-test card floats over the terminal it reports on, as the find box does; it is not a panel `chrome::Frame` places: placed at the body's top right
-            // (`body_inset().y` down, a panel's inset in), as wide as its content from `AGENT_CARD_MIN_W` up to the terminal's own width, its rows' gap and its inset the sheet's
-            // `.terminal-float`, a hairline edge, in the editor's own colours (`InkFollow`). **`placed` is `Pickable::IGNORE`, which the card is**: the pointer goes through it to the shell.
-            bevy_gooey::placed(UiRect { top: Val::Px(crate::terminal_view::body_inset().y), right: Val::Px(chrome::space(chrome::STEP_PAD)), ..UiRect::all(Val::Auto) }),
-            bevy_gooey::Sizing { min_width: Some(bevy_gooey::Extent::Px(AGENT_CARD_MIN_W)), max_width: Some(bevy_gooey::Extent::Percent(100.0)), ..default() },
-            bevy_gooey::StyleClass::of("terminal-float"),
-            bevy_gooey::BorderPx(bevy_gooey::Sides::all(crate::style::metrics().layout.edge_w)),
-            bevy_gooey::InkFollow,
-            BackgroundColor(chrome::ink().bar_bg),
-            BorderColor::all(chrome::ink().panel_edge),
-            // Above the rows and the caret, which are its siblings.
-            ZIndex(2),
-            TerminalAgentCard,
-            Name::new("terminal agent card"),
-        ))
-        .with_children(|card| {
-            card.spawn(sentence(post.heading(), ink.read, TerminalAgentCardRow(None)));
-            for (index, (label, check)) in crate::terminal_agent::CHECK_LABELS.iter().zip(&post.checks).enumerate() {
-                card.spawn((
-                    (bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Center), ..default() }), chrome::Gap::Tight.class()),
-                    Pickable::IGNORE,
-                ))
-                .with_children(|row| {
-                    // The LED is named for the check, so a screen reader hears `Agent started live` and not a bare state.
-                    row.spawn((bevy_gooey::led(*label, check.led()), TerminalCardRowLed(index), PaneLed(chrome::text::LABEL)));
-                    row.spawn(sentence(format!("{label}: {}", check.detail()), check.ink(&ink), TerminalAgentCardRow(Some(index))));
-                });
-            }
-            // **The servers this session has** (#484): a sentence, not a check, so it stands under the five rows and cannot be
-            // read as a sixth thing that passed. Absent on a pre-#484 card, which drew exactly the rows it drew before.
-            if let Some(servers) = post.servers_row() {
-                card.spawn(sentence(servers, ink.muted, TerminalAgentCardRow(None)));
-            }
-            card.spawn((bevy_gooey::led(AGENT_LED_LABEL, post.led()), TerminalAgentCardLed, PaneLed(chrome::text::LABEL)));
-        })
-        .id();
-    commands.entity(body).add_child(card);
-}
-
 /// **A row of the self-test card starts with this LED** (#421), and which of the four checks it lights for.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub struct TerminalCardRowLed(pub usize);
 
 /// **A row's LED draws its dot, not its words** (#421): the row's own sentence is beside it, and a state word on every row is the
@@ -1571,220 +1377,6 @@ fn quiet_the_row_leds(rows: Query<&Children, Added<TerminalCardRowLed>>, mut wor
                 word.display = Display::None;
             }
         }
-    }
-}
-
-/// **The invitation**: a button in the middle of the empty terminal that starts the agent.
-fn spawn_the_invitation(commands: &mut Commands, body: Entity) {
-    let invite = commands
-        .spawn((
-            // The invitation floats over the empty body it stands in, as the self-test card floats over a full one; it is not a panel `chrome::Frame` places: gooey's `cover`
-            // (placed on every side), its button centred in it. **Not `Pickable::IGNORE`** (which `cover` is): it skips an entity and everything below it, and the button is below
-            // it; `Pickable::default()` below puts that back, and a click beside the button bubbles to the pane, which takes the keyboard.
-            bevy_gooey::cover(),
-            bevy_gooey::RowLayout { align: Some(AlignItems::Center), justify: Some(JustifyContent::Center), ..default() },
-            ZIndex(2),
-            // **Not `Pickable::IGNORE`**: it skips an entity and everything below it, and the button is
-            // below it. A click beside the button bubbles to the pane, which takes the keyboard.
-            TerminalInvite,
-            Name::new("terminal invitation"),
-        ))
-        .insert(Pickable::default())
-        .with_children(|invite| {
-            chrome::chip(
-                invite,
-                TerminalInvokeButton,
-                START_AGENT,
-                chrome::text::CONTROL,
-                chrome::ink().accent,
-                chrome::ink().bar_bg,
-                chrome::ink().panel_edge,
-            );
-        })
-        .id();
-    commands.entity(body).add_child(invite);
-}
-
-/// What [`keep_the_agent_on_screen`] last drew from: the body, the tab count, the drawn tab, its
-/// record's revision, whether its card shows, whether find is open, the chosen agent, whether the
-/// pane invites the agent, and what the bar holds in the room it has.
-type AgentDrawn = (Option<Entity>, usize, usize, u32, bool, bool, crate::settings::TerminalAgent, bool, BarPlan);
-
-/// **The bar's chips and the self-test card follow the agent tabs.** Redrawn only when something they
-/// show moved: a tab opened or closed, another tab drawn, a check changed, the card's linger ran out,
-/// find opened (the card steps aside for it), the settings chose another agent, a new pane was built, or the bar's room
-/// changed what it holds (#423).
-#[allow(clippy::too_many_arguments)]
-fn keep_the_agent_on_screen(
-    mut drawn: Local<Option<AgentDrawn>>,
-    terminal: Res<Terminal>,
-    find: Res<TerminalFind>,
-    time: Res<Time<Real>>,
-    bodies: Query<Entity, With<TerminalBody>>,
-    cards: Query<Entity, With<TerminalAgentCard>>,
-    invitations: Query<Entity, With<TerminalInvite>>,
-    bar: Query<Entity, With<TerminalBar>>,
-    mut commands: Commands,
-) {
-    let now = time.elapsed_secs_f64();
-    let body = bodies.single().ok();
-    let post = terminal.tab().and_then(|tab| tab.agent());
-    let shown = post.is_some_and(|post| post.card_shown(now));
-    let key = (
-        body,
-        terminal.len(),
-        terminal.active(),
-        post.map_or(0, |post| post.revision),
-        shown,
-        find.is_open(),
-        terminal.agent(),
-        terminal.invites_the_agent(),
-        bar_plan(terminal.bar_room(), &bar_wants(&terminal)),
-    );
-    if drawn.as_ref() == Some(&key) {
-        return;
-    }
-    *drawn = Some(key);
-    redraw_the_bar(&mut commands, &bar, &terminal);
-    for card in cards.iter().chain(&invitations) {
-        commands.entity(card).despawn();
-    }
-    if let Some(body) = body
-        && terminal.invites_the_agent()
-    {
-        spawn_the_invitation(&mut commands, body);
-    }
-    if let (Some(body), Some(post)) = (body, post)
-        && shown
-        && !find.is_open()
-    {
-        spawn_the_agent_card(&mut commands, body, post);
-    }
-}
-
-/// **A query typed into the box searches the active shell's scrollback**, as it is typed.
-///
-/// A final change is not a search: gooey sends one for Enter, which [`the_find_box_keys`] reads as
-/// "the next match", and one when the box loses the keys, which must move nothing.
-fn the_query_changed(change: On<bevy_gooey::ValueChange<String>>, mut terminal: ResMut<Terminal>) {
-    if change.is_final {
-        return;
-    }
-    if let Some(tab) = terminal.tab_mut() {
-        tab.screen_mut().find(&change.value);
-    }
-}
-
-/// The box's close button.
-fn close_find_on_click(
-    _click: On<bevy_gooey::Activate>,
-    mut find: ResMut<TerminalFind>,
-    frames: Query<Entity, With<TerminalFindFrame>>,
-    mut terminal: ResMut<Terminal>,
-    mut commands: Commands,
-) {
-    close_find(&mut commands, &mut find, &frames, &mut terminal);
-}
-
-/// **Close find**: the box goes, every search is cleared, and the keys stay in the terminal — the
-/// shell has them again, as it did before Primary+F.
-fn close_find(
-    commands: &mut Commands,
-    find: &mut TerminalFind,
-    frames: &Query<Entity, With<TerminalFindFrame>>,
-    terminal: &mut Terminal,
-) {
-    for frame in frames {
-        commands.entity(frame).despawn();
-    }
-    find.open = false;
-    find.in_box = false;
-    terminal.clear_searches();
-}
-
-/// **Enter and Escape in the find box** (#321): Enter walks to the next match up, in older output, and
-/// Shift+Enter down; Escape closes find.
-///
-/// **Decided in `PreUpdate`, before Bevy dispatches keys to the input focus**, because the focus is the
-/// box's text field, and gooey reads Escape in a field as "end the edit, then back" — which reached the
-/// screen behind the terminal. Closing here means [`hold_the_keyboard`], next in the chain, puts the
-/// focus back on the body before the dispatch, so the body's observer stops the Escape as it stops every
-/// key the shell holds.
-fn the_find_box_keys(
-    mut events: MessageReader<KeyboardInput>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut find: ResMut<TerminalFind>,
-    frames: Query<Entity, With<TerminalFindFrame>>,
-    mut terminal: ResMut<Terminal>,
-    mut commands: Commands,
-) {
-    if find.closed_this_frame {
-        find.closed_this_frame = false;
-    }
-    if !find.has_the_keys() {
-        events.clear();
-        return;
-    }
-    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    for event in events.read() {
-        if event.state != bevy::input::ButtonState::Pressed {
-            continue;
-        }
-        match event.key_code {
-            KeyCode::Escape => {
-                close_find(&mut commands, &mut find, &frames, &mut terminal);
-                find.closed_this_frame = true;
-                return;
-            }
-            KeyCode::Enter | KeyCode::NumpadEnter => {
-                if let Some(tab) = terminal.tab_mut() {
-                    tab.screen_mut().find_next(!shift);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// **The box says `n of m`**, `n of m+` past [`crate::terminal::FIND_MATCH_CAP`], `No results`, or
-/// nothing while the query is empty. Written only when it changed.
-fn count_the_matches(
-    find: Res<TerminalFind>,
-    terminal: Res<Terminal>,
-    boxes: Query<&bevy_gooey::TextInputValue, With<TerminalFindBox>>,
-    mut counts: Query<&mut Text, With<TerminalFindCount>>,
-) {
-    if !find.is_open() {
-        return;
-    }
-    let empty = boxes.iter().next().is_none_or(|query| query.0.is_empty());
-    let status = terminal.tab().and_then(|tab| tab.screen().find_status());
-    let said = match status {
-        _ if empty => String::new(),
-        Some(crate::terminal::FindStatus { total, current, capped }) if total > 0 => {
-            format!("{current} of {total}{}", if capped { "+" } else { "" })
-        }
-        _ => "No results".to_owned(),
-    };
-    for mut count in &mut counts {
-        if count.0 != said {
-            count.0.clone_from(&said);
-        }
-    }
-}
-
-/// **A find box that went with its pane closes find.** The box is a child of the body, so a door
-/// change or a closed pane takes it; the flag and the searches would otherwise outlive it, and the next
-/// pane's shell would never get its keys.
-fn forget_a_find_box_that_went(
-    mut find: ResMut<TerminalFind>,
-    frames: Query<(), With<TerminalFindFrame>>,
-    mut terminal: ResMut<Terminal>,
-) {
-    if find.open && frames.is_empty() {
-        find.open = false;
-        find.in_box = false;
-        terminal.clear_searches();
     }
 }
 
@@ -1803,7 +1395,7 @@ fn give_the_keyboard_back(mut focus: ResMut<TerminalFocus>) {
 /// painted, and this system reads the skin, so a card built before an edit follows it.
 ///
 /// **It writes ink and nothing else.** The chip's *words* have one writer,
-/// [`fill_the_bar`], which is what rebuilds the bar whenever the post's revision moves — and a check
+/// `terminal_pane_state`, which is what says the bar whenever the post's revision moves — and a check
 /// passing is exactly that. Two writers would be two answers to one question, and the one that ran
 /// last would win the frame.
 ///
@@ -1860,13 +1452,6 @@ fn size_the_leds(
                 dot.height = side;
             }
         }
-    }
-}
-
-/// Redraw the bar after the session list changed.
-fn redraw_the_bar(commands: &mut Commands, bar: &Query<Entity, With<TerminalBar>>, terminal: &Terminal) {
-    if let Ok(bar) = bar.single() {
-        fill_the_bar(commands, bar, terminal);
     }
 }
 
@@ -2448,15 +2033,12 @@ fn a_chip_selects_its_tab(
     mut click: On<bevy::picking::events::PointerClick>,
     chips: Query<&TerminalTabChip>,
     mut terminal: ResMut<Terminal>,
-    bar: Query<Entity, With<TerminalBar>>,
-    mut commands: Commands,
 ) {
     let Ok(&TerminalTabChip(index)) = chips.get(click.entity) else {
         return;
     };
     click.propagate(false);
     terminal.select(index);
-    redraw_the_bar(&mut commands, &bar, &terminal);
 }
 
 /// **`+` starts another shell**, in the open project.
@@ -2465,8 +2047,6 @@ fn a_chip_adds_a_tab(
     plus: Query<(), With<TerminalNewTab>>,
     pane: Res<TerminalPane>,
     mut terminal: ResMut<Terminal>,
-    bar: Query<Entity, With<TerminalBar>>,
-    mut commands: Commands,
 ) {
     if !plus.contains(click.entity) {
         return;
@@ -2479,7 +2059,6 @@ fn a_chip_adds_a_tab(
     let (cols, rows) = measured_cells(&pane);
     let cwd = terminal.next_cwd();
     terminal.spawn(cols, rows, &cwd);
-    redraw_the_bar(&mut commands, &bar, &terminal);
 }
 
 /// **`Agent` starts another agent tab**, in the open project, with its own self test.
@@ -2492,8 +2071,6 @@ fn a_chip_opens_an_agent(
     root: Option<Res<crate::project_assets::ProjectRoot>>,
     time: Res<Time<Real>>,
     mut terminal: ResMut<Terminal>,
-    bar: Query<Entity, With<TerminalBar>>,
-    mut commands: Commands,
 ) {
     if !chip.contains(click.entity) {
         return;
@@ -2501,7 +2078,6 @@ fn a_chip_opens_an_agent(
     click.propagate(false);
     let (cols, rows) = measured_cells(&pane);
     crate::terminal_agent::open_agent_tab(&mut terminal, AgentKind::Project, cols, rows, setup.as_deref(), root.as_deref(), time.elapsed_secs_f64());
-    redraw_the_bar(&mut commands, &bar, &terminal);
 }
 
 /// **`Invoke Agent` starts the agent**, in the open project, with its own self test: the one way an
@@ -2515,8 +2091,6 @@ fn the_button_invokes_the_agent(
     root: Option<Res<crate::project_assets::ProjectRoot>>,
     time: Res<Time<Real>>,
     mut terminal: ResMut<Terminal>,
-    bar: Query<Entity, With<TerminalBar>>,
-    mut commands: Commands,
 ) {
     if !button.contains(click.entity) {
         return;
@@ -2524,7 +2098,6 @@ fn the_button_invokes_the_agent(
     click.propagate(false);
     let (cols, rows) = measured_cells(&pane);
     crate::terminal_agent::open_agent_tab(&mut terminal, AgentKind::Project, cols, rows, setup.as_deref(), root.as_deref(), time.elapsed_secs_f64());
-    redraw_the_bar(&mut commands, &bar, &terminal);
 }
 
 /// **Enter presses `Invoke Agent` for a person at the keyboard.** The button is a click target, as the
@@ -2539,8 +2112,6 @@ fn enter_invokes_the_agent(
     root: Option<Res<crate::project_assets::ProjectRoot>>,
     time: Res<Time<Real>>,
     mut terminal: ResMut<Terminal>,
-    bar: Query<Entity, With<TerminalBar>>,
-    mut commands: Commands,
 ) {
     // **The key messages, not `ButtonInput`**: while the terminal holds the keyboard `hold_the_keyboard`
     // clears every terminal key's `just_pressed` so the editor never sees it, and the message is what is left.
@@ -2552,7 +2123,6 @@ fn enter_invokes_the_agent(
     }
     let (cols, rows) = measured_cells(&pane);
     crate::terminal_agent::open_agent_tab(&mut terminal, AgentKind::Project, cols, rows, setup.as_deref(), root.as_deref(), time.elapsed_secs_f64());
-    redraw_the_bar(&mut commands, &bar, &terminal);
 }
 
 /// **An agent that was running when Dark Factory last closed is started again, where it left off** (`feedback-1794148425925`).
@@ -2566,12 +2136,11 @@ fn enter_invokes_the_agent(
 #[allow(clippy::too_many_arguments)]
 fn resume_the_agent_that_was_running(
     pane: Res<TerminalPane>,
+    words: Res<Words>,
     setup: Option<Res<crate::terminal_agent::AgentSetup>>,
     root: Option<Res<crate::project_assets::ProjectRoot>>,
     time: Res<Time<Real>>,
     mut terminal: ResMut<Terminal>,
-    bar: Query<Entity, With<TerminalBar>>,
-    mut commands: Commands,
     mut tried: Local<Option<std::path::PathBuf>>,
 ) {
     // **It waits for the pane** (#424): the pane starts collapsed, and an agent that woke up behind it would run where nobody can see
@@ -2599,10 +2168,9 @@ fn resume_the_agent_that_was_running(
                 Some(&entry.session),
                 time.elapsed_secs_f64(),
             );
-            redraw_the_bar(&mut commands, &bar, &terminal);
-        }
+                }
         Ok(_) => {}
-        Err(why) => terminal.refuse(format!("the agent that was running here could not be looked up, so none was resumed: {why}")),
+        Err(why) => terminal.refuse(words.format(RESUME_FAILED, &[("why", &why.to_string())])),
     }
 }
 
@@ -2623,14 +2191,11 @@ pub(crate) fn the_chord_opens_the_editor_dev_agent(
     root: Option<Res<crate::project_assets::ProjectRoot>>,
     time: Res<Time<Real>>,
     mut terminal: ResMut<Terminal>,
-    bar: Query<Entity, With<TerminalBar>>,
-    mut commands: Commands,
 ) {
     if !crate::chords::chord(crate::chords::Fixed::EditorDevAgent).just_pressed(&keys) {
         return;
     }
     open_the_editor_dev_agent(&mut panes, &mut focus, &pane, setup.as_deref(), root.as_deref(), time.elapsed_secs_f64(), &mut terminal, None);
-    redraw_the_bar(&mut commands, &bar, &terminal);
 }
 
 /// **The editor development agent a relaunch carried is opened again**, once the person's settings are in (no shell opens before
@@ -2645,7 +2210,6 @@ pub(crate) fn restore_the_editor_dev_agent(
     root: Option<Res<crate::project_assets::ProjectRoot>>,
     time: Res<Time<Real>>,
     mut terminal: ResMut<Terminal>,
-    bar: Query<Entity, With<TerminalBar>>,
     mut commands: Commands,
 ) {
     let Some(restore) = restore else { return };
@@ -2655,7 +2219,6 @@ pub(crate) fn restore_the_editor_dev_agent(
     let session = restore.0.clone();
     commands.remove_resource::<RestoreDevAgent>();
     open_the_editor_dev_agent(&mut panes, &mut focus, &pane, setup.as_deref(), root.as_deref(), time.elapsed_secs_f64(), &mut terminal, Some(&session));
-    redraw_the_bar(&mut commands, &bar, &terminal);
 }
 
 /// Raise the pane, give it the keys, and open the editor development agent's tab (restoring `session` when one is carried).
@@ -2736,8 +2299,6 @@ fn a_chip_moves_the_shell(
     mut click: On<bevy::picking::events::PointerClick>,
     cd: Query<(), With<TerminalCdChip>>,
     mut terminal: ResMut<Terminal>,
-    bar: Query<Entity, With<TerminalBar>>,
-    mut commands: Commands,
 ) {
     if !cd.contains(click.entity) {
         return;
@@ -2749,7 +2310,6 @@ fn a_chip_moves_the_shell(
     if let Some(tab) = terminal.tab_mut() {
         tab.offered_cd(root);
     }
-    redraw_the_bar(&mut commands, &bar, &terminal);
 }
 
 /// **`×` closes the session being drawn**, and with it the shell (`Drop` hangs the child up).
@@ -2757,15 +2317,12 @@ fn a_chip_closes_a_tab(
     mut click: On<bevy::picking::events::PointerClick>,
     close: Query<(), With<TerminalCloseTab>>,
     mut terminal: ResMut<Terminal>,
-    bar: Query<Entity, With<TerminalBar>>,
-    mut commands: Commands,
 ) {
     if !close.contains(click.entity) {
         return;
     }
     click.propagate(false);
     terminal.close_active();
-    redraw_the_bar(&mut commands, &bar, &terminal);
 }
 
 /// **The caret blinks on real time**, so a paused-but-visible editor still has a live cursor: the
@@ -2776,16 +2333,219 @@ fn blink_the_caret(
     settings: Option<Res<crate::settings::EditorSettings>>,
     carets: Query<&mut Node, With<TerminalCaret>>,
 ) {
-    pane.blink = (pane.blink + time.delta_secs()) % CARET_PERIOD;
+    let period = crate::style::timing(CARET_PERIOD).max(CARET_PERIOD_FLOOR_S);
+    pane.blink = (pane.blink + time.delta_secs()) % period;
     // **A caret that does not blink is always lit** (#324, the person's `terminal_cursor_blink`).
     let blinks = settings.as_deref().is_none_or(|settings| settings.terminal_cursor_blink);
-    let on = !blinks || pane.blink < CARET_PERIOD * 0.5;
+    let on = !blinks || pane.blink < period * 0.5;
     let want = if on { Display::Flex } else { Display::None };
     for mut node in carets {
         if node.display != want {
             node.display = want;
         }
     }
+}
+
+/// **Primary+F, with the shell holding the keys, opens find** (#321), or gives the keys back to a box
+/// already open. The chord is the pane's: `terminal_view::type_keys` never sends it to the shell. The box is the view's: it stands while [`TerminalFind`] says it is open.
+fn open_find_on_its_chord(keys: Res<ButtonInput<KeyCode>>, focus: Res<TerminalFocus>, mut find: ResMut<TerminalFind>, bodies: Query<(), With<TerminalBody>>) {
+    if !focus.holds() || !crate::chords::chord(crate::chords::Fixed::TerminalFind).just_pressed(&keys) {
+        return;
+    }
+    if bodies.is_empty() {
+        return;
+    }
+    find.open = true;
+    find.in_box = true;
+}
+
+/// **A query typed into the box searches the active shell's scrollback**, as it is typed.
+///
+/// A final change is not a search: gooey sends one for Enter, which [`the_find_box_keys`] reads as
+/// "the next match", and one when the box loses the keys, which must move nothing.
+fn the_query_changed(In(call): In<ViewCall>, mut terminal: ResMut<Terminal>) -> Result<(), String> {
+    if call.args.get("is_final").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok(());
+    }
+    let value = call.args.get("value").and_then(Value::as_str).ok_or("the find box sent no query")?;
+    if let Some(tab) = terminal.tab_mut() {
+        tab.screen_mut().find(value);
+    }
+    Ok(())
+}
+
+/// The box's close button.
+fn close_find_on_click(_: In<ViewCall>, mut find: ResMut<TerminalFind>, mut terminal: ResMut<Terminal>) -> Result<(), String> {
+    close_find(&mut find, &mut terminal);
+    Ok(())
+}
+
+/// **Close find**: the box goes (it stands while find is open), every search is cleared, and the keys stay in the terminal — the
+/// shell has them again, as it did before Primary+F.
+fn close_find(find: &mut TerminalFind, terminal: &mut Terminal) {
+    find.open = false;
+    find.in_box = false;
+    terminal.clear_searches();
+}
+
+/// **Enter and Escape in the find box** (#321): Enter walks to the next match up, in older output, and
+/// Shift+Enter down; Escape closes find.
+///
+/// **Decided in `PreUpdate`, before Bevy dispatches keys to the input focus**, because the focus is the
+/// box's text field, and gooey reads Escape in a field as "end the edit, then back" — which reached the
+/// screen behind the terminal. Closing here means [`hold_the_keyboard`], next in the chain, puts the
+/// focus back on the body before the dispatch, so the body's observer stops the Escape as it stops every
+/// key the shell holds.
+fn the_find_box_keys(mut events: MessageReader<KeyboardInput>, keys: Res<ButtonInput<KeyCode>>, mut find: ResMut<TerminalFind>, mut terminal: ResMut<Terminal>) {
+    if find.closed_this_frame {
+        find.closed_this_frame = false;
+    }
+    if !find.has_the_keys() {
+        events.clear();
+        return;
+    }
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    for event in events.read() {
+        if event.state != bevy::input::ButtonState::Pressed {
+            continue;
+        }
+        match event.key_code {
+            KeyCode::Escape => {
+                close_find(&mut find, &mut terminal);
+                find.closed_this_frame = true;
+                return;
+            }
+            KeyCode::Enter | KeyCode::NumpadEnter => {
+                if let Some(tab) = terminal.tab_mut() {
+                    tab.screen_mut().find_next(!shift);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// **The box says `n of m`**, `n of m+` past [`crate::terminal::FIND_MATCH_CAP`], `No results`, or
+/// nothing while the query is empty. Written only when it changed.
+fn count_the_matches(
+    find: Res<TerminalFind>,
+    terminal: Res<Terminal>,
+    words: Res<Words>,
+    boxes: Query<&bevy_gooey::TextInputValue, With<TerminalFindBox>>,
+    mut counts: Query<&mut Text, With<TerminalFindCount>>,
+) {
+    if !find.is_open() {
+        return;
+    }
+    let empty = boxes.iter().next().is_none_or(|query| query.0.is_empty());
+    let status = terminal.tab().and_then(|tab| tab.screen().find_status());
+    let said = match status {
+        _ if empty => String::new(),
+        Some(crate::terminal::FindStatus { total, current, capped }) if total > 0 => {
+            let word = if capped { FIND_COUNT_CAPPED } else { FIND_COUNT };
+            words.format(word, &[("current", &current.to_string()), ("total", &total.to_string())])
+        }
+        _ => words.text(FIND_NONE).to_owned(),
+    };
+    for mut count in &mut counts {
+        if count.0 != said {
+            count.0.clone_from(&said);
+        }
+    }
+}
+
+/// **A find box that went with its pane closes find.** The box is the pane's view, so a door change or a closed pane takes it; the flag and the searches would otherwise outlive
+/// it, and the next pane's shell would never get its keys. Find is open in the pane it was opened in: a different pane is one the flag does not belong to.
+fn forget_a_find_box_that_went(mut find: ResMut<TerminalFind>, panes: Query<Entity, With<TerminalPaneRoot>>, mut terminal: ResMut<Terminal>, mut opened_in: Local<Option<Entity>>) {
+    if !find.open {
+        *opened_in = None;
+        return;
+    }
+    let pane = panes.iter().next();
+    if opened_in.is_none() {
+        *opened_in = pane;
+    }
+    if pane.is_none() || pane != *opened_in {
+        *opened_in = None;
+        find.open = false;
+        find.in_box = false;
+        terminal.clear_searches();
+    }
+}
+
+// ── what the views read ─────────────────────────────────────────────────────────────────────────
+
+/// **What the pane's view reads**: the bar's tabs and chips as the room decides them, the agent's LED, whether find is open, the self-test card and whether the pane invites the agent.
+///
+/// **The bar follows the terminal and the room it has** ([`bar_plan`]): a click on a chip changes the [`Terminal`] and the next frame says the bar, with no redraw to call. A chip
+/// that the room does not hold is not in the answer, so the view does not draw it. Every sentence a tooltip or a row says is a word of `src/words/terminal_pane.yaml`.
+fn terminal_pane_state(terminal: Res<Terminal>, find: Res<TerminalFind>, time: Res<Time<Real>>, words: Res<Words>) -> Value {
+    let now = time.elapsed_secs_f64();
+    let wants = bar_wants(&terminal, &words);
+    let plan = bar_plan(terminal.bar_room(), &wants);
+    let folder = project_folder(&terminal, &words);
+    let post = terminal.tab().and_then(|tab| tab.agent());
+    let tabs: Vec<Value> = plan
+        .tabs
+        .iter()
+        .map(|index| {
+            let tab = &terminal.tabs()[*index];
+            let active = *index == terminal.active();
+            let tip = if tab.agent().is_some() { TIP_TAB_AGENT } else { TIP_TAB_SHELL };
+            json!({ "index": index, "name": wants.tabs[*index], "active": active, "idle": !active, "tip": words.format(tip, &[("label", tab.label())]) })
+        })
+        .collect();
+    let go_to_tip = words.format(TIP_GO_TO, &[("command", &crate::terminal_agent::shell_quote(&terminal.next_cwd().to_string_lossy()))]);
+    let led_state = serde_json::to_value(post.map_or(LedState::Off, |post| post.led())).unwrap_or_default();
+    let card = post.filter(|post| post.card_shown(now) && !find.is_open());
+    let rows: Vec<Value> = card
+        .map(|post| {
+            crate::terminal_agent::CHECK_LABELS
+                .iter()
+                .zip(&post.checks)
+                .enumerate()
+                .map(|(index, (label, check))| {
+                    json!({
+                        "index": index,
+                        "label": label,
+                        "text": words.format(CARD_ROW, &[("label", label), ("detail", check.detail())]),
+                        "led": check.led(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let servers = card.and_then(|post| post.servers_row());
+    json!({
+        "tabs": tabs,
+        "go_to": plan.go_to,
+        "go_to_text": wants.go_to.unwrap_or_default(),
+        "go_to_tip": go_to_tip,
+        "led_post": wants.led && post.is_some(),
+        "led_bare": wants.led && post.is_none(),
+        "led_name": if plan.led_name { words.text(AGENT_LED) } else { "" },
+        "led_state": led_state,
+        "led_tip": post.map(|post| post.led_tooltip()).unwrap_or_default(),
+        "start_agent": plan.start_agent,
+        "start_agent_tip": words.format(TIP_START_AGENT, &[("agent", terminal.agent().name()), ("folder", &folder)]),
+        "new_tab_tip": words.format(TIP_NEW_TAB, &[("folder", &folder)]),
+        "close_tab_tip": words.format(TIP_CLOSE_TAB, &[("chord", &chord_words(&crate::chords::chord(crate::chords::Fixed::TerminalCloseTab)))]),
+        "find_open": find.is_open(),
+        "card": card.is_some(),
+        "card_heading": card.map(|post| post.heading()).unwrap_or_default(),
+        "card_rows": rows,
+        "card_servers": servers.clone().unwrap_or_default(),
+        "card_servers_shown": servers.is_some(),
+        "card_led": serde_json::to_value(card.map_or(LedState::Off, |post| post.led())).unwrap_or_default(),
+        "invite": terminal.invites_the_agent(),
+    })
+}
+
+/// **What the status band's label reads**: the chord that raises the pane, and what the next press does, because a cycle has no state to see (#492).
+fn terminal_status_state(terminal: Res<Terminal>, words: Res<Words>) -> Value {
+    let chord = chord_words(&crate::chords::chord(crate::chords::Fixed::TerminalCollapse));
+    let tip = words.format(STATUS_TIP, &[("next", words.text(terminal.placement().next_press_word())), ("chord", &chord)]);
+    json!({ "chord": chord, "tip": tip })
 }
 
 #[cfg(test)]

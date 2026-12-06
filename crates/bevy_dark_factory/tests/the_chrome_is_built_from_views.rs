@@ -120,9 +120,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("snip.rs", 6),
     // HC-36
     ("style_inspect.rs", 5),
-    // HC-35
-    // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
-    ("terminal_pane.rs", 42),
     // HC-27
     ("toolbar.rs", 9),
     // HC-36

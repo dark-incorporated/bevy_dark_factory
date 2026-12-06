@@ -4,7 +4,8 @@
 //! In development mode the console is open on lines the ring holds, with one of them open for reading: one word of `src/words/console.yaml` is saved with other text and the panel says
 //! the new text, one class of `src/views/console.yaml` is saved as another and the panel is drawn again, a new row column under the saved class, and the open line is the one
 //! that is still selected. The frame profile is redrawn the same way, and the numbers its writer keeps (the tally of the newest whole frame) are there again in the new nodes.
-//! A release (no `DevModePlugin`) reads the compiled files and nothing the checkout says.
+//! The terminal's pane (`src/views/terminal_pane.yaml`) is drawn again with a shell running in it, and what the person had done there (the lines they selected and how far they had
+//! scrolled back) is the emulator's, so it is still there, drawn again in the new grid. A release (no `DevModePlugin`) reads the compiled files and nothing the checkout says.
 
 use crate::fixtures;
 
@@ -12,6 +13,8 @@ use bevy::prelude::*;
 use bevy_dark_factory::chrome_files::{CRATE_DIR, ChromeOutcome, ChromeVerdicts, ChromeFiles};
 use bevy_dark_factory::console::{Console, ConsoleOverlay, ConsoleRow, Level};
 use bevy_dark_factory::profile::{ProfileOverlay, ProfileTally, Profiler};
+use bevy_dark_factory::terminal::Terminal;
+use bevy_dark_factory::terminal_pane::{TerminalBody, TerminalRow};
 use bevy_gooey::{StyleClass, ViewNodeOrigin};
 
 use crate::chrome_checkout_support::{Editor, editor};
@@ -38,7 +41,26 @@ const SAVED_PROFILE_TITLE: &str = "THE FRAME PROFILE";
 const SHIPPED_PROFILE_CLASS: &str = "      id: spans\n";
 const SAVED_PROFILE_CLASS: &str = "      id: spans\n      class: chrome-gap-group\n";
 
+/// The same two edits in the terminal's pane.
+const PANE_WORDS: &str = "src/words/terminal_pane.yaml";
+const PANE_VIEW: &str = "src/views/terminal_pane.yaml";
+const SHIPPED_PANE_WORD: &str = "title: \"Terminal\"";
+const SAVED_PANE_WORD: &str = "title: \"THE TERMINAL\"";
+const SHIPPED_PANE_TITLE: &str = "Terminal";
+const SAVED_PANE_TITLE: &str = "THE TERMINAL";
+const SHIPPED_PANE_CLASS: &str = "          class: terminal-pane-tabs\n";
+const SAVED_PANE_CLASS: &str = "          class: terminal-pane-tabs chrome-gap-group\n";
+
 const SAVED_CLASS_NAME: &str = "chrome-gap-group";
+
+/// **`SHELL` is process-wide**, so the tests of one process that set it take turns.
+static SHELL_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+struct PosixShell(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+/// How many times the test waits for the shell's first prompt, and for it to go quiet, and the pause between two looks.
+const PROMPT_TRIES: usize = 80;
+const QUIET_CHECKS: usize = 6;
+const CHECK_GAP: std::time::Duration = std::time::Duration::from_millis(50);
 
 fn file_in(editor: &Editor, file: &str) -> std::path::PathBuf {
     editor.checkout.join(CRATE_DIR).join(file)
@@ -163,4 +185,100 @@ fn a_release_draws_the_compiled_console_and_not_the_checkouts() {
     let moved = pump_until(&mut editor.app, SHOWN_WITHIN, |app| texts_of(app, "console").iter().any(|t| t == SAVED_CONSOLE_TITLE));
     assert!(moved.is_none(), "a release read the checkout's words");
     assert!(texts_of(&mut editor.app, "console").iter().any(|t| t == SHIPPED_CONSOLE_TITLE), "and the panel still says what it was compiled to say");
+}
+
+/// The drawn terminal: its spans' words, in row order, as a person reads them.
+fn drawn_rows(app: &mut App) -> Vec<String> {
+    let world = app.world_mut();
+    let Some(body) = world.query_filtered::<Entity, With<TerminalBody>>().iter(world).next() else { return Vec::new() };
+    let mut rows: Vec<(usize, String)> = Vec::new();
+    let mut query = world.query::<(&TextSpan, &ChildOf)>();
+    for (span, parent) in query.iter(world) {
+        let Some(row) = world.get::<TerminalRow>(parent.parent()) else { continue };
+        if world.get::<ChildOf>(parent.parent()).is_some_and(|p| p.parent() == body) {
+            rows.push((row.0, span.0.clone()));
+        }
+    }
+    rows.sort();
+    rows.into_iter().map(|(_, text)| text).collect()
+}
+
+/// The screen's stamp, which moves whenever the shell writes something.
+fn stamp(app: &App) -> u64 {
+    app.world().resource::<Terminal>().tab().map_or(0, |tab| tab.screen().stamp())
+}
+
+#[test]
+fn a_word_and_a_class_saved_in_the_checkout_redraw_the_terminal_pane_and_keep_what_the_person_selected() {
+    let _ = fixtures::DEFAULT_KIT;
+    let guard = SHELL_ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    unsafe { std::env::set_var("SHELL", "/bin/sh") };
+    let mut editor = editor("term_pane_reloads_live", true, None);
+    editor.app.insert_non_send(PosixShell(guard));
+    // The pane is raised on a shell that has drawn its prompt and gone quiet, with a screenful scrolled past and two words selected.
+    let cwd = editor.checkout.clone();
+    {
+        let mut terminal = editor.app.world_mut().resource_mut::<Terminal>();
+        terminal.set_collapsed(false);
+        terminal.spawn(80, 24, &cwd);
+    }
+    let mut quiet = 0;
+    for _ in 0..PROMPT_TRIES {
+        let before = stamp(&editor.app);
+        std::thread::sleep(CHECK_GAP);
+        for _ in 0..2 {
+            editor.app.update();
+        }
+        quiet = if stamp(&editor.app) == before && !drawn_rows(&mut editor.app).is_empty() { quiet + 1 } else { 0 };
+        if quiet >= QUIET_CHECKS {
+            break;
+        }
+    }
+    assert!(quiet >= QUIET_CHECKS, "the shell never drew a prompt and went quiet");
+    let mut feed = String::new();
+    for line in 0..60 {
+        feed.push_str(&format!("line {line} of the build\r\n"));
+    }
+    editor.app.world_mut().resource_mut::<Terminal>().tab_mut().expect("a tab").screen_mut().feed(feed.as_bytes());
+    for _ in 0..4 {
+        editor.app.update();
+    }
+    {
+        let mut terminal = editor.app.world_mut().resource_mut::<Terminal>();
+        let screen = terminal.tab_mut().expect("a tab").screen_mut();
+        screen.scroll(3);
+        screen.select((2, 0), (2, 8));
+    }
+    for _ in 0..4 {
+        editor.app.update();
+    }
+    let (selected, scrolled) = {
+        let terminal = editor.app.world().resource::<Terminal>();
+        let screen = terminal.tab().expect("a tab").screen();
+        (screen.selection_text(), screen.scrolled_lines())
+    };
+    assert!(selected.is_some() && scrolled > 0, "the person has selected something and scrolled back: {selected:?}, {scrolled}");
+    assert!(texts_of(&mut editor.app, "terminal_pane").iter().any(|t| t == SHIPPED_PANE_TITLE), "the pane draws its title from its view");
+    let body = node(&mut editor.app, "terminal_pane", "body").expect("the grid");
+    let tabs = node(&mut editor.app, "terminal_pane", "tabs").expect("the tab strip");
+
+    save(&editor, &[(PANE_WORDS, SHIPPED_PANE_WORD, SAVED_PANE_WORD), (PANE_VIEW, SHIPPED_PANE_CLASS, SAVED_PANE_CLASS)]);
+    let redrawn = pump_until(&mut editor.app, SHOWN_WITHIN, |app| {
+        texts_of(app, "terminal_pane").iter().any(|t| t == SAVED_PANE_TITLE) && node(app, "terminal_pane", "body").is_some_and(|now| now != body) && !drawn_rows(app).is_empty()
+    });
+    assert!(redrawn.is_some(), "the saved word and class never redrew the pane, or its grid was never drawn again: {:?}", texts_of(&mut editor.app, "terminal_pane"));
+    assert!(!texts_of(&mut editor.app, "terminal_pane").iter().any(|t| t == SHIPPED_PANE_TITLE), "the shipped word is gone from the pane");
+    let new_tabs = node(&mut editor.app, "terminal_pane", "tabs").expect("the new tab strip");
+    assert_ne!(new_tabs, tabs, "the strip is a new node");
+    let class = editor.app.world().get::<StyleClass>(new_tabs).expect("the strip has a class");
+    assert!(class.has(SAVED_CLASS_NAME), "the strip wears the saved class: {class:?}");
+
+    // The person's place: the emulator still holds the selection and the scrollback they had, and the grid draws them.
+    let terminal = editor.app.world().resource::<Terminal>();
+    let screen = terminal.tab().expect("a tab").screen();
+    assert_eq!(screen.selection_text(), selected, "the selection is the emulator's and is kept");
+    assert_eq!(screen.scrolled_lines(), scrolled, "and so is how far back the person had scrolled");
+    for file in [PANE_WORDS, PANE_VIEW] {
+        verdict_applied(&editor, file);
+    }
 }
