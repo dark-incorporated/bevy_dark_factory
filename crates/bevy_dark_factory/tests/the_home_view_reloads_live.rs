@@ -5,14 +5,19 @@
 //! agent changes one word and one class while the home is up: within the follow sweep the panel is drawn again with the new word and the new
 //! class, and the person's place in it stays, a scroll position and a chosen card, because gooey carries what a person entered by the node's
 //! `id` (and a card's by its path). A release (no `DevModePlugin`) reads the compiled files and nothing the checkout says.
+//!
+//! **The loading screen is the same** (HC-24, #791): its report card is `src/views/loading.yaml` with its words in `src/words/loading.yaml`, and a word saved while a
+//! project that did not open is on screen draws the card again, with the reason and the way back still held (`LoadFailed` is the host's, not the view's).
 
 use bevy::prelude::*;
 use bevy::input_focus::InputFocus;
 use bevy::ui::Selected;
 use bevy_dark_factory::chrome_files::{CRATE_DIR, ChromeFiles, ChromeOutcome, ChromeVerdicts};
 use bevy_dark_factory::launcher::{ClipboardOff, LauncherPlugin, ProjectCard};
+use bevy_dark_factory::loading::{LoadFailed, LoadRequest, LoadingPlugin};
 use bevy_dark_factory::recent::RecentProjects;
 use bevy_dark_factory::screen::Screen;
+use bevy_dark_factory::update::{Offer, UpdateState, Updater};
 use bevy_gooey::{StyleClass, ViewNodeOrigin};
 
 use crate::chrome_checkout_support::{Editor, WINDOW, copy_chrome};
@@ -43,8 +48,13 @@ fn file_in(editor: &Editor, file: &str) -> std::path::PathBuf {
 
 /// The node of the home's page view that has `id`, once the view is drawn.
 fn node(app: &mut App, id: &str) -> Option<Entity> {
+    node_of(app, "launcher_home", id)
+}
+
+/// The node of the view `view` that has `id`, once the view is drawn.
+fn node_of(app: &mut App, view: &str, id: &str) -> Option<Entity> {
     let world = app.world_mut();
-    world.query::<(Entity, &ViewNodeOrigin)>().iter(world).find(|(_, origin)| origin.view == "launcher_home" && origin.id.as_deref() == Some(id)).map(|(entity, _)| entity)
+    world.query::<(Entity, &ViewNodeOrigin)>().iter(world).find(|(_, origin)| origin.view == view && origin.id.as_deref() == Some(id)).map(|(entity, _)| entity)
 }
 
 fn cards(app: &mut App) -> Vec<Entity> {
@@ -138,4 +148,119 @@ fn a_release_draws_the_compiled_home_and_not_the_checkouts() {
     let moved = pump_until(&mut editor.app, SHOWN_WITHIN, |app| texts(app).iter().any(|t| t == SAVED_TEXT) || node(app, "grid_scroll") != Some(scroll));
     assert!(moved.is_none(), "a release read the checkout's words");
     assert!(texts(&mut editor.app).iter().any(|t| t == SHIPPED_TEXT), "and the home still says what it was compiled to say");
+}
+
+const LOADING_WORDS_FILE: &str = "src/words/loading.yaml";
+const SHIPPED_BACK_WORD: &str = "back: \"Back\"";
+const SAVED_BACK_WORD: &str = "back: \"Return\"";
+const SHIPPED_BACK_TEXT: &str = "Back";
+const SAVED_BACK_TEXT: &str = "Return";
+
+/// **An editor whose open of a project that is not there was refused**, its loading screen showing the reason and the way back, with the checkout in development mode.
+fn on_a_refused_open(name: &str) -> Editor {
+    let root = fixtures::Fixture::new(&format!("{name}_{}", std::process::id())).descriptor("site/wall", "alpha").build("m");
+    let checkout = copy_chrome(&root);
+    let config = root.join("user_config");
+    std::fs::create_dir_all(&config).expect("a config folder");
+    std::fs::write(config.join("settings.yaml"), format!("version: 1\neditor_source: {}\n", checkout.display())).expect("a settings file");
+    let mut app = bevy_dark_factory::harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
+    app.insert_resource(bevy_dark_factory::settings::UserSettingsFile(config.join("settings.yaml")));
+    app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin);
+    let nowhere = root.join("no_such_project");
+    app.insert_resource(ClipboardOff).add_plugins((LauncherPlugin, LoadingPlugin)).insert_resource(LoadRequest(vec![nowhere.to_string_lossy().into_owned(), "--door".to_owned(), "kit".to_owned()]));
+    bevy_dark_factory::harness::resize_surface(&mut app, WINDOW.0, WINDOW.1).unwrap_or_else(|e| panic!("{e}"));
+    app.finish();
+    app.cleanup();
+    app.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Loading);
+    let mut editor = Editor { app, checkout };
+    let drawn = pump_until(&mut editor.app, SHOWN_WITHIN, |app| app.world().get_resource::<LoadFailed>().is_some() && node_of(app, "loading", "back").is_some());
+    assert!(drawn.is_some(), "the loading screen never drew the refusal and its way back: back {:?}", node_of(&mut editor.app, "loading", "back"));
+    editor
+}
+
+#[test]
+fn a_word_saved_in_the_checkout_redraws_the_loading_screens_report_and_keeps_the_refusal() {
+    let mut editor = on_a_refused_open("loading_view_reloads_live");
+    let back = node_of(&mut editor.app, "loading", "back").expect("the way back");
+    assert!(texts(&mut editor.app).iter().any(|t| t == SHIPPED_BACK_TEXT), "the card says `{SHIPPED_BACK_TEXT}` before the edit");
+    let why = editor.app.world().resource::<LoadFailed>().0.clone();
+    assert!(texts(&mut editor.app).contains(&why), "the card says why the project did not open");
+    editor.app.world_mut().resource_mut::<InputFocus>().set(back, bevy::input_focus::FocusCause::Navigated);
+    editor.app.update();
+
+    let words = std::fs::read_to_string(file_in(&editor, LOADING_WORDS_FILE)).expect("the copied words file");
+    assert!(words.contains(SHIPPED_BACK_WORD), "the fixture edits the word the file holds");
+    let saved = words.replacen(SHIPPED_BACK_WORD, SAVED_BACK_WORD, 1);
+    std::fs::write(file_in(&editor, LOADING_WORDS_FILE), &saved).expect("a saved words file");
+
+    let redrawn = pump_until(&mut editor.app, SHOWN_WITHIN, |app| texts(app).iter().any(|t| t == SAVED_BACK_TEXT));
+    assert!(redrawn.is_some(), "the saved word never redrew the loading screen");
+    assert!(!texts(&mut editor.app).iter().any(|t| t == SHIPPED_BACK_TEXT), "the shipped word is gone from the card");
+    assert!(texts(&mut editor.app).contains(&why), "the reason is still on the card: it is the host's, not the view's");
+    assert_eq!(editor.app.world().resource::<LoadFailed>().0, why, "and the refusal is still held");
+    let back_now = node_of(&mut editor.app, "loading", "back").expect("the way back again");
+    for _ in 0..3 {
+        editor.app.update();
+    }
+    assert_eq!(editor.app.world().resource::<InputFocus>().get(), Some(back_now), "the redraw kept focus on the way back");
+
+    let files = editor.app.world().resource::<ChromeFiles>();
+    let revision = files.revision(LOADING_WORDS_FILE);
+    assert_eq!(files.text(LOADING_WORDS_FILE).expect("the chrome file"), &saved, "the table holds what was saved");
+    let verdict = editor.app.world().resource::<ChromeVerdicts>().of_revision(LOADING_WORDS_FILE, revision).expect("a verdict on the saved revision").clone();
+    assert_eq!(verdict.outcome, ChromeOutcome::Applied, "the words file is applied");
+
+    bevy_gooey::testing::click(&mut editor.app, back_now);
+    for _ in 0..4 {
+        editor.app.update();
+    }
+    assert_eq!(*editor.app.world().resource::<State<Screen>>().get(), Screen::Launcher, "and the way back, now worded anew, goes back");
+}
+
+const UPDATE_VIEW_FILE: &str = "src/views/update_chrome.yaml";
+const SHIPPED_UPDATE_CLASS: &str = "class: chrome-update-row";
+const SAVED_UPDATE_CLASS: &str = "class: chrome-gap-row";
+
+/// **An editor with an update on offer**, its checkout in development mode: the chrome bar shows the update button.
+fn with_an_update_on_offer(name: &str) -> Editor {
+    let root = fixtures::Fixture::new(&format!("{name}_{}", std::process::id())).descriptor("site/wall", "alpha").build("m");
+    let checkout = copy_chrome(&root);
+    let config = root.join("user_config");
+    std::fs::create_dir_all(&config).expect("a config folder");
+    std::fs::write(config.join("settings.yaml"), format!("version: 1\neditor_source: {}\n", checkout.display())).expect("a settings file");
+    let mut app = bevy_dark_factory::harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
+    app.insert_resource(bevy_dark_factory::settings::UserSettingsFile(config.join("settings.yaml")));
+    app.add_plugins(bevy_dark_factory::dev_mode::DevModePlugin);
+    let mut updater = Updater::new("http://127.0.0.1:9/none".into(), "/nonexistent/Dark Factory.app".into());
+    updater.state = UpdateState::Available(Offer {
+        version: semver::Version::new(9, 9, 9),
+        zip_url: "http://127.0.0.1:9/zip".into(),
+        sums_url: "http://127.0.0.1:9/sums".into(),
+    });
+    updater.blocked = None;
+    app.insert_resource(updater);
+    bevy_dark_factory::harness::resize_surface(&mut app, WINDOW.0, WINDOW.1).unwrap_or_else(|e| panic!("{e}"));
+    let mut editor = Editor { app, checkout };
+    let drawn = pump_until(&mut editor.app, SHOWN_WITHIN, |app| node_of(app, "update_chrome", "controls").is_some() && node_of(app, "update_chrome", "update").is_some());
+    assert!(drawn.is_some(), "the chrome bar never drew the update's controls from their view");
+    editor
+}
+
+#[test]
+fn a_class_saved_in_the_checkout_redraws_the_chrome_bars_update_controls_and_the_button_still_works() {
+    let mut editor = with_an_update_on_offer("update_chrome_reloads_live");
+    let controls = node_of(&mut editor.app, "update_chrome", "controls").expect("the controls");
+    assert!(texts(&mut editor.app).iter().any(|t| t == "Update to v9.9.9"), "the button names the version on offer");
+    let view = std::fs::read_to_string(file_in(&editor, UPDATE_VIEW_FILE)).expect("the copied view file");
+    assert!(view.contains(SHIPPED_UPDATE_CLASS), "the fixture edits the class the view holds");
+    std::fs::write(file_in(&editor, UPDATE_VIEW_FILE), view.replacen(SHIPPED_UPDATE_CLASS, SAVED_UPDATE_CLASS, 1)).expect("a saved view file");
+
+    let redrawn = pump_until(&mut editor.app, SHOWN_WITHIN, |app| node_of(app, "update_chrome", "controls").is_some_and(|now| now != controls));
+    assert!(redrawn.is_some(), "the saved class never redrew the update controls");
+    let now = node_of(&mut editor.app, "update_chrome", "controls").expect("the controls again");
+    let class = editor.app.world().get::<StyleClass>(now).expect("the controls wear a class");
+    assert!(class.has("chrome-gap-row") && !class.has("chrome-update-row"), "the controls wear the saved class: {class:?}");
+    let buttons = editor.app.world_mut().query_filtered::<Entity, With<bevy_dark_factory::update::UpdateButton>>().iter(editor.app.world()).count();
+    assert_eq!(buttons, 1, "one update button, the redraw's");
+    assert!(texts(&mut editor.app).iter().any(|t| t == "Update to v9.9.9"), "and it still names the version on offer, which is the updater's and not the view's");
 }

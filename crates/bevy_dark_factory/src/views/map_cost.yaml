@@ -1,0 +1,13 @@
+version: 1
+# The triangle count, in the chrome bar beside the rest of what belongs to the window (HC-19, #786). It carries `MapRoot` through its mark so the Map tab hides it
+# with the rest of the tab, and it says nothing while statistics are off (the source answers an empty line). The three nodes are the three inks of one readout:
+# a busy scene reads in the accent and a heavy one in the danger ink, so a scene that moves between them is one node drawn again and the number is patched in place.
+root:
+  widget: row_with
+  id: cost
+  mark: [map_cost_column]
+  props: {gap: 0.0, justify: FlexEnd}
+  children:
+    - {widget: chrome_typed, id: total_dim, when: map_cost_state.dim, mark: [map_triangle_total], props: {role: label, ink: dim}, text: !Bind map_cost_state.line}
+    - {widget: chrome_typed, id: total_busy, when: map_cost_state.busy, mark: [map_triangle_total], props: {role: label, ink: accent}, text: !Bind map_cost_state.line}
+    - {widget: chrome_typed, id: total_heavy, when: map_cost_state.heavy, mark: [map_triangle_total], props: {role: label, ink: danger}, text: !Bind map_cost_state.line}

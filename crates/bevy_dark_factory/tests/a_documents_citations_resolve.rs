@@ -558,7 +558,7 @@ fn the_data_files_format_versions_are_the_constants() {
 /// **Every `Live reload` row in `data-files.md` agrees with the reload contract's own `class` column** (#587).
 ///
 /// `rigs.yaml` and `oplog.jsonl` both said "No. The editor does not watch this file" while the contract said `Live`
-/// and both are in fact watched (`anim_watch::sync_rigs_reload` registered at `anim_tab.rs:302`;
+/// and both are in fact watched (`anim_watch::sync_rigs_reload` registered at `anim_tab.rs:284`;
 /// `oplog_view::sync_oplog_view` registered at `after_edit.rs:557`). The contract is rendered from `reload::KINDS`,
 /// so it is the code's own answer; this reads the page against it.
 ///

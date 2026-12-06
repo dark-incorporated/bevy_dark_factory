@@ -286,6 +286,7 @@ struct Operated<'w> {
     door: Option<Res<'w, crate::workspace::Workspace>>,
     mode: Option<Res<'w, crate::tiles::Mode>>,
     filters: Option<Res<'w, crate::filter::Filters>>,
+    words: Option<Res<'w, crate::words::Words>>,
 }
 
 /// **Take the frames that are due, and finish the run when the last one is in.**
@@ -431,10 +432,10 @@ fn drive_sequencer(
                 crate::editor::request_door(state, outcome.after.as_ref());
             }
             // **The person's receipt says what the sequence applied (B-020)**, as the apply does.
-            if let Some(state) = operated.state.as_mut() {
+            if let (Some(state), Some(words)) = (operated.state.as_mut(), operated.words.as_deref()) {
                 match &outcome {
                     Ok(crate::ops::Applied::Done { outcome, .. }) => {
-                        state.receipt_agent_change(&op.name, &outcome.summary);
+                        state.receipt_agent_change(&op.name, &outcome.summary, words);
                     }
                     Ok(crate::ops::Applied::Refused(e)) | Err(e) => {
                         state.problem_agent_problem(&op.name, e.problem());

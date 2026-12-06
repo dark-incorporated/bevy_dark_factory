@@ -1,0 +1,14 @@
+version: 1
+# The keymap screen's words (UI-72, #250; HC-29, #796), drawn from `src/views/keymap.yaml`.
+words:
+  title: "Keymap"
+  intro: "Press a row, then the chord. A clash is refused and nothing is saved. The rebound chord works at once."
+  edit_label: "Edit"
+  scope_user: "Your keymap"
+  scope_project: "This project's keymap"
+  search_label: "Search commands"
+  search_hint: "a command or a chord"
+  no_match: "No command matches \"{query}\"."
+  modified: "Modified; without it the chord is {below}"
+  reset: "Reset {title}"
+  close: "Close"

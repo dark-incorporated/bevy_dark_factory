@@ -1,0 +1,150 @@
+version: 1
+# The settings screen (UI-71, #249; HC-29, #796): a search field, the categories as tabs, one row per setting, and the dialog's three buttons.
+#
+# **Every row is one keyed `for`**, keyed by the setting's key, on the *All* page and on its category's page, so a change to a file moves the
+# value of its row where it stands: the row, its siblings, the list's scroll offset and the keyboard focus stay (#429). What a row carries beyond
+# its control (the Modified mark and its Reset, what the project says, the Terminal agent's problem and command, the notes of three rows) is a
+# `when` on a flag the source sets, so a mark comes and goes in its own place and nothing else is built again.
+#
+# **The tabs are the one host widget** (`settings_tabs`, `src/view_widgets/settings.rs`): gooey's `tabs` has a strip that turns a page and a
+# cell the pages share, which no catalogue widget draws. The pages are this view's `for`, a column each.
+root:
+  widget: dialog
+  id: dialog
+  children:
+    - widget: sized_panel
+      id: card
+      props: {width: {Text: 36.0}}
+      children:
+        - {widget: heading, id: title, text: !Word title}
+        - widget: choice
+          id: scope
+          when: settings_state.has_scopes
+          text: !Word applies_to
+          options: settings_state.scope_options
+          value: settings_state.scope
+          on_change: {verb: settings_scope}
+        - widget: text_input
+          id: search
+          text: !Word search_label
+          props: {hint: settings.search_hint}
+          on_change: {verb: settings_search}
+        - {widget: label, id: problem, text: !Bind settings_state.problem}
+        # The editor's own source checkout is a row in development mode only (HC-06, #773): the person's file names it.
+        - widget: text_input
+          id: editor_source
+          when: settings_state.has_editor_source
+          mark: [settings_editor_source]
+          text: !Word editor_source_label
+          props: {hint: settings.editor_source_hint}
+          value: settings_state.editor_source
+          on_change: {verb: settings_editor_source}
+        - widget: settings_tabs
+          id: tabs
+          options: settings_state.tabs
+          value: settings_state.tab
+          on_change: {verb: settings_tab}
+          for: settings_state.pages
+          key: item.key
+          children:
+            - widget: column
+              id: page
+              mark: [settings_page]
+              props: {gap: 0.0}
+              children:
+                - {widget: label, id: none, when: item.is_empty, text: !Format {word: no_match, args: {query: settings_state.query}}}
+                # A list, so a tab with more settings than the window is tall scrolls instead of running off it.
+                - widget: list
+                  id: list
+                  when: item.has_rows
+                  props: {rows: 9.5}
+                  for: item.rows
+                  key: item.key
+                  children:
+                    - widget: column
+                      id: row
+                      class: settings-row
+                      props: {gap: 0.0}
+                      children:
+                        - widget: toggle
+                          id: switch
+                          when: item.is_switch
+                          mark_bind: {settings_key: item.key}
+                          text: !Bind item.label
+                          props: {on: false}
+                          value: item.on
+                          on_change: {verb: settings_set, bind: {key: item.key}}
+                        # A write is the end of a move, never the middle of one: the verb takes `is_final` only.
+                        - widget: slider
+                          id: size_slider
+                          when: item.is_size
+                          mark: [settings_percent]
+                          mark_bind: {settings_key: item.key}
+                          text: !Bind item.label
+                          props: {value: 1.0, min: 0.75, max: 2.0}
+                          value: item.number
+                          on_change: {verb: settings_set, bind: {key: item.key}}
+                        - widget: slider
+                          id: grid_slider
+                          when: item.is_grid
+                          mark: [settings_percent]
+                          mark_bind: {settings_key: item.key}
+                          text: !Bind item.label
+                          props: {value: 1.0, min: 0.1, max: 1.0}
+                          value: item.number
+                          on_change: {verb: settings_set, bind: {key: item.key}}
+                        - widget: choice
+                          id: choice
+                          when: item.is_options
+                          mark_bind: {settings_key: item.key}
+                          text: !Bind item.label
+                          options: item.options
+                          value: item.selected
+                          on_change: {verb: settings_set, bind: {key: item.key}}
+                        - {widget: label, id: unreadable, when: item.is_unreadable, text: !Format {word: unreadable, args: {label: item.label}}}
+                        # The Terminal agent row's extras (#425): a problem with its one-press fix, the command and the way to set it.
+                        - widget: column
+                          id: agent
+                          when: item.is_agent
+                          props: {gap: 0.0}
+                          children:
+                            - {widget: label, id: problem_user, when: item.agent_problem_user, text: !Word agent_problem_user}
+                            - {widget: label, id: problem_project, when: item.agent_problem_project, text: !Word agent_problem_project}
+                            - {widget: button, id: use_omp, when: item.agent_can_fix, text: !Word use_omp, on_press: {verb: settings_use_omp, bind: {scope: item.agent_problem_scope}}}
+                            - widget: text_input
+                              id: command_field
+                              when: item.agent_editing
+                              mark: [settings_focus_when_laid_out]
+                              text: !Word command_label
+                              props: {hint: settings.command_hint}
+                              value: item.agent_command
+                              on_change: {verb: settings_command}
+                            - {widget: label, id: command, when: item.agent_shows_command, text: !Format {word: command_line, args: {command: item.agent_command}}}
+                            - {widget: button, id: change_command, when: item.agent_can_change, text: !Word change_command, on_press: {verb: settings_edit_command}}
+                            - {widget: button, id: custom_command, when: item.agent_can_set, text: !Word custom_command, on_press: {verb: settings_edit_command}}
+                        - {widget: label, id: description, text: !Bind item.description}
+                        - {widget: label, id: collection, when: item.is_collect, text: !Bind settings_readouts.collection}
+                        - {widget: label, id: decision_note, when: item.is_decision, text: !Bind item.note}
+                        - {widget: label, id: interface_limit, when: item.is_interface, text: !Bind settings_readouts.interface_limit}
+                        - widget: label
+                          id: type_angle
+                          when: item.is_interface
+                          text: !Bind settings_readouts.type_angle
+                          class_by:
+                            path: settings_readouts.type_angle_tone
+                            cases: {short: settings-angle-short, clear: settings-angle-clear}
+                        - widget: row_with
+                          id: line
+                          class: chrome-gap-group
+                          props: {gap: 0.0, align: Center, wrap: Wrap}
+                          children:
+                            - {widget: label, id: default, when: item.has_default, text: !Format {word: default_line, args: {value: item.default}}}
+                            - {widget: label, id: modified, when: item.is_modified, text: !Word modified}
+                            - {widget: button, id: reset, when: item.is_modified, text: !Format {word: reset, args: {label: item.label}}, on_press: {verb: settings_reset, bind: {key: item.key}}}
+                            - {widget: label, id: project_note, when: item.is_overridden, text: !Format {word: project_sets, args: {value: item.overridden}}}
+        - widget: menu
+          id: actions
+          children:
+            - {widget: button, id: project_config, when: settings_state.has_project, text: !Word project_config, on_press: {verb: settings_project_config}}
+            - {widget: button, id: keymap, text: !Word keymap, on_press: {verb: settings_keymap}}
+            - {widget: button, id: close, text: !Word close, on_press: {verb: settings_close}}

@@ -34,8 +34,12 @@
 //! [`draw`] cuts the list at [`MOST_ROWS`], naming the count it left out.
 
 use bevy::prelude::*;
+use bevy_gooey::{ViewApp as _, ViewRoot, ViewSet};
+use serde_json::{Value, json};
 
 use crate::ops::Source;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **How many rows the table draws before it summarises the rest.**
 ///
@@ -44,8 +48,16 @@ use crate::ops::Source;
 /// twelve rows here because its steps are what it lists.
 pub const MOST_ROWS: usize = 12;
 
+/// **The view the bar is drawn from** (`src/views/history_blockers.yaml`).
+const BAR_VIEW: &str = "history_blockers";
+
+/// **What the module says in Rust**: a row of the table and the count it left out.
+const ROW_WORD: Word = Word("history_blockers.row(what, who)");
+const MORE_WORD: Word = Word("history_blockers.more(count)");
+const REQUIRED_WORDS: &[Word] = &[ROW_WORD, MORE_WORD];
+
 /// **The table's component**, so a test — and the next lane's ask row — can find the block it drew.
-#[derive(Component, Clone, Debug, PartialEq)]
+#[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct BlockerTable;
 
 /// **Who made a change**, as the table says it. Never inferred from a footprint: the log's own `source`, or
@@ -93,11 +105,6 @@ impl Blocker {
     /// A row from its two halves.
     pub fn new(what: impl Into<String>, who: Who) -> Blocker {
         Blocker { what: what.into(), who }
-    }
-
-    /// **How the row reads**: `place 1  · you`.
-    pub fn label(&self) -> String {
-        format!("{}  ·  {}", self.what, self.who.word())
     }
 }
 
@@ -223,9 +230,6 @@ pub struct StepBar;
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct UndoStepButton;
 
-/// **The words on the button.**
-pub const UNDO_STEP: &str = "Undo step";
-
 /// **The question on screen, if one is up.** A resource rather than a panel's local state, because the
 /// answer is taken by a click observer that lives in another system and the table is drawn by a third.
 #[derive(Resource, Default)]
@@ -250,52 +254,34 @@ impl Asked {
     }
 }
 
-/// **Draw the table where a person reads it**: the block's heading, one line per row, and the count it left
-/// out. Plain text: nothing in it is a target, so the 24 px floor has nothing to hold.
-pub fn table(parent: &mut ChildSpawnerCommands, question: &Question) {
-    parent
-        .spawn((
-            BlockerTable,
-            Name::new("blocker table"),
-            (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-        ))
-        .with_children(|block| {
-            crate::chrome::list_heading(block, &question.title.to_uppercase());
-            for row in &question.rows {
-                block.spawn((
-                    Text::new(row.label()),
-                    TextColor(crate::chrome::ink().text),
-                    crate::chrome::typed(crate::chrome::text::BODY),
-                ));
-            }
-            if question.left_out > 0 {
-                block.spawn((
-                    Text::new(format!("and {} more", question.left_out)),
-                    TextColor(crate::chrome::ink().dim),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                ));
-            }
-        });
-}
-
 /// **The bar's bundle**, spawned under the history list: empty until a step is picked or a question is asked.
+/// Its view is mounted in it by `mount_the_bar`.
 pub fn step_bar() -> impl Bundle {
-    (StepBar, Name::new("step bar"), (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
+    (StepBar, Name::new("step bar"), crate::view_widgets::mount_node())
 }
 
-/// **Draw what the bar holds**: the picked step and its button, and the table of the question on screen.
-///
-/// Rebuilt when the pick or the question moved, or the bar was just spawned — never on a settled frame. **A
-/// pick or a question about a history that has moved since is dropped here**, because both name positions of
-/// the stacks as they stood.
-pub fn draw_the_step_bar(
-    mut commands: Commands,
-    bars: Query<(Entity, Option<&Children>), With<StepBar>>,
-    fresh: Query<(), Added<StepBar>>,
-    state: Res<crate::editor::EditorState>,
-    mut asked: ResMut<Asked>,
-    mut picked: ResMut<Picked>,
-) {
+/// **The plugin**: the pick and the question, the bar's source and its marks.
+pub struct HistoryBlockersPlugin;
+
+impl Plugin for HistoryBlockersPlugin {
+    fn build(&self, app: &mut App) {
+        crate::agent_marks::ensure(app);
+        app.require_words(REQUIRED_WORDS);
+        app.view_mark::<BlockerTable>("history_blockers_table")
+            .view_mark::<StepPickedLabel>("history_blockers_picked")
+            .view_mark::<UndoStepButton>("history_blockers_undo_step");
+        app.add_view_source("history_blockers_bar", bar_state);
+        app.init_resource::<Asked>().init_resource::<Picked>().add_systems(
+            Update,
+            (drop_the_stale, mount_the_bar.after(crate::view_host::sync_views).before(ViewSet::Bind))
+                .chain()
+                .run_if(in_state(crate::screen::Screen::Editor)),
+        );
+    }
+}
+
+/// **A pick or a question about a history that has moved since is dropped**, because both name positions of the stacks as they stood.
+fn drop_the_stale(state: Res<crate::editor::EditorState>, mut asked: ResMut<Asked>, mut picked: ResMut<Picked>) {
     let depth = (state.undo_depth(), state.redo_depth());
     if picked.0.as_ref().is_some_and(|p| p.asked_at != depth) {
         picked.0 = None;
@@ -303,30 +289,39 @@ pub fn draw_the_step_bar(
     if asked.0.as_ref().is_some_and(|q| q.asked_at != depth) {
         asked.0 = None;
     }
-    let moved = asked.is_changed() || picked.is_changed() || !fresh.is_empty();
-    if !moved {
-        return;
+}
+
+/// **Give each bar its view**, from `Update` after the views are read: a root spawned before any view is read is never built.
+fn mount_the_bar(mut commands: Commands, bars: Query<Entity, Added<StepBar>>) {
+    for bar in &bars {
+        commands.entity(bar).insert(ViewRoot { view: BAR_VIEW.to_owned() });
     }
-    for (bar, kids) in &bars {
-        for kid in kids.into_iter().flatten() {
-            commands.entity(*kid).despawn();
-        }
-        let (pick, question) = (picked.0.clone(), asked.0.clone());
-        commands.entity(bar).with_children(|bar| {
-            if let Some(pick) = &pick {
-                crate::chrome::gapped_row(bar, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center)
-                    .with_children(|row| {
-                        row.spawn(bevy_gooey::fill_column(0.0)).with_children(|col| {
-                            crate::chrome::row_value(col, pick.label.clone(), crate::chrome::ink().text, StepPickedLabel);
-                        });
-                        row.spawn((bevy_gooey::button(UNDO_STEP), UndoStepButton));
-                    });
-            }
-            if let Some(question) = &question {
-                table(bar, question);
-            }
-        });
-    }
+}
+
+/// **What the bar reads**: the picked step, and the table of the question on screen.
+fn bar_state(picked: Res<Picked>, asked: Res<Asked>, words: Res<Words>) -> Value {
+    let pick_label = picked.0.as_ref().map(|p| p.label.clone());
+    let question = asked.0.as_ref();
+    let rows: Vec<Value> = question
+        .map(|q| {
+            q.rows
+                .iter()
+                .enumerate()
+                .map(|(n, row)| json!({ "n": n, "label": words.format(ROW_WORD, &[("what", row.what.as_str()), ("who", row.who.word())]) }))
+                .collect()
+        })
+        .unwrap_or_default();
+    let left_out = question.map_or(0, |q| q.left_out);
+    json!({
+        "has_pick": pick_label.is_some(),
+        "pick_label": pick_label.unwrap_or_default(),
+        "has_question": question.is_some(),
+        "title": question.map(|q| q.title.to_uppercase()).unwrap_or_default(),
+        "has_rows": !rows.is_empty(),
+        "rows": rows,
+        "has_more": left_out > 0,
+        "more": words.format(MORE_WORD, &[("count", &left_out.to_string())]),
+    })
 }
 
 /// **The picked step's words in the bar**, so a test finds what the bar says is picked.
