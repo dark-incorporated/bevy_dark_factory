@@ -60,6 +60,12 @@ pub fn search_mount() -> impl Bundle {
     (bevy_gooey::fill_region_with(0.0), chrome::Gap::Row.class(), TextFlow { grow: Some(SEARCH_GROW), ..default() })
 }
 
+/// **The code buffer**: gooey's `code_editor` on `rel`'s `text`, with the minimap down its right edge. It is spawned and taken away by `files::keep_the_editor` as a file is opened
+/// and closed (a view cannot say a node that comes and goes with the person's tabs), beside the page's own view.
+pub fn code_buffer(rel: &str, text: String) -> impl Bundle {
+    (bevy_gooey::code_editor(rel.to_owned(), text), bevy_gooey::CodeMinimap)
+}
+
 /// **Register this file's widgets.**
 pub fn register(r: &mut ViewRegistry) {
     r.widget("files_tree", |e, _: &NoProps, _| {

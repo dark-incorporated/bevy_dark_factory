@@ -644,7 +644,7 @@ pub struct FieldFileButton {
     pub rel: String,
     pub line: usize,
 }
-/// **Where the build section stands in the panel**: the column [`fill_the_build_slot`] puts `build_view`'s section in the frame it is built.
+/// **Where the build section stands in the panel**: the column `fill_the_build_slot` puts `build_view`'s section in the frame it is built.
 #[derive(Component, Default)]
 pub struct GameBuildSlot;
 /// The panel's scroll pane.

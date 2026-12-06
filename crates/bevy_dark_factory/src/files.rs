@@ -51,7 +51,7 @@ use bevy::ui::{ComputedNode, InteractionDisabled, ScrollPosition, UiGlobalTransf
 use bevy::ui_widgets::ValueChange;
 use bevy_gooey::{
     CodeAuthor, CodeCompletionRequested, CodeCompletions, CodeEdit, CodeEditor, CodeEditorValue, CodeHover, CodeHoverRequested, CodeIndent,
-    CodeIndentation, CodeMarkdown, CodeMinimap, CodePos, CodeSeverity, CodeSoftWrap, CodeWrapIndent, CompletionItem, Diagnostic, Diagnostics,
+    CodeIndentation, CodeMarkdown, CodePos, CodeSeverity, CodeSoftWrap, CodeWrapIndent, CompletionItem, Diagnostic, Diagnostics,
     FoldRanges, Highlights, ListView, RowSource, TableSelection, Tree, TreeNode, observe,
 };
 use serde::Deserialize;
@@ -1233,12 +1233,11 @@ fn drive_the_editor(
             file.incoming = None;
             let editor = commands
                 .spawn((
-                    bevy_gooey::code_editor(rel.clone(), file.text.clone()),
+                    // **The code buffer is the area's host widget** (`view_widgets::files::code_buffer`): gooey's `code_editor`, with the minimap down the right edge
+                    // (GD-12, #374), the person's way round a long file, with the errors and the lines an agent changed marked on it.
+                    crate::view_widgets::files::code_buffer(&rel, file.text.clone()),
                     FileEditor::showing(&rel, file.pushed),
                     indentation_of(Lang::of(&rel)),
-                    // **The text small down the right edge** (GD-12, #374): the person's way round a long file, with the
-                    // errors and the lines an agent changed marked on it.
-                    CodeMinimap,
                     observe(on_edit),
                     observe(on_completion_request),
                     observe(on_hover_request),

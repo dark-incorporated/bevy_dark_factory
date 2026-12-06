@@ -27,7 +27,7 @@
 //! # A name is typed on the menu row, not in a second dialog
 //!
 //! `bevy_gooey` has no prompt widget, and a modal for one word is heavier than the row that asks for it. Each naming item is
-//! a row carrying a [`text_input`]: typing keeps the name on the row ([`PendingName`]) and the row's own click runs it. A
+//! a row carrying a `text_input`: typing keeps the name on the row ([`PendingName`]) and the row's own click runs it. A
 //! menu that closes loses the draft, which is what closing a menu means.
 
 use bevy::ecs::lifecycle::HookContext;
