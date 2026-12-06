@@ -669,6 +669,7 @@ mod the_library_seed_is_a_selection;
 mod the_lists_words_come_from_the_skin;
 mod the_look_command_frames_the_change;
 mod the_minimap_is_laid_out_when_a_file_opens;
+mod the_map_inspector_is_as_tall_as_it_was;
 mod the_map_keeps_its_reserve_at_the_smallest_window;
 mod the_map_opens_framed;
 mod the_mesh_detail_is_a_view;

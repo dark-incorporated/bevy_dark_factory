@@ -300,6 +300,7 @@ impl Plugin for FamilyPanelPlugin {
             .view_data_mark::<FamilyFile>("family_panel_file")
             .add_view_source("family_panel_state", blocks_source)
             .add_systems(Update, (read_the_files, mount_the_blocks).chain().after(crate::view_host::sync_views).before(ViewSet::Bind))
+            .add_systems(Update, keep_the_blocks_last.after(ViewSet::Bind))
             .add_observer(an_edit_is_the_operation);
         let mut roots = app.world_mut().resource_mut::<FamilyRoots>();
         roots.add(
@@ -557,6 +558,22 @@ fn mount_the_blocks(
             }
         }
         _ => {}
+    }
+}
+
+/// **The blocks stand last in the pane, whichever frame the pane's own sections were built in.** The mount is spawned before the views are bound, and a
+/// pane that has no sections yet takes the mount as its first child: the sections the Map's view builds then follow it, and the blocks stand at the head of the
+/// INSPECTOR instead of its foot. That is not only the wrong place: the COMPOSITIONS rows' names measure taller than they are laid out (a letter wide, a letter
+/// a line), and what stands after the COMPOSITIONS covers that overhang, while a pane whose last section is the COMPOSITIONS scrolls over it, so the pane's
+/// content was taller than main's (`the_map_inspector_is_as_tall_as_it_was.rs`). Taken to the end here once the view has built; a mount that already stands
+/// last costs one comparison.
+fn keep_the_blocks_last(mut commands: Commands, panes: Query<(Entity, &Children), With<MapControlsPane>>, mounts: Query<Entity, With<FamilyMount>>) {
+    for (pane, children) in &panes {
+        for mount in &mounts {
+            if children.contains(&mount) && children.last() != Some(&mount) {
+                commands.entity(pane).add_child(mount);
+            }
+        }
     }
 }
 
