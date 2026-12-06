@@ -141,6 +141,7 @@ mod the_cue_updates_without_a_respawn;
 mod hide_and_the_cues_priority_endure_a_pause;
 mod the_world_sections_text_is_at_the_type_scales_sizes;
 mod the_self_test_cards_rows_each_carry_an_led;
+mod the_term_view_reloads_live;
 mod the_terminal_agent_row_follows_its_state_in_place;
 mod the_terminal_bar_keeps_every_chip_whole;
 mod the_rig_list_waits_for_its_chord;

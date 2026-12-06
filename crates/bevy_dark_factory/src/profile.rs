@@ -69,8 +69,12 @@ use std::time::Instant;
 use bevy::app::MainScheduleOrder;
 use bevy::ecs::schedule::{InternedScheduleLabel, ScheduleLabel, SingleThreadedExecutor};
 use bevy::prelude::*;
+use bevy_gooey::{ViewApp as _, ViewSet};
+use serde_json::{Value, json};
 
 use crate::chrome;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **How many frames the ring keeps.** About two seconds at 60 fps: long enough to see a stutter, short enough that the
 /// ring is not a second copy of the frame.
@@ -429,64 +433,56 @@ fn time_the_frame(app: &mut App) {
 
 // ── The panel ────────────────────────────────────────────────────────────────────────────────────
 
-/// The profile panel's overlay, so a test can find it and read its `display`.
+/// The profile panel's view (`src/views/profile.yaml`, HC-35, #802).
+const VIEW: &str = "profile";
+
+/// **Where the panel stands over the viewport, and how big it may be**: 30 % across, 10 % down, 520 logical px wide and no taller than 70 % of the viewport. The journal and
+/// the console stand in the same kind of box ([`crate::view_widgets::overlays::spawn_overlay_box`]).
+const PANEL_BOX: crate::view_widgets::overlays::OverlayBox = crate::view_widgets::overlays::OverlayBox {
+    left_percent: 30.0,
+    top_percent: 10.0,
+    width: bevy_gooey::Extent::Px(520.0),
+    max_height_percent: 70.0,
+};
+
+// **The words the panel's writers say** (`src/words/profile.yaml`). The title, the hint and the chord's sentence are the view's; these are the ones Rust fills a row with.
+/// The frame's two clocks, and the heaviest system it named.
+const TALLY: Word = Word("profile.tally(number,wall,busy,system,ms)");
+/// The same, and how many frames fell off the ring.
+const TALLY_DROPPED: Word = Word("profile.tally_dropped(number,wall,busy,system,ms,dropped,max)");
+/// The two clocks of a frame that named no system, because recording is off.
+const TALLY_QUIET: Word = Word("profile.tally_quiet(number,wall,busy)");
+/// One schedule or one system, and what it cost: the numbers are set in columns by the writer.
+const ROW: Word = Word("profile.row(ms,share,name)");
+/// What ran outside every schedule.
+const OUTSIDE: Word = Word("profile.outside(ms,share)");
+/// A frame with no spans.
+const NO_SPANS: Word = Word("profile.no_spans");
+/// The hint under the title: the view draws it with a format, which `every_word_is_drawn_somewhere` does not read, so the editor names it here, with its arguments.
+const HINT: Word = Word("profile.hint(frames,chord)");
+/// Every word of the list above, for `require_words`.
+const REQUIRED_WORDS: &[Word] = &[TALLY, TALLY_DROPPED, TALLY_QUIET, ROW, OUTSIDE, NO_SPANS, HINT];
+
+/// The profile panel's overlay, so a test can find it and read its `display`. It is the box the view is mounted on.
 #[derive(Component)]
 pub struct ProfileOverlay;
 
 /// The tally line: the frame's number, its time, and how many fell off.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct ProfileTally;
 
 /// The column the heaviest spans are listed into.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct ProfileSpans;
 
-/// **The profile in the window** — an overlay over the viewport, hidden until its chord, the shape the journal and the
-/// console both use.
-fn spawn_the_profile(mut commands: Commands, frame: Res<chrome::Frame>) {
-    let overlay = commands
-        .spawn((
-            bevy_gooey::placed(UiRect { left: Val::Percent(30.0), top: Val::Percent(10.0), ..UiRect::all(Val::Auto) }),
-            bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(520.0)), max_height: Some(bevy_gooey::Extent::Percent(70.0)), ..default() },
-            bevy_gooey::RowLayout { direction: Some(FlexDirection::Column), ..default() },
-            // Its gap and inset are the sheet's `.chrome-overlay`, the journal's.
-            bevy_gooey::StyleClass::of("chrome-overlay"),
-            bevy_gooey::BorderPx(bevy_gooey::Sides::all(crate::style::metrics().layout.edge_w)),
-            bevy_gooey::InkFollow,
-            bevy_gooey::ShownFollow::closed(),
-            // **Over the art, and counted against it** (NS-25, #727): the profile stands over the viewport.
-            crate::chrome::Floats,
-            BackgroundColor(chrome::ink().panel_bg),
-            BorderColor::all(chrome::ink().key),
-            ProfileOverlay,
-            bevy::picking::hover::Hovered::default(),
-        ))
-        .insert(Pickable::default())
-        .id();
-    commands.entity(overlay).with_children(|p| {
-        chrome::title(p, "FRAME PROFILE");
-        p.spawn((
-            Text::new(format!(
-                "{} frames of history  ·  {} shows and hides it",
-                HISTORY_FRAMES,
-                crate::terminal_pane::chord_words(&crate::chords::chord(crate::chords::Fixed::ProfileToggle))
-            )),
-            TextColor(chrome::ink().dim),
-            chrome::typed(chrome::text::LABEL),
-        ));
-        p.spawn((
-            Text::new(String::new()),
-            TextColor(chrome::ink().text),
-            chrome::typed(chrome::text::LABEL),
-            ProfileTally,
-        ));
-        p.spawn((
-            bevy_gooey::column(crate::ui::RELOAD_ROW_GAP),
-            bevy_gooey::TextFlow { grow: Some(1.0), ..default() },
-            ProfileSpans,
-        ));
-    });
-    commands.entity(overlay).insert(ChildOf(frame.viewport));
+/// **Mount the profile's view over the viewport** once the editor's frame stands and the views are read: hidden until its chord, the shape the journal and the console both
+/// use. Mounted from `Update` after `view_host::sync_views`, because a root spawned before any view is read is never built; and only while there is no box, so a door that
+/// swept the old one is the frame this stands a new one in.
+fn mount_the_profile(mut commands: Commands, frame: Option<Res<chrome::Frame>>, boxes: Query<(), With<ProfileOverlay>>) {
+    let Some(frame) = frame else { return };
+    if boxes.is_empty() {
+        crate::view_widgets::overlays::spawn_overlay_box(&mut commands, VIEW, PANEL_BOX, frame.viewport, ProfileOverlay);
+    }
 }
 
 /// **The chord shows the panel, and turns recording on with it** — a panel that drew empty history until a second
@@ -512,66 +508,68 @@ pub fn panel_is_open(panels: &Query<&Node, With<ProfileOverlay>>) -> bool {
     panels.iter().any(|node| node.display != Display::None)
 }
 
-/// **Draw the newest whole frame, when it changed.** `Local` holds the frame number already drawn, so a settled panel
-/// costs one comparison and no rebuild — the shape `editor::refresh_reload_list` and the console both use.
-fn draw_the_profile(
-    mut commands: Commands,
-    profiler: Res<Profiler>,
-    overlays: Query<&Node, With<ProfileOverlay>>,
-    lists: Query<Entity, With<ProfileSpans>>,
-    mut tally: Query<&mut Text, (With<ProfileTally>, Without<ProfileSpans>)>,
-    mut drawn: Local<Option<u64>>,
-) {
-    let Some(frame) = profiler.last_whole() else { return };
-    let Some(wall_ms) = frame.wall_ms else { return };
-    if drawn.as_ref() == Some(&frame.number) {
-        return;
-    }
-    if overlays.iter().all(|node| node.display == Display::None) {
-        *drawn = Some(frame.number);
-        return;
-    }
-    *drawn = Some(frame.number);
-    if let Ok(mut text) = tally.single_mut() {
-        // **Both clocks of one frame** (#677): the whole frame, and how much of it the main schedules spent.
-        let clocks = format!("frame {} · {wall_ms:.3} ms, {:.3} ms of it the schedules", frame.number, frame.busy_ms);
-        let want = match (frame.heaviest(), profiler.dropped()) {
-            (Some(span), 0) => format!("{clocks} · heaviest {} {:.3} ms", span.system, span.ms),
-            (Some(span), dropped) => {
-                format!("{clocks} · heaviest {} {:.3} ms · {dropped} fell off at {HISTORY_FRAMES}", span.system, span.ms)
-            }
-            (None, _) => format!("{clocks} · recording is off, so no span was named"),
+/// **What the panel last said**: the frame it was read for, whether the panel was up then, and the answer. A settled panel costs one comparison and no rebuild — the shape
+/// `editor::refresh_reload_list` and the console both use — and a closed one is not read again until it opens.
+#[derive(Default)]
+struct Said {
+    key: Option<(u64, bool)>,
+    tally: String,
+    rows: Vec<Value>,
+}
+
+/// **What the panel's view reads**: the hint's numbers and chord, the newest whole frame's tally, and one row for each schedule's share, what ran outside them all, and
+/// each system the frame spent. Read for the newest whole frame, when it changed.
+fn profile_state(profiler: Res<Profiler>, words: Res<Words>, overlays: Query<&Node, With<ProfileOverlay>>, mut said: Local<Said>) -> Value {
+    let chord = crate::terminal_pane::chord_words(&crate::chords::chord(crate::chords::Fixed::ProfileToggle));
+    let open = overlays.iter().any(|node| node.display != Display::None);
+    let whole = profiler.last_whole().and_then(|frame| frame.wall_ms.map(|wall_ms| (frame, wall_ms)));
+    let key = whole.map(|(frame, _)| (frame.number, open));
+    if open && said.key != key {
+        said.key = key;
+        (said.tally, said.rows) = match whole {
+            Some((frame, wall_ms)) => (tally_of(&profiler, frame, wall_ms, &words), rows_of(frame, wall_ms, &words)),
+            None => (String::new(), Vec::new()),
         };
-        if text.0 != want {
-            text.0 = want;
-        }
     }
-    let share = |ms: f64| if wall_ms > 0.0 { ms / wall_ms * 100.0 } else { 0.0 };
-    for list in &lists {
-        commands.entity(list).despawn_related::<Children>();
-        commands.entity(list).with_children(|p| {
-            // **Where the frame went** (#678): each main schedule's share, then what ran outside them all (#677).
-            for schedule in &frame.schedules {
-                row(p, format!("{:>7.3} ms  {:>5.1}%  {}", schedule.ms, share(schedule.ms), schedule.name()), chrome::ink().text);
-            }
-            if let Some(outside) = frame.outside_ms() {
-                let words = format!("{outside:>7.3} ms  {:>5.1}%  outside the schedules: extract, present, wait", share(outside));
-                row(p, words, chrome::ink().dim);
-            }
-            if frame.spans.is_empty() {
-                row(p, "no spans: press the chord to record, and the next frame names what it ran".to_owned(), chrome::ink().dim);
-                return;
-            }
-            for span in &frame.spans {
-                row(p, format!("{:>7.3} ms  {:>5.1}%  {}", span.ms, share(span.ms), span.system), chrome::ink().text);
-            }
-        });
+    json!({ "frames": HISTORY_FRAMES, "chord": chord, "tally": said.tally, "rows": said.rows })
+}
+
+/// **The tally line**: both clocks of one frame (#677), the whole frame and how much of it the main schedules spent, and the heaviest system it named.
+fn tally_of(profiler: &Profiler, frame: &Frame, wall_ms: f64, words: &Words) -> String {
+    let (number, wall, busy) = (frame.number.to_string(), format!("{wall_ms:.3}"), format!("{:.3}", frame.busy_ms));
+    match (frame.heaviest(), profiler.dropped()) {
+        (Some(span), 0) => words.format(TALLY, &[("number", &number), ("wall", &wall), ("busy", &busy), ("system", span.system), ("ms", &format!("{:.3}", span.ms))]),
+        (Some(span), dropped) => words.format(
+            TALLY_DROPPED,
+            &[
+                ("number", &number),
+                ("wall", &wall),
+                ("busy", &busy),
+                ("system", span.system),
+                ("ms", &format!("{:.3}", span.ms)),
+                ("dropped", &dropped.to_string()),
+                ("max", &HISTORY_FRAMES.to_string()),
+            ],
+        ),
+        (None, _) => words.format(TALLY_QUIET, &[("number", &number), ("wall", &wall), ("busy", &busy)]),
     }
 }
 
-/// One line of the profile's list.
-fn row(p: &mut ChildSpawnerCommands, words: String, ink: Color) {
-    p.spawn((Text::new(words), TextColor(ink), chrome::typed(chrome::text::LABEL)));
+/// **The list's rows**: where the frame went (#678), each main schedule's share, then what ran outside them all (#677), then each system. `bright` rows are the schedules'
+/// and the systems' own; the line for what ran outside, and the empty list's, are `dim`. A row's `at` is its place in the list, which keys it.
+fn rows_of(frame: &Frame, wall_ms: f64, words: &Words) -> Vec<Value> {
+    let share = |ms: f64| if wall_ms > 0.0 { ms / wall_ms * 100.0 } else { 0.0 };
+    let line = |ms: f64, name: &str| words.format(ROW, &[("ms", &format!("{ms:>7.3}")), ("share", &format!("{:>5.1}", share(ms))), ("name", name)]);
+    let mut rows: Vec<(String, bool)> = frame.schedules.iter().map(|schedule| (line(schedule.ms, &schedule.name()), true)).collect();
+    if let Some(outside) = frame.outside_ms() {
+        rows.push((words.format(OUTSIDE, &[("ms", &format!("{outside:>7.3}")), ("share", &format!("{:>5.1}", share(outside)))]), false));
+    }
+    if frame.spans.is_empty() {
+        rows.push((words.text(NO_SPANS).to_owned(), false));
+    } else {
+        rows.extend(frame.spans.iter().map(|span| (line(span.ms, span.system), true)));
+    }
+    rows.into_iter().enumerate().map(|(at, (text, bright))| json!({ "at": at, "text": text, "bright": bright, "dim": !bright })).collect()
 }
 
 /// **The profiler's own plugin**: the ring, the frame boundary, the panel and its chord.
@@ -580,11 +578,18 @@ pub struct ProfilePlugin;
 impl Plugin for ProfilePlugin {
     fn build(&self, app: &mut App) {
         time_the_frame(app);
-        app.add_systems(OnEnter(crate::screen::Screen::Editor), spawn_the_profile.after(chrome::FrameSystems)).add_systems(
+        crate::view_host::ensure(app);
+        app.require_words(REQUIRED_WORDS);
+        app.view_mark::<ProfileTally>("profile_tally").view_mark::<ProfileSpans>("profile_spans");
+        app.add_view_source("profile_state", profile_state);
+        app.add_systems(
             Update,
             (
+                mount_the_profile
+                    .after(crate::view_host::sync_views)
+                    .before(ViewSet::Bind)
+                    .run_if(in_state(crate::screen::Screen::Editor)),
                 toggle_the_profile.in_set(crate::keys::Phase::Act),
-                draw_the_profile.after(crate::keys::Phase::Act).after(toggle_the_profile),
             ),
         );
     }

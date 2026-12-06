@@ -44,8 +44,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("compose.rs", 32),
     // HC-36
     ("confirm.rs", 9),
-    // HC-35
-    ("console.rs", 17),
     // HC-36
     ("decision_model.rs", 3),
     // HC-25
@@ -104,8 +102,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-36
     ("present.rs", 1),
     // HC-27
-    // HC-35
-    ("profile.rs", 8),
     // HC-36
     ("report.rs", 18),
     // HC-36
@@ -127,8 +123,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-35
     // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
     ("terminal_pane.rs", 42),
-    // HC-35
-    ("terminal_view.rs", 4),
     // HC-27
     ("toolbar.rs", 9),
     // HC-36

@@ -514,18 +514,7 @@ fn draw_the_terminal(
     }
     while drawn.row_entities.len() < lines.len() {
         let index = drawn.row_entities.len();
-        let node = commands
-            .spawn((
-                // A row: the pane's width and one text line tall, in a line, never shrinking. **Logical, like every `Val::Px`**: Bevy multiplies it by the target's scale factor and
-                // `UiScale`, exactly as it does the row's text, so `metrics.height()` is one text line on screen (the glyph line's *physical* height drew every row 20 % taller than the
-                // cell the shell was sized for at the editor's `UiScale` of 1.2 (#310)). The system below rewrites the height as the metrics change, comparing before it writes.
-                bevy_gooey::sized(bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Percent(100.0)), height: Some(bevy_gooey::Extent::Px(metrics.height())), ..default() }),
-                bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), shrink: Some(0.0), ..default() },
-                TerminalRow(index),
-                Pickable::IGNORE,
-                Name::new(format!("terminal row {index}")),
-            ))
-            .id();
+        let node = commands.spawn(crate::view_widgets::terminal::row(index, metrics.height())).id();
         commands.entity(body).add_child(node);
         drawn.row_entities.push((node, index));
     }
@@ -571,13 +560,7 @@ fn draw_the_terminal(
             let runs = colour_runs(line);
             commands
                 .entity(*entity)
-                .insert((
-                    Text::new(String::new()),
-                    TextLayout::no_wrap(),
-                    TextColor(chrome::ink().text),
-                    terminal_font(metrics.text_scale()),
-                    Pickable::IGNORE,
-                ))
+                .insert(crate::view_widgets::terminal::row_text(metrics.text_scale()))
                 .with_children(|row| {
                     for run in &runs {
                         // **Every span names the terminal's face** (#323). A `TextSpan` is a node of its
@@ -696,13 +679,7 @@ fn draw_the_terminal(
         && let Some((first, _)) = drawn.row_entities.first()
     {
         commands.entity(*first).despawn_children();
-        commands.entity(*first).with_child((
-            Text::new(problem.to_owned()),
-            TextColor(chrome::ink().danger),
-            chrome::typed(chrome::text::LABEL),
-            TextLayout::no_wrap(),
-            Pickable::IGNORE,
-        ));
+        commands.entity(*first).with_child(crate::view_widgets::terminal::problem(problem));
     }
 }
 

@@ -158,6 +158,8 @@ rules:
   ".chrome-bar": {gap: !Step 3, padding: {x: !Step 2}}
   # The journal, the console and the profile: overlays over the viewport.
   ".chrome-overlay": {gap: !Step 1, padding: !Step 2}
+  # What an overlay's view holds (the console's and the profile's, HC-35, #802): the box is the mount and has the inset, and the view's root column has the gap between the parts.
+  ".chrome-overlay-body": {gap: !Step 1}
   ".chrome-scroll": {gap: !Step 0}
   # **The Reload panel's lines** (HC-09, #776): one datum each, drawn in the ink of what became of the file. The tone is the line's own
   # (`reload_files::Tone`), chosen by `class_by` in `src/views/reload.yaml`, and the colour is the skin's.

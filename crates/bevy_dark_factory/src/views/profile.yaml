@@ -1,0 +1,25 @@
+version: 1
+# The frame profile (#504; HC-35, #802): an overlay over the viewport, hidden until its chord (`profile::ProfilePlugin`). The box it stands in is the mount (`view_widgets::overlays::spawn_overlay_box`); this is
+# what it holds: the title, the hint that names the chord, the newest whole frame's tally and the list of where the frame went, a row for each schedule's share, what ran outside them all, and each system.
+# A row's ink is two ways (the schedules' and the systems' own, and the dim line), each its own node, because an ink is a prop and not a binding.
+root:
+  widget: column
+  id: panel
+  class: chrome-overlay-body
+  props: {gap: 0.0}
+  children:
+    - {widget: chrome_spaced, id: title, props: {role: title, ink: text, wrap: word_or_character, margin: {bottom: {Step: 1}}}, text: !Word title}
+    - widget: chrome_typed
+      id: hint
+      props: {ink: dim, role: label}
+      text: !Format {word: hint, args: {frames: profile_state.frames, chord: profile_state.chord}}
+    - {widget: chrome_typed, id: tally, mark: [profile_tally], props: {ink: text, role: label}, text: !Bind profile_state.tally}
+    - widget: column
+      id: spans
+      mark: [profile_spans]
+      props: {gap: 0.5}
+      for: profile_state.rows
+      key: item.at
+      children:
+        - {widget: chrome_typed, id: line_bright, when: item.bright, props: {ink: text, role: label}, text: !Bind item.text}
+        - {widget: chrome_typed, id: line_dim, when: item.dim, props: {ink: dim, role: label}, text: !Bind item.text}
