@@ -3,4 +3,4 @@ version: 1
 # The bar's column, its edge, its ground and its focus region are its mount (`view_widgets::shell::activity_bar_mount`); the strip is gooey's vertical tab list, which is the one host widget, because its tabs are built once from the workspaces and the atlas, and a view holds neither.
 root:
   widget: shell_activity_strip
-  id: strip
+  id: bar

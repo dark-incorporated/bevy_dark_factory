@@ -5,7 +5,7 @@ version: 1
 # **It takes no focus and answers no `Enter`**, which is why the click is an observer on the tab (`session::click_tab`) and not an `Activate`: a document tab is reached with the pointer.
 root:
   widget: row
-  id: strip
+  id: tabs
   class: chrome-gap-tight
   props: {gap: 0.0}
   for: session_state.tabs

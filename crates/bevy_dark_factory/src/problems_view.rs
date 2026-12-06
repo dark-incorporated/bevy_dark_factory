@@ -169,7 +169,7 @@ pub fn ask_for_the_problems(world: &mut World) {
 
 /// **A relation in words**: what it says and which way it fails. `<of> faces <to>`, with ` (hard)` for a relation that must hold
 /// and ` (<by> in the way)` when the check names what blocks it; a piece the map does not have is `<id> is not on the map`.
-/// The sentences are the compiled words of `src/words/problems_view.yaml`; the section draws them through [`relation_words_in`] with the
+/// The sentences are the compiled words of `src/words/problems_view.yaml`; the section draws them through `relation_words_in` with the
 /// words in use.
 pub fn relation_words(r: &Relation, outcome: &Outcome) -> String {
     relation_words_in(Words::compiled(), r, outcome)

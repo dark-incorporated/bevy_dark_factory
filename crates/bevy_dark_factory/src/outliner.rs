@@ -276,9 +276,9 @@ impl Plugin for OutlinerPlugin {
             .view_mark::<OutlinerRowMenu>("outliner_row_menu")
             .view_mark::<OutlinerLayerMenu>("outliner_layer_menu")
             .add_view_verb("outliner_search", type_in_the_search)
-            .add_view_verb("outliner_row_menu_pin", on_row_verb(RowVerb::Pin))
-            .add_view_verb("outliner_row_menu_hide", on_row_verb(RowVerb::Hide))
-            .add_view_verb("outliner_row_menu_lock", on_row_verb(RowVerb::Lock))
+            .add_view_verb("outliner_row_menu_pin", pin_the_row)
+            .add_view_verb("outliner_row_menu_hide", hide_the_row)
+            .add_view_verb("outliner_row_menu_lock", lock_the_row)
             .add_view_verb("outliner_layer_menu_hide", on_layer_verb)
             .add_systems(Update, mount_the_menus.after(crate::view_host::sync_views).run_if(in_state(Screen::Editor)))
             .add_systems(Update, name_the_menu_on_rows.run_if(in_state(Screen::Editor)));
@@ -1243,8 +1243,7 @@ pub struct OutlinerRowMenu;
 #[derive(Component, Default)]
 pub struct OutlinerLayerMenu;
 
-/// **What one item of a row's menu does.** Public because [`ROW_ITEMS`] is: a table of labels decoded by an index
-/// would be two lists that can drift, and the menu and a test both read this one.
+/// **What one item of a row's menu does.** Public so a test reads which item did what, not an index into a list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RowVerb {
     /// The piece's pin: `placement_set_pin`, through the `O` key's own `crate::editor::pin_or_unpin`.
@@ -1313,44 +1312,61 @@ fn mount_the_menus(mut commands: Commands, row_menus: Query<(), With<OutlinerRow
 #[derive(Component)]
 struct OutlinerMenuMount;
 
-/// **A piece row's menu item**: what `verb` does to the piece the menu was opened for.
-fn on_row_verb(
-    verb: RowVerb,
-) -> impl FnMut(
-    In<ViewCall>,
-    Query<&ChildOf>,
-    Query<&bevy_gooey::ContextTarget>,
-    Query<&bevy_gooey::TableRow>,
-    Query<&Outliner>,
-    Option<ResMut<Project>>,
-    Option<ResMut<OpenMap>>,
-    Option<ResMut<crate::editor::EditorState>>,
-    ResMut<Eyes>,
-    ResMut<Locks>,
-) -> Result<(), String> {
-    move |call, parents, targets, rows, outliners, mut project, mut open, mut state, mut eyes, mut locks| {
-        let Some(row) = bevy_gooey::ContextTarget::of(call.node, &parents, &targets) else { return Ok(()) };
-        let Ok(table_row) = rows.get(row) else { return Ok(()) };
-        let Ok(outliner) = outliners.single() else { return Ok(()) };
+/// **What a row's menu item needs to act on the row the menu was opened for.**
+#[derive(bevy::ecs::system::SystemParam)]
+struct RowMenu<'w, 's> {
+    parents: Query<'w, 's, &'static ChildOf>,
+    targets: Query<'w, 's, &'static bevy_gooey::ContextTarget>,
+    rows: Query<'w, 's, &'static bevy_gooey::TableRow>,
+    outliners: Query<'w, 's, &'static Outliner>,
+    project: Option<ResMut<'w, Project>>,
+    open: Option<ResMut<'w, OpenMap>>,
+    state: Option<ResMut<'w, crate::editor::EditorState>>,
+    eyes: ResMut<'w, Eyes>,
+    locks: ResMut<'w, Locks>,
+}
+
+impl RowMenu<'_, '_> {
+    /// What `verb` does to the piece the menu was opened for, from the item at `node`.
+    fn run(&mut self, node: Entity, verb: RowVerb) {
+        let Some(row) = bevy_gooey::ContextTarget::of(node, &self.parents, &self.targets) else { return };
+        let Ok(table_row) = self.rows.get(row) else { return };
+        let Ok(outliner) = self.outliners.single() else { return };
         // A row rebound to a group or to something that is not a piece offers nothing: the menu is taken
         // off such a row below, and this is the same answer if a click races that.
-        let Some(id) = outliner.piece_of(table_row.key).map(str::to_owned) else { return Ok(()) };
+        let Some(id) = outliner.piece_of(table_row.key).map(str::to_owned) else { return };
+        let (project, open, state) = (self.project.as_deref_mut(), self.open.as_deref_mut(), self.state.as_deref_mut());
         match verb {
             RowVerb::Pin => {
-                let (Some(project), Some(open), Some(state)) = (project.as_deref_mut(), open.as_deref_mut(), state.as_deref_mut()) else { return Ok(()) };
+                let (Some(project), Some(open), Some(state)) = (project, open, state) else { return };
                 crate::editor::pin_or_unpin(project, open, state, &id);
             }
             RowVerb::Hide => {
-                let params = serde_json::json!({ "id": id, "hidden": !eyes.is_hidden(&id) });
-                dispatch_sight("placement_set_hidden", &params, project.as_deref(), open.as_deref(), &mut eyes, &mut locks, state.as_deref_mut());
+                let params = serde_json::json!({ "id": id, "hidden": !self.eyes.is_hidden(&id) });
+                dispatch_sight("placement_set_hidden", &params, project.as_deref(), open.as_deref(), &mut self.eyes, &mut self.locks, state);
             }
             RowVerb::Lock => {
-                let params = serde_json::json!({ "id": id, "locked": !locks.is_locked(&id) });
-                dispatch_sight("placement_set_locked", &params, project.as_deref(), open.as_deref(), &mut eyes, &mut locks, state.as_deref_mut());
+                let params = serde_json::json!({ "id": id, "locked": !self.locks.is_locked(&id) });
+                dispatch_sight("placement_set_locked", &params, project.as_deref(), open.as_deref(), &mut self.eyes, &mut self.locks, state);
             }
         }
-        Ok(())
     }
+}
+
+/// **Pin, Hide and Lock on a piece row's menu**: what each does to the piece the menu was opened for.
+fn pin_the_row(call: In<ViewCall>, mut menu: RowMenu) -> Result<(), String> {
+    menu.run(call.node, RowVerb::Pin);
+    Ok(())
+}
+
+fn hide_the_row(call: In<ViewCall>, mut menu: RowMenu) -> Result<(), String> {
+    menu.run(call.node, RowVerb::Hide);
+    Ok(())
+}
+
+fn lock_the_row(call: In<ViewCall>, mut menu: RowMenu) -> Result<(), String> {
+    menu.run(call.node, RowVerb::Lock);
+    Ok(())
 }
 
 /// **A layer row's menu item** (UI-51, #237): the layer hidden whole, or shown again.

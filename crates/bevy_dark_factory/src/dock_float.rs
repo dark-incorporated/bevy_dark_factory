@@ -337,7 +337,7 @@ fn unplace(nodes: &mut Query<&mut Node>, dock: Entity) {
     }
 }
 
-/// **Show each dock's buttons when the dock has a gesture to offer.** (What each says is [`dock_float_state`]'s.)
+/// **Show each dock's buttons when the dock has a gesture to offer.** (What each says is `dock_float_state`'s.)
 ///
 /// - A **Floating** dock shows `Pin` and `Fold`; a **Docked** one shows `Unpin` and `Fold` where the layout floats (Compact:
 ///   Classic is the full layout and shows none); a **peeking** one shows `Pin`, since it is already as folded as it can get.

@@ -711,7 +711,7 @@ pub struct DocumentClose(pub Doc);
 
 /// **Keep the strip standing while the workspace has tabs to choose between** ([`STRIP_FROM`]), and take it away when it has not.
 /// The strip is a mount with its view on it (`view_widgets::shell::session_strip_mount`), spawned after the views are read; what it
-/// shows is [`session_state`]'s, and the view patches in place, so a settled editor rebuilds nothing.
+/// shows is `session_state`'s, and the view patches in place, so a settled editor rebuilds nothing.
 pub fn draw_the_tabs(
     mut commands: Commands,
     workspace: Option<Res<Workspace>>,
@@ -793,11 +793,12 @@ fn click_tab(click: On<PointerClick>, tabs: Query<&DocumentTab>, mut commands: C
 }
 
 fn click_close(mut click: On<PointerClick>, closes: Query<&DocumentClose>, mut commands: Commands) {
-    // The close button is inside the tab: the tab must not also be chosen by the same click.
-    click.propagate(false);
+    // **This observer is global, so it sees every click**: only a click on a close button is stopped here.
     let Ok(DocumentClose(doc)) = closes.get(click.entity) else {
         return;
     };
+    // The close button is inside the tab: the tab must not also be chosen by the same click.
+    click.propagate(false);
     let doc = doc.clone();
     commands.queue(move |world: &mut World| {
         let Some(workspace) = world.get_resource::<Workspace>().copied() else {
