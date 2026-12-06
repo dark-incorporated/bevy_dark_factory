@@ -102,9 +102,12 @@ pub fn outliner_mount() -> impl Bundle {
     (Outliner::default(), Name::new("outliner"), bevy_gooey::column(0.0), chrome::Gap::Tight.class())
 }
 
-/// **The pose block's own node**: a column in the Map door's INSPECTOR panel, which holds the block's view.
+/// **The pose block's own node**: a column in the Map door's INSPECTOR panel, which holds the block's view and, under it, the references block's mount.
+///
+/// **A tight gap, as the block was built before it was a view**: the gap is what stands between the history row and the references block, two views' roots in one
+/// column, and without it the INSPECTOR's content was one gap shorter than main's.
 pub fn pose_block_mount() -> impl Bundle {
-    (PoseBlock, Name::new("pose block"), bevy_gooey::column(0.0))
+    (PoseBlock, Name::new("pose block"), bevy_gooey::column(0.0), chrome::Gap::Tight.class())
 }
 
 /// **Make `id` gooey's reflect inspector over the selection's pose** ([`PoseView`], on the entity [`PoseInspector`] names): an edit made in it arrives as an

@@ -79,7 +79,9 @@ impl Plugin for CompassPlugin {
         app.add_systems(OnEnter(crate::screen::Screen::Editor), ask_for_the_compass)
             // **After the frame, because it parents into it.** `Res<Frame>` is how `mount_the_compass` finds the viewport; it is `Option`, and the
             // mount waits for the frame, so this is an ordering the build states rather than one that happens to hold.
-            .add_systems(Update, mount_the_compass.after(crate::view_host::sync_views).before(ViewSet::Bind))
+            // **After the note cards' mounts**: both are children of the viewport and spawn in one frame, so their order is the order of the systems; left
+            // unstated it differed between a development build and a release (`a_development_build_draws_the_same_nodes_as_a_release`).
+            .add_systems(Update, mount_the_compass.after(crate::view_host::sync_views).after(crate::note_card::mount_the_notes).before(ViewSet::Bind))
             // `Update`, not `FixedUpdate`: this is chrome, and it follows a camera that eases.
             .add_systems(Update, (follow_the_camera, show_by_tab, keep_clear_of_floating_docks).run_if(in_state(crate::screen::Screen::Editor)));
     }

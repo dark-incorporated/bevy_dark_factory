@@ -661,9 +661,9 @@ fn note_cards_pills(
 /// is a new viewport (`screen.rs` despawns `Frame` on a switch), and the mount stood on the old one, so a mount that is not there is mounted
 /// again: the pills the switch took down come back the frame the frame does (#708 review).
 #[derive(Component)]
-struct NotesMount(&'static str);
+pub(crate) struct NotesMount(&'static str);
 
-fn mount_the_notes(mut commands: Commands, frame: Option<Res<crate::chrome::Frame>>, defs: Option<Res<ViewDefs>>, mounts: Query<&NotesMount>) {
+pub(crate) fn mount_the_notes(mut commands: Commands, frame: Option<Res<crate::chrome::Frame>>, defs: Option<Res<ViewDefs>>, mounts: Query<&NotesMount>) {
     let (Some(frame), Some(defs)) = (frame, defs) else { return };
     for view in [NOTES_VIEW, DWELL_VIEW] {
         // **A view mounted before the views are read is refused and never built** (gooey): the mount waits for them.
