@@ -188,9 +188,10 @@ pub fn check(def: &ViewDef, registry: &ViewRegistry, words: &ViewWords) -> Vec<V
   - `Text::new(`, `Text::from(`, `Text(` and `Tooltip::new(`;
   - `.note(` whose argument starts with `"` or `format!(`.
 - **Exempt vocabulary**: `chrome.rs`, `view_widgets/**`, `surface.rs` and `view.rs`, the viewport exemption the raw-node census already makes.
-- **The table**: `HAND_BUILT_LEFT: &[(&str, usize)]`, asserted by exact equality per file, where a file missing from the table must count 0. There is no total line. Each entry sits on its own line, preceded by a comment naming the row that owns it (`// HC-21`), so lanes lowering different files merge cleanly.
+- **The table** (until HC-37): `HAND_BUILT_LEFT: &[(&str, usize)]`, asserted by exact equality per file, where a file missing from the table must count 0. There was no total line; each entry sat on its own line, preceded by a comment naming the row that owned it (`// HC-21`), so lanes lowering different files merged cleanly.
+- **The hold** (HC-37, #804, 2026-12-06): the table reached zero with HC-36 and was deleted. `the_editor_holds_no_hand_built_units` asserts that every production file outside the vocabulary counts 0, so a new hand-built unit fails the test and its author draws it from a view, or from a host widget for what a view cannot say.
 - **The shared scanner**: one director `task` makes `the_editor_keeps_its_raw_nodes_counted.rs` call `chrome_scan_support`'s skipping functions and delete its own copy, so the crate keeps one scanner.
-- **The seed is measured** **[R]**: before the migration lanes launch, the director runs the census over a copy of the tree and records the real counts in `HAND_BUILT_LEFT`; the critic's estimate is about 1,280 units in 77 named modules plus 28 files no row names (those fall to HC-36).
+- **The seed was measured** **[R]**: before the migration lanes launched, the director ran the census over a copy of the tree and recorded the real counts in the table: about 1,280 units in 77 named modules plus 28 files no row named (those fell to HC-36).
 
 ## Pilot result
 

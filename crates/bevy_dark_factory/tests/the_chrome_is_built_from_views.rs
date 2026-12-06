@@ -1,4 +1,4 @@
-//! **The completeness ratchet: the editor's chrome is built from views, and the count of what is not may only fall** (HC-09, #776;
+//! **The completeness hold: the editor's chrome is built from views, and no production file draws a thing by hand** (HC-09, #776; HC-37, #804;
 //! `docs/design/hot-chrome.md` C8).
 //!
 //! A panel is a view file (`src/views/<view>.yaml`), and what a view cannot say is a host widget (`src/view_widgets/`). Every other
@@ -7,71 +7,39 @@
 //! documents what it counts and skips; it skips comments and test modules, and `chrome.rs`, `view_widgets/**`, `surface.rs` and
 //! `view.rs` are the vocabulary and are not counted.
 //!
-//! # How a number goes down
+//! # The table is gone
 //!
-//! A file's count is in [`HAND_BUILT_LEFT`]. The test asserts exact equality for each file, and a file that is not in the table must
-//! count 0. A migration row that converts a file lowers its entry in the same commit that converts it, and a file at 0 leaves the
-//! table. A count is never raised: what a view cannot say is a host widget, which `the_host_widgets_stay_small.rs` holds small.
-//! There is no total line, so lanes lowering different files merge cleanly. Each entry names the row that owns it.
+//! The series began with a ratchet: a table of the files that still held hand-built units, each count lowered by the row that converted
+//! the file and never raised. Every row converted its files, the table reached zero with the dialogs, reports and overlays (HC-36, #803),
+//! and the table was deleted with this test made total: **every production file outside the vocabulary counts 0**. A new hand-built
+//! unit is therefore a failure its author removes, by a view or, for what a view cannot say, a host widget, which
+//! `the_host_widgets_stay_small.rs` holds small.
 
 use crate::fixtures;
 
 use crate::chrome_scan_support as scan;
 
-/// **The files that still hold hand-built units, with the number each holds** (production code only). Sorted by path, one entry a line,
-/// each preceded by the row that owns it. Measured on 2026-12-05 by this test over the tree at HC-09.
-const HAND_BUILT_LEFT: &[(&str, usize)] = &[
-];
-
 #[test]
-fn the_editor_holds_no_more_hand_built_units_than_it_is_counted_to() {
+fn the_editor_holds_no_hand_built_units() {
     let _ = fixtures::DEFAULT_KIT;
     let (widgets, chrome_fns) = scan::registry_names();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut report = Vec::new();
-    let mut measured = Vec::new();
     for file in scan::sources(&root) {
         if scan::is_exempt(&file) {
             continue;
         }
         let text = std::fs::read_to_string(root.join(&file)).unwrap_or_else(|e| panic!("{file}: {e}"));
         let found = scan::hand_built(&text, &widgets, &chrome_fns);
-        let left = HAND_BUILT_LEFT.iter().find(|(name, _)| *name == file).map_or(0, |(_, left)| *left);
-        if found != left {
-            report.push(format!("{file} holds {found} hand-built units and is counted at {left}"));
-        }
         if found > 0 {
-            measured.push(format!("    (\"{file}\", {found}),"));
+            report.push(format!("{file} holds {found} hand-built units"));
         }
     }
     assert!(
         report.is_empty(),
-        "the chrome's hand-built units moved: lower an entry of HAND_BUILT_LEFT when a row converts a file, and never raise one (what a view cannot say is a host widget).\n{}\n\nmeasured table:\n{}",
-        report.join("\n"),
-        measured.join("\n")
+        "the chrome is built from views: draw each of these from a view (`src/views/<view>.yaml`), and what a view cannot say as a host widget (`src/view_widgets/`), never by hand.\n{}",
+        report.join("\n")
     );
-}
-
-#[test]
-fn the_table_is_sorted_and_holds_no_file_at_zero() {
-    let names: Vec<&str> = HAND_BUILT_LEFT.iter().map(|(name, _)| *name).collect();
-    let mut sorted = names.clone();
-    sorted.sort_unstable();
-    sorted.dedup();
-    assert_eq!(names, sorted, "HAND_BUILT_LEFT is sorted by path and names each file once");
-    assert!(HAND_BUILT_LEFT.iter().all(|(_, left)| *left > 0), "a file at 0 leaves the table: a file the table does not name counts 0");
-}
-
-#[test]
-fn every_entry_names_a_file_and_a_row_owns_it() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let source = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/the_chrome_is_built_from_views.rs")).expect("this file");
-    let lines: Vec<&str> = source.lines().collect();
-    for (file, _) in HAND_BUILT_LEFT {
-        assert!(root.join(file).is_file(), "{file} is in HAND_BUILT_LEFT and is not a file of src/");
-        let at = lines.iter().position(|line| line.trim_start().starts_with(&format!("(\"{file}\","))).unwrap_or_else(|| panic!("{file} has no line"));
-        assert!(at > 0 && lines[at - 1].trim_start().starts_with("// HC-"), "{file}'s entry is preceded by a comment naming the row that owns it (`// HC-21`)");
-    }
 }
 
 #[test]
