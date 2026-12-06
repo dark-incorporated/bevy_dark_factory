@@ -1,0 +1,5 @@
+version: 1
+# The empty map's prompt (`src/views/empty_state.yaml`, `src/empty_state.rs`): the sentence and the primary action.
+words:
+  sentence: "Place a piece from the library"
+  action: "Open library"

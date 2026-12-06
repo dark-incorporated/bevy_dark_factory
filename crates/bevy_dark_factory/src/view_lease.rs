@@ -49,6 +49,12 @@ use bevy::prelude::*;
 
 use crate::outliner::Eyes;
 use crate::view::SectionCut;
+use crate::words::{Word, Words, WordsAppExt as _};
+
+/// The section cut put back, in the list of what changed.
+const SECTION_CUT: Word = Word("view_lease.section_cut");
+/// The put-back note: the agent's name, and the list of what it changed.
+const PUT_BACK: Word = Word("view_lease.put_back(agent,what)");
 
 /// **For each of the map's own surfaces the agent moved, the value that stood before its call.**
 ///
@@ -239,8 +245,10 @@ pub fn put_back_the_view(
     eyes: Option<ResMut<Eyes>>,
     mut cut: Option<ResMut<SectionCut>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
+    words: Option<Res<Words>>,
 ) {
     let Some(leases) = leases.as_deref_mut() else { return };
+    let words = words.as_deref().unwrap_or(Words::compiled());
     if !buttons.contains(activate.entity) || leases.is_empty() {
         return;
     }
@@ -258,13 +266,13 @@ pub fn put_back_the_view(
             Some(metres) => cut.set(metres),
             None => cut.clear(),
         }
-        put_back.push("the section cut".to_owned());
+        put_back.push(words.text(SECTION_CUT).to_owned());
     }
     leases.forget();
     if let Some(state) = state.as_mut()
         && !put_back.is_empty()
     {
-        state.status.note(format!("put back what {} changed: {}", crate::follow::THE_AGENT, put_back.join(", ")));
+        state.status.note(words.format(PUT_BACK, &[("agent", crate::follow::THE_AGENT), ("what", put_back.join(", ").as_str())]));
     }
 }
 
@@ -291,6 +299,8 @@ pub struct ViewLeasePlugin;
 
 impl Plugin for ViewLeasePlugin {
     fn build(&self, app: &mut App) {
+        crate::words::ensure(app);
+        app.require_words(&[SECTION_CUT, PUT_BACK]);
         app.init_resource::<ViewLeases>()
             .init_resource::<PutAwayView>()
             .add_observer(put_back_the_view)

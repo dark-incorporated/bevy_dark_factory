@@ -1,0 +1,6 @@
+version: 1
+words:
+  agent_said: "agent: {operation}: {summary}"
+  agent_ran: "an agent ran {title}"
+  agent_asked_frame: "an agent asked to frame {what}; the view waits for the person's hands"
+  agent_framed: "an agent framed {what} ({size} m)"

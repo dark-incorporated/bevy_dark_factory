@@ -1,0 +1,12 @@
+version: 1
+requires: [bevy_light_grid]
+# The LIGHT MAP section of the World panel (NV-08, #385; HC-31, #798): a heading and the Show / hide button that turns the overlay on and off.
+# The button carries the `LightMapToggle` mark, so `light_overlay::on_light_map_click` reads its press; the word is `light_overlay.toggle`.
+root:
+  widget: column
+  id: section
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  children:
+    - {widget: chrome_section, id: heading, text: !Word light_overlay.heading}
+    - {widget: button, id: toggle, mark: [light_map_toggle], text: !Word light_overlay.toggle}

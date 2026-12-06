@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::project_index::{self, ChangeKind, OutsideFileChanged, OutsideFiles};
+use crate::words::{Word, Words};
 
 include!(concat!(env!("OUT_DIR"), "/chrome_files.rs"));
 
@@ -577,6 +578,12 @@ fn aim(following: &mut Following, outside: &mut OutsideFiles, sinks: &mut Sinks,
     }
 }
 
+/// The note said once when the checkout is not found: the chrome is the compiled copy.
+const NO_CHECKOUT: Word = Word("chrome_files.no_checkout");
+
+/// Every word Rust says here, for `view_widgets::register`'s `require_words`: the follower is added in development mode only, and the words are compiled in always.
+pub(crate) const REQUIRED_WORDS: &[Word] = &[NO_CHECKOUT];
+
 /// **Follow the checkout the settings and the build name**, and read the chrome files its folders say changed.
 #[allow(clippy::too_many_arguments)]
 fn follow_the_checkout(
@@ -587,6 +594,7 @@ fn follow_the_checkout(
     mut changed: MessageWriter<ChromeFileChanged>,
     mut heard: MessageReader<OutsideFileChanged>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
+    words: Res<Words>,
     mut following: Local<Following>,
 ) {
     let wanted = settings.as_ref().and_then(|s| s.editor_source.clone()).or_else(detected_checkout_once);
@@ -597,7 +605,7 @@ fn follow_the_checkout(
             // **Said once, not every frame**: the same `wanted` is not looked at again.
             info!("development mode found no source checkout; the chrome is the compiled copy");
             if let Some(status) = sinks.status.as_deref_mut() {
-                status.note("development mode found no source checkout; the chrome is the compiled copy");
+                status.note(words.text(NO_CHECKOUT));
             }
         }
         publish_source(checkout.clone());

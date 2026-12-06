@@ -107,7 +107,7 @@ struct WordsFile {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum WordEntry {
-    Text(String),
+    Line(String),
     Plural(PluralForms),
 }
 
@@ -217,7 +217,7 @@ fn read_file(path: &str, text: &str) -> Result<ReadFile, WordsRefusal> {
             return Err(refuse(line, format!("`{key}` is not a key: it matches ^[a-z][a-z0-9_.]*$")));
         }
         let forms = match entry {
-            WordEntry::Text(text) => vec![(key.clone(), text)],
+            WordEntry::Line(text) => vec![(key.clone(), text)],
             WordEntry::Plural(forms) => vec![(format!("{key}.{PLURAL_ONE}"), forms.one), (format!("{key}.{PLURAL_OTHER}"), forms.other)],
         };
         for (form, text) in forms {

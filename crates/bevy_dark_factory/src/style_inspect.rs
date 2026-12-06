@@ -22,10 +22,16 @@ use std::path::PathBuf;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiGlobalTransform};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
+
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
+use bevy_gooey::{ViewApp as _, ViewRoot};
 
 use crate::chrome;
 use crate::style::StyleLines;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **Whether the inspector is up**, and what it last drew.
 #[derive(Resource, Default)]
@@ -93,9 +99,16 @@ impl ArtWatch {
 #[derive(Component)]
 pub struct StyleInspectorRoot;
 
-/// One rule row of the overlay: a click opens or copies where the rule was written.
-#[derive(Component, Clone, Debug)]
-pub struct InspectorRuleRow(pub InspectedRule);
+/// **One rule row of the overlay**: the place a click copies, from the view's `style_inspect_rule` mark. The mark's hook makes the row
+/// pickable and answers its click off the `Activate` bus (`chrome::quiet_row_shape`), so the inspector answers over every screen, the launcher too.
+#[derive(Component, Deserialize)]
+#[component(on_add = answer_the_click)]
+struct RuleCopy(String);
+
+/// Make a rule row pickable and open the rule on its click.
+fn answer_the_click(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(Pickable::default()).observe(open_the_rule);
+}
 
 /// **One rule that styles the node**, as the inspector and `editor/inspect` report it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -506,102 +519,162 @@ pub fn draw_the_inspector(world: &mut World) {
     if unchanged && root.is_some() {
         return;
     }
-    if let Some(root) = root {
-        world.entity_mut(root).despawn();
+    // The overlay is mounted once, and its view reads `shown`, so a change of answer needs no rebuild.
+    if root.is_none() {
+        mount_the_inspector(world);
     }
-    spawn_the_overlay(world, &answer, art.as_ref());
     if let Some(mut inspector) = world.get_resource_mut::<StyleInspector>() {
         inspector.shown = Some((answer, art));
     }
 }
 
-/// The overlay for one answer: a heading, the node's classes and size, a row per rule, what they add up to, and the art
-/// under the node's words once it has been read.
-fn spawn_the_overlay(world: &mut World, answer: &Result<Inspection, String>, art: Option<&crate::art_under::ArtState>) {
+/// The view the overlay is mounted from; `views/style_inspect.yaml` says what it shows.
+const VIEW: &str = "style_inspect";
+
+const ENTITY: Word = Word("style_inspect.entity(entity,name,classes,width,height)");
+const RULE: Word = Word("style_inspect.rule(selector,place,specificity,sets)");
+const RESOLVED: Word = Word("style_inspect.resolved(resolved)");
+const COPIED: Word = Word("style_inspect.copied(place)");
+const NOT_COPIED: Word = Word("style_inspect.not_copied(why)");
+/// The words this module draws through Rust.
+const REQUIRED_WORDS: &[Word] = &[ENTITY, RULE, RESOLVED, COPIED, NOT_COPIED];
+
+/// **Mount the overlay's view** at the window's top right, where the hand-built panel stood. A root spawned before the views are read is
+/// refused, so it waits here until they are, and `draw_the_inspector` tries again while the overlay is wanted.
+fn mount_the_inspector(world: &mut World) {
+    let ready = world.get_resource::<bevy_gooey::ViewDefs>().is_some_and(|defs| defs.0.contains_key(VIEW));
+    if !ready {
+        return;
+    }
     let ink = chrome::ink();
     let inset = chrome::space(chrome::STEP_PAD);
-    let line = |text: String, colour: Color| (Text::new(text), TextColor(colour), chrome::typed(chrome::text::HINT));
-    let mut root = world.spawn((
+    world.spawn((
+        ViewRoot { view: VIEW.to_owned() },
         StyleInspectorRoot,
         Name::new("style inspector"),
-        bevy_gooey::placed(UiRect { top: Val::Px(inset), right: Val::Px(inset), ..UiRect::all(Val::Auto) }),
-        bevy_gooey::RowLayout { direction: Some(FlexDirection::Column), ..default() },
-        bevy_gooey::StyleClass::of("style-inspect-panel"),
+        crate::view_widgets::style_inspect::mount(inset),
         GlobalZIndex(crate::style::metrics().z.report),
         BackgroundColor(ink.overlay_bg),
         bevy_gooey::InkFollow,
     ));
-    root.with_children(|panel| {
-        panel.spawn(line("STYLE".to_owned(), ink.label));
-        let inspection = match answer {
-            Ok(inspection) => inspection,
-            Err(why) => {
-                panel.spawn(line(why.clone(), ink.dim));
-                return;
-            }
-        };
-        let name = inspection.name.as_deref().map_or_else(String::new, |name| format!(" {name}"));
-        panel.spawn(line(
-            format!("{}{name}  .{}  {:.0} x {:.0} px", inspection.entity, inspection.classes.join("."), inspection.size_px[0], inspection.size_px[1]),
-            ink.text,
-        ));
-        if inspection.rules.is_empty() {
-            panel.spawn(line("no rule matches these classes".to_owned(), ink.dim));
+}
+
+/// **The overlay's state**, which the view reads: the why line when the node cannot be inspected, the entity line, a row per rule with the
+/// place a click copies, what the rules resolve to, and the art under the node's words.
+fn style_inspect_state(inspector: Res<StyleInspector>, words: Res<Words>) -> Value {
+    let mut state = json!({
+        "failed": false, "why": "", "inspected": false, "entity": "", "rules": [], "no_rules": false,
+        "resolved": "", "art": [], "no_art": false,
+    });
+    let Some((answer, art)) = inspector.shown.as_ref() else {
+        return state;
+    };
+    match answer {
+        Err(why) => {
+            state["failed"] = json!(true);
+            state["why"] = json!(why);
         }
-        for rule in &inspection.rules {
-            let place = match (&rule.path, rule.line) {
-                (Some(path), Some(line)) => format!("{}:{line}", path.display()),
-                (None, Some(line)) => format!("{}:{line} (compiled)", rule.layer),
-                (_, None) => rule.layer.clone(),
-            };
-            // **A quiet row, off the `Activate` bus** (`chrome::quiet_row_shape`): the inspector opens over every screen,
-            // the launcher too, where the editor's global `Activate` observers have no project to read.
-            let words = format!("{}  {}  specificity {}  {}", rule.selector, place, rule.specificity, rule.sets);
-            panel
-                .spawn((crate::chrome::quiet_row_shape(), InspectorRuleRow(rule.clone()), Pickable::default()))
-                .with_children(|row| {
-                    row.spawn(line(words, ink.accent));
+        Ok(inspection) => {
+            let name = inspection.name.as_deref().map_or_else(String::new, |name| format!(" {name}"));
+            let classes = inspection.classes.join(".");
+            let width = format!("{:.0}", inspection.size_px[0]);
+            let height = format!("{:.0}", inspection.size_px[1]);
+            let entity = inspection.entity.to_string();
+            state["inspected"] = json!(true);
+            state["entity"] = json!(words.format(
+                ENTITY,
+                &[
+                    ("entity", entity.as_str()),
+                    ("name", name.as_str()),
+                    ("classes", classes.as_str()),
+                    ("width", width.as_str()),
+                    ("height", height.as_str()),
+                ],
+            ));
+            state["no_rules"] = json!(inspection.rules.is_empty());
+            let rules: Vec<Value> = inspection
+                .rules
+                .iter()
+                .enumerate()
+                .map(|(index, rule)| {
+                    let place = match (&rule.path, rule.line) {
+                        (Some(path), Some(line)) => format!("{}:{line}", path.display()),
+                        (None, Some(line)) => format!("{}:{line} (compiled)", rule.layer),
+                        (_, None) => rule.layer.clone(),
+                    };
+                    let selector = rule.selector.to_string();
+                    let specificity = rule.specificity.to_string();
+                    let sets = rule.sets.to_string();
+                    let line = words.format(
+                        RULE,
+                        &[
+                            ("selector", selector.as_str()),
+                            ("place", place.as_str()),
+                            ("specificity", specificity.as_str()),
+                            ("sets", sets.as_str()),
+                        ],
+                    );
+                    json!({"index": index, "line": line, "copy": copy_of(rule)})
                 })
-                .observe(open_the_rule);
-        }
-        panel.spawn(line(format!("= {}", inspection.resolved), ink.text));
-        match art {
-            Some(state) => {
-                for text in crate::art_under::lines(state) {
-                    panel.spawn(line(text, ink.text));
+                .collect();
+            state["rules"] = json!(rules);
+            let resolved = inspection.resolved.to_string();
+            state["resolved"] = json!(words.format(RESOLVED, &[("resolved", resolved.as_str())]));
+            match art {
+                Some(art) => {
+                    let lines: Vec<Value> = crate::art_under::lines(art)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, text)| json!({"index": index, "text": text}))
+                        .collect();
+                    state["art"] = json!(lines);
                 }
-            }
-            None => {
-                panel.spawn(line(
-                    "UNDER THE WORDS  rest the pointer on a node to read the art under its words (the node is hidden for a few frames)".to_owned(),
-                    ink.dim,
-                ));
+                None => state["no_art"] = json!(true),
             }
         }
-    });
+    }
+    state
 }
 
-/// **A click on a rule row**: put the rule's `path:line` on the clipboard, and say so in the status line.
-fn open_the_rule(click: On<bevy::picking::events::PointerClick>, rows: Query<&InspectorRuleRow>, mut commands: Commands) {
-    let Ok(row) = rows.get(click.entity) else { return };
-    let rule = row.0.clone();
-    commands.queue(move |world: &mut World| {
-        let said = copy_the_place(&rule);
-        if let Some(mut state) = world.get_resource_mut::<crate::editor::EditorState>() {
-            match said {
-                Ok(place) => state.status.note(format!("COPIED {place}")),
-                Err(why) => state.status.problem(format!("NOT COPIED: {why}")),
-            }
-        }
-    });
-}
-
-/// Put the rule's `path:line` on the clipboard, and return it.
-fn copy_the_place(rule: &InspectedRule) -> Result<String, String> {
+/// The place a click on a rule copies: its file and line, without the "compiled" note.
+fn copy_of(rule: &InspectedRule) -> String {
     let file = rule.path.as_ref().map_or_else(|| rule.layer.clone(), |path| path.display().to_string());
-    let place = rule.line.map_or_else(|| file.clone(), |line| format!("{file}:{line}"));
-    arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(place.clone())).map_err(|e| e.to_string())?;
-    Ok(place)
+    rule.line.map_or_else(|| file.clone(), |line| format!("{file}:{line}"))
+}
+
+/// **A click on a rule row**: put the rule's place on the clipboard, and say so in the status line.
+fn open_the_rule(click: On<bevy::picking::events::PointerClick>, rows: Query<&RuleCopy>, mut commands: Commands) {
+    let Ok(row) = rows.get(click.entity) else { return };
+    let place = row.0.clone();
+    commands.queue(move |world: &mut World| {
+        let said = copy_the_place(&place);
+        let Some(text) = world.get_resource::<Words>().map(|words| match &said {
+            Ok(()) => words.format(COPIED, &[("place", place.as_str())]),
+            Err(why) => words.format(NOT_COPIED, &[("why", why.as_str())]),
+        }) else {
+            return;
+        };
+        if let Some(mut state) = world.get_resource_mut::<crate::editor::EditorState>() {
+            if said.is_ok() {
+                state.status.note(text);
+            } else {
+                state.status.problem(text);
+            }
+        }
+    });
+}
+
+/// Put a rule's place on the clipboard.
+fn copy_the_place(place: &str) -> Result<(), String> {
+    arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(place.to_owned())).map_err(|e| e.to_string())
+}
+
+/// **The inspector's view, its mark, its source and its words**, registered by `view_widgets::register` whatever the build: the view is compiled with
+/// the rest and every compiled view must find its sources, while the inspector itself is added in development mode only.
+pub(crate) fn register_the_view(app: &mut App) {
+    app.view_data_mark::<RuleCopy>("style_inspect_rule");
+    app.add_view_source("style_inspect_state", style_inspect_state);
+    app.require_words(REQUIRED_WORDS);
 }
 
 /// The inspector's resource, its key and its overlay.

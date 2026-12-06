@@ -1,0 +1,27 @@
+version: 1
+# The one question (#471, #719): a centred dialog with its title, body, the answers and the key line. `confirm::sync_dialog` mounts it while a question is up,
+# and `confirm::confirm_state` says which answers and which key line show. The scrim stands at the sheet's `z.modal` and the card answers `Hovered`, both by
+# marks, because gooey's dialog is neither; each answer is a `ConfirmButton` by its mark, so the answer is read the same as ever.
+root:
+  widget: dialog
+  id: dialog
+  mark: [confirm_scrim]
+  children:
+    - widget: panel
+      id: card
+      mark: [confirm_card]
+      children:
+        - {widget: heading, id: title, text: !Bind confirm_state.title}
+        - {widget: label, id: body, when: confirm_state.has_body, text: !Bind confirm_state.body}
+        - widget: menu
+          id: answers
+          children:
+            - {widget: button, id: yes_danger, when: confirm_state.yes_danger, mark: [confirm_answer_yes, confirm_danger], text: !Bind confirm_state.yes}
+            - {widget: button, id: yes_safe, when: confirm_state.yes_safe, mark: [confirm_answer_yes, confirm_focus], text: !Bind confirm_state.yes}
+            - {widget: button, id: alt, when: confirm_state.has_alt, mark: [confirm_answer_alt], text: !Bind confirm_state.alt}
+            - {widget: button, id: no_focus, when: confirm_state.no_focus, mark: [confirm_answer_no, confirm_focus], text: !Bind confirm_state.no}
+            - {widget: button, id: no_plain, when: confirm_state.no_plain, mark: [confirm_answer_no], text: !Bind confirm_state.no}
+        - {widget: label, id: keys_presentation, when: confirm_state.keys_presentation, text: !Word keys_presentation}
+        - {widget: label, id: keys_with_alt, when: confirm_state.keys_with_alt, text: !Format {word: keys_with_alt, args: {yes: confirm_state.yes, key: confirm_state.alt_key, alt: confirm_state.alt, no: confirm_state.no}}}
+        - {widget: label, id: keys_yes_or_no, when: confirm_state.keys_yes_or_no, text: !Word keys_yes_or_no}
+        - {widget: label, id: keys_no_only, when: confirm_state.keys_no_only, text: !Word keys_no_only}

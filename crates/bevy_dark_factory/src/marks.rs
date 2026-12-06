@@ -26,8 +26,6 @@
 //! explicit that a pickable child inside a non-hoverable row turns `Hovered` on up the whole tree (`chrome::Frame`'s
 //! header). A mark that only *looks* pressable is the fault #493 names.
 
-use bevy::prelude::*;
-
 /// **A fold's disclosure when it is closed**: U+25BA `►`.
 ///
 /// The character `docs/design/icon-vocabulary.md` §5 names, and one the shipped face maps.
@@ -42,12 +40,6 @@ pub const FOLD_OPEN: char = '\u{25bc}';
 /// test that finds a mark the face lacks fails on the constant that names it.
 pub fn fold_glyph(folded: bool) -> char {
     if folded { FOLD_CLOSED } else { FOLD_OPEN }
-}
-
-/// **A fold's disclosure as a `Text`**, carrying the module's no-`Pickable` rule: see the module note for why the press
-/// has to propagate to the button around it rather than being blocked at the mark.
-pub fn fold_mark(folded: bool) -> Text {
-    Text::new(fold_glyph(folded).to_string())
 }
 
 /// **A column's fill mark**: U+2193 `↓`, because the armed verb runs down the column.

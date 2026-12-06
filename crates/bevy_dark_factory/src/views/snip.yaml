@@ -1,0 +1,11 @@
+version: 1
+# The snip's drag rectangle and its label (the area snipped, and the note being typed over it). It is mounted while a snip is shown
+# and taken down when none is, by `snip::snip_overlay`; its corner and size come from `snip_state.rect` as a data mark, and its edge
+# and wash are set by the overlay mark's hook.
+root:
+  widget: placed
+  id: rect
+  mark: [snip_overlay]
+  mark_bind: {snip_rect: snip_state.rect}
+  children:
+    - {widget: chrome_typed, id: label, mark: [snip_label], props: {role: label, ink: text}, text: !Bind snip_state.label}

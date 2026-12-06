@@ -1,0 +1,6 @@
+version: 1
+words:
+  heading: "LIGHT MAP"
+  toggle: "Show / hide"
+  hidden: "light map hidden"
+  shown: "{summary}; blue is dark, amber is lit by a placed fixture's Flicker"

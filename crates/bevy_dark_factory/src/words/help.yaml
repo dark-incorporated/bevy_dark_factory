@@ -1,0 +1,4 @@
+version: 1
+words:
+  # The "?" beside a panel heading: the tooltip of the guide page it opens.
+  guide_tip: "Open the {title} guide"

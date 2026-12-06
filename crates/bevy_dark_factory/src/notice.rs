@@ -24,6 +24,14 @@ use bevy::prelude::*;
 
 use crate::keys::{self, Action};
 use crate::tiles::Mode;
+use crate::words::{Word, Words};
+
+const NOTHING_TO_COPY: Word = Word("notice.nothing_to_copy");
+const COPIED: Word = Word("notice.copied(count,tab)");
+const NOT_HERE: Word = Word("notice.not_here(id)");
+const TARGETING: Word = Word("notice.targeting(id)");
+/// Every word Rust says here, for `view_widgets::register`'s `require_words`.
+pub(crate) const REQUIRED_WORDS: &[Word] = &[NOTHING_TO_COPY, COPIED, NOT_HERE, TARGETING];
 
 /// **A panel whose text is worth copying**, and which tabs it belongs to.
 ///
@@ -348,6 +356,7 @@ fn copy_out(
     // are roots of their own and belong after it rather than interleaved. `Option` because
     // `Screen::Editor` can run a pass before the door is built, and a missing `Res` panics its system.
     screen_roots: UiRoots,
+    words: Option<Res<Words>>,
 ) {
     let keys::KeyInput { keyboard, live } = input;
     let TabStatusesMut { mut editor, mut import, mut bench, mut compose } = tabs;
@@ -379,16 +388,17 @@ fn copy_out(
         Mode::Anim => &mut bench.status,
         Mode::Compose => &mut compose.status,
     };
+    let words = words.as_deref().unwrap_or(Words::compiled());
     let lines = harvest(status, tab, &panes, &roots, &children, &texts, &nodes);
     if lines.is_empty() {
-        status.note("nothing on this tab to copy");
+        status.note(words.text(NOTHING_TO_COPY).to_owned());
         return;
     }
     let count = lines.len();
     match arboard::Clipboard::new().and_then(|mut c| c.set_text(lines.join("\n"))) {
         Ok(()) => {
             status.dismiss();
-            status.note(format!("copied {count} line(s) — the whole {} screen", tab.label()));
+            status.note(words.format(COPIED, &[("count", &count.to_string()), ("tab", tab.label())]));
         }
         Err(e) => status.problem(format!("could not reach the clipboard: {e}")),
     }
@@ -519,7 +529,8 @@ fn show(world: &mut World, id: &str) {
     } else if in_library {
         (crate::workspace::Workspace::Kit, Some(Mode::Meshes))
     } else {
-        world.resource_mut::<crate::editor::EditorState>().status.note(format!("`{id}` is not on this map or in the library any more"));
+        let text = world.get_resource::<Words>().unwrap_or(Words::compiled()).format(NOT_HERE, &[("id", id)]);
+        world.resource_mut::<crate::editor::EditorState>().status.note(text);
         return;
     };
     let here = world.get_resource::<crate::workspace::Workspace>() == Some(&door) && tab.is_none_or(|t| world.get_resource::<Mode>() == Some(&t));
@@ -553,7 +564,8 @@ fn finish_show(world: &mut World) {
         world.entity_mut(entity).despawn();
         let door = world.get_resource::<crate::workspace::Workspace>().copied();
         if door == Some(crate::workspace::Workspace::Map) && crate::editor::lock_on_placement(world, &id) {
-            world.resource_mut::<crate::editor::EditorState>().status.note(format!("targeting `{id}`, which the refusal was about"));
+            let text = world.get_resource::<Words>().unwrap_or(Words::compiled()).format(TARGETING, &[("id", id.as_str())]);
+            world.resource_mut::<crate::editor::EditorState>().status.note(text);
             // **Ringed as well as targeted** (UX-39, #760): the follow frames the piece and outlines it, the way a Look on an agent's change does.
             if let Some(mut following) = world.get_resource_mut::<crate::follow::Following>() {
                 following.request_now(crate::follow::FollowRequest { target: crate::editor::FrameTarget::Placements(vec![id.clone()]), ids: vec![id.clone()] }, format!("`{id}`, which the refusal was about"));

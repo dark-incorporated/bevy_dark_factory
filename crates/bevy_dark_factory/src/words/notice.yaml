@@ -1,0 +1,6 @@
+version: 1
+words:
+  nothing_to_copy: "nothing on this tab to copy"
+  copied: "copied {count} line(s) — the whole {tab} screen"
+  not_here: "`{id}` is not on this map or in the library any more"
+  targeting: "targeting `{id}`, which the refusal was about"

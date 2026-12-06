@@ -29,18 +29,22 @@
 //! of the Files editor landed on **Open library** and scrolled nothing (found by #540's capture). On
 //! those workspaces the prompt is not hidden but gone, by the rule above.
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
+use bevy_gooey::{ViewApp as _, ViewCall, ViewRoot};
 
 use crate::chrome::{Frame, FrameSystems};
 use crate::confirm::Confirm;
 use crate::project::{OpenMap, Project};
 use crate::screen::Screen;
+use crate::words::Word;
 use crate::workspace::Workspace;
 
-/// What the prompt says. One sentence, no full stop, as the writing style has every label.
+/// What the prompt says: the text of `empty_state.sentence`, kept here for the tests that pin it. One sentence, no full stop, as the writing style has every label.
 pub const SENTENCE: &str = "Place a piece from the library";
 
-/// The primary action's label.
+/// The primary action's label: the text of `empty_state.action`, kept here for the tests that pin it.
 pub const ACTION: &str = "Open library";
 
 /// The overlay: the sentence and the action, centred over the viewport.
@@ -54,8 +58,22 @@ pub enum EmptyMapPrompt {
 }
 
 /// The prompt's button.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct OpenLibraryButton;
+
+/// The stack holds the sentence and the button, and takes no pointer, so a click that misses the button reaches the map.
+#[derive(Component, Default)]
+#[component(on_add = stand_out_of_the_pointer)]
+struct PickThrough;
+
+/// Inserted after the widget's own components, so the stack keeps it.
+fn stand_out_of_the_pointer(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(bevy::picking::Pickable::IGNORE);
+}
+
+/// The view this prompt mounts (`src/views/empty_state.yaml`), and the words it reads (`src/words/empty_state.yaml`).
+const VIEW: &str = "empty_state";
+const REQUIRED_WORDS: &[Word] = &[Word("empty_state.sentence"), Word("empty_state.action")];
 
 pub struct EmptyStatePlugin;
 
@@ -64,13 +82,33 @@ impl Plugin for EmptyStatePlugin {
         if !app.is_plugin_added::<crate::command_run::CommandRunPlugin>() {
             app.add_plugins(crate::command_run::CommandRunPlugin);
         }
+        ensure_the_view(app);
         app.add_systems(
             Update,
             (keep_the_prompt_while_the_map_is_empty.after(FrameSystems), read_as_a_control)
                 .chain()
                 .run_if(in_state(Screen::Editor)),
-        )
-        .add_observer(on_open_library);
+        );
+    }
+}
+
+/// **Add [`EmptyStateViewPlugin`] once**, from whichever plugin comes first.
+pub fn ensure_the_view(app: &mut App) {
+    if !app.is_plugin_added::<EmptyStateViewPlugin>() {
+        app.add_plugins(EmptyStateViewPlugin);
+    }
+}
+
+/// The registration of the prompt's view: its marks, its verb and its words.
+pub struct EmptyStateViewPlugin;
+
+impl Plugin for EmptyStateViewPlugin {
+    fn build(&self, app: &mut App) {
+        use crate::view_host::ViewHostAppExt as _;
+        use crate::words::WordsAppExt as _;
+        app.view_mark::<PickThrough>("empty_state_stack").view_mark::<OpenLibraryButton>("empty_state_action");
+        app.add_view_verb("empty_state_open_library", open_the_library);
+        app.require_words(REQUIRED_WORDS);
     }
 }
 
@@ -126,26 +164,16 @@ fn keep_the_prompt_while_the_map_is_empty(
 }
 
 fn spawn_prompt(commands: &mut Commands, viewport: Entity, kind: EmptyMapPrompt) {
-    commands
-        .spawn((
-            Name::new("EmptyMapPrompt"),
-            kind,
-            // An overlay on the viewport, not a panel in the frame's flow: `Frame` owns where docks go, and this sits over the hole the
-            // world is drawn through. `cover` lets the pointer through to the world; the button takes its own.
-            bevy_gooey::cover(),
-            bevy_gooey::RowLayout { align: Some(AlignItems::Center), justify: Some(JustifyContent::Center), ..default() },
-            ChildOf(viewport),
-        ))
-        .with_children(|p| {
-            p.spawn((
-                (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Center), ..default() }), crate::chrome::Gap::Group.class()),
-                bevy::picking::Pickable::IGNORE,
-            ))
-            .with_children(|stack| {
-                stack.spawn(bevy_gooey::label(SENTENCE));
-                stack.spawn((bevy_gooey::button(ACTION), OpenLibraryButton));
-            });
-        });
+    commands.spawn((
+        Name::new("EmptyMapPrompt"),
+        kind,
+        // An overlay on the viewport, not a panel in the frame's flow: `Frame` owns where docks go, and this sits over the hole the
+        // world is drawn through. `cover` lets the pointer through to the world; the view is its one child, and the button takes its own.
+        ViewRoot { view: VIEW.to_owned() },
+        crate::view_widgets::cover_mount(),
+        bevy_gooey::RowLayout { align: Some(AlignItems::Center), justify: Some(JustifyContent::Center), ..default() },
+        ChildOf(viewport),
+    ));
 }
 
 /// **A standing control reads as `ControlText`, not `ButtonText`.** The interface's tests count
@@ -165,19 +193,12 @@ fn read_as_a_control(
     }
 }
 
-/// **The action: the library's filter takes the keyboard**, by the chord `Cmd+F` is.
-fn on_open_library(
-    activate: On<bevy_gooey::Activate>,
-    buttons: Query<(), With<OpenLibraryButton>>,
-    mut chords: ResMut<crate::command_run::Chords>,
-    live: Res<crate::keys::Live>,
-) {
-    if buttons.get(activate.entity).is_err() {
-        return;
-    }
+/// **The action: the library's filter takes the keyboard**, by the chord `Cmd+F` is. The verb runs on the button's press.
+fn open_the_library(_call: In<ViewCall>, mut chords: ResMut<crate::command_run::Chords>, live: Res<crate::keys::Live>) -> Result<(), String> {
     if let Some(command) = crate::commands::by_id("view.focus_filter") {
         chords.queue(&command, *live);
     }
+    Ok(())
 }
 
 #[cfg(test)]

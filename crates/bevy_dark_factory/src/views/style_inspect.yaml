@@ -1,0 +1,33 @@
+version: 1
+# The style inspector's overlay: the node's heading, its entity line, a clickable row per rule, what the rules add up to, and the art under
+# its words. `style_inspect::mount_the_inspector` mounts the view in a placed box at the window's top right, and `style_inspect_state` says
+# which lines show. Each rule row carries its clipboard place as the `style_inspect_rule` mark, so a click copies it.
+root:
+  widget: column
+  id: panel
+  class: style-inspect-panel
+  children:
+    - {widget: chrome_typed, id: heading, props: {role: hint, ink: label}, text: !Word heading}
+    - {widget: chrome_typed, id: why, when: style_inspect_state.failed, props: {role: hint, ink: dim}, text: !Bind style_inspect_state.why}
+    - {widget: chrome_typed, id: entity, when: style_inspect_state.inspected, props: {role: hint, ink: text}, text: !Bind style_inspect_state.entity}
+    - {widget: chrome_typed, id: no_rules, when: style_inspect_state.no_rules, props: {role: hint, ink: dim}, text: !Word no_rules}
+    - widget: column
+      id: rules
+      props: {gap: 0.0}
+      for: style_inspect_state.rules
+      key: item.index
+      children:
+        - widget: chrome_quiet_row_shape
+          id: rule
+          mark_bind: {style_inspect_rule: item.copy}
+          children:
+            - {widget: chrome_typed, id: rule_line, props: {role: hint, ink: accent}, text: !Bind item.line}
+    - {widget: chrome_typed, id: resolved, when: style_inspect_state.inspected, props: {role: hint, ink: text}, text: !Format {word: resolved, args: {resolved: style_inspect_state.resolved}}}
+    - widget: column
+      id: arts
+      props: {gap: 0.0}
+      for: style_inspect_state.art
+      key: item.index
+      children:
+        - {widget: chrome_typed, id: art, props: {role: hint, ink: text}, text: !Bind item.text}
+    - {widget: chrome_typed, id: no_art, when: style_inspect_state.no_art, props: {role: hint, ink: dim}, text: !Word under_the_words}

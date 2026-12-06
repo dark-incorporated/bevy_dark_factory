@@ -1,0 +1,36 @@
+version: 1
+words:
+  # The dialog's own words.
+  title: "COMPOSE AN ISSUE"
+  title_label: "Title"
+  repository_label: "Repository"
+  labels_label: "Labels"
+  picture_label: "Picture URL"
+  preview_label: "The Markdown, exactly as it will be filed"
+  attach_log: "Attach the log tail"
+  attach_nothing: "Attach nothing"
+  save_draft: "Save draft"
+  file_issue: "File issue"
+  cancel: "Cancel"
+  # What an empty field says. The labels are `LABELS`, in the order `docs/loop/captures/ISSUE-FORMAT.md` names them.
+  repository_hint: "owner/name, or empty for the connection's own"
+  labels_hint: "bug, enhancement, ui, owner, debug"
+  picture_hint: "a picture already published, verified 200 before filing"
+  # The sentences above and below the fields.
+  filed: "filed: {url}"
+  not_filed: "not filed (at {step}): {why}"
+  filing: "filing…"
+  not_filed_yet: "not filed yet"
+  attached: "attached: {name}"
+  every_section: "every section has text"
+  no_text_for: "no text for: {sections}"
+  preview_edited: "preview: the person's edit, and this is what will be filed"
+  preview_composed: "preview: composed from the fields, exactly as it will be filed"
+  # The toasts.
+  no_project: "no project is open, so the issue draft has nowhere to wait"
+  draft_saved: "issue draft saved to {path}"
+  draft_not_saved: "the issue draft was not saved: {why}"
+  connection_unread: "the GitHub connection did not read: {why}"
+  draft_unread: "the issue draft did not read: {why}"
+  issue_filed: "issue filed: {url}"
+  issue_not_filed: "the issue was not filed (at {step}): {why}"

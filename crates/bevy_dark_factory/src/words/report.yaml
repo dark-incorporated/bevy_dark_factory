@@ -1,0 +1,12 @@
+version: 1
+# The feedback report's own words: the three hints of the pick overlay and the note box's heading, field label and buttons.
+# The pick line and the relation lines are sources' text, because they are made from what the person pointed at.
+words:
+  pick_hint: "Click what is wrong · Tab or wheel steps the stack · Shift+click adds · Enter describes · Esc cancels"
+  multi_hint: "Shift+click adds another · Enter describes them · Esc cancels"
+  note_hint: "Type what is wrong, then Save · Esc cancels"
+  heading_developers: "Report to those who make Dark Factory"
+  heading_project: "Report about this project"
+  what_is_wrong: "What is wrong"
+  cancel: "Cancel"
+  save_report: "Save report"

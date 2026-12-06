@@ -1,0 +1,6 @@
+version: 1
+# The "?" a panel's heading carries (UI-91, #257): the shell's icon button over the editor's atlas. `help.rs` gives it the page it opens and the
+# guide's words as its tooltip.
+root:
+  widget: shell_icon_button
+  props: {icon: panel.help}

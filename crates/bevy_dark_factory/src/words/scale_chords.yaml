@@ -1,0 +1,4 @@
+version: 1
+words:
+  stepped: "the interface size is {pct}%"
+  reset: "the interface size is back at {pct}%"

@@ -1,0 +1,6 @@
+version: 1
+words:
+  took_edit: "{file}: the animation tab took the edit ({count} rig(s)) and is measuring them again"
+  loaded_no_rigs: "{file}: the animation tab loaded no rigs, because the file did not read then, and holds the {count} rig(s) of this edit"
+  rigs_gone: "the file is gone, and the animation tab still holds the rigs it read: it has no manifest to take in their place, so restore the file or restart the editor to drop them"
+  note_file: "{file}: {reason}"

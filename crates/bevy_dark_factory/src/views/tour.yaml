@@ -1,0 +1,15 @@
+version: 1
+# **The tour's pointer**: a click-through layer over the window, hidden until a step names a control. `tour::mount_the_pointer` mounts this view on the layer
+# entity, which is `view_widgets::tour::layer`; `tour::point_at_the_step` stands the outline and the arrow each frame from the control's rect, and writes the
+# arrow's glyph for the side it stands on. Both boxes are `placed` nodes with no place of their own: their edge and colour come from the marks in `tour.rs`.
+# The glyph is a text child of the arrow, so the arrow's own `Visibility` hides it with the arrow.
+root:
+  widget: cover
+  id: layer
+  children:
+    - {widget: placed, id: outline, mark: [tour_outline]}
+    - widget: placed
+      id: arrow
+      mark: [tour_arrow]
+      children:
+        - {widget: chrome_typed, id: glyph, mark: [tour_arrow_glyph], props: {role: body, ink: accent}, text: !Glyph ""}

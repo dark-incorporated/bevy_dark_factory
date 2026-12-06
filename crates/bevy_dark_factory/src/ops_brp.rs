@@ -39,6 +39,13 @@ use serde_json::{Value, json};
 
 use blueprint_model::descriptor::{Axis, By, Confidence, Descriptor};
 use crate::ops::{self, Ctx, Source};
+use crate::words::{Word, Words};
+
+const AGENT_SAID: Word = Word("ops_brp.agent_said(operation,summary)");
+const AGENT_RAN: Word = Word("ops_brp.agent_ran(title)");
+const AGENT_ASKED_FRAME: Word = Word("ops_brp.agent_asked_frame(what)");
+const AGENT_FRAMED: Word = Word("ops_brp.agent_framed(what,size)");
+pub(crate) const REQUIRED_WORDS: &[Word] = &[AGENT_SAID, AGENT_RAN, AGENT_ASKED_FRAME, AGENT_FRAMED];
 
 /// **The parameters of `blueprint/operation_apply`.**
 ///
@@ -3315,11 +3322,12 @@ fn operation_apply(
             Err(why) => state.problem_agent_problem(&p.operation, why.clone()),
         }
     }
+    let words = gates.words.as_deref().unwrap_or(Words::compiled());
     if let Some(import) = import.as_mut() {
         match &says {
             Ok(summary) => import
                 .status
-                .note(format!("agent: {}: {summary}", p.operation)),
+                .note(words.format(AGENT_SAID, &[("operation", &p.operation), ("summary", summary)])),
             Err(why) => import.status.raise(&format!("agent: {}: ", p.operation), why.clone()),
         }
     }
@@ -4162,6 +4170,7 @@ fn run_command(
     state: Option<ResMut<crate::editor::EditorState>>,
     project: Option<Res<crate::project::Project>>,
     dev: Option<Res<crate::dev_mode::DevMode>>,
+    words: Option<Res<Words>>,
 ) -> Result<Value, String> {
     fn refused(id: &str, why: impl Into<String>) -> Value {
         json!({"outcome": "refused", "id": id, "why": why.into()})
@@ -4233,7 +4242,7 @@ fn run_command(
         }
     };
     if let Some(mut state) = state {
-        state.status.note(format!("an agent ran {}", registered.title()));
+        state.status.note(words.as_deref().unwrap_or(Words::compiled()).format(AGENT_RAN, &[("title", registered.title())]));
     }
     Ok(json!({"outcome": "ran", "id": registered.id(), "title": registered.title(), "shortcut": shortcut}))
 }
@@ -4269,7 +4278,9 @@ fn frame_view(
     keys_live: Option<Res<crate::keys::Live>>,
     time: Res<bevy::time::Time<bevy::time::Real>>,
     cover: Option<Res<crate::dock_float::RoomCover>>,
+    words: Option<Res<Words>>,
 ) -> Result<Value, String> {
+    let words = words.as_deref().unwrap_or(Words::compiled());
     fn refused(why: impl Into<String>) -> Value {
         json!({"outcome": "refused", "why": why.into()})
     }
@@ -4317,9 +4328,7 @@ fn frame_view(
         let size = (framing.size.x, framing.size.z);
         following.hold_the_frame(framing, now);
         if let Some(mut state) = state {
-            state.status.note(format!(
-                "an agent asked to frame {what}; the view waits for the person's hands",
-            ));
+            state.status.note(words.format(AGENT_ASKED_FRAME, &[("what", &what)]));
         }
         return Ok(json!({
             "outcome": "deferred",
@@ -4335,10 +4344,8 @@ fn frame_view(
     }
     let (focus, height) = crate::editor::apply_frame(&mut rig, &framing, aspect, &open, crate::view::FRAME_MARGIN, cover);
     if let Some(mut state) = state {
-        state.status.note(format!(
-            "an agent framed {} ({:.0} x {:.0} m)",
-            framing.what, framing.size.x, framing.size.z,
-        ));
+        let size = format!("{:.0} x {:.0}", framing.size.x, framing.size.z);
+        state.status.note(words.format(AGENT_FRAMED, &[("what", &framing.what), ("size", &size)]));
     }
     Ok(json!({
         "outcome": "framed",

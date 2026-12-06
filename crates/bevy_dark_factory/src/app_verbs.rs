@@ -21,7 +21,11 @@ use std::path::{Path, PathBuf};
 
 use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
-use bevy_gooey::{Activate, Cancel, Shortcut, button, dialog, heading, label, menu, panel, toast_alert};
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
+use bevy::picking::hover::Hovered;
+use bevy_gooey::{Activate, Cancel, Shortcut, ViewApp as _, ViewCall, ViewRoot, toast_alert};
+use serde_json::{Value, json};
 
 use crate::confirm::{Asked, Choice, Confirm, ConfirmKeys};
 use crate::editor::EditorState;
@@ -29,12 +33,21 @@ use crate::launcher::{self, HomeTab, Launcher};
 use crate::picker::{PickFor, PickRequest};
 use crate::project::{OpenMap, Project};
 use crate::screen::Screen;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// Where "Report a problem" opens. The version and the system are the body the form starts with.
 pub const REPORT_URL: &str = "https://github.com/dark-incorporated/bevy_dark_factory/issues/new";
 
 /// The recent projects File → Open recent lists.
 pub const RECENT_SHOWN: usize = 5;
+
+/// Status line: a save the deliberate exits made.
+const SAVED: Word = Word("app_verbs.saved");
+/// Status line: a quit the person answered Stay to.
+const STAYING: Word = Word("app_verbs.staying");
+/// The About dialog's view (`views/about.yaml`).
+const ABOUT_VIEW: &str = "about";
 
 /// A row of the menu bar that is a verb of the application and no chord of the editor's.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
@@ -146,6 +159,7 @@ pub struct AppVerbsPlugin;
 
 impl Plugin for AppVerbsPlugin {
     fn build(&self, app: &mut App) {
+        crate::words::ensure(app);
         app.add_message::<QuitRequested>()
             .add_message::<OpenAbout>()
             .add_observer(on_verb_activate)
@@ -160,7 +174,9 @@ impl Plugin for AppVerbsPlugin {
                 )
                     .chain(),
             )
-            .add_systems(Update, open_about.run_if(in_state(Screen::Editor)));
+            .add_observer(close_on_cancel)
+            .add_systems(Update, open_about.run_if(in_state(Screen::Editor)).before(bevy_gooey::ViewSet::Bind));
+        register_the_view(app);
     }
 }
 
@@ -276,7 +292,8 @@ pub fn save_the_open_map(world: &mut World) -> Result<(), String> {
     });
     match saved {
         Ok(()) => {
-            world.resource_mut::<EditorState>().status.note("saved");
+            let saved = world.resource::<Words>().text(SAVED).to_owned();
+            world.resource_mut::<EditorState>().status.note(saved);
             Ok(())
         }
         Err(e) => {
@@ -407,6 +424,7 @@ fn answer_the_quit_question(
     mut state: ResMut<EditorState>,
     mut exit: MessageWriter<AppExit>,
     mut files: Option<ResMut<crate::files::Files>>,
+    words: Res<Words>,
 ) {
     let Some(choice) = confirm.answer_choice(Asked::QuitApp) else { return };
     state.leaving = false;
@@ -419,7 +437,7 @@ fn answer_the_quit_question(
         return;
     }
     match choice {
-        Choice::No => state.status.note("staying on this map"),
+        Choice::No => state.status.note(words.text(STAYING)),
         Choice::Alt => {
             exit.write(AppExit::Success);
         }
@@ -438,56 +456,82 @@ fn answer_the_quit_question(
     }
 }
 
-/// The About dialog: what this is, which build, and under which licence.
-fn open_about(
-    mut asks: MessageReader<OpenAbout>,
-    standing: Query<(), With<AboutDialog>>,
-    splash: Option<Res<launcher::SplashArt>>,
-    mut commands: Commands,
-) {
+/// **Open the About dialog**: `views/about.yaml` on the dialog mount. The view draws the words and the build's version and licence, and the home's
+/// splash when there is one.
+fn open_about(mut asks: MessageReader<OpenAbout>, standing: Query<(), With<AboutDialog>>, mut commands: Commands) {
     if asks.read().count() == 0 || !standing.is_empty() {
         return;
     }
-    // The splash is the home's (`LauncherPlugin` owns and fills it); an editor stood up without the home has none, and About is its words.
-    let art = splash.and_then(|splash| splash.0.clone());
-    commands
-        .spawn((dialog(), AboutDialog, Name::new("about")))
-        .insert(GlobalZIndex(crate::style::metrics().z.modal))
-        .observe(|cancel: On<Cancel>, mut keyboard: ResMut<ButtonInput<KeyCode>>, mut commands: Commands| {
-            // The `Esc` that closes this is this dialog's alone.
-            crate::confirm::take(&mut keyboard, KeyCode::Escape);
-            commands.entity(cancel.entity).insert(bevy_gooey::Leave);
-        })
-        .with_children(|scrim| {
-            scrim.spawn((panel(), bevy::picking::hover::Hovered::default())).with_children(|card| {
-                if let Some((handle, size)) = art.as_ref() {
-                    card.spawn((
-                        bevy_gooey::aspect_image(handle.clone(), size.x, size.x / size.y),
-                        Name::new("about splash"),
-                    ));
-                }
-                card.spawn(heading("Dark Factory"));
-                card.spawn(label(format!("Version {}", env!("CARGO_PKG_VERSION"))));
-                card.spawn(label("Build levels from your own pieces, and hand your game a blueprint it can load."));
-                card.spawn(label(format!("Licence: {}", env!("CARGO_PKG_LICENSE"))));
-                card.spawn(menu()).with_children(|answers| {
-                    answers.spawn((
-                        button("Close"),
-                        AutoFocus,
-                        bevy_gooey::observe(|_: On<Activate>, dialogs: Query<Entity, With<AboutDialog>>, mut commands: Commands| {
-                            for dialog in &dialogs {
-                                commands.entity(dialog).insert(bevy_gooey::Leave);
-                            }
-                        }),
-                    ));
-                });
-            });
-        });
+    commands.spawn((ViewRoot { view: ABOUT_VIEW.to_owned() }, AboutDialog, Name::new("about"), crate::project_page::dialog_mount()));
 }
 
-/// The About dialog, so a test finds it and a second one is not opened over it.
+/// The About dialog, so a test finds it and a second one is not opened over it. It is the view's root, which `open_about` mounts.
 #[derive(Component)]
 pub struct AboutDialog;
+
+/// **The scrim stands at the sheet's `z.modal`**, in front of every panel (gooey's own is 100).
+#[derive(Component, Default)]
+#[component(on_add = stand_at_modal_height)]
+struct AboutScrim;
+
+fn stand_at_modal_height(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(GlobalZIndex(crate::style::metrics().z.modal));
+}
+
+/// **The card carries `Hovered`**, so "is the pointer over UI" still answers yes over the open dialog.
+#[derive(Component, Default)]
+#[component(on_add = answer_hovered)]
+struct AboutCard;
+
+fn answer_hovered(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(Hovered::default());
+}
+
+/// **The Close answer takes focus** when the dialog opens.
+#[derive(Component, Default)]
+#[component(on_add = take_the_focus)]
+struct AboutFocus;
+
+fn take_the_focus(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(AutoFocus);
+}
+
+/// **What the About dialog says**: the build's version and licence, and whether the home keeps a splash to draw.
+fn about_state(splash: Option<Res<launcher::SplashArt>>) -> Value {
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "licence": env!("CARGO_PKG_LICENSE"),
+        "has_splash": splash.is_some_and(|splash| splash.0.is_some()),
+    })
+}
+
+/// **Esc closes About**, as it closes the keymap: the `Esc` is taken, so the editor's own does not also read it in the same frame.
+fn close_on_cancel(
+    cancel: On<Cancel>,
+    parents: Query<&ChildOf>,
+    dialogs: Query<(), With<AboutDialog>>,
+    mut keyboard: ResMut<ButtonInput<KeyCode>>,
+    mut commands: Commands,
+) {
+    let Some(dialog) = std::iter::once(cancel.entity).chain(parents.iter_ancestors(cancel.entity)).find(|entity| dialogs.contains(*entity)) else {
+        return;
+    };
+    crate::confirm::take(&mut keyboard, KeyCode::Escape);
+    commands.entity(dialog).insert(bevy_gooey::Leave);
+}
+
+/// **Register About's marks, source, verb and words.** Added by the plugin whether or not the dialog is open, because the view is compiled with the rest.
+fn register_the_view(app: &mut App) {
+    app.view_mark::<AboutScrim>("about_scrim").view_mark::<AboutCard>("about_card").view_mark::<AboutFocus>("about_focus");
+    app.add_view_source("about_state", about_state);
+    app.add_view_verb("about_close", |_: In<ViewCall>, dialogs: Query<Entity, With<AboutDialog>>, mut commands: Commands| {
+        for dialog in &dialogs {
+            commands.entity(dialog).insert(bevy_gooey::Leave);
+        }
+        Ok(())
+    });
+    app.require_words(&[SAVED, STAYING, Word("about.version(version)"), Word("about.licence(licence)")]);
+}
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,5 @@
+version: 1
+words:
+  cancelled: "snip cancelled, nothing was saved"
+  drag_label: "drag over the area to snip"
+  note_label: "note: {note}|  (Enter saves, Escape cancels)"

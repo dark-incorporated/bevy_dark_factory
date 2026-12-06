@@ -40,6 +40,7 @@ use bevy::input::ButtonInput;
 use bevy::prelude::*;
 
 use crate::setting_catalogue;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 pub struct ScaleChordsPlugin;
 
@@ -51,7 +52,8 @@ impl Plugin for ScaleChordsPlugin {
         //
         // **After `sync_settings`**, so two presses in two frames step from the value the first one
         // wrote rather than twice from the file as it was when the editor opened.
-        app.add_systems(
+        crate::words::ensure(app);
+        app.require_words(REQUIRED_WORDS).add_systems(
             Update,
             the_scale_chords
                 .in_set(crate::keys::Phase::Act)
@@ -59,6 +61,14 @@ impl Plugin for ScaleChordsPlugin {
         );
     }
 }
+
+/// The interface size stepped, with the percentage it is at now.
+const STEPPED: Word = Word("scale_chords.stepped(pct)");
+/// The interface size put back to its default, with the percentage it is at.
+const RESET: Word = Word("scale_chords.reset(pct)");
+
+/// Every word Rust says here, for the plugin's `require_words`.
+const REQUIRED_WORDS: &[Word] = &[STEPPED, RESET];
 
 /// **Step or reset the interface size, writing it where the Settings row writes it.**
 ///
@@ -70,6 +80,7 @@ fn the_scale_chords(
     settings: Option<Res<crate::settings::EditorSettings>>,
     user_file: Option<Res<crate::settings::UserSettingsFile>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
+    words: Res<Words>,
 ) {
     // **A field that owns the keyboard keeps it.** `Cmd+=` in a code editor is a keystroke someone
     // typed; the census refuses every chord while a box is typing, and these are no different.
@@ -77,12 +88,12 @@ fn the_scale_chords(
         return;
     }
     let now = settings.as_deref().map_or(1.0, |s| s.interface_scale);
-    let (value, what) = if crate::chords::chord(crate::chords::Fixed::ScaleReset).just_pressed(&keys) {
-        (1.0, "the interface size is back at")
+    let (value, reset) = if crate::chords::chord(crate::chords::Fixed::ScaleReset).just_pressed(&keys) {
+        (1.0, true)
     } else if crate::chords::chord(crate::chords::Fixed::ScaleUp).just_pressed(&keys) {
-        (setting_catalogue::interface_step_up(now), "the interface size is")
+        (setting_catalogue::interface_step_up(now), false)
     } else if crate::chords::chord(crate::chords::Fixed::ScaleDown).just_pressed(&keys) {
-        (setting_catalogue::interface_step_down(now), "the interface size is")
+        (setting_catalogue::interface_step_down(now), false)
     } else {
         return;
     };
@@ -109,7 +120,8 @@ fn the_scale_chords(
     ) {
         Ok(()) => {
             if let Some(state) = state.as_deref_mut() {
-                state.status.note(format!("{what} {:.0}%", value * 100.0));
+                let pct = format!("{:.0}", value * 100.0);
+                state.status.note(words.format(if reset { RESET } else { STEPPED }, &[("pct", pct.as_str())]));
             }
         }
         Err(why) => {

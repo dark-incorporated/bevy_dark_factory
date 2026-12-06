@@ -8,11 +8,13 @@
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
+use bevy_gooey::ViewRoot;
 
 use crate::editor::EditorState;
 use crate::ops::{Applied, Ctx, Source, dispatch, session_id};
 use crate::ops_light::{Params, bake};
 use crate::project::{OpenMap, Project};
+use crate::words::{Word, Words};
 
 /// Whether the light map is shown, and the field it draws.
 #[derive(Resource, Default, Clone, Debug, PartialEq)]
@@ -98,14 +100,33 @@ const SHIPPED: LightOverlayInk = LightOverlayInk {
 };
 
 /// The LIGHT MAP section's one button.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct LightMapToggle;
 
-/// The LIGHT MAP section of the controls panel.
+/// The view the LIGHT MAP section is drawn from, `src/views/light_overlay_section.yaml`: a heading and the Show / hide button.
+pub const VIEW: &str = "light_overlay_section";
+
+/// The status line when the overlay is hidden (`light_overlay.hidden`).
+const HIDDEN: Word = Word("light_overlay.hidden");
+
+/// The status line when the overlay is shown, with the operation's receipt (`light_overlay.shown`).
+const SHOWN: Word = Word("light_overlay.shown(summary)");
+
+/// The words this module draws.
+const REQUIRED_WORDS: &[Word] = &[HIDDEN, SHOWN];
+
+/// The LIGHT MAP section of the controls panel: a mount the section's view fills, `VIEW`.
 pub fn spawn_section(s: &mut ChildSpawnerCommands) {
-    use crate::chrome::section;
-    section(s, "LIGHT MAP");
-    s.spawn((bevy_gooey::button("Show / hide"), LightMapToggle));
+    s.spawn(ViewRoot { view: VIEW.to_owned() });
+}
+
+/// Register the section's mark (`light_map_toggle`) and the words above. Called from `view_widgets::register` under this module's feature.
+pub fn register(app: &mut App) {
+    use crate::view_host::ViewHostAppExt as _;
+    use crate::words::WordsAppExt as _;
+    crate::words::ensure(app);
+    app.view_mark::<LightMapToggle>("light_map_toggle");
+    app.require_words(REQUIRED_WORDS);
 }
 
 /// **Show or hide the overlay, for `want`, and say what happened** — the one path both doors take
@@ -122,12 +143,13 @@ fn set_the_light_map(
     want: bool,
     overlay: &mut LightOverlay,
     state: &mut EditorState,
+    words: &Words,
     project: Option<&Project>,
     open: Option<&OpenMap>,
 ) {
     overlay.on = want;
     if !overlay.on {
-        state.status.note("light map hidden".to_owned());
+        state.status.note(words.text(HIDDEN).to_owned());
         return;
     }
     let mut ctx = Ctx {
@@ -138,7 +160,7 @@ fn set_the_light_map(
         ..Ctx::default()
     };
     match dispatch(&mut ctx, "light_map", &serde_json::json!({})) {
-        Ok(Applied::Done { outcome, .. }) => state.status.note(format!("{}; blue is dark, amber is lit by a placed fixture's Flicker", outcome.summary)),
+        Ok(Applied::Done { outcome, .. }) => state.status.note(words.format(SHOWN, &[("summary", outcome.summary.as_str())])),
         Ok(Applied::Refused(e)) | Err(e) => state.status.problem(e.0),
     }
 }
@@ -152,15 +174,16 @@ pub fn on_light_map_click(
     state: Option<ResMut<EditorState>>,
     project: Option<Res<Project>>,
     open: Option<Res<OpenMap>>,
+    words: Option<Res<Words>>,
 ) {
-    let (Some(mut overlay), Some(mut state)) = (overlay, state) else {
+    let (Some(mut overlay), Some(mut state), Some(words)) = (overlay, state, words) else {
         return;
     };
     if buttons.get(activate.entity).is_err() {
         return;
     }
     let want = !overlay.on;
-    set_the_light_map(want, &mut overlay, &mut state, project.as_deref(), open.as_deref());
+    set_the_light_map(want, &mut overlay, &mut state, &words, project.as_deref(), open.as_deref());
 }
 
 /// **The View ▸ Light map row** (UI-80, #254), through the same `set_the_light_map` the button uses.
@@ -176,14 +199,15 @@ pub fn on_light_map_item(
     state: Option<ResMut<EditorState>>,
     project: Option<Res<Project>>,
     open: Option<Res<OpenMap>>,
+    words: Option<Res<Words>>,
 ) {
-    let (Some(mut overlay), Some(mut state)) = (overlay, state) else {
+    let (Some(mut overlay), Some(mut state), Some(words)) = (overlay, state, words) else {
         return;
     };
     if items.get(change.source).is_err() {
         return;
     }
-    set_the_light_map(change.value, &mut overlay, &mut state, project.as_deref(), open.as_deref());
+    set_the_light_map(change.value, &mut overlay, &mut state, &words, project.as_deref(), open.as_deref());
 }
 
 /// The View ▸ Light map row, so its observer knows the change came from it.

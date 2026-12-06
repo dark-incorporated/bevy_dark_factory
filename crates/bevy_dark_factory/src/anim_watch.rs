@@ -30,6 +30,18 @@ use blueprint_model::rig_check::{Finding, Level, Staleness};
 use crate::anim_tab::BenchState;
 use crate::project_index::{FileStamp, ProjectIndex, Snapshot as Listing};
 use crate::tiles::Mode;
+use crate::words::{Word, Words};
+
+/// The rigs file is gone while the animation tab still holds the rigs it read.
+const RIGS_GONE: Word = Word("anim_watch.rigs_gone");
+/// The animation tab took an edit to the rigs file: the file, and how many rigs it now holds.
+const TOOK_EDIT: Word = Word("anim_watch.took_edit(file,count)");
+/// The animation tab loaded no rigs, because the file did not read then: the file, and the rigs of this edit.
+const LOADED_NO_RIGS: Word = Word("anim_watch.loaded_no_rigs(file,count)");
+/// A rigs verdict that needs a restart: the file, and the reason.
+const NOTE_FILE: Word = Word("anim_watch.note_file(file,reason)");
+/// Every word Rust says here, for `view_widgets::register`'s `require_words` (this module has no plugin of its own).
+pub(crate) const REQUIRED_WORDS: &[Word] = &[RIGS_GONE, TOOK_EDIT, LOADED_NO_RIGS, NOTE_FILE];
 
 /// The folder the rigs' meshes are named under, as the project index names it.
 const ASSETS_REL: &str = "assets";
@@ -428,6 +440,7 @@ pub(crate) struct Measuring<'w> {
 /// update the held text with the file, so they agree and say nothing; a refused or missing file put back
 /// as the tab holds it clears that verdict, and so does a door change, which drops what was held. An
 /// `applied` verdict stays until the next edit replaces it: it is still true of the file.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_rigs_reload(
     index: Res<ProjectIndex>,
     project: Option<Res<crate::project::Project>>,
@@ -436,6 +449,7 @@ pub(crate) fn sync_rigs_reload(
     mut seen: Local<RigsSeen>,
     mut reloads: Option<ResMut<crate::live::EditorReloads>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
+    words: Option<Res<Words>>,
 ) {
     use blueprint_model::live::{KindVerdict, Outcome};
     use blueprint_model::reload_check::{self, Check};
@@ -508,6 +522,7 @@ pub(crate) fn sync_rigs_reload(
     if seen.decided.as_ref() == Some(&pair) {
         return;
     }
+    let words = words.as_deref().unwrap_or(Words::compiled());
     // What the tab holds decides what is true and what to say: rigs, or nothing because the file did
     // not read when the tab loaded.
     let held = pair.1.is_some();
@@ -516,7 +531,7 @@ pub(crate) fn sync_rigs_reload(
         None => KindVerdict::needs_restart(
             "rigs",
             FILE,
-            "the file is gone, and the animation tab still holds the rigs it read: it has no manifest to take in their place, so restore the file or restart the editor to drop them",
+            words.text(RIGS_GONE),
         ),
         Some(text) => match Rigs::parse(text) {
             Ok(rigs) => {
@@ -529,10 +544,11 @@ pub(crate) fn sync_rigs_reload(
                     measuring.queue.push_back_unique(name);
                 }
                 if let Some(state) = state.as_deref_mut() {
+                    let count = count.to_string();
                     state.status.note(if held {
-                        format!("{FILE}: the animation tab took the edit ({count} rig(s)) and is measuring them again")
+                        words.format(TOOK_EDIT, &[("file", FILE), ("count", count.as_str())])
                     } else {
-                        format!("{FILE}: the animation tab loaded no rigs, because the file did not read then, and holds the {count} rig(s) of this edit")
+                        words.format(LOADED_NO_RIGS, &[("file", FILE), ("count", count.as_str())])
                     });
                 }
                 taken = true;
@@ -553,7 +569,7 @@ pub(crate) fn sync_rigs_reload(
                 let kept = if held { "the rigs already loaded stay" } else { "no rigs are loaded from it" };
                 state.status.raise("", verdict.problem(kept));
             }
-            Outcome::NeedsRestart => state.status.note(format!("{}: {}", verdict.file, verdict.reason)),
+            Outcome::NeedsRestart => state.status.note(words.format(NOTE_FILE, &[("file", verdict.file.as_str()), ("reason", verdict.reason.as_str())])),
             Outcome::Applied => {}
         }
     }

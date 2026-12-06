@@ -1,0 +1,4 @@
+version: 1
+words:
+  # The status line's sentence when a frame lands on a piece, a room or a library row. Sizes are whole metres.
+  framed: "framed {what} ({x} x {z} m)"

@@ -1,0 +1,106 @@
+version: 1
+# The issue composer (#499; HC-36, #803): `Cmd+Shift+I` opens a centred dialog over the editor with the title, the repository, the labels, the six sections, the
+# Markdown preview and the attachment, and its Save draft, File issue and Cancel. What the fields hold is the resource `Composer`; the source
+# `issue_compose_panel_state` says what each shows and the sentences above and below them, and the verbs write it back. A field shows a value only when the source
+# says something different from before, so a person typing is never overwritten. The scrim stands at the sheet's `z.modal` and the card answers `Hovered`,
+# both by marks, because gooey's dialog is neither; the title field's length limit is a mark too.
+root:
+  widget: dialog
+  id: dialog
+  mark: [issue_compose_panel_scrim]
+  children:
+    - widget: sized_panel
+      id: card
+      mark: [issue_compose_panel_card]
+      props: {width: {Text: 48.0}}
+      children:
+        - {widget: heading, id: title, text: !Word title}
+        - {widget: label, id: connection, text: !Bind issue_compose_panel_state.connection}
+        - {widget: label, id: missing, text: !Bind issue_compose_panel_state.missing}
+        - {widget: label, id: attachment, text: !Bind issue_compose_panel_state.attachment}
+        - {widget: label, id: result, text: !Bind issue_compose_panel_state.result}
+        # The title and the repository, one line each.
+        - widget: text_input
+          id: issue_title
+          mark: [issue_compose_panel_title_field]
+          text: !Word title_label
+          value: issue_compose_panel_state.title
+          on_change: {verb: issue_compose_panel_title}
+        - widget: text_input
+          id: repository
+          text: !Word repository_label
+          props: {hint: issue_compose_panel.repository_hint}
+          value: issue_compose_panel_state.repository
+          on_change: {verb: issue_compose_panel_repository}
+        - widget: text_input
+          id: labels
+          text: !Word labels_label
+          props: {hint: issue_compose_panel.labels_hint}
+          value: issue_compose_panel_state.labels
+          on_change: {verb: issue_compose_panel_labels}
+        # The six sections, in the order they are filed: each is a text area whose heading is `issue_compose::HEADINGS`.
+        - widget: text_area
+          id: section_0
+          text: !Bind issue_compose_panel_state.sections[0].heading
+          props: {rows: 4}
+          value: issue_compose_panel_state.sections[0].text
+          on_change: {verb: issue_compose_panel_section, with: {n: 0}}
+        - widget: text_area
+          id: section_1
+          text: !Bind issue_compose_panel_state.sections[1].heading
+          props: {rows: 4}
+          value: issue_compose_panel_state.sections[1].text
+          on_change: {verb: issue_compose_panel_section, with: {n: 1}}
+        - widget: text_area
+          id: section_2
+          text: !Bind issue_compose_panel_state.sections[2].heading
+          props: {rows: 4}
+          value: issue_compose_panel_state.sections[2].text
+          on_change: {verb: issue_compose_panel_section, with: {n: 2}}
+        - widget: text_area
+          id: section_3
+          text: !Bind issue_compose_panel_state.sections[3].heading
+          props: {rows: 4}
+          value: issue_compose_panel_state.sections[3].text
+          on_change: {verb: issue_compose_panel_section, with: {n: 3}}
+        - widget: text_area
+          id: section_4
+          text: !Bind issue_compose_panel_state.sections[4].heading
+          props: {rows: 4}
+          value: issue_compose_panel_state.sections[4].text
+          on_change: {verb: issue_compose_panel_section, with: {n: 4}}
+        - widget: text_area
+          id: section_5
+          text: !Bind issue_compose_panel_state.sections[5].heading
+          props: {rows: 4}
+          value: issue_compose_panel_state.sections[5].text
+          on_change: {verb: issue_compose_panel_section, with: {n: 5}}
+        # The preview is editable, and the edit is the body: what a person approves here is what is filed, byte for byte.
+        - widget: text_area
+          id: preview
+          mark: [issue_compose_panel_preview]
+          text: !Word preview_label
+          props: {rows: 18}
+          value: issue_compose_panel_state.body
+          on_change: {verb: issue_compose_panel_preview}
+        - {widget: label, id: preview_note, text: !Bind issue_compose_panel_state.preview}
+        - widget: row
+          id: attach
+          class: chrome-gap-group
+          props: {gap: 0.0}
+          children:
+            - {widget: button, id: attach_log, text: !Word attach_log, on_press: {verb: issue_compose_panel_attach_log}}
+            - {widget: button, id: attach_nothing, text: !Word attach_nothing, on_press: {verb: issue_compose_panel_attach_nothing}}
+            - widget: text_input
+              id: picture
+              text: !Word picture_label
+              props: {hint: issue_compose_panel.picture_hint}
+              on_change: {verb: issue_compose_panel_picture}
+        - widget: row
+          id: actions
+          class: chrome-gap-group
+          props: {gap: 0.0}
+          children:
+            - {widget: button, id: save_draft, text: !Word save_draft, on_press: {verb: issue_compose_panel_save_draft}}
+            - {widget: button, id: file_issue, text: !Word file_issue, on_press: {verb: issue_compose_panel_file}}
+            - {widget: button, id: cancel, text: !Word cancel, on_press: {verb: issue_compose_panel_cancel}}

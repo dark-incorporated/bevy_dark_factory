@@ -1,0 +1,13 @@
+version: 1
+# The empty map's prompt (`empty_state.rs`): one sentence and one primary button, centred over the viewport. The mount is the cover the host
+# spawns, which takes the pointer through to the map; this is its one child. The stack takes no pointer by its mark (`empty_state_stack`), so
+# a click that misses the button reaches the map. The button's words are read as a control by `read_as_a_control`.
+root:
+  widget: column_with
+  id: stack
+  class: chrome-gap-group
+  props: {gap: 0.0, align: Center}
+  mark: [empty_state_stack]
+  children:
+    - {widget: label, id: sentence, text: !Word sentence}
+    - {widget: button, id: action, mark: [empty_state_action], text: !Word action, on_press: {verb: empty_state_open_library}}

@@ -1,0 +1,11 @@
+version: 1
+# The style inspector's overlay (`src/views/style_inspect.yaml`) and the status line a rule's copy writes (`src/style_inspect.rs`).
+words:
+  heading: "STYLE"
+  entity: "{entity}{name}  .{classes}  {width} x {height} px"
+  no_rules: "no rule matches these classes"
+  rule: "{selector}  {place}  specificity {specificity}  {sets}"
+  resolved: "= {resolved}"
+  under_the_words: "UNDER THE WORDS  rest the pointer on a node to read the art under its words (the node is hidden for a few frames)"
+  copied: "COPIED {place}"
+  not_copied: "NOT COPIED: {why}"

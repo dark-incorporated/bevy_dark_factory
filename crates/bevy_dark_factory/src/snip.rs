@@ -30,6 +30,7 @@ use bevy::prelude::*;
 use bevy::ui::Pressed;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::window::{PrimaryWindow, Window};
+use bevy_gooey::{ViewApp as _, ViewRoot};
 use dark_factory_snip::{CameraView, PlacedIn};
 
 use crate::chrome;
@@ -38,14 +39,20 @@ use crate::keys::{self, Action, Live, Phase};
 use crate::project::{OpenMap, Project};
 use crate::sequencer::CanRender;
 use crate::view::{MainCamera, Pointer, cursor_ground};
+use crate::view_host::ViewHostAppExt as _;
+use crate::view_widgets::snip::{SnipLabel, SnipRect};
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// The smallest drag that is a picture. Below this a release is a slip of the hand.
 const MIN_SIDE_PX: f32 = 8.0;
-/// How far above the drag rectangle's top edge its label rides, in logical px (negative is up).
-const SNIP_LABEL_RISE_PX: f32 = -22.0;
 
 /// The longest note the field keeps.
 const NOTE_CAP: usize = 200;
+
+/// The snip's words (`words/snip.yaml`): the cancel line, the drag's hint, and the note's label.
+const CANCELLED: Word = Word("snip.cancelled");
+const DRAG_LABEL: Word = Word("snip.drag_label");
+const NOTE_LABEL: Word = Word("snip.note_label(note)");
 
 /// A rectangle waiting for its note. `rect` is `[x0, y0, x1, y1]` in surface pixels, the editor's render target, which is physical.
 #[derive(Debug, Clone, PartialEq)]
@@ -115,6 +122,7 @@ pub fn snip_key(
     live: Res<Live>,
     mut snip: ResMut<SnipEdit>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
     // **The project, because the key dispatches an operation and the operation is logged**
     // (2026-11-03, #224). Without it the context had no root, `ops::dispatch` could not append its
     // line, `take_back` reported a refusal — and the status painted a red
@@ -152,9 +160,7 @@ pub fn snip_key(
     }
     if (snip.armed || snip.from.is_some()) && keyboard.just_pressed(KeyCode::Escape) {
         snip.disarm();
-        state
-            .status
-            .note("snip cancelled, nothing was saved".to_owned());
+        state.status.note(words.text(CANCELLED).to_owned());
     }
 }
 
@@ -215,6 +221,7 @@ pub fn snip_note_keys(
     mut events: MessageReader<KeyboardInput>,
     mut snip: ResMut<SnipEdit>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
 ) {
     if snip.pending.is_none() {
         // Drain before leaving, as `pin_reason_keys` does, so the key that opened the note is not
@@ -233,9 +240,7 @@ pub fn snip_note_keys(
             }
             Key::Escape => {
                 snip.pending = None;
-                state
-                    .status
-                    .note("snip cancelled, nothing was saved".to_owned());
+                state.status.note(words.text(CANCELLED).to_owned());
                 return;
             }
             Key::Backspace => {
@@ -439,68 +444,63 @@ pub fn snip_commit(
     );
 }
 
-/// The one overlay entity the drag and the note are drawn with. Despawned and respawned each
-/// frame, so it is gone before the frame a capture reads.
-#[derive(Component)]
+/// The one overlay the snip draws. The view `snip` (`views/snip.yaml`) stands on this root, and the mark's hook dresses it.
+#[derive(Component, Default)]
+#[component(on_add = crate::view_widgets::snip::dress_the_rect)]
 pub struct SnipOverlay;
 
-/// Draws the rectangle while it is dragged, and the note while it is typed. Runs after the systems
-/// that change the snip, so the frame a note is confirmed the overlay is already gone.
-pub fn snip_overlay(
-    mut commands: Commands,
-    snip: Res<SnipEdit>,
-    pointer: Res<Pointer>,
-    ui_scale: Res<UiScale>,
-    old: Query<Entity, With<SnipOverlay>>,
-) {
-    for entity in &old {
-        commands.entity(entity).despawn();
+/// The view the drag and the note are drawn with.
+const VIEW: &str = "snip";
+
+/// Marks the mount the snip's view stands in, so it is found and taken down.
+#[derive(Component)]
+pub struct SnipMount;
+
+/// The rectangle the overlay draws now, in window px, or nothing when no snip is shown.
+fn drawn_rect(snip: &SnipEdit, pointer: &Pointer) -> Option<[f32; 4]> {
+    match (&snip.pending, snip.from, pointer.0) {
+        (Some(p), _, _) => Some(p.rect),
+        (None, Some(from), Some(here)) => Some(rect_between(from, here)),
+        _ => None,
     }
-    let (rect, label) = match (&snip.pending, snip.from, pointer.0) {
-        (Some(p), _, _) => (
-            p.rect,
-            format!("note: {}|  (Enter saves, Escape cancels)", p.note),
-        ),
-        (None, Some(from), Some(here)) => (
-            rect_between(from, here),
-            "drag over the area to snip".to_owned(),
-        ),
-        _ => return,
+}
+
+/// The label the overlay says now: the note being typed over the box, or the hint while the drag runs.
+fn label_of(snip: &SnipEdit, words: &Words) -> String {
+    match &snip.pending {
+        Some(p) => words.format(NOTE_LABEL, &[("note", p.note.as_str())]),
+        None => words.text(DRAG_LABEL).to_owned(),
+    }
+}
+
+/// What the view reads: whether a snip is shown, its rectangle in logical px, and its label.
+fn snip_state(snip: Res<SnipEdit>, pointer: Res<Pointer>, ui_scale: Res<UiScale>, words: Res<Words>) -> serde_json::Value {
+    let Some(rect) = drawn_rect(&snip, &pointer) else {
+        return serde_json::json!({"shown": false, "label": "", "rect": {"left": 0.0, "top": 0.0, "width": 0.0, "height": 0.0}});
     };
-    commands
-        .spawn((
-            SnipOverlay,
-            // The drag rectangle is placed at the pointer over the whole window, so it is not a panel and has no layout to join: its corner, its size and a 3 px edge
-            // that is exactly 3 px (`BorderPx` is not snapped to device pixels the way a skin border is).
-            bevy_gooey::placed(UiRect {
-                left: Val::Px(chrome::overlay_px(rect[0], ui_scale.0)),
-                top: Val::Px(chrome::overlay_px(rect[1], ui_scale.0)),
-                ..UiRect::all(Val::Auto)
-            }),
-            bevy_gooey::Sizing {
-                width: Some(bevy_gooey::Extent::Px(chrome::overlay_px(rect[2] - rect[0], ui_scale.0))),
-                height: Some(bevy_gooey::Extent::Px(chrome::overlay_px(rect[3] - rect[1], ui_scale.0))),
-                ..default()
-            },
-            bevy_gooey::BorderPx(bevy_gooey::Sides::all(crate::style::metrics().layout.snip_edge_w)),
-            bevy_gooey::InkOverride { edge: Some(chrome::ink().accent), ..default() },
-            BorderColor::all(chrome::ink().accent),
-            BackgroundColor(chrome::ink().snip_wash),
-            // **Over the art, and counted against it** (NS-25, #727): the drag rectangle and its note ride the pointer
-            // over the map.
-            crate::chrome::Floats,
-        ))
-        .with_children(|p| {
-            p.spawn((
-                Text::new(label),
-                chrome::typed(chrome::text::LABEL),
-                TextColor(chrome::ink().text),
-                // One line, so a narrow drag cannot wrap the label down across the box's top edge.
-                TextLayout::default().with_no_wrap(),
-                // A label riding the drag rectangle's top edge, placed against the rectangle it names.
-                bevy_gooey::placed(UiRect { left: Val::Px(0.0), top: Val::Px(SNIP_LABEL_RISE_PX), ..UiRect::all(Val::Auto) }),
-            ));
-        });
+    let scale = ui_scale.0;
+    serde_json::json!({
+        "shown": true,
+        "label": label_of(&snip, &words),
+        "rect": {
+            "left": chrome::overlay_px(rect[0], scale),
+            "top": chrome::overlay_px(rect[1], scale),
+            "width": chrome::overlay_px(rect[2] - rect[0], scale),
+            "height": chrome::overlay_px(rect[3] - rect[1], scale),
+        },
+    })
+}
+
+/// **Mounts the snip's view while a snip is shown, and takes it down the frame none is**, so the rectangle is gone before the frame a
+/// capture reads. It runs after the systems that change the snip, so the frame a note is confirmed the overlay is already gone.
+pub fn snip_overlay(mut commands: Commands, snip: Res<SnipEdit>, pointer: Res<Pointer>, mounted: Query<Entity, With<SnipMount>>) {
+    if drawn_rect(&snip, &pointer).is_none() {
+        for entity in &mounted {
+            commands.entity(entity).try_despawn();
+        }
+    } else if mounted.is_empty() {
+        commands.spawn((ViewRoot { view: VIEW.to_owned() }, SnipMount, crate::project_page::dialog_mount()));
+    }
 }
 
 /// **While the snip is armed, no button sees the pointer.** Bevy fires a button's `Activate` on a click,
@@ -537,7 +537,15 @@ pub struct SnipPlugin;
 
 impl Plugin for SnipPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SnipEdit>()
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        crate::words::ensure(app);
+        app.require_words(&[CANCELLED, DRAG_LABEL, NOTE_LABEL])
+            .init_resource::<SnipEdit>()
+            .view_mark::<SnipOverlay>("snip_overlay")
+            .view_mark::<SnipLabel>("snip_label")
+            .view_data_mark::<SnipRect>("snip_rect")
+            .add_view_source("snip_state", snip_state)
             .add_systems(Update, snip_key.in_set(Phase::Act))
             .add_systems(Update, snip_pointer.in_set(Phase::Act).after(snip_key))
             .add_systems(Update, snip_note_keys.in_set(Phase::Text))
@@ -550,7 +558,8 @@ impl Plugin for SnipPlugin {
                 snip_overlay
                     .after(snip_pointer)
                     .after(snip_commit)
-                    .after(snip_note_keys),
+                    .after(snip_note_keys)
+                    .after(crate::view_host::sync_views),
             )
             .add_systems(Update, snip_gates_picking);
     }

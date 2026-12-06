@@ -1,0 +1,3 @@
+version: 1
+words:
+  game_says: "game: {message}"

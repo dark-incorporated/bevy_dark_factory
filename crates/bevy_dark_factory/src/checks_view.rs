@@ -37,7 +37,7 @@ use crate::project_index::ProjectIndex;
 enum Seen {
     /// No file: the editor's own checks alone.
     Missing,
-    Text(String),
+    Body(String),
     /// There, and cannot be read, or the project index cannot follow it; the reason.
     Unreadable(String),
 }
@@ -145,7 +145,7 @@ pub fn sync_checks_view(
         Ok(_) => {
             view.reads += 1;
             match std::fs::read_to_string(&path) {
-                Ok(text) => Seen::Text(text),
+                Ok(text) => Seen::Body(text),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Seen::Missing,
                 // A file that is there and cannot be read (not UTF-8, no permission) is not a file that is gone:
                 // it is refused, as `Checks::for_project` refused it by naming the path.
@@ -169,7 +169,7 @@ pub fn sync_checks_view(
     view.seen = Some(seen.clone());
     let file = path.strip_prefix(&project.project_dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
     let decided = match &seen {
-        Seen::Text(text) => read(&file, text),
+        Seen::Body(text) => read(&file, text),
         Seen::Unreadable(why) => Err((None, why.clone())),
         Seen::Missing => {
             // No file is the editor's own checks, which are valid; the edit that deleted a refused file

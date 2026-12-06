@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use crate::confirm::{Asked, Choice, Confirm};
 use crate::editor::EditorState;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **Where the person's stores live**, when the program has said. The binary names the user's data
 /// directory; a test names a scratch folder, so no test reads or writes the real `trusted.yaml`.
@@ -108,7 +109,8 @@ impl Plugin for TrustPlugin {
         // and running after the confirm plugin's key handling (which is before `Act`) means the answer
         // is there to take in the frame it was given. That the answering key is not also a verb is the
         // census's doing: an open question owns the keyboard (`editor::sense_context`).
-        app.add_systems(Update, (ask_the_person, take_the_answer).chain().after(crate::keys::Phase::Act));
+        crate::words::ensure(app);
+        app.require_words(REQUIRED_WORDS).add_systems(Update, (ask_the_person, take_the_answer).chain().after(crate::keys::Phase::Act));
     }
 }
 
@@ -131,8 +133,18 @@ fn ask_the_person(state: Option<ResMut<EditorState>>, mut confirm: ResMut<Confir
     state.trust.awaiting = Some(request);
 }
 
+/// The refusal of a command the person said no to: its kind's noun.
+const NOT_ALLOWED_COMMAND: Word = Word("trusted.not_allowed_command(noun)");
+/// The grant of the whole project's commands: the verb the person presses again.
+const ALLOWED_PROJECT_COMMANDS: Word = Word("trusted.allowed_project_commands(verb)");
+/// The grant of one command: the verb the person presses again.
+const ALLOWED_COMMAND: Word = Word("trusted.allowed_command(verb)");
+
+/// Every word Rust says here, for the plugin's `require_words`.
+const REQUIRED_WORDS: &[Word] = &[NOT_ALLOWED_COMMAND, ALLOWED_PROJECT_COMMANDS, ALLOWED_COMMAND];
+
 /// Writes the person's answer down and says what happened.
-fn take_the_answer(state: Option<ResMut<EditorState>>, mut confirm: ResMut<Confirm>) {
+fn take_the_answer(state: Option<ResMut<EditorState>>, mut confirm: ResMut<Confirm>, words: Res<Words>) {
     let Some(mut state) = state else { return };
     let Some(choice) = confirm.answer_choice(Asked::TrustCommand) else { return };
     let Some(request) = state.trust.awaiting.take() else { return };
@@ -140,14 +152,19 @@ fn take_the_answer(state: Option<ResMut<EditorState>>, mut confirm: ResMut<Confi
         Choice::Yes => Scope::Command,
         Choice::Alt => Scope::Project,
         Choice::No => {
-            state.status.note(format!("Not allowed, so the {} was not started.", request.spec.kind.noun()));
+            state.status.note(words.format(NOT_ALLOWED_COMMAND, &[("noun", request.spec.kind.noun())]));
             return;
         }
     };
     match grant(state.trust.file.as_deref(), &request, scope) {
         Ok(()) => {
-            let what = if scope == Scope::Project { "this project's commands" } else { "that command" };
-            state.status.note(format!("Allowed {what}. Press {} again to start it.", request.spec.kind.verb()));
+            let verb = request.spec.kind.verb();
+            let said = if scope == Scope::Project {
+                words.format(ALLOWED_PROJECT_COMMANDS, &[("verb", verb)])
+            } else {
+                words.format(ALLOWED_COMMAND, &[("verb", verb)])
+            };
+            state.status.note(said);
         }
         Err(e) => state.status.problem(e),
     }

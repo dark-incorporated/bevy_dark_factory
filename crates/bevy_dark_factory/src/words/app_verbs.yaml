@@ -1,0 +1,5 @@
+version: 1
+# The status-line notes the application's verbs write (`src/app_verbs.rs`).
+words:
+  saved: "saved"
+  staying: "staying on this map"

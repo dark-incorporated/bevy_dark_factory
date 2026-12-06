@@ -8,6 +8,7 @@
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
+use bevy_gooey::ViewRoot;
 use bevy_lights::{FlickerPlugin, LightPool, LightPoolPlugin, PoolBudget, PoolCandidate};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -17,6 +18,7 @@ use crate::fixture::Fixture;
 use crate::ops::{Ctx, Operation, Outcome, Refusal, Shown, Undo};
 use crate::project::{OpenMap, Project};
 use crate::view::Rig;
+use crate::words::Word;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -130,8 +132,23 @@ impl Operation for LightPoolBudget {
 }
 
 /// The LIGHTS section's one button: the pool's budget from where the camera looks.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct PoolHere;
+
+/// The view the LIGHTS section's pool button is drawn from, `src/views/ops_pool_section.yaml`.
+pub const VIEW: &str = "ops_pool_section";
+
+/// The pool button's word, `ops_pool.pool_here`, in `src/words/ops_pool.yaml`.
+const POOL_HERE: Word = Word("ops_pool.pool_here");
+
+/// Register the button's mark (`pool_here`, on `PoolHere`) and its word. Called from `view_widgets::register` under this module's feature.
+pub fn register(app: &mut App) {
+    use crate::view_host::ViewHostAppExt as _;
+    use crate::words::WordsAppExt as _;
+    crate::words::ensure(app);
+    app.view_mark::<PoolHere>("pool_here");
+    app.require_words(&[POOL_HERE]);
+}
 
 /// **The LIGHTS section's controls**, under the heading the World panel draws for every build.
 ///
@@ -139,7 +156,7 @@ pub struct PoolHere;
 /// left a test counting one reading two (`a_maps_lights_are_listed_without_bevy_lights`, #395). The heading is the panel's,
 /// because the fixtures list under it is drawn in every build; a section that drew a second one would drift from it.
 pub fn spawn_buttons(s: &mut ChildSpawnerCommands) {
-    s.spawn((bevy_gooey::button("Pool here"), PoolHere));
+    s.spawn(ViewRoot { view: VIEW.to_owned() });
 }
 
 /// **The button** dispatches `light_pool` with the camera's ground point, in map space, as the focus, and

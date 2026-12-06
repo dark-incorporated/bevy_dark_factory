@@ -1,0 +1,6 @@
+version: 1
+words:
+  # The status line's word when a person stops the build.
+  stopped: "the build was stopped"
+  # The Build button's label.
+  button: "Build"

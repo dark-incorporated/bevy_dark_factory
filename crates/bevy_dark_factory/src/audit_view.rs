@@ -37,11 +37,16 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{Image, ImageSampler};
 use bevy::input::ButtonInput;
 use bevy::prelude::*;
-use bevy_gooey::{Activate, button, label, observe};
+use bevy::ecs::system::EntityCommands;
+use bevy_gooey::view::NoProps;
+use bevy_gooey::{ViewApp as _, ViewCall, ViewRegistry, ViewRoot, ViewSet};
+use serde_json::{Value, json};
 
 use crate::project_index::{FileStamp, OutsideFiles};
 use crate::turn_ledger::TurnLedger;
 use crate::turn_store::{ImageRef, LEDGER_FILE, Read, Store};
+use crate::words::{Word, Words, WordsAppExt as _};
+use crate::view_host::ViewHostAppExt as _;
 
 /// **The week's target**, shown with the count and never enforced (#466).
 pub const WEEKLY_TARGET: usize = 20;
@@ -180,33 +185,59 @@ pub struct Audit {
     direct_done: bool,
     /// Why the ledger could not be read, or the index could not answer, as last said, so one failure is one line and not one a frame.
     refused: Option<String>,
-    /// What the row on screen shows, so it is rebuilt only when this moves.
-    shown: Option<(String, String, usize, usize)>,
     /// **The report's line** (DL-08, #467), from the same read: what the ledger holds, in the words `report.md` uses.
     pub line: String,
-    /// The line the row on screen shows, so the row is rebuilt only when it changes.
-    shown_line: Option<String>,
 }
 
-/// **The row's container**, spawned empty by the AGENT block; its one child is this module's.
+/// **The block's container**, spawned empty by the AGENT block; its one child is this module's view.
 #[derive(Component)]
 pub struct AuditRows;
 
-/// The question's row.
+/// **The view's mount**, under the container while the container is there: the view's one root.
 #[derive(Component)]
+struct AuditMount;
+
+/// The question's column (mark `audit_row` in `views/audit_view.yaml`).
+#[derive(Component, Default)]
 pub struct AuditRow;
 
-/// **The report's line** (DL-08, #467): a row of its own above the question's, so the question's row is still one row, and its words are written into
-/// the text already on screen rather than rebuilding the row (a rebuild re-reads and decodes the question's two pictures).
-#[derive(Component)]
+/// **The report's line** (DL-08, #467): a column of its own above the question's, so its words are written into the view rather than rebuilt (a
+/// rebuild re-reads and decodes the question's two pictures).
+#[derive(Component, Default)]
 pub struct ReportLine;
 
-/// **The report line's text**, which `follow_the_report_line` writes into when the words change.
-#[derive(Component)]
-pub struct ReportText;
+/// **What the view shows**: the question on screen, read when the ledger moves, with its pictures decoded (the `audit_view_state` source).
+#[derive(Resource, Default)]
+pub struct AuditShown {
+    /// The question the store was read for, or `None` while the container is not there.
+    key: Option<(String, String, usize, usize)>,
+    /// The question on screen, when its ledger folder could be read.
+    shown: Option<Shown>,
+}
 
-/// **An answer's button**: which answer it gives.
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+/// **The question on screen**, as the view reads it.
+struct Shown {
+    header: String,
+    why: String,
+    text: String,
+    before: Option<Handle<Image>>,
+    after: Option<Handle<Image>>,
+}
+
+/// Which picture a host widget draws.
+#[derive(Clone, Copy)]
+enum Side {
+    Before,
+    After,
+}
+
+/// **A picture's box**, found by `fill_the_pictures` to set its image.
+#[derive(Component)]
+struct AuditPicture(Side);
+
+/// **An answer's button**: which answer it gives. The view names it by its word, in its `audit_button` mark.
+#[derive(Component, serde::Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
 pub enum AuditButton {
     Yes,
     No,
@@ -355,89 +386,147 @@ fn picture(images: &mut Assets<Image>, folder: &Path, image: &ImageRef) -> Optio
     Some(images.add(picture))
 }
 
-/// **Build the row, or take it away**, as the questions come and go.
+/// **Words the view reads**, in `words/audit_view.yaml`: the question's header, why it was asked, the pictures' names, the answers and the report's label.
+const VIEW: &str = "audit_view";
+const HEADER: Word = Word("audit_view.header(done,target,waiting)");
+const WHY_SPLIT: Word = Word("audit_view.why_split");
+const WHY_RANDOM: Word = Word("audit_view.why_random");
+const BEFORE: Word = Word("audit_view.before");
+const AFTER: Word = Word("audit_view.after");
+const NO_PICTURE: Word = Word("audit_view.no_picture(side)");
+const LABELS: Word = Word("audit_view.labels");
+const YES: Word = Word("audit_view.yes");
+const NO: Word = Word("audit_view.no");
+const SKIP: Word = Word("audit_view.skip");
+const REQUIRED_WORDS: &[Word] = &[HEADER, WHY_SPLIT, WHY_RANDOM, BEFORE, AFTER, NO_PICTURE, LABELS, YES, NO, SKIP];
+
+/// **The question on screen follows the ledger**, read again when the question, its place in the queue or the week's count moves. The pictures are
+/// decoded only while the container is there, as the row was built only then: a decode is 128 ms a frame measured on this Mac.
 fn follow_the_audit(
-    mut commands: Commands,
     ledger: Option<Res<TurnLedger>>,
     mut images: ResMut<Assets<Image>>,
-    mut audit: ResMut<Audit>,
-    containers: Query<Entity, With<AuditRows>>,
-    rows: Query<Entity, With<AuditRow>>,
+    audit: Res<Audit>,
+    mut store: ResMut<AuditShown>,
+    words: Res<Words>,
+    containers: Query<(), With<AuditRows>>,
 ) {
     let now = audit.offers.first().map(|o| (o.turn.clone(), o.question.clone(), audit.offers.len(), audit.this_week));
-    if audit.shown == now && (now.is_some() != rows.is_empty()) {
+    let wanted = if containers.is_empty() { None } else { now };
+    if store.key == wanted {
         return;
     }
-    for row in &rows {
-        commands.entity(row).try_despawn();
+    store.key = wanted.clone();
+    store.shown = None;
+    if wanted.is_none() {
+        return;
     }
-    audit.shown = now;
-    let (Some(offer), Some(folder), Ok(container)) = (audit.offers.first().cloned(), ledger.as_deref().and_then(TurnLedger::folder), containers.single()) else {
+    let (Some(offer), Some(folder)) = (audit.offers.first().cloned(), ledger.as_deref().and_then(TurnLedger::folder)) else {
         return;
     };
     let before = offer.before.as_ref().and_then(|image| picture(&mut images, folder, image));
     let after = offer.after.as_ref().and_then(|image| picture(&mut images, folder, image));
-    let header = format!("AUDIT: {} of {} this week, {} waiting", audit.this_week, WEEKLY_TARGET, audit.offers.len());
+    let (done, target, waiting) = (audit.this_week.to_string(), WEEKLY_TARGET.to_string(), audit.offers.len().to_string());
+    let header = words.format(HEADER, &[("done", done.as_str()), ("target", target.as_str()), ("waiting", waiting.as_str())]);
     let why = match offer.why {
-        Why::Split => "asked because the assessor was unsure",
-        Why::Random => "asked at random",
+        Why::Split => WHY_SPLIT,
+        Why::Random => WHY_RANDOM,
     };
-    commands.entity(container).with_children(|list| {
-        list.spawn((AuditRow, Name::new("audit"), (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class())))
-            .with_children(|row| {
-                row.spawn(label(header));
-                row.spawn(label(why));
-                for (name, handle) in [("before", before), ("after", after)] {
-                    match handle {
-                        Some(handle) => {
-                            row.spawn(label(name));
-                            row.spawn(bevy_gooey::image_box(handle, PICTURE));
-                        }
-                        None => {
-                            row.spawn(label(format!("{name}: no picture")));
-                        }
-                    }
-                }
-                row.spawn(label(offer.text.clone()));
-                row.spawn((bevy_gooey::row_with(0.0, bevy_gooey::RowLayout::default()), crate::chrome::Gap::Tight.class())).with_children(|buttons| {
-                    for (kind, words) in [(AuditButton::Yes, "Yes (Y)"), (AuditButton::No, "No (N)"), (AuditButton::Skip, "Skip (S)")] {
-                        buttons.spawn((button(words), kind, observe(move |_: On<Activate>, mut answers: ResMut<Answers>| answers.0.push(kind))));
-                    }
-                });
-            });
-    });
+    store.shown = Some(Shown { header, why: words.text(why).to_owned(), text: offer.text.clone(), before, after });
 }
 
-/// **The report's line follows the ledger's counts**: spawned where there is none, its words written into the text already on screen, and taken away
-/// where the line is empty. **No rebuild**: a row rebuilt on every append would re-read and decode the question's pictures, which is 128 ms a frame
-/// measured on this Mac, over the frame budget the editor keeps.
-fn follow_the_report_line(mut commands: Commands, mut audit: ResMut<Audit>, containers: Query<Entity, With<AuditRows>>, rows: Query<Entity, With<ReportLine>>, mut texts: Query<&mut Text, With<ReportText>>) {
-    // **The words being the same is not enough.** `Audit` is a session resource (`line`/`shown_line` survive a workspace that goes and comes back)
-    // while the row is an entity the block's despawn sweeps, so returning on the words alone leaves the line missing for good: the guard is the words
-    // **and** whether a row is on screen, exactly as `follow_the_audit`'s is.
-    if audit.shown_line.as_deref() == Some(audit.line.as_str()) && (audit.line.is_empty() == rows.is_empty()) {
+/// **The view is mounted under the container while the container is there**, and only then: the view's one root, the container's one child.
+fn mount_the_audit(mut commands: Commands, containers: Query<Entity, With<AuditRows>>, mounts: Query<(), With<AuditMount>>) {
+    if !mounts.is_empty() {
         return;
     }
-    audit.shown_line = Some(audit.line.clone());
-    if audit.line.is_empty() {
-        for row in &rows {
-            commands.entity(row).try_despawn();
+    let Ok(container) = containers.single() else {
+        return;
+    };
+    commands.spawn((
+        ViewRoot { view: VIEW.to_owned() },
+        AuditMount,
+        crate::view_widgets::mount_node(),
+        ChildOf(container),
+    ));
+}
+
+/// **A picture takes its image** once the question has one, set once per question and not again.
+fn fill_the_pictures(store: Res<AuditShown>, mut pictures: Query<(&AuditPicture, &mut ImageNode)>) {
+    let Some(shown) = store.shown.as_ref() else {
+        return;
+    };
+    for (slot, mut node) in &mut pictures {
+        let handle = match slot.0 {
+            Side::Before => shown.before.as_ref(),
+            Side::After => shown.after.as_ref(),
+        };
+        let Some(handle) = handle else {
+            continue;
+        };
+        if node.image.id() != handle.id() {
+            node.image = handle.clone();
         }
-        return;
     }
-    if let Some(mut text) = texts.iter_mut().next() {
-        text.0 = audit.line.clone();
-        return;
+}
+
+/// **The view's state**: the question on screen, the report's line, and the three answers with their words.
+fn audit_view_state(audit: Res<Audit>, store: Res<AuditShown>, words: Res<Words>) -> Value {
+    let answers: Vec<Value> = [(AuditButton::Yes, YES), (AuditButton::No, NO), (AuditButton::Skip, SKIP)]
+        .into_iter()
+        .map(|(kind, word)| json!({"answer": kind.word(), "label": words.text(word)}))
+        .collect();
+    let now = store.shown.as_ref();
+    let before = now.and_then(|s| s.before.as_ref());
+    let after = now.and_then(|s| s.after.as_ref());
+    json!({
+        "shown": now.is_some(),
+        "header": now.map_or("", |s| s.header.as_str()),
+        "why": now.map_or("", |s| s.why.as_str()),
+        "text": now.map_or("", |s| s.text.as_str()),
+        "has_before": before.is_some(),
+        "has_after": after.is_some(),
+        "before_label": side_label(&words, BEFORE, before),
+        "after_label": side_label(&words, AFTER, after),
+        "has_line": !audit.line.is_empty(),
+        "line": audit.line.as_str(),
+        "answers": answers,
+    })
+}
+
+/// The side's name, with "no picture" beside it when the question has none.
+fn side_label(words: &Words, side: Word, picture: Option<&Handle<Image>>) -> String {
+    match picture {
+        Some(_) => words.text(side).to_owned(),
+        None => words.format(NO_PICTURE, &[("side", words.text(side))]),
     }
-    let Ok(container) = containers.single() else { return };
-    let line = audit.line.clone();
-    commands.entity(container).with_children(|list| {
-        list.spawn((ReportLine, Name::new("label report line"), (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), crate::chrome::Gap::Tight.class())))
-            .with_children(|row| {
-                row.spawn(label("LABELS"));
-                row.spawn((label(line), ReportText));
-            });
-    });
+}
+
+/// **An answer's press**: the pressed button's answer, on the same path the keys take.
+fn audit_view_answer(call: In<ViewCall>, buttons: Query<&AuditButton>, mut answers: ResMut<Answers>) -> Result<(), String> {
+    let kind = buttons.get(call.node).map_err(|_| "audit_view_answer: the pressed node is not an answer".to_owned())?;
+    answers.0.push(*kind);
+    Ok(())
+}
+
+/// **The view's marks, data mark, source, verb and words**, registered once by `AuditPlugin`.
+fn register_the_view(app: &mut App) {
+    app.view_mark::<AuditRow>("audit_row");
+    app.view_mark::<ReportLine>("audit_report_line");
+    app.view_data_mark::<AuditButton>("audit_button");
+    app.add_view_source("audit_view_state", audit_view_state);
+    app.add_view_verb("audit_view_answer", audit_view_answer);
+    app.require_words(REQUIRED_WORDS);
+}
+
+/// The host widgets of the view's two pictures, registered by `view_widgets::register`.
+pub fn register(r: &mut ViewRegistry) {
+    r.widget("audit_before_picture", |e, _: &NoProps, _| put_the_picture_on(e, Side::Before));
+    r.widget("audit_after_picture", |e, _: &NoProps, _| put_the_picture_on(e, Side::After));
+}
+
+/// **A picture's box**: blank until `fill_the_pictures` sets its image.
+fn put_the_picture_on(e: &mut EntityCommands, side: Side) {
+    e.insert((bevy_gooey::image_box(Handle::default(), PICTURE), AuditPicture(side)));
 }
 
 /// **`Y`, `N` and `S` answer the question on screen** under the conditions in the module's words.
@@ -499,12 +588,17 @@ pub struct AuditPlugin;
 impl Plugin for AuditPlugin {
     fn build(&self, app: &mut App) {
         crate::project_index::ensure_outside(app);
-        app.init_resource::<Audit>().init_resource::<Answers>().add_systems(
+        app.init_resource::<Audit>().init_resource::<Answers>().init_resource::<AuditShown>();
+        register_the_view(app);
+        app.add_systems(
             Update,
             (
                 answer_on_the_keys.after(crate::confirm::ConfirmKeys).before(crate::keys::Phase::Sense),
-                (write_the_answers, look_at_the_ledger, follow_the_audit, follow_the_report_line).chain(),
+                (write_the_answers, look_at_the_ledger).chain(),
             ),
         );
+        app.add_systems(Update, follow_the_audit.after(look_at_the_ledger).before(ViewSet::Bind));
+        app.add_systems(Update, mount_the_audit.after(crate::view_host::sync_views).before(ViewSet::Bind));
+        app.add_systems(Update, fill_the_pictures.after(ViewSet::Bind));
     }
 }

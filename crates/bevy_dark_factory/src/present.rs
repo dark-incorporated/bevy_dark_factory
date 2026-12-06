@@ -28,6 +28,7 @@
 use bevy::prelude::*;
 
 use crate::confirm::Asked;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **What the person is being asked about**, for `blueprint/state` and for `answer_presentation`.
 #[derive(Resource, Default)]
@@ -265,12 +266,19 @@ pub fn replacements(log: &[crate::ops::Entry], operation_ids: &[String]) -> Vec<
     lines
 }
 
+/// The note after the person undoes the agent's change: how many changes it undid.
+const UNDID_AGENT: Word = Word("present.undid_agent(count)");
+
+/// Every word Rust says here, for the plugin's `require_words`.
+const REQUIRED_WORDS: &[Word] = &[UNDID_AGENT];
+
 /// **The editor's half of the presentation.** One plugin, one system: the answer.
 pub struct PresentPlugin;
 
 impl Plugin for PresentPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Presenting>()
+        crate::words::ensure(app);
+        app.require_words(REQUIRED_WORDS).init_resource::<Presenting>()
             .init_resource::<PresentationReply>()
             .init_resource::<HeldHandBack>()
             .init_resource::<HandBacks>()
@@ -952,6 +960,7 @@ pub struct ClientName {
 /// nothing.
 #[allow(clippy::too_many_arguments)] // a Bevy system's parameters are its queries and resources, one each
 fn answer_presentation(
+    words: Res<Words>,
     mut confirm: ResMut<crate::confirm::Confirm>,
     mut reply: ResMut<PresentationReply>,
     mut presenting: ResMut<Presenting>,
@@ -1049,7 +1058,8 @@ fn answer_presentation(
     if of_the_person {
         tell_the_ledger(ledger.as_deref_mut(), Some(&**project), &presented.id, crate::turn_ledger::Verdict::Undone);
     }
-    state.status.note(format!("undid the agent's {undone} change(s)"));
+    let count = undone.to_string();
+    state.status.note(words.format(UNDID_AGENT, &[("count", count.as_str())]));
 }
 
 /// **Tell the turn ledger what the person answered** (DL-02, #461). Only this system calls it, and **only when

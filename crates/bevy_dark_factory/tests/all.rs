@@ -986,6 +986,7 @@ mod the_anim_view_reloads_live;
 mod the_chrome_is_built_from_views;
 mod the_compiled_table_is_the_checkout;
 mod the_design_areas_view_reloads_live;
+mod the_dialogs_view_reloads_live;
 mod the_editor_dev_feature_is_named_on_one_line;
 mod the_editor_dev_tools_exist_only_in_development_mode;
 mod the_files_view_reloads_live;

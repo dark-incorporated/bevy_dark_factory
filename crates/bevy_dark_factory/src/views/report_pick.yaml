@@ -1,0 +1,38 @@
+version: 1
+# The pick overlay of the feedback report (#491's picture, moved out of per-frame spawns): one root over the editor, that stands while the person points.
+# The frozen frame is the root's first child, then every box the source lists: taken picks, the live outline, the drag, and the arms that mark a scene pick.
+# Each box is placed by the paint system in `report.rs`, because its place is a pixel of the frozen frame and the source gives it in pixels.
+# The hint line is at the foot, and only one of its three lines stands at a time. The words are the report's own (`src/words/report.yaml`).
+# **Every node is `report_part`**: the pick looks past the report's own layer to the node under the pointer (`report::stack_under`), so a node of it without the mark
+# would answer every click.
+root:
+  widget: cover
+  id: overlay
+  mark: [report_part]
+  children:
+    - widget: cover
+      id: frozen
+      when: report_pick_state.has_frozen
+      mark: [report_part, report_frozen]
+    - widget: cover
+      id: boxes
+      mark: [report_part]
+      for: report_pick_state.items
+      key: item.key
+      children:
+        - widget: placed
+          id: box
+          mark: [report_part]
+          mark_bind: {report_pick_box: item.box}
+    - widget: placed
+      id: hint
+      mark: [report_part, report_pick_hint]
+      children:
+        - widget: row_with
+          id: line
+          mark: [report_part]
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_typed, id: pick, when: report_pick_state.hint_pick, mark: [report_part], props: {role: label, ink: text, wrap: no_wrap}, text: !Word report.pick_hint}
+            - {widget: chrome_typed, id: multi, when: report_pick_state.hint_multi, mark: [report_part], props: {role: label, ink: text, wrap: no_wrap}, text: !Word report.multi_hint}
+            - {widget: chrome_typed, id: note, when: report_pick_state.hint_note, mark: [report_part], props: {role: label, ink: text, wrap: no_wrap}, text: !Word report.note_hint}
