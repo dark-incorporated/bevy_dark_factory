@@ -90,10 +90,8 @@ fn misplaced(names: &[String]) -> Option<String> {
 fn first_misplaced(app: &mut App) -> Option<String> {
     for _ in 0..FRAMES_READ {
         app.update();
-        if let Some(names) = row(app) {
-            if let Some(why) = misplaced(&names) {
-                return Some(why);
-            }
+        if let Some(why) = row(app).and_then(|names| misplaced(&names)) {
+            return Some(why);
         }
     }
     None
