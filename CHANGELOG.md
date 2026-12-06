@@ -2,6 +2,10 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-12-06
+
+- **hc36-dialogs-pixels** `0ea30155ce` The "?" beside a panel heading, the decision-model light in the status band and the Game workspace's Build button are back at their own size and place after their move to views, and three measured numbers hold them *No clip: visible, not yet recorded: fleet worker*
+
 ## 2026-12-05
 
 - **hc36-dialogs-views** `9bb6eee2a0` The editor's dialogs, reports and overlays are drawn from views: the About, question and issue-composer dialogs, the report's pick overlay and note box, the snip rectangle, the tour pointer, the style inspector, the AGENT question, the empty-state prompt, the Build, Pool and Show/hide buttons, the decision-model chip and the help buttons are src/views/*.yaml with their words, and every status note of 35 modules is a word, so a saved word or class redraws them while what a person typed, held and scrolled stays *No clip: visible, not yet recorded: fleet worker*
