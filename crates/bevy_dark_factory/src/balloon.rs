@@ -5,11 +5,16 @@
 //! conversation (`family["bevy_speech_bubbles"]` is its name), so an author sees the words where the
 //! speaker stands. A measurement kept for drawing: nothing is saved, and an empty preview draws nothing.
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
+use bevy_gooey::{ViewApp as _, ViewRoot, ViewSet};
 use blueprint_model::map::Map;
 
 use crate::editor::Placement;
 use crate::project::OpenMap;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// Balloon width, logical pixels.
 const WIDTH: f32 = 220.0;
@@ -39,10 +44,17 @@ impl BalloonPreview {
             .unwrap_or_default();
         BalloonPreview { speaker: map.and_then(|m| speaker_of(m, conversation)).map(str::to_owned), lines }
     }
+}
 
-    /// The words of the balloon: one `speaker: text` row per line.
+impl BalloonPreview {
+    /// The words of the balloon: one row per line, drawn through `words`.
+    pub fn text_in(&self, words: &Words) -> String {
+        self.lines.iter().map(|(who, said)| words.format(LINE, &[("speaker", who), ("text", said)])).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The words of the balloon as the compiled words file says them: what a caller with no world reads.
     pub fn text(&self) -> String {
-        self.lines.iter().map(|(who, text)| format!("{who}: {text}")).collect::<Vec<_>>().join("\n")
+        self.text_in(crate::anim_view::compiled_words())
     }
 }
 
@@ -59,22 +71,40 @@ pub fn speaker_of<'a>(map: &'a Map, conversation: &str) -> Option<&'a str> {
         .map(|p| p.id.as_str())
 }
 
-/// The one balloon node.
-#[derive(Component, Clone, Copy)]
+/// **The one balloon's box**, the root node of `src/views/balloon.yaml`: a `placed` node the view spawns while there are lines to say and
+/// takes down when there are none. It stands over the art, so it carries [`crate::chrome::Floats`] (NS-25, #727) and the sheet's `z.balloon`
+/// layer, said once here and not on every call that draws one.
+#[derive(Component, Clone, Copy, Default)]
+#[require(crate::chrome::Floats)]
+#[component(on_add = stand_in_the_balloon_layer)]
 pub struct Balloon;
 
-/// **Draw the balloon** above its speaker, following the camera. Spawned when there are lines to say
-/// and taken down when there are none.
-pub fn show_balloon(
-    mut commands: Commands,
+fn stand_in_the_balloon_layer(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(GlobalZIndex(crate::style::metrics().z.balloon));
+}
+
+/// The view's id: `src/views/balloon.yaml`.
+pub const VIEW: &str = "balloon";
+
+/// `{speaker}: {text}`, one row of the balloon.
+const LINE: Word = Word("balloon.line(speaker,text)");
+
+/// **Where the balloon stands and what it says this frame**, or `None` when it is owed nothing.
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct BalloonShown(pub Option<(Vec2, String)>);
+
+/// **Decide where the balloon is, and whether**: above its speaker, following the camera. The balloon is owed when there are lines to say and a
+/// place to say them; its `left` and `bottom` are what `place_the_balloon` writes into the node the view draws.
+fn track_the_balloon(
     preview: Res<BalloonPreview>,
     open: Option<Res<OpenMap>>,
     ui_scale: Res<UiScale>,
+    words: Res<Words>,
     camera: Option<Single<(&Camera, &GlobalTransform), With<crate::view::MainCamera>>>,
     placed: Query<(&Placement, &GlobalTransform)>,
-    mut balloons: Query<(Entity, &mut bevy_gooey::PlacedAt, &mut Text), With<Balloon>>,
+    mut shown: ResMut<BalloonShown>,
 ) {
-    let text = preview.text();
+    let text = preview.text_in(&words);
     let anchor = camera.as_ref().zip(open.as_ref()).and_then(|(camera, open)| {
         let (cam, cam_tf) = **camera;
         let vp = cam.logical_viewport_size().filter(|s| s.x > 0.0 && s.y > 0.0)?;
@@ -86,39 +116,92 @@ pub fn show_balloon(
         let p = cam.world_to_viewport(cam_tf, base + Vec3::Y * LIFT).ok()?;
         Some((p / ui_scale.0, vp / ui_scale.0))
     });
-    let (Some((at, vp)), false) = (anchor, text.is_empty()) else {
-        for (e, ..) in &balloons {
-            commands.entity(e).despawn();
+    let want = match (anchor, text.is_empty()) {
+        (Some((at, vp)), false) => {
+            let left = (at.x - WIDTH * 0.5).clamp(0.0, (vp.x - WIDTH).max(0.0));
+            let bottom = (vp.y - at.y).max(0.0);
+            Some((Vec2::new(left, bottom), text))
         }
-        return;
+        _ => None,
     };
-    let left = (at.x - WIDTH * 0.5).clamp(0.0, (vp.x - WIDTH).max(0.0));
-    let bottom = (vp.y - at.y).max(0.0);
-    if let Ok((_, mut at, mut shown)) = balloons.single_mut() {
-        if at.0.left != Val::Px(left) || at.0.bottom != Val::Px(bottom) {
-            at.0.left = Val::Px(left);
-            at.0.bottom = Val::Px(bottom);
+    if shown.0 != want {
+        shown.0 = want;
+    }
+}
+
+/// **Write the balloon's place into the node the view drew**, the frame it is drawn and whenever the camera moves it. A balloon is anchored
+/// to a piece projected through the camera, not a panel: it is `placed` at its left and bottom edges.
+fn place_the_balloon(shown: Res<BalloonShown>, mut balloons: Query<&mut bevy_gooey::PlacedAt, With<Balloon>>) {
+    let Some((at, _)) = shown.0.as_ref() else { return };
+    for mut spot in &mut balloons {
+        if spot.0.left != Val::Px(at.x) || spot.0.bottom != Val::Px(at.y) {
+            spot.0.left = Val::Px(at.x);
+            spot.0.bottom = Val::Px(at.y);
         }
-        if shown.0 != text {
-            shown.0 = text;
-        }
+    }
+}
+
+/// What the balloon's view reads: whether it is owed, and its words.
+fn balloon_state(shown: Res<BalloonShown>) -> serde_json::Value {
+    match shown.0.as_ref() {
+        Some((_, text)) => serde_json::json!({ "shown": true, "text": text }),
+        None => serde_json::json!({ "shown": false, "text": "" }),
+    }
+}
+
+/// Asks for the balloon's mount once the editor is entered; [`mount_the_balloon`] spawns it after the views are read.
+#[derive(Resource)]
+struct MountBalloon;
+
+fn ask_for_the_balloon(mut commands: Commands) {
+    commands.insert_resource(MountBalloon);
+}
+
+/// **Mount the balloon's view**, the frame after the editor is entered (gooey builds a `ViewRoot` the frame it is spawned, and a stepped editor
+/// enters before any view is read). The mount covers the window and answers no pointer, and the balloon inside it is the view's own root, `placed` at its left and bottom.
+fn mount_the_balloon(mut commands: Commands, pending: Option<Res<MountBalloon>>) {
+    if pending.is_none() {
         return;
     }
     commands.spawn((
-        Balloon,
-        Text::new(text),
-        TextColor(crate::chrome::ink().text),
-        crate::chrome::typed(crate::chrome::text::LABEL),
-        BackgroundColor(crate::chrome::ink().overlay_bg),
-        // A balloon is anchored to a piece projected through the camera, not a panel: placed at its left and bottom edges, `WIDTH` wide, a row step of room inside.
-        bevy_gooey::placed(UiRect { left: Val::Px(left), bottom: Val::Px(bottom), ..UiRect::all(Val::Auto) }),
-        bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(WIDTH)), ..default() },
-        bevy_gooey::Spacing { padding: bevy_gooey::Sides::all(crate::chrome::STEP_ROW), ..default() },
-        GlobalZIndex(crate::style::metrics().z.balloon),
-        // **Over the art, and counted against it** (NS-25, #727): a balloon is anchored to a projected piece, so it is
-        // drawn over the map.
-        crate::chrome::Floats,
+        ViewRoot { view: VIEW.to_owned() },
+        crate::view_widgets::overlays::mount_from_bottom(),
+        Name::new("balloon"),
+        DespawnOnExit(crate::screen::Screen::Editor),
     ));
+    commands.remove_resource::<MountBalloon>();
+}
+
+/// **The speech balloon of a dialogue preview**: its words, its view and the systems that keep it over its speaker.
+pub struct BalloonPlugin;
+
+impl Plugin for BalloonPlugin {
+    fn build(&self, app: &mut App) {
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(&[LINE]);
+        app.init_resource::<BalloonPreview>().init_resource::<BalloonShown>().view_mark::<Balloon>("balloon_root");
+        app.add_view_source("balloon_state", balloon_state);
+        app.add_systems(OnEnter(crate::screen::Screen::Editor), ask_for_the_balloon).add_systems(
+            Update,
+            (
+                mount_the_balloon.after(crate::view_host::sync_views).before(ViewSet::Bind),
+                // **Where the balloon stands is decided before the view reads it**, and written into the node after the view drew it, so a balloon is
+                // placed the frame it appears. It is a `placed` node: gooey's skin reads its `PlacedAt` the same frame.
+                track_the_balloon
+                    .before(ViewSet::Bind)
+                    .run_if(in_state(crate::screen::Screen::Editor))
+                    .run_if(crate::workspace::Workspace::map_is_open)
+                    .run_if(crate::editor::in_map_mode),
+                place_the_balloon
+                    .after(ViewSet::Bind)
+                    .before(bevy_gooey::GooeySystems::Style)
+                    .run_if(in_state(crate::screen::Screen::Editor))
+                    .run_if(crate::workspace::Workspace::map_is_open)
+                    .run_if(crate::editor::in_map_mode),
+            ),
+        );
+    }
 }
 
 #[cfg(test)]

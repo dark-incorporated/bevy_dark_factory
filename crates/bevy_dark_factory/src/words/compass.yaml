@@ -1,0 +1,5 @@
+version: 1
+words:
+  axis_x: "X"
+  axis_y: "Y"
+  axis_z: "Z"

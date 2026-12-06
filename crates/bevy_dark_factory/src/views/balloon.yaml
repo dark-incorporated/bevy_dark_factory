@@ -1,0 +1,11 @@
+version: 1
+# The speech balloon of a dialogue preview (HC-28, #795): a box over the piece that says the lines, placed by `balloon::place_the_balloon`
+# from the camera's projection of the speaker. It is spawned while there are lines to say and taken down when there are none.
+root:
+  widget: placed
+  id: balloon
+  class: balloon-box
+  when: balloon_state.shown
+  mark: [balloon_root]
+  children:
+    - {widget: chrome_typed, id: lines, props: {role: label, ink: text}, text: !Bind balloon_state.text}

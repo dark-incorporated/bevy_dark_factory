@@ -1,0 +1,15 @@
+version: 1
+# The navigation gizmo (HC-28, #795): the three axes of the camera's rig, drawn inside the circle the mount stands on
+# (`view_widgets::compass::mount`, the viewport's bottom-left corner). `compass::follow_the_camera` places each arm and dot from the rig every frame.
+# **Arms first, dots second**, so a dot draws over the arm that reaches it rather than under it: Bevy UI paints siblings in order.
+root:
+  widget: column
+  id: gizmo
+  props: {gap: 0.0}
+  children:
+    - {widget: compass_arm, id: arm_x, props: {axis: x}}
+    - {widget: compass_arm, id: arm_y, props: {axis: y}}
+    - {widget: compass_arm, id: arm_z, props: {axis: z}}
+    - {widget: compass_dot, id: dot_x, props: {axis: x}, text: !Word axis_x}
+    - {widget: compass_dot, id: dot_y, props: {axis: y}, text: !Word axis_y}
+    - {widget: compass_dot, id: dot_z, props: {axis: z}, text: !Word axis_z}

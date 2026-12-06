@@ -24,6 +24,7 @@
 
 use bevy::prelude::*;
 use bevy::ui::{UiTransform, Val2};
+use bevy_gooey::{ViewRoot, ViewSet};
 
 use crate::chrome::{STEP_PAD, space};
 use crate::view::Rig;
@@ -35,11 +36,11 @@ pub const SIZE: f32 = 84.0;
 
 /// How far an unforeshortened arm reaches from the centre. Short of `SIZE / 2` so a label at the
 /// end of an arm still has room inside the box rather than clipping at its edge.
-const REACH: f32 = 26.0;
+pub(crate) const REACH: f32 = 26.0;
 
 /// The dot at the end of each arm, and the arm's own thickness.
-const DOT: f32 = 14.0;
-const ARM: f32 = 2.0;
+pub(crate) const DOT: f32 = 14.0;
+pub(crate) const ARM: f32 = 2.0;
 
 /// **The conventional axis colours** — X red, Y green, Z blue, as every DCC tool from Blender to
 /// Maya to Unity draws them. Deliberately NOT this editor's own palette: an author arrives already
@@ -52,11 +53,10 @@ const Z_AXIS: Color = Color::srgb(0.31, 0.55, 0.93); // CHROME-OK: DCC conventio
 
 /// The three axes, in the order the arms are spawned — read by the update system through
 /// [`CompassArm::0`], so the two cannot disagree about which arm is which.
-const AXES: [(Vec3, Color, &str); 3] = [
-    (Vec3::X, X_AXIS, "X"),
-    (Vec3::Y, Y_AXIS, "Y"),
-    (Vec3::Z, Z_AXIS, "Z"),
-];
+pub(crate) const AXES: [(Vec3, Color); 3] = [(Vec3::X, X_AXIS), (Vec3::Y, Y_AXIS), (Vec3::Z, Z_AXIS)];
+
+/// The view's id: `src/views/compass.yaml`.
+pub const VIEW: &str = "compass";
 
 /// The gizmo's root, so the whole thing shows and hides as one.
 #[derive(Component)]
@@ -74,20 +74,14 @@ pub struct CompassPlugin;
 
 impl Plugin for CompassPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            OnEnter(crate::screen::Screen::Editor),
-            // **After the frame, because it parents into it.** `Res<Frame>` is how `spawn` finds
-            // the viewport, and in Bevy 0.20 a missing `Res<T>` panics its system rather than
-            // skipping it — so this is an ordering the build states rather than one that happens
-            // to hold. Ordering across the set also inserts the sync point that makes
-            // `spawn_frame`'s deferred `insert_resource` visible here.
-            spawn.after(crate::chrome::FrameSystems),
-        )
-        // `Update`, not `FixedUpdate`: this is chrome, and it follows a camera that eases.
-        .add_systems(
-            Update,
-            (follow_the_camera, show_by_tab, keep_clear_of_floating_docks).run_if(in_state(crate::screen::Screen::Editor)),
-        );
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        app.add_systems(OnEnter(crate::screen::Screen::Editor), ask_for_the_compass)
+            // **After the frame, because it parents into it.** `Res<Frame>` is how `mount_the_compass` finds the viewport; it is `Option`, and the
+            // mount waits for the frame, so this is an ordering the build states rather than one that happens to hold.
+            .add_systems(Update, mount_the_compass.after(crate::view_host::sync_views).before(ViewSet::Bind))
+            // `Update`, not `FixedUpdate`: this is chrome, and it follows a camera that eases.
+            .add_systems(Update, (follow_the_camera, show_by_tab, keep_clear_of_floating_docks).run_if(in_state(crate::screen::Screen::Editor)));
     }
 }
 
@@ -111,77 +105,27 @@ fn keep_clear_of_floating_docks(
     }
 }
 
-fn spawn(mut commands: Commands, frame: Res<crate::chrome::Frame>) {
-    let gizmo = commands
-        .spawn((
-            // A gizmo's arms and dots are placed by projecting a world axis, not by flow: the gizmo is a box in the viewport's bottom-left corner, `SIZE` square, and its
-            // arms and dots are `HostGeometry` that `follow_the_camera` moves every time the rig turns.
-            bevy_gooey::placed(UiRect { left: Val::Px(space(STEP_PAD)), bottom: Val::Px(space(STEP_PAD)), ..UiRect::all(Val::Auto) }),
-            bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(SIZE)), height: Some(bevy_gooey::Extent::Px(SIZE)), ..default() },
-            // The circle the arms turn inside — the "circle" of the request, and what makes a rotating cluster read as one object rather than three drifting dots.
-            bevy_gooey::Shape { radius: Some(bevy_gooey::Radius::Full), ..default() },
-            BackgroundColor(crate::chrome::ink().panel_bg.with_alpha(0.72)),
-            GlobalZIndex(crate::style::metrics().z.compass),
-            // **Over the art, and counted against it** (NS-25, #727): the gizmo stands in the viewport's corner, so
-            // `rects.art_share_net` subtracts it.
-            crate::chrome::Floats,
-            // A readout that eats clicks is a readout that steals the corner of the map underneath it — the rule `spawn_cost_readout` states: `placed` is `Pickable::IGNORE`.
-            Compass,
-        ))
-        .with_children(|p| {
-            // **Arms first, dots second**, so a dot draws over the arm that reaches it rather than
-            // under it. Bevy UI paints siblings in spawn order.
-            for (i, (_, colour, _)) in AXES.iter().enumerate() {
-                p.spawn((
-                    // Placed by `follow_the_camera` from the rig every time it turns: the system writes this node's own left, top and width, so it is `HostGeometry`.
-                    bevy_gooey::placed(UiRect::all(Val::Auto)),
-                    bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(REACH)), height: Some(bevy_gooey::Extent::Px(ARM)), ..default() },
-                    bevy_gooey::HostGeometry,
-                    BackgroundColor(*colour),
-                    CompassArm(i),
-                ));
-            }
-            for (i, (_, colour, name)) in AXES.iter().enumerate() {
-                p.spawn((
-                    // Placed by `follow_the_camera` from the rig every time it turns (`HostGeometry`): a round dot with its letter at the middle.
-                    bevy_gooey::placed(UiRect::all(Val::Auto)),
-                    bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(DOT)), height: Some(bevy_gooey::Extent::Px(DOT)), ..default() },
-                    bevy_gooey::HostGeometry,
-                    bevy_gooey::RowLayout { align: Some(AlignItems::Center), justify: Some(JustifyContent::Center), ..default() },
-                    bevy_gooey::Shape { radius: Some(bevy_gooey::Radius::Full), ..default() },
-                    BackgroundColor(*colour),
-                    // **Above every arm, said rather than implied.** Sibling spawn order already
-                    // puts the dots second, and it was not enough: at some yaws an arm still drew
-                    // across its own label. Reported from the keyboard, 2026-08-15 — *"one of the
-                    // lines... actually sits over the letter."* The arm is shortened to stop at the
-                    // dot's edge as well, so this is the belt to that braces: the letter is legible
-                    // even if a future arm reaches further than it should.
-                    ZIndex(1),
-                    CompassDot(i),
-                ))
-                .with_children(|dot| {
-                    dot.spawn((
-                        Text::new(*name),
-                        // This letter sits ON the axis dot, so it is read against X_AXIS/Y_AXIS/
-                        // Z_AXIS and never against a panel; an ink picked to contrast with
-                        // `PANEL_BG` would be the wrong contrast here.
-                        // CHROME-OK: read against the axis dot, not against a panel.
-                        TextColor(Color::srgb(0.10, 0.10, 0.10)),
-                        crate::chrome::typed(crate::chrome::text::HINT),
-                        Pickable::IGNORE,
-                    ));
-                });
-            }
-        })
-        .id();
+/// **Asks for the gizmo's mount once the editor is entered.** The mount is spawned by [`mount_the_compass`] once the views are read.
+#[derive(Resource)]
+struct MountCompass;
 
-    // **Inside the hole the world is drawn through, not inside the window.** `bottom: MARGIN` on a
-    // root node measures from the window edge, so the gizmo sat on top of the status bar; and
-    // `left` was a second statement of where the viewport starts — `MARGIN + controls_w +
-    // MARGIN`, which is only right while that panel is the widest thing in the dock and reaches the
-    // bottom. `chrome::ViewportSlot` already answers both, and `surface.rs` hands the very same rect
-    // to the map camera, so this is the one measurement rather than a third copy of it.
-    commands.entity(frame.viewport).add_child(gizmo);
+fn ask_for_the_compass(mut commands: Commands) {
+    commands.insert_resource(MountCompass);
+}
+
+/// **Mount the gizmo's view in the viewport's bottom-left corner**, the frame after the editor is entered (gooey builds a `ViewRoot` the frame it is
+/// spawned, and a stepped editor enters before any view is read).
+///
+/// **Inside the hole the world is drawn through, not inside the window.** `bottom: MARGIN` on a
+/// root node measures from the window edge, so the gizmo sat on top of the status bar; and
+/// `left` was a second statement of where the viewport starts — `MARGIN + controls_w +
+/// MARGIN`, which is only right while that panel is the widest thing in the dock and reaches the
+/// bottom. `chrome::ViewportSlot` already answers both, and `surface.rs` hands the very same rect
+/// to the map camera, so this is the one measurement rather than a third copy of it.
+fn mount_the_compass(mut commands: Commands, pending: Option<Res<MountCompass>>, frame: Option<Res<crate::chrome::Frame>>) {
+    let (Some(_), Some(frame)) = (pending, frame) else { return };
+    commands.spawn((ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::compass::mount(), Compass, Name::new("compass"), ChildOf(frame.viewport)));
+    commands.remove_resource::<MountCompass>();
 }
 
 /// **Place every arm and dot from the camera's basis.**
@@ -195,7 +139,7 @@ fn follow_the_camera(
 ) {
     let centre = SIZE * 0.5;
     for (arm, mut node, mut tf) in &mut arms {
-        let Some((axis, ..)) = AXES.get(arm.0) else {
+        let Some((axis, _)) = AXES.get(arm.0) else {
             continue;
         };
         let (on_screen, _) = crate::view::axis_on_screen(*axis, &rig);
@@ -245,7 +189,7 @@ fn follow_the_camera(
         }
     }
     for (dot, mut node, mut colour) in &mut dots {
-        let Some((axis, base, _)) = AXES.get(dot.0) else {
+        let Some((axis, base)) = AXES.get(dot.0) else {
             continue;
         };
         let (on_screen, toward) = crate::view::axis_on_screen(*axis, &rig);

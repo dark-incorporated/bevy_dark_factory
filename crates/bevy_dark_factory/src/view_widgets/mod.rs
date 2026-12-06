@@ -27,7 +27,10 @@ use crate::command_run::Chords;
 use crate::keys::Live;
 
 pub mod anim;
+pub mod compass;
 pub mod home;
+pub mod notes;
+pub mod overlays;
 pub mod project_page;
 pub mod tiles;
 
@@ -61,6 +64,8 @@ pub fn register(app: &mut App) {
         home::register(&mut registry);
         // The rig bench's host widget and marks (HC-26, #793).
         anim::register(&mut registry);
+        // The navigation gizmo's arms and dots (HC-28, #795).
+        compass::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);

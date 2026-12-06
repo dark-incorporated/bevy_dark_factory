@@ -223,6 +223,8 @@ rules:
   ".anim-rig-bench": {gap: !Px 25}
   # **The animation bench's inspector** (HC-26, #793), drawn from `src/views/anim_detail.yaml`: the panel's title stands a row step above what follows it, as `chrome::title` did.
   ".anim-detail-title": {margin: {bottom: !Step 1}}
+  # **The speech balloon of a dialogue preview** (HC-28, #795), drawn from `src/views/balloon.yaml`: `BALLOON_WIDTH_PX` wide, a row step of room inside, on the card's own fill.
+  ".balloon-box": {width: !Px 220, padding: !Step 1, background: !Host overlay_bg}
   ".console-pills": {gap: !Px 25}
   ".badge-cluster": {gap: !Step 0}
   ".badge-cluster-labelled": {padding: {x: !Px 6, y: !Step 0}}

@@ -1,0 +1,72 @@
+version: 1
+# A note's pill at its anchor, and the card that opens there (#708, NS-12; HC-28, #795). One pill per note, over the map; the pill of the note whose
+# card is open holds the card, a popover that hangs from it. `note_card::place_note_markers` writes where each pill stands from the camera, and
+# every press on a card is the editor's own lease button, so a press here and one in the Inspector's row are one operation.
+root:
+  widget: placed
+  id: layer
+  props: {left: 0.0, top: 0.0, right: 0.0, bottom: 0.0}
+  for: note_cards_pills.pills
+  key: item.id
+  children:
+    - widget: placed
+      id: pill
+      class: chrome-float
+      mark_bind: {note_card_pill: item.pill}
+      children:
+        - {widget: button, id: open, text: !Bind item.glyph, mark_bind: {note_card_pill_button: item.id}}
+        - widget: column
+          id: card
+          when: item.open
+          mark_bind: {note_card_card: item.id}
+          children:
+            - {widget: chrome_typed, id: header, props: {role: body, ink: text}, text: !Bind item.card.header}
+            - {widget: chrome_typed, id: declared, when: item.card.has_declared, props: {role: label, ink: dim}, text: !Bind item.card.declared}
+            - widget: column
+              id: statements
+              for: item.card.statements
+              key: item.index
+              children:
+                - {widget: chrome_typed, id: statement, props: {role: label, ink: dim}, text: !Bind item.text}
+            - {widget: chrome_typed, id: measured, when: item.card.has_measured, props: {role: label, ink: accent}, text: !Bind item.card.measured}
+            - widget: column
+              id: assumptions
+              for: item.card.assumptions
+              key: item.index
+              children:
+                - {widget: chrome_typed, id: assumption, props: {role: label, ink: dim}, text: !Bind item.text}
+            - {widget: chrome_typed, id: question, when: item.card.has_question, mark_bind: {note_card_question: item.card.question}, props: {role: body, ink: accent}, text: !Bind item.card.question}
+            - widget: chrome_wrapping_row
+              id: answers
+              props: {gap: tight, align: center}
+              for: item.card.answers
+              key: item.index
+              children:
+                - {widget: button, id: answer, text: !Bind item.label, mark_bind: {note_card_lease: item.lease}}
+            - widget: row
+              id: thumbs
+              props: {gap: 0.0}
+              for: item.card.thumbs
+              key: item.index
+              children:
+                - {widget: column, id: thumb, props: {gap: 0.0}, mark_bind: {note_card_thumb: item.path}}
+            - widget: column
+              id: captures
+              for: item.card.captures
+              key: item.index
+              children:
+                - {widget: chrome_typed, id: capture, props: {role: label, ink: dim}, text: !Bind item.text}
+            - widget: chrome_wrapping_row
+              id: actions
+              props: {gap: tight, align: center}
+              for: item.card.actions
+              key: item.index
+              children:
+                - {widget: button, id: action, text: !Bind item.label, mark_bind: {note_card_lease: item.lease}}
+            - widget: chrome_wrapping_row
+              id: widen
+              props: {gap: tight, align: center}
+              for: item.card.widen
+              key: item.index
+              children:
+                - {widget: button, id: widen_button, text: !Bind item.label, mark_bind: {note_card_lease: item.lease}}

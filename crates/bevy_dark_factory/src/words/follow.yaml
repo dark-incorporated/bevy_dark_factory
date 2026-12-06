@@ -1,0 +1,9 @@
+version: 1
+words:
+  looking: "looking at what {agent} changed"
+  framed: "an agent framed {what} once the view was free"
+  look: "Look"
+  answer: "Answer"
+  resume_writes: "Resume writes"
+  put_back: "Put back"
+  hide: "Hide"

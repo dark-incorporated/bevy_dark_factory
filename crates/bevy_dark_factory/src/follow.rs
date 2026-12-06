@@ -41,8 +41,11 @@ use bevy::prelude::*;
 
 use crate::editor::{FrameTarget, MapFraming, apply_frame, resolve_frame};
 use crate::project::{OpenMap, Project};
-use crate::workspace::Workspace;
 use crate::view::{MainCamera, Rig};
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
+use crate::workspace::Workspace;
+use bevy_gooey::{ViewApp as _, ViewRoot, ViewSet};
 
 /// **How long the camera takes to reach a change**, seconds. Long enough to read as one movement,
 /// short enough that a person does not wait for it.
@@ -707,7 +710,8 @@ pub struct LookChip {
 /// control of tasks to agents but users must never feel out of control"* — a view taken with no word
 /// is exactly that feeling, so its notice outranks the one it describes. A question, a refusal and a
 /// held hand-back still win: `Asks` is the person being blocked, and this is the person being told.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Cue {
     /// Today's words: what the Night Shift changed and has not shown yet.
     #[default]
@@ -883,33 +887,41 @@ fn cut_at_a_word(text: &str) -> String {
     format!("{cut}…")
 }
 
-/// **The look chip itself**, the node its sentence is drawn in.
-#[derive(Component)]
+/// **The look chip itself**, the node its sentence is drawn in: the root of `src/views/follow.yaml`, which stands over the art and so carries
+/// [`crate::chrome::Floats`] (NS-25, #727) in the compass's layer.
+#[derive(Component, Default)]
+#[require(crate::chrome::Floats)]
+#[component(on_add = stand_in_the_chip_layer)]
 pub struct LookChipNode;
 
+fn stand_in_the_chip_layer(mut world: bevy::ecs::world::DeferredWorld, bevy::ecs::lifecycle::HookContext { entity, .. }: bevy::ecs::lifecycle::HookContext) {
+    // The chip is a row: its sentence leads and its state's buttons follow, so the sentence is the node's own first child.
+    world.commands().entity(entity).insert((GlobalZIndex(crate::style::metrics().z.compass), bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), align: Some(AlignItems::Center), ..default() }));
+}
+
 /// **The look chip's Look button** (AF-04, #360), so a person can look now and a test can press it.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct LookButton;
 
 /// **The Asks state's Answer button** (NS-15, #723).
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AnswerButton;
 
 /// **The Refused state's Resume writes button** (NS-15, #723).
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct ResumeWritesButton;
 
 /// **The Refused state's Hide button** (NS-15, #723).
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct HideRefusalButton;
 
 /// **The ViewChanged state's Put back button** (UX-13, #742): one press gives back every view value the
 /// Night Shift changed that the person has not changed since.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct PutBackButton;
 
 /// **The ViewChanged state's Hide button** (UX-13, #742), the Refused state's own gesture.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct HideViewButton;
 
 /// **The two buttons a Look can be pressed from**: the cue's, and the AGENT block's (NS-16, #724).
@@ -938,6 +950,7 @@ pub fn look_at_the_change(
     mut looked: Option<ResMut<crate::looked::Looked>>,
     mut shown: Option<ResMut<ShownChange>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
+    words: Res<Words>,
 ) {
     if !buttons.contains(activate.entity) {
         return;
@@ -955,7 +968,7 @@ pub fn look_at_the_change(
         shown.as_deref_mut(),
     );
     if let Some(state) = state.as_mut() {
-        state.status.note(format!("looking at what {THE_AGENT} changed"));
+        state.status.note(words.format(LOOKING, &[("agent", THE_AGENT)]));
     }
 }
 
@@ -1121,6 +1134,7 @@ fn look_on_the_key(
     mut looked: Option<ResMut<crate::looked::Looked>>,
     mut shown: Option<ResMut<ShownChange>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
+    words: Res<Words>,
 ) {
     let (Some(keyboard), Some(live)) = (keyboard, live) else {
         return;
@@ -1140,7 +1154,7 @@ fn look_on_the_key(
         shown.as_deref_mut(),
     );
     if let Some(state) = state.as_mut() {
-        state.status.note(format!("looking at what {THE_AGENT} changed"));
+        state.status.note(words.format(LOOKING, &[("agent", THE_AGENT)]));
     }
 }
 
@@ -1159,6 +1173,19 @@ pub struct TheIdleClockHasBeenRead;
 
 impl Plugin for FollowPlugin {
     fn build(&self, app: &mut App) {
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(&[LOOKING, FRAMED, LOOK, ANSWER, RESUME_WRITES, PUT_BACK, HIDE]);
+        app.view_mark::<LookChipNode>("follow_chip_node")
+            .view_data_mark::<CueState>("follow_cue_state")
+            .view_mark::<LookButton>("follow_look")
+            .view_mark::<AnswerButton>("follow_answer")
+            .view_mark::<ResumeWritesButton>("follow_resume_writes")
+            .view_mark::<HideRefusalButton>("follow_hide_refusal")
+            .view_mark::<PutBackButton>("follow_put_back")
+            .view_mark::<HideViewButton>("follow_hide_view")
+            .view_mark::<crate::view_widgets::project_page::NoPick>("follow_no_pick");
+        app.add_view_source("follow_chip", follow_chip);
         app.init_resource::<Following>()
             .init_resource::<LookChip>()
             // **The refusal the person has hidden** (NS-15, #723): until the next refusal, counted.
@@ -1171,6 +1198,7 @@ impl Plugin for FollowPlugin {
             .add_observer(answer_the_cue)
             .add_observer(resume_writes)
             .add_observer(hide_the_refusal)
+            .add_systems(OnEnter(crate::screen::Screen::Editor), ask_for_the_look_chip)
             .add_systems(
             Update,
             (
@@ -1202,10 +1230,13 @@ impl Plugin for FollowPlugin {
                 // what is still waiting rather than what has just been shown.
                 follow_the_chip
                     .after(take_the_follow_request)
-                    .after(clear_the_follow_when_the_project_changes),
+                    .after(clear_the_follow_when_the_project_changes)
+                    // **Before the view reads the chip**, so the frame a cause lands on is the frame the cue is drawn on.
+                    .before(ViewSet::Bind),
                 // **The chip's words are drawn beside the change that is waiting**, so its button and
-                // the sentence it sits on are one picture.
-                draw_the_look_chip.after(follow_the_chip),
+                // the sentence it sits on are one picture: the view reads the chip this frame, and the node it drew is placed after.
+                mount_the_look_chip.after(crate::view_host::sync_views).before(ViewSet::Bind),
+                (place_the_look_chip, class_the_cue).after(ViewSet::Bind).before(bevy_gooey::GooeySystems::Style),
                 draw_the_follow_outline,
             )
                 .run_if(in_state(crate::screen::Screen::Editor)),
@@ -1262,7 +1293,8 @@ fn take_the_follow_request(
     // own does not, because the person did not ask for it and may not have been watching.
     mut marked: Option<ResMut<crate::marked::Marked>>,
     // **The room the Floating docks leave** (UX-43, #765): a frame lands in the part of the viewport the person can see.
-    cover: Option<Res<crate::dock_float::RoomCover>>,
+    // **And the words the status line says**, in the same tuple: the system is at the 16 parameters Bevy allows.
+    (cover, words): (Option<Res<crate::dock_float::RoomCover>>, Res<Words>),
 ) {
     let cover = cover.as_deref().copied().unwrap_or_default();
     let now = time.elapsed_secs_f64();
@@ -1298,7 +1330,7 @@ fn take_the_follow_request(
             // **The map's own open-frame must not fight this one**, for the follow's reason.
             framing.settle();
             if let Some(state) = state.as_mut() {
-                state.status.note(format!("an agent framed {} once the view was free", held.framing.what));
+                state.status.note(words.format(FRAMED, &[("what", &held.framing.what)]));
             }
             return;
         }
@@ -1889,140 +1921,121 @@ pub fn hide_the_refusal(activate: On<bevy_gooey::Activate>, buttons: Query<(), W
     }
 }
 
-/// **Draw the one Night Shift cue over the Map viewport while it has something to say** (AF-04, #360;
-/// NS-15, #723).
+/// The view's id: `src/views/follow.yaml`.
+pub const VIEW: &str = "follow";
+
+/// `looking at what {agent} changed`, the status line a Look leaves.
+const LOOKING: Word = Word("follow.looking(agent)");
+/// `an agent framed {what} once the view was free`, the status line an agent's frame leaves.
+const FRAMED: Word = Word("follow.framed(what)");
+/// The cue's four buttons.
+const LOOK: Word = Word("follow.look");
+const ANSWER: Word = Word("follow.answer");
+const RESUME_WRITES: Word = Word("follow.resume_writes");
+const PUT_BACK: Word = Word("follow.put_back");
+const HIDE: Word = Word("follow.hide");
+
+/// **What the cue's view reads** (AF-04, #360; NS-15, #723): whether the cue has something to say about an open map, and which of its four states it
+/// is in, so the view shows that state's words and buttons.
 ///
-/// **Spawned while it has something to say and despawned when it does not.** The first version
-/// spawned it once and hid it with `Display::None` — an entity that outlives the reason for it,
-/// carrying a `Text` and a `Button` for the whole session, which is the trap the protected tests that
-/// count buttons and words fall into (round 2 of the review). A cue that exists only while it has
-/// something to say cannot be counted when it does not.
-///
-/// **One state at a time, and its own word leads** (NS-15, #723): the Changed state's words are
-/// today's with a Look button, Asks leads `Asks:` with an Answer, and Refused leads `Refused:` with
-/// Resume writes and Hide. **Each state carries its own class** (`night-cue-changed`, `night-cue-asks`,
-/// `night-cue-refused`) and a heavier frame for the two that need the person, so the states are told
-/// apart by shape and weight and never by colour alone (Pu et al. 2025,
-/// `10.1145/3706598.3713357`). **Nothing animates**: motion is the expensive part of a peripheral
-/// display (Maglio and Campbell 2000, `10.1145/332040.332438`), and a cue that appears and stays still
-/// is read without being watched (Findlater et al. 2009, `10.1145/1518701.1518956`).
-///
-/// **Its words and the state it is in are compared before writing**: a settled cue costs a comparison,
-/// and a state change rebuilds it, because the buttons are the state's own.
-fn draw_the_look_chip(
-    mut commands: Commands,
-    chip: Res<LookChip>,
-    open: Option<Res<OpenMap>>,
-    // **Where the map is drawn**, from the node the camera renders into — the same rect
-    // `view::drive` asks of a wheel, read the other way round.
-    viewport: Option<Single<(&ComputedNode, &UiGlobalTransform), With<crate::chrome::ViewportSlot>>>,
-    mut nodes: Query<(Entity, &CueState, &mut bevy_gooey::PlacedAt, &Children)>,
-    mut words: Query<&mut Text>,
-) {
-    // **Nothing to say, or no map to say it about: the cue goes.**
-    let (Some(sentence), Some(_open)) = (chip.sentence.as_deref(), open.as_deref()) else {
-        for (entity, ..) in &nodes {
-            commands.entity(entity).despawn();
-        }
-        return;
+/// **One state at a time, and its own word leads** (NS-15, #723): the Changed state's words are today's with a Look button, Asks leads `Asks:` with an
+/// Answer, and Refused leads `Refused:` with Resume writes and Hide. **Each state carries its own class** (`night-cue-changed`, `night-cue-asks`,
+/// `night-cue-refused`, `night-cue-view-changed`) and a heavier frame for the three that need the person, so the states are told apart by shape
+/// and weight and never by colour alone (Pu et al. 2025, `10.1145/3706598.3713357`). **Nothing animates**: motion is the expensive part of a peripheral
+/// display (Maglio and Campbell 2000, `10.1145/332040.332438`), and a cue that appears and stays still is read without being watched (Findlater et al.
+/// 2009, `10.1145/1518701.1518956`).
+fn follow_chip(chip: Res<LookChip>, open: Option<Res<OpenMap>>) -> serde_json::Value {
+    let (Some(sentence), Some(_)) = (chip.sentence.as_deref(), open.as_deref()) else {
+        return serde_json::json!({ "shown": false, "cue": "changed", "sentence": "", "is_changed": false, "is_asks": false, "is_refused": false, "is_view_changed": false });
     };
-    // **Where the viewport is, when the frame knows.** A headless editor has no `ViewportSlot` — it has
-    // no window — and a cue that could not exist there would be a cue no test could find. The position
-    // is the layout's when it is known and the corner when it is not; what the cue *says* is
-    // independent of both.
+    let cue = match chip.cue {
+        Cue::Changed => "changed",
+        Cue::Asks => "asks",
+        Cue::Refused => "refused",
+        Cue::ViewChanged => "view_changed",
+    };
+    serde_json::json!({
+        "shown": true,
+        "cue": cue,
+        "sentence": sentence,
+        "is_changed": chip.cue == Cue::Changed,
+        "is_asks": chip.cue == Cue::Asks,
+        "is_refused": chip.cue == Cue::Refused,
+        "is_view_changed": chip.cue == Cue::ViewChanged,
+    })
+}
+
+/// Asks for the cue's mount once the editor is entered; [`mount_the_look_chip`] spawns it after the views are read.
+#[derive(Resource)]
+struct MountLookChip;
+
+fn ask_for_the_look_chip(mut commands: Commands) {
+    commands.insert_resource(MountLookChip);
+}
+
+/// **Mount the cue's view over the window**, the frame after the editor is entered. The cue is spawned while it has something to say and taken
+/// down when it does not (the view's `when`), so a cue that exists only while it speaks cannot be counted when it does not (the first version kept
+/// it hidden, carrying a `Text` and a `Button` for the whole session, which the protected tests that count buttons and words fell into).
+fn mount_the_look_chip(mut commands: Commands, pending: Option<Res<MountLookChip>>) {
+    if pending.is_none() {
+        return;
+    }
+    commands.spawn((ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::overlays::mount(), Name::new("look chip"), DespawnOnExit(crate::screen::Screen::Editor)));
+    commands.remove_resource::<MountLookChip>();
+}
+
+/// **Place the cue at the viewport's corner, from this frame's layout**, not from the one it was born in: a window resize, a dock drag or a theme
+/// change moves the viewport, and a cue pinned to where it used to be would name the change from the wrong corner of the map.
+///
+/// **Where the viewport is, when the frame knows.** A headless editor has no `ViewportSlot` — it has no window — and a cue that could not exist there
+/// would be a cue no test could find. The position is the layout's when it is known and the corner when it is not; what the cue *says* is
+/// independent of both.
+fn place_the_look_chip(
+    // **Where the map is drawn**, from the node the camera renders into — the same rect `view::drive` asks of a wheel, read the other way round.
+    viewport: Option<Single<(&ComputedNode, &UiGlobalTransform), With<crate::chrome::ViewportSlot>>>,
+    mut nodes: Query<&mut bevy_gooey::PlacedAt, With<LookChipNode>>,
+) {
     let home = viewport.as_ref().map_or(Vec2::splat(CHIP_INSET), |viewport| {
         let (node, transform) = (viewport.0, viewport.1);
         let at = (transform.translation - node.size() * 0.5) * node.inverse_scale_factor;
         Vec2::new(at.x + CHIP_INSET, at.y + CHIP_INSET)
     });
-
-    if let Some((entity, state, mut style, children)) = nodes.iter_mut().next() {
-        // **A state change rebuilds**: its buttons are the state's own, so a cue that kept the old
-        // buttons would offer Look over a question.
-        if state.0 == chip.cue {
-            // **Placed from this frame's layout**, not from the one the cue was born in: a window
-            // resize, a dock drag or a theme change moves the viewport, and a cue pinned to where it
-            // used to be would name the change from the wrong corner of the map.
-            let (left, top) = (Val::Px(home.x), Val::Px(home.y));
-            if style.0.left != left {
-                style.0.left = left;
-            }
-            if style.0.top != top {
-                style.0.top = top;
-            }
-            // **The words are the child's**, not the root's: `LookChipNode` is the placed row and
-            // carries no `Text`, so writing here (as the first version did) left a cue that stayed in
-            // one state saying its first sentence for ever — a second refusal still read
-            // `Refused: 1 write while paused`.
-            for kid in children.iter() {
-                if let Ok(mut text) = words.get_mut(kid)
-                    && text.0 != sentence
-                {
-                    text.0 = sentence.to_owned();
-                }
-            }
-            return;
+    let (left, top) = (Val::Px(home.x), Val::Px(home.y));
+    for mut style in &mut nodes {
+        if style.0.left != left {
+            style.0.left = left;
         }
-        commands.entity(entity).despawn();
+        if style.0.top != top {
+            style.0.top = top;
+        }
     }
-    let class = match chip.cue {
-        Cue::Changed => "chrome-chip chrome-float follow-look-chip night-cue-changed",
-        Cue::Asks => "chrome-chip chrome-float follow-look-chip night-cue-asks",
-        Cue::Refused => "chrome-chip chrome-float follow-look-chip night-cue-refused",
-        // **A view taking needs the person's word** (UX-13, #742), so it wears the heavier frame the
-        // question and the refusal wear: the person has to read it to take it back.
-        Cue::ViewChanged => "chrome-chip chrome-float follow-look-chip night-cue-view-changed",
-    };
-    let mut root = commands.spawn((
-        LookChipNode,
-        CueState(chip.cue),
-        // **Over the art, and counted against it** (NS-25, #727): the cue is one of the chips
-        // `rects.art_share_net` subtracts, because it stands in the corner of the map and covers what the
-        // person is drawing there.
-        crate::chrome::Floats,
-        // The cue stands over the viewport rather than in a flow, which is what "over the viewport" means: placed at the viewport's corner (the system keeps `PlacedAt` on it),
-        // its words and its state's buttons in a line, a chip's inset and corner (the sheet's `.chrome-chip`).
-        bevy_gooey::placed(UiRect { left: Val::Px(home.x), top: Val::Px(home.y), ..UiRect::all(Val::Auto) }),
-        bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), align: Some(AlignItems::Center), ..default() },
-        bevy_gooey::StyleClass::of(class),
-        // **The chip's role comes from `placed`** (NS-26, #728): `placed` is already a `Role::Chip`, and `.chrome-float`
-        // states the opaque backing its words are measured against.
-        GlobalZIndex(crate::style::metrics().z.compass),
-    ));
-    root.with_children(|chip_node| {
-        chip_node.spawn((
-            Text::new(sentence),
-            TextColor(crate::chrome::ink().text),
-            crate::chrome::typed(crate::chrome::text::BODY),
-            // A row step of room before the state's buttons (the gap the cue stood between its parts).
-            crate::chrome::spaced(crate::chrome::margin_right(crate::chrome::STEP_ROW)),
-            bevy::picking::Pickable::IGNORE,
-        ));
-        match chip.cue {
-            Cue::Changed => {
-                // **Look**, the button the issue names: show the oldest change now rather than
-                // waiting out the person's gesture, the dwell or the toggle.
-                chip_node.spawn((crate::ui::submit_button("Look"), LookButton));
-            }
-            Cue::Asks => {
-                chip_node.spawn((crate::ui::submit_button("Answer"), AnswerButton));
-            }
-            Cue::Refused => {
-                chip_node.spawn((crate::ui::submit_button("Resume writes"), ResumeWritesButton));
-                chip_node.spawn((bevy_gooey::button("Hide"), HideRefusalButton));
-            }
-            Cue::ViewChanged => {
-                // **Put back**, the one press the issue asks for: every value the person has not
-                // changed since, and nothing else.
-                chip_node.spawn((crate::ui::submit_button("Put back"), PutBackButton));
-                chip_node.spawn((bevy_gooey::button("Hide"), HideViewButton));
-            }
-        }
-    });
 }
 
+/// **The cue's state class**, which the sheet styles by border weight and which a state is told apart by besides its colour: `night-cue-<state>`.
+///
+/// A host class and not the view's `class_by`: a view may use only `chrome-*` and its own area's `follow-*` classes, and this name is the one the sheet and
+/// `the_cue_leads_with_its_state_and_carries_its_own_class` already know. The class is written from the state the view's `follow_cue_state` mark gave the node.
+fn class_the_cue(mut cues: Query<(&CueState, &mut bevy_gooey::StyleClass)>) {
+    for (state, mut class) in &mut cues {
+        let want = match state.0 {
+            Cue::Changed => "night-cue-changed",
+            Cue::Asks => "night-cue-asks",
+            Cue::Refused => "night-cue-refused",
+            Cue::ViewChanged => "night-cue-view-changed",
+        };
+        if class.0.iter().any(|c| c == want) && class.0.iter().filter(|c| c.starts_with(CUE_CLASS_PREFIX)).count() == 1 {
+            continue;
+        }
+        class.0.retain(|c| !c.starts_with(CUE_CLASS_PREFIX));
+        class.0.push(want.to_owned());
+    }
+}
+
+/// What every state class of the cue starts with.
+const CUE_CLASS_PREFIX: &str = "night-cue-";
+
 /// **Which state the drawn cue is in**, so a change of state rebuilds the buttons it carries.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 pub struct CueState(pub Cue);
 
 /// **How far in from the viewport's top-left corner the cue stands**, logical px. Public because the anchor is a
