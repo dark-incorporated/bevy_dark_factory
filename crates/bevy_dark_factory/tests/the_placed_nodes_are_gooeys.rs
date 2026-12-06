@@ -47,7 +47,17 @@ fn an_open_reports_root_covers_the_window_and_lets_the_pointer_through() {
     for _ in 0..4 {
         app.update();
     }
-    let report = app.world_mut().query_filtered::<Entity, With<ReportOpen>>().single(app.world()).expect("Cmd+D opened a report");
+    app.world_mut().query_filtered::<Entity, With<ReportOpen>>().single(app.world()).expect("Cmd+D opened a report");
+    // The report is a view now (HC-36, #803): its mount carries `ReportOpen`, and the node that covers the window is the view's root, `overlay`.
+    let report = {
+        let world = app.world_mut();
+        world
+            .query::<(Entity, &bevy_gooey::ViewNodeOrigin)>()
+            .iter(world)
+            .find(|(_, origin)| origin.view == "report_pick" && origin.id.as_deref() == Some("overlay"))
+            .map(|(entity, _)| entity)
+            .expect("the pick overlay's root node")
+    };
     assert_eq!(app.world().get::<Role>(report), Some(&Role::Placed), "the report's root is a gooey placed node, not a raw absolute `Node`");
     assert_eq!(app.world().get::<PlacedAt>(report), Some(&PlacedAt(UiRect::all(Val::ZERO))), "it covers the window");
     assert_eq!(app.world().get::<Pickable>(report), Some(&Pickable::IGNORE), "and the interface under it still takes the pointer's hover until the report asks for it");
