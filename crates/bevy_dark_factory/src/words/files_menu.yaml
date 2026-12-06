@@ -1,0 +1,7 @@
+version: 1
+words:
+  new_file: "New file"
+  new_folder: "New folder"
+  rename: "Rename"
+  duplicate: "Duplicate"
+  delete: "Delete"

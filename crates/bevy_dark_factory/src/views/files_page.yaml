@@ -1,0 +1,53 @@
+version: 1
+# The Files workspace's page: the lines over the code editor (GD-11, #373; #525, #542, #599, #612; HC-33, #800).
+# The page's own card is the mount (`view_widgets::files::files_page_mount`: its ground, its edge and its name); the code editor is added beside this view's root
+# by `files::keep_the_editor` while a file is open. The texts of the header, the position readout and the breadcrumb are kept by `files::keep_the_header`,
+# `keep_the_position` and `keep_the_breadcrumb`, which write them every frame from the open file, so a saved view or word is drawn again and filled the next frame.
+root:
+  widget: column
+  id: page
+  props: {gap: 0.0}
+  children:
+    # The line over the editor (#525): the file's path on the left and where the caret stands on the right. Each is one text, because they change on different causes.
+    - widget: row
+      id: line
+      props: {gap: 1.0}
+      children:
+        # The path takes the row's free width (#542), and the role is what makes that true.
+        - {widget: chrome_text_narrows, id: path, mark: [files_page_header], props: {ink: text, role: label, wrap: no_wrap}, text: !Word no_file}
+        # The readout stands on the row's far edge (#542).
+        - {widget: chrome_text_at_the_rows_end, id: position, mark: [files_page_position], props: {ink: dim, role: label, wrap: no_wrap}, text: !Glyph ""}
+    # The question a file that changed under unsaved edits asks (GD-14, #376), standing while it is asked: Reload takes the disk's text, Keep mine keeps the person's.
+    - widget: row
+      id: conflict
+      when: files_page_state.asking
+      mark_bind: {files_page_conflict: files_page_state.file}
+      props: {gap: 1.0}
+      children:
+        - {widget: label, id: sentence, text: !Format {word: conflict, args: {file: files_page_state.file}}}
+        - widget: button
+          id: reload
+          mark_bind: {files_page_answer: files_page_state.reload}
+          text: !Word reload
+          on_press: {verb: files_page_answer, with: {answer: reload}}
+        - widget: button
+          id: keep_mine
+          mark_bind: {files_page_answer: files_page_state.keep_mine}
+          text: !Word keep_mine
+          on_press: {verb: files_page_answer, with: {answer: keep_mine}}
+    # The section the caret stands in (#612), on the row under the path: drawn only while the open page has headings (`files::keep_the_breadcrumb` shows and hides
+    # the row), so a YAML file loses no line to it. The crumbs take the row's free width, as the path above them does.
+    - widget: row
+      id: crumbs
+      props: {gap: 1.0}
+      children:
+        - {widget: chrome_text_narrows, id: crumb, mark: [files_page_breadcrumb], props: {ink: dim, role: label, wrap: no_wrap}, text: !Glyph ""}
+    # The field line (#542, #599): `<field path> <value>` sets one value of the open YAML file. Its words are `FIELD_LINE_LABEL` and `FIELD_LINE_HINT`
+    # (`tests/the_files_words_are_the_constants.rs` holds them equal). Its class is the sheet's handle on the row, and what `editor/inspect` names it by.
+    - widget: text_input
+      id: field_line
+      class: chrome-field-line
+      mark: [files_page_field_line]
+      text: !Word field_line_label
+      props: {hint: files_page.field_line_hint}
+      on_change: {verb: files_page_field}

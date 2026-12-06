@@ -46,27 +46,60 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, InteractionDisabled, ScrollPosition, UiGlobalTransform};
-use bevy::ui_widgets::{Activate, ValueChange};
+use bevy::ui_widgets::ValueChange;
 use bevy_gooey::{
     CodeAuthor, CodeCompletionRequested, CodeCompletions, CodeEdit, CodeEditor, CodeEditorValue, CodeHover, CodeHoverRequested, CodeIndent,
     CodeIndentation, CodeMarkdown, CodeMinimap, CodePos, CodeSeverity, CodeSoftWrap, CodeWrapIndent, CompletionItem, Diagnostic, Diagnostics,
-    FoldRanges, Highlights, ListView, RowSource, SelectMode, TableSelection, Tree, TreeNode, observe, tree,
+    FoldRanges, Highlights, ListView, RowSource, TableSelection, Tree, TreeNode, observe,
 };
+use serde::Deserialize;
 use serde_json::Value;
 
-use crate::chrome::{self, Frame, FrameSystems, Side};
+use crate::chrome::{self, Frame, FrameSystems};
 use crate::editor::EditorState;
 use crate::files_lang::{self, Lang};
 use crate::project::Project;
 use crate::screen::Screen;
 use crate::session::{Doc, Kind, Session};
+use crate::style::{Timing, TimingAppExt as _};
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 use crate::workspace::Workspace;
+use bevy_gooey::{ViewApp as _, ViewCall, ViewRoot, ViewSet};
 
-/// **How long the editor waits after the last key before it reads the text again** for errors, in seconds:
-/// 150 ms (the issue's number). The colours and folds do not wait; a wave under a half-typed word would.
+// **The words the Files workspace's Rust sites say** (`src/words/files_page.yaml`, HC-33, #800): the status line's notes and refusals, and what the page's header and
+// position readout draw. The panel's, the page's and the conflict bar's own words are the views'.
+/// The accessible name of the page's card.
+const PAGE_LABEL: Word = Word("files_page.page_label");
+/// The header's line when no file is open.
+const NO_FILE: Word = Word("files_page.no_file");
+/// The caret's place: `Ln 7, Col 4`.
+const POSITION: Word = Word("files_page.position(line,col)");
+/// The note a save leaves on the status line.
+const SAVED: Word = Word("files_page.saved(file)");
+/// The refusal of a save.
+const NOT_SAVED: Word = Word("files_page.not_saved(why)");
+/// The note when a file has no comment syntax.
+const NO_COMMENT: Word = Word("files_page.no_comment(file)");
+/// The refusal of a comment toggle.
+const NOT_COMMENTED: Word = Word("files_page.not_commented(why)");
+/// The note when the caret stands on no reference.
+const NO_REFERENCE: Word = Word("files_page.no_reference");
+/// The refusal of opening a file or a reference.
+pub(crate) const NOT_OPENED: Word = Word("files_page.not_opened(why)");
+/// The question a file that changed under unsaved edits asks, over its two buttons.
+const CONFLICT: Word = Word("files_page.conflict(file)");
+/// The field line's placeholder, which the page's view names as a prop (`props: {hint: files_page.field_line_hint}`), not as a `!Word`.
+const FIELD_LINE_HINT_WORD: Word = Word("files_page.field_line_hint");
+
+/// **How long the editor waits after the last key before it reads the text again** for errors, in the sheet (`metrics.timing`, HC-33, #800): the key
+/// `files.diagnose_idle_s`. The colours and folds do not wait; a wave under a half-typed word would.
+pub const DIAGNOSE_IDLE: Timing = Timing("files.diagnose_idle_s");
+
+/// **The sheet's number as shipped**, in seconds: 150 ms (the issue's number). The tests that type and then wait for the errors wait this long, and
+/// `tests/the_files_words_are_the_constants.rs` holds it equal to the shipped sheet.
 pub const DIAGNOSE_IDLE_S: f64 = 0.15;
 
 /// **The largest file the editor opens**, in bytes: two mebibytes. A text file a person edits by hand is
@@ -97,8 +130,8 @@ pub const TREE_PANEL_W: f32 = 300.0;
 /// The folders the tree never lists, by name, beside what `.gitignore` names.
 pub(crate) const SKIPPED_DIRS: [&str; 4] = [".git", "target", ".live", "node_modules"];
 
-/// The notice under the tree when it stopped at [`TREE_LIMIT`].
-pub const TREE_TRUNCATED: &str = "The tree is not complete: it lists at most 20,000 entries, and 5,000 of a folder; narrow the project to see the rest";
+/// The notice under the tree when it stopped at [`TREE_LIMIT`]: the word `files_panel.truncated`.
+const TRUNCATED: Word = Word("files_panel.truncated");
 
 // ── What is open ─────────────────────────────────────────────────────────────
 
@@ -632,11 +665,11 @@ pub struct FileOutline {
 }
 
 /// The tree panel in the left dock.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct FilesPanel;
 
 /// The sentence under the tree's title when the project has more than the tree lists.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct TreeNotice;
 
 /// The tree itself: a gooey `tree`.
@@ -648,7 +681,7 @@ pub struct FilesTree;
 pub struct FilesHost;
 
 /// The line over the editor: the file's path, a dot when it has unsaved edits, and why it is read-only.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct FileHeader;
 
 /// **Where the caret stands in the open file** (#525): `Ln 7, Col 4`, right-aligned on the header's own
@@ -656,7 +689,7 @@ pub struct FileHeader;
 /// position and a person reading a long page had no number to work with. `Ln` is one-based and `Col`
 /// is the display column (a tab is its width, not one), the same column the editor's own caret is drawn
 /// at — read through `bevy_gooey::display_col`, so the number and the mark cannot disagree.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct FilePosition;
 
 /// **The section the caret stands in** (#612): the open page's name, then every heading whose section holds the caret's
@@ -664,7 +697,7 @@ pub struct FilePosition;
 /// breadcrumb bar and Obsidian's do. Read from the page's outline ([`FileOutline`]), the one list the outline tree and an
 /// agent's `file_outline` read too, so the three cannot name different sections. A file with no headings (any language but
 /// Markdown, or a page without one) has no sections, and the row is not drawn: the path on the header is all it would say.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct FileBreadcrumb;
 
 /// The mark between two crumbs of the [`FileBreadcrumb`].
@@ -691,20 +724,21 @@ pub fn breadcrumb(rel: &str, headings: &[files_lang::Heading], line: usize) -> S
     std::iter::once(name).chain(sections_at(headings, line).into_iter().map(|heading| heading.title.as_str())).collect::<Vec<_>>().join(CRUMB_SEPARATOR)
 }
 
-/// The question a file that changed under unsaved edits asks, with its two buttons.
-#[derive(Component)]
+/// The question a file that changed under unsaved edits asks, with its two buttons: a data mark of the page's view (`files_page.yaml`), the file it asks about.
+#[derive(Component, Deserialize)]
+#[serde(transparent)]
 pub struct ConflictBar(pub String);
 
 /// The two answers.
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
 pub enum ConflictAnswer {
     Reload,
     KeepMine,
 }
 
-/// The sentence over the two buttons.
+/// The sentence over the two buttons: the word `files_page.conflict`, in the words the editor started with (the Design workspace draws it too).
 pub fn conflict_sentence(rel: &str) -> String {
-    format!("{rel} changed on disk while you have unsaved edits.")
+    Words::compiled().format(CONFLICT, &[("file", rel)])
 }
 
 /// The code editor, and what it is showing.
@@ -806,6 +840,19 @@ impl Plugin for FilesPlugin {
     fn build(&self, app: &mut App) {
         // **The tree reads the project index**, so the plugin that has the dependency adds it (an app cannot be built with a tree and no index).
         crate::project_index::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_timings(&[DIAGNOSE_IDLE]);
+        app.require_words(&[PAGE_LABEL, NO_FILE, POSITION, SAVED, NOT_SAVED, NO_COMMENT, NOT_COMMENTED, NO_REFERENCE, NOT_OPENED, CONFLICT, TRUNCATED, FIELD_LINE_HINT_WORD]);
+        app.view_mark::<FilesPanel>("files_panel_root")
+            .view_mark::<TreeNotice>("files_panel_notice")
+            .view_mark::<FileHeader>("files_page_header")
+            .view_mark::<FilePosition>("files_page_position")
+            .view_mark::<FileBreadcrumb>("files_page_breadcrumb")
+            .view_mark::<FieldLine>("files_page_field_line")
+            .view_data_mark::<ConflictBar>("files_page_conflict")
+            .view_data_mark::<ConflictAnswer>("files_page_answer");
+        app.add_view_source("files_page_state", files_page_state);
+        app.add_view_verb("files_page_field", files_page_field).add_view_verb("files_page_answer", files_page_answer);
         app.init_resource::<PointerAt>();
         app.init_resource::<Files>()
             // **rust-analyzer for the project's Rust files** (#611): before `Update`, so what it published this frame is
@@ -813,7 +860,9 @@ impl Plugin for FilesPlugin {
             .init_resource::<crate::files_lsp::RustAnalyzer>()
             .add_systems(PreUpdate, crate::files_lsp::talk_to_rust_analyzer)
             .add_systems(Update, hear_the_project)
-            .add_systems(OnEnter(Screen::Editor), spawn_the_files_workspace.after(FrameSystems).run_if(in_files))
+            .add_systems(OnEnter(Screen::Editor), ask_for_the_files.after(FrameSystems).run_if(in_files))
+            // **Mounted from `Update`, after the views are read and before the editor is added to the page**, so the page's own view is the page's first child.
+            .add_systems(Update, mount_the_files.after(crate::view_host::sync_views).before(ViewSet::Bind).before(keep_the_editor).run_if(in_state(Screen::Editor)))
             .add_systems(
                 Update,
                 (
@@ -830,7 +879,6 @@ impl Plugin for FilesPlugin {
                     keep_the_position,
                     keep_the_breadcrumb,
                     keep_the_field_line,
-                    keep_the_conflict_bar,
                     keep_the_tree,
                     reveal_the_active_row,
                 )
@@ -857,115 +905,82 @@ impl Plugin for FilesPlugin {
     }
 }
 
-/// **Spawn the tree and the editor's column** when the Files workspace is entered. The code editor itself is
-/// spawned by [`keep_the_editor`] while a file is open, so a workspace with no file open holds no editor.
-/// **The node a workspace's central page stands in**: one card of the editor's panel look (padding, margin, edge, rounded corners) that fills what the
-/// docks leave. The Files workspace and the Design workspace both build their page host on it, so there is one such node and no second copy of it.
-pub(crate) fn page_host() -> impl Bundle {
-    (
-        // A gooey fill column (it grows into what the docks leave, with no least width of its own), with a panel's gap, inset, margin and corner (the sheet's
-        // `.chrome-panel`) and a hairline edge. Its fill and edge are the editor's (`InkFollow`: `Ground`, `PanelEdge` lit by focus, and the theme move them).
-        bevy_gooey::fill_column(0.0),
-        bevy_gooey::Sizing { min_height: Some(bevy_gooey::Extent::Px(0.0)), ..default() },
-        bevy_gooey::StyleClass::of("chrome-panel chrome-page-host"),
-        bevy_gooey::BorderPx(bevy_gooey::Sides::all(crate::style::metrics().layout.edge_w)),
-        bevy_gooey::InkFollow,
-    )
+pub(crate) use crate::view_widgets::files::page_host;
+
+/// **The Files workspace's two views** (HC-33, #800): the panel in the left dock (`src/views/files_panel.yaml`) and the page over the code editor
+/// (`src/views/files_page.yaml`). The code editor itself is spawned by [`keep_the_editor`] while a file is open, so a workspace with no file open holds no editor.
+const PANEL_VIEW: &str = "files_panel";
+const PAGE_VIEW: &str = "files_page";
+
+/// **The Files workspace is to be mounted once the views are read**: said when the editor is entered with the workspace open, acted on by [`mount_the_files`].
+#[derive(Resource)]
+struct MountFiles;
+
+fn ask_for_the_files(mut commands: Commands) {
+    commands.insert_resource(MountFiles);
 }
 
-fn spawn_the_files_workspace(mut commands: Commands, frame: Res<Frame>) {
-    let panel = chrome::panel_root(&mut commands, &frame, Side::Left, TREE_PANEL_W, true, false, "FILES").insert(FilesPanel).id();
-    commands.entity(panel).with_children(|p| {
-        chrome::title(p, "FILES");
-        p.spawn((bevy_gooey::label(String::new()), TreeNotice));
-        p.spawn(bevy_gooey::fill_region())
-            .with_children(|column| {
-                column.spawn((tree(Vec::<TreeNode>::new()), FilesTree, SelectMode::Single, observe(open_the_picked_file)));
-            });
-    });
-    let ink = chrome::ink();
-    let host = commands
-        .spawn((
-            FilesHost,
-            page_host(),
-            BackgroundColor(ink.panel_bg),
-            chrome::Ground(ink.panel_bg),
-            chrome::PanelGround,
-            BorderColor::all(ink.panel_edge),
-            chrome::PanelEdge,
-            Hovered::default(),
-            AccessibleLabel::new("File editor"),
-        ))
-        .with_children(|host| {
-            // **The line over the editor, as a row** (#525): the file's path on the left and where the
-            // caret stands on the right. A polished editor always says `Ln 7, Col 4`; this one said
-            // nothing, and the caret was the only thing that moved, so a person reading a long page had
-            // no number to work with. The path is [`FileHeader`] and the position is [`FilePosition`],
-            // one text each, because they change on different causes.
-            host.spawn(bevy_gooey::row(1.0)).with_children(|line| {
-                line.spawn((
-                    FileHeader,
-                    Text::new(String::new()),
-                    TextColor(ink.text),
-                    chrome::typed(chrome::text::LABEL),
-                    TextLayout::new(Justify::Left, LineBreak::NoWrap),
-                    // **The path takes the row's free width, and the role is what makes that true** (#542):
-                    // `TextFlow` is written by `apply_skin`, which styles only a node with a `Role` — so the
-                    // `grow` here had never been applied and the readout sat at the path's end.
-                    chrome::text_narrows(),
-                ));
-                line.spawn((
-                    FilePosition,
-                    Text::new(String::new()),
-                    TextColor(ink.dim),
-                    chrome::typed(chrome::text::LABEL),
-                    TextLayout::new(Justify::Right, LineBreak::NoWrap),
-                    // **The readout stands on the row's far edge** (#542), through the helper that carries
-                    // the `Role` its `TextFlow` needs to be applied at all.
-                    chrome::text_at_the_rows_end(),
-                ));
-            });
-            // **The section the caret stands in, on the row under the path** (#612): [`FileBreadcrumb`], drawn only while the
-            // open page has headings ([`keep_the_breadcrumb`] shows and hides the row), so a YAML file loses no line to it.
-            host.spawn(bevy_gooey::row(1.0)).with_children(|line| {
-                line.spawn((
-                    FileBreadcrumb,
-                    Text::new(String::new()),
-                    TextColor(ink.dim),
-                    chrome::typed(chrome::text::LABEL),
-                    TextLayout::new(Justify::Left, LineBreak::NoWrap),
-                    // The crumbs take the row's free width, as the path above them does.
-                    chrome::text_narrows(),
-                ));
-            });
-            // **The field line names itself** (#599). It was spawned with its placeholder as its only
-            // text, so a `TextInput`'s visible label was an empty string and the pane drew a 153x29
-            // focusable box a person could tab into with nothing saying what it edits. The row's label is
-            // the field's own name — gooey puts it beside the field, outside it, and reads it as the
-            // control's accessible name — and the placeholder keeps the shape `<path> <value>`, which is
-            // what the person types rather than what the field is.
-            // **The field line carries a class of its own** (#542): `editor/inspect` over the box
-            // answered `classes: ["chrome-panel"]` — the page's card — so the control could not be named,
-            // styled or inspected as what it is. The class is the sheet's handle on the row (its inset, its
-            // place in the column); the control itself is the `TextInput` inside it.
-            host.spawn((
-                bevy_gooey::text_input(FIELD_LINE_LABEL, ""),
-                bevy_gooey::TextHint(FIELD_LINE_HINT.into()),
-                bevy_gooey::StyleClass::of(FIELD_LINE_CLASS),
-                FieldLine,
-                observe(on_field_line),
-            ));
-        })
-        .id();
-    commands.entity(frame.viewport).add_child(host);
+/// **The panel and the page, the frame after they are asked for.** The panel's mount is the dock entry, a ground of its own kind and transparent (the panel inside
+/// it is the one drawn); the page's mount is the page's own card, which the code editor stands in beside the page's view.
+fn mount_the_files(mut commands: Commands, pending: Option<Res<MountFiles>>, frame: Option<Res<Frame>>, words: Res<Words>) {
+    let (Some(_), Some(frame)) = (pending, frame) else { return };
+    commands.spawn((ViewRoot { view: PANEL_VIEW.to_owned() }, crate::view_widgets::project_page::dock_mount(), chrome::Ground(Color::NONE), ChildOf(frame.left)));
+    commands.spawn((ViewRoot { view: PAGE_VIEW.to_owned() }, crate::view_widgets::files::files_page_mount(words.text(PAGE_LABEL)), ChildOf(frame.viewport)));
+    commands.remove_resource::<MountFiles>();
 }
 
-/// **The field line's own name**, drawn beside its field and read as the control's accessible name (#599).
+/// **What the page's view reads that is not a text the writers below keep**: whether the open file changed on disk under unsaved edits, and which file it asks about.
+/// The two answers are the data marks of the buttons ([`ConflictAnswer`] read from their names).
+fn files_page_state(session: Res<Session>, files: Res<Files>) -> Value {
+    let asking = active_file(&session).filter(|rel| files.open.get(rel).is_some_and(|f| f.external.is_some()));
+    serde_json::json!({
+        "asking": asking.is_some(),
+        "file": asking.unwrap_or_default(),
+        "reload": "Reload",
+        "keep_mine": "KeepMine",
+    })
+}
+
+/// **The page's field line, `<field path> <value>`**: Enter sets the field (the verb's `is_final`), through [`set_the_field`].
+fn files_page_field(In(call): In<ViewCall>, mut commands: Commands) -> Result<(), String> {
+    let value = call.args.get("value").and_then(Value::as_str).ok_or("the field line's value is a string")?;
+    let is_final = call.args.get("is_final").and_then(Value::as_bool).unwrap_or(false);
+    if !is_final || value.trim().is_empty() {
+        return Ok(());
+    }
+    let line = value.to_owned();
+    commands.queue(move |world: &mut World| set_the_field(world, &line));
+    Ok(())
+}
+
+/// **The question about a changed file, answered**: Reload takes the disk's text and drops the person's; Keep mine keeps theirs and takes what the disk holds as
+/// the new thing a save would replace. The verb's `answer` is `reload` or `keep_mine`.
+fn files_page_answer(In(call): In<ViewCall>, mut files: ResMut<Files>, session: Res<Session>) -> Result<(), String> {
+    let answer = match call.args.get("answer").and_then(Value::as_str) {
+        Some("reload") => ConflictAnswer::Reload,
+        Some("keep_mine") => ConflictAnswer::KeepMine,
+        other => return Err(format!("an answer is `reload` or `keep_mine`, not {other:?}")),
+    };
+    let Some(rel) = active_file(&session) else { return Ok(()) };
+    let Some(file) = files.open.get_mut(&rel) else { return Ok(()) };
+    let Some(theirs) = file.external.take() else { return Ok(()) };
+    match answer {
+        ConflictAnswer::Reload => {
+            file.text = theirs.clone();
+            file.disk = theirs;
+            file.pushed += 1;
+        }
+        ConflictAnswer::KeepMine => file.disk = theirs,
+    }
+    Ok(())
+}
+
+/// **The field line's own name**, drawn beside its field and read as the control's accessible name (#599): the word `files_page.field_line_label`.
 pub const FIELD_LINE_LABEL: &str = "Set a field";
 /// **The class the field line's row carries** (#542), so the sheet can style it and `editor/inspect` can name
 /// the control rather than the page card it stands on.
 pub const FIELD_LINE_CLASS: &str = "chrome-field-line";
-/// What the field line's placeholder says a person types: `<path> <value>`.
+/// What the field line's placeholder says a person types: `<path> <value>`: the word `files_page.field_line_hint`.
 pub const FIELD_LINE_HINT: &str = "path value";
 
 /// **The field line**: `<field path> <value>` sets one value of the open YAML file through the operation `file_edit`,
@@ -974,16 +989,8 @@ pub const FIELD_LINE_HINT: &str = "path value";
 /// **The field is drawn with [`FIELD_LINE_LABEL`] beside it** (#599), so the control a person tabs into says what it
 /// edits. A label rather than a tooltip: a tooltip is read only where the pointer hovers, and the box in the report
 /// was focusable and had nothing at all.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct FieldLine;
-
-fn on_field_line(change: On<ValueChange<String>>, mut commands: Commands) {
-    if !change.is_final || change.value.trim().is_empty() {
-        return;
-    }
-    let line = change.value.clone();
-    commands.queue(move |world: &mut World| set_the_field(world, &line));
-}
 
 /// **Set one field of the open file** from a `<path> <value>` line, through the operation `file_edit`, and put it on
 /// the undo stack. A refusal goes to the status line and writes nothing.
@@ -1006,14 +1013,15 @@ pub fn set_the_field(world: &mut World, line: &str) {
 }
 
 /// A click in the tree opens the file it names; a folder's row opens nothing (its chevron opens it).
-fn open_the_picked_file(picked: On<ValueChange<TableSelection>>, mut commands: Commands) {
+pub(crate) fn open_the_picked_file(picked: On<ValueChange<TableSelection>>, mut commands: Commands) {
     let Some(key) = picked.value.iter().next() else { return };
     commands.queue(move |world: &mut World| {
         let Some(rel) = tree_names(world).get(&key).filter(|(_, dir)| !dir).map(|(rel, _)| rel.clone()) else { return };
-        if let Err(why) = open_file(world, &rel)
-            && let Some(mut state) = world.get_resource_mut::<EditorState>()
-        {
-            state.status.problem(format!("NOT OPENED: {why}"));
+        if let Err(why) = open_file(world, &rel) {
+            let said = world.resource::<Words>().format(NOT_OPENED, &[("why", &why.to_string())]);
+            if let Some(mut state) = world.get_resource_mut::<EditorState>() {
+                state.status.problem(said);
+            }
         }
     });
 }
@@ -1046,6 +1054,7 @@ fn keep_the_open_files(
     session: Res<Session>,
     project: Option<Res<Project>>,
     mut state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
     design: Option<Res<crate::design_view::DesignView>>,
 ) {
     let Some(project) = project else { return };
@@ -1067,7 +1076,7 @@ fn keep_the_open_files(
                 // A file the tab names and the editor cannot open is told once: the tab is left (the session
                 // closes a tab whose file is gone), and the text it never held cannot be edited.
                 if let Some(state) = state.as_deref_mut() {
-                    state.status.problem(format!("NOT OPENED: {why}"));
+                    state.status.problem(words.format(NOT_OPENED, &[("why", &why.to_string())]));
                 }
                 files.open.insert(
                     (*rel).to_owned(),
@@ -1301,6 +1310,7 @@ fn on_edit(
     editors: Query<&FileEditor>,
     time: Res<Time<Real>>,
     mut state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     let Ok(editor) = editors.get(change.source) else { return };
     let Some(rel) = editor.shown.clone() else { return };
@@ -1320,12 +1330,12 @@ fn on_edit(
     match save_file(&mut files, &root, &rel) {
         Ok(()) => {
             if let Some(state) = state.as_deref_mut() {
-                state.status.note(format!("saved {rel}"));
+                state.status.note(words.format(SAVED, &[("file", &rel)]));
             }
         }
         Err(why) => {
             if let Some(state) = state.as_deref_mut() {
-                state.status.problem(format!("NOT SAVED: {why}"));
+                state.status.problem(words.format(NOT_SAVED, &[("why", &why.to_string())]));
             }
         }
     }
@@ -1344,6 +1354,7 @@ fn toggle_comment_on_chord(
     keys: Res<ButtonInput<KeyCode>>,
     mut editors: Query<(&FileEditor, &mut CodeEditor, Has<bevy_gooey::TextEditing>, Has<InteractionDisabled>)>,
     mut state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     if !crate::chords::chord(crate::chords::Fixed::FilesToggleComment).just_pressed(&keys) {
         return;
@@ -1363,7 +1374,7 @@ fn toggle_comment_on_chord(
     let text = widget.buffer().text();
     let Some(edits) = files_lang::toggle_comment(Lang::of(&rel), &text, from.line..=last) else {
         if let Some(state) = state.as_deref_mut() {
-            state.status.note(format!("{rel} is in no language the editor knows a comment for, so Cmd+/ leaves it as it is"));
+            state.status.note(words.format(NO_COMMENT, &[("file", &rel)]));
         }
         return;
     };
@@ -1374,7 +1385,7 @@ fn toggle_comment_on_chord(
     if let Err(why) = widget.edit(&edits)
         && let Some(state) = state.as_deref_mut()
     {
-        state.status.problem(format!("NOT COMMENTED: {why}"));
+        state.status.problem(words.format(NOT_COMMENTED, &[("why", &why.to_string())]));
     }
 }
 
@@ -1408,7 +1419,8 @@ fn decorate_the_editor(
             ));
             editor.highlighted = revision;
         }
-        let waiting = files.open.get(&rel).and_then(|f| f.edited_at).is_some_and(|at| now - at < DIAGNOSE_IDLE_S);
+        let idle = f64::from(crate::style::timing_duration(DIAGNOSE_IDLE).as_secs_f32());
+        let waiting = files.open.get(&rel).and_then(|f| f.edited_at).is_some_and(|at| now - at < idle);
         let heard = rust.as_deref().map_or(0, |r| r.generation_of(&rel));
         if (editor.analysed != revision || editor.heard != heard) && !waiting {
             // **The project around the file**: a Markdown page's links and pictures are looked for under its root.
@@ -1503,20 +1515,23 @@ fn reference_under_caret(files: &mut Files, editor: &FileEditor, widget: &CodeEd
 /// **Open what a reference names**, or say on the status line what it names that the project does not hold.
 fn follow_reference_later(commands: &mut Commands, found: files_lang::Reference) {
     commands.queue(move |world: &mut World| {
-        if let Err(why) = crate::crosslinks::follow_reference(world, &found.kind, &found.name)
-            && let Some(mut state) = world.get_resource_mut::<EditorState>()
-        {
-            state.status.problem(format!("NOT OPENED: {why}"));
+        if let Err(why) = crate::crosslinks::follow_reference(world, &found.kind, &found.name) {
+            let said = world.resource::<Words>().format(NOT_OPENED, &[("why", &why.to_string())]);
+            if let Some(mut state) = world.get_resource_mut::<EditorState>() {
+                state.status.problem(said);
+            }
         }
     });
 }
 
 /// **F12 follows the reference under the caret** (NV-07, #384), the editor's own key as the editor's other keys are: not an action of the keymap.
+#[allow(clippy::too_many_arguments)]
 fn follow_on_f12(
     keys: Res<ButtonInput<KeyCode>>,
     mut files: ResMut<Files>,
     open: OpenEditor,
     mut state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
     live: Option<Res<crate::keys::Live>>,
     confirm: Option<Res<crate::confirm::Confirm>>,
     mut commands: Commands,
@@ -1535,7 +1550,7 @@ fn follow_on_f12(
         Some(found) => follow_reference_later(&mut commands, found),
         None => {
             if let Some(state) = state.as_mut() {
-                state.status.note("there is no reference under the caret to follow");
+                state.status.note(words.text(NO_REFERENCE));
             }
         }
     }
@@ -1584,10 +1599,10 @@ fn follow_on_primary_click(
     }
 }
 
-fn keep_the_header(files: Res<Files>, session: Res<Session>, mut headers: Query<&mut Text, With<FileHeader>>) {
+fn keep_the_header(files: Res<Files>, session: Res<Session>, words: Res<Words>, mut headers: Query<&mut Text, With<FileHeader>>) {
     let Ok(mut header) = headers.single_mut() else { return };
     let want = match active_file(&session).and_then(|rel| files.open.get(&rel).map(|f| (rel, f))) {
-        None => "Open a file from the tree".to_owned(),
+        None => words.text(NO_FILE).to_owned(),
         Some((rel, file)) => {
             let mut line = rel;
             // **Why it cannot be edited, in the words of the reason**: a file that is not text, too big or gone says so,
@@ -1634,12 +1649,12 @@ fn keep_the_field_line(
     }
 }
 
-fn keep_the_position(editors: Query<&CodeEditor>, mut positions: Query<(&mut Text, &mut Visibility), With<FilePosition>>) {
+fn keep_the_position(words: Res<Words>, editors: Query<&CodeEditor>, mut positions: Query<(&mut Text, &mut Visibility), With<FilePosition>>) {
     let Ok((mut text, mut shown)) = positions.single_mut() else { return };
     let standing = editors.single().ok().map(|editor| {
         let caret = editor.buffer().caret();
         let col = bevy_gooey::display_col(editor.buffer().line(caret.line), caret.col, editor.buffer().tab_width());
-        format!("Ln {}, Col {}", caret.line + 1, col + 1)
+        words.format(POSITION, &[("line", &(caret.line + 1).to_string()), ("col", &(col + 1).to_string())])
     });
     let want = standing.clone().unwrap_or_default();
     if text.0 != want {
@@ -1677,61 +1692,6 @@ fn keep_the_breadcrumb(
     }
 }
 
-fn keep_the_conflict_bar(
-    mut commands: Commands,
-    files: Res<Files>,
-    session: Res<Session>,
-    hosts: Query<Entity, With<FilesHost>>,
-    bars: Query<(Entity, &ConflictBar)>,
-) {
-    let Ok(host) = hosts.single() else { return };
-    let asking = active_file(&session).filter(|rel| files.open.get(rel).is_some_and(|f| f.external.is_some()));
-    let standing = bars.single().ok();
-    // **The bar names the file it asks about**: switching to another file that also changed replaces it.
-    match (asking, standing) {
-        (Some(rel), Some((_, bar))) if bar.0 == rel => {}
-        (Some(rel), standing) => {
-            if let Some((old, _)) = standing {
-                commands.entity(old).despawn();
-            }
-            let bar = commands
-                .spawn((
-                    ConflictBar(rel.clone()),
-                    bevy_gooey::row(1.0),
-                    children![
-                        (bevy_gooey::label(conflict_sentence(&rel))),
-                        (bevy_gooey::button("Reload"), ConflictAnswer::Reload, observe(answer_the_conflict)),
-                        (bevy_gooey::button("Keep mine"), ConflictAnswer::KeepMine, observe(answer_the_conflict)),
-                    ],
-                ))
-                .id();
-            commands.entity(host).insert_children(CONFLICT_BAR_INDEX, &[bar]);
-        }
-        (None, Some((bar, _))) => {
-            commands.entity(bar).despawn();
-        }
-        (None, None) => {}
-    }
-}
-
-/// Where in the editor's column the question stands: under the header (child 0), over the field line and the editor.
-const CONFLICT_BAR_INDEX: usize = 1;
-/// **Reload** takes the disk's text and drops the person's; **Keep mine** keeps theirs and takes what the disk
-/// holds as the new thing a save would replace.
-fn answer_the_conflict(activate: On<Activate>, answers: Query<&ConflictAnswer>, mut files: ResMut<Files>, session: Res<Session>) {
-    let Ok(answer) = answers.get(activate.entity) else { return };
-    let Some(rel) = active_file(&session) else { return };
-    let Some(file) = files.open.get_mut(&rel) else { return };
-    let Some(theirs) = file.external.take() else { return };
-    match answer {
-        ConflictAnswer::Reload => {
-            file.text = theirs.clone();
-            file.disk = theirs;
-            file.pushed += 1;
-        }
-        ConflictAnswer::KeepMine => file.disk = theirs,
-    }
-}
 
 /// **Complete from the kit's schema**: the field names, an enum's values, the ids a reference points at. **A file the
 /// project's Rust server holds asks the server** (#698), which answers on a later frame ([`crate::files_lsp`]).
@@ -1804,6 +1764,7 @@ fn keep_the_tree(
     project: Option<Res<Project>>,
     index: Res<crate::project_index::ProjectIndex>,
     session: Res<Session>,
+    words: Res<Words>,
     mut trees: Query<(Entity, &mut bevy_gooey::Table, Option<&mut TreeNames>), With<FilesTree>>,
     mut notices: Query<&mut Text, With<TreeNotice>>,
 ) {
@@ -1840,7 +1801,7 @@ fn keep_the_tree(
     let failure = index.failure();
     let want_notice = match (&failure, names.truncated) {
         (Some(why), _) => why.as_str(),
-        (None, true) => TREE_TRUNCATED,
+        (None, true) => words.text(TRUNCATED),
         (None, false) => "",
     };
     for mut notice in &mut notices {

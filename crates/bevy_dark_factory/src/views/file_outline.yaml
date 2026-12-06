@@ -1,0 +1,17 @@
+version: 1
+# The Files panel's outline block (SG-04, #403; HC-33, #800): the open Markdown page's headings as a tree, put at the foot of the panel by View ▸ Show outline.
+# The tree is a host widget (`view_widgets::files`): its rows are drawn from the page's headings by `file_outline::keep_the_outline`. Its box is 220 logical pixels
+# tall, because a tree needs a height to be virtualized in and the file tree above it takes the rest of the panel.
+root:
+  widget: column
+  id: block
+  class: chrome-gap-tight
+  mark: [file_outline_block]
+  props: {gap: 0.0}
+  children:
+    - {widget: chrome_typed, id: heading, props: {role: heading, ink: label}, text: !Word heading}
+    - widget: sized
+      id: tree_box
+      props: {height: {Px: 220.0}}
+      children:
+        - {widget: files_outline_tree, id: tree}

@@ -1,0 +1,18 @@
+version: 1
+# The Files workspace's panel: the project's file tree in the left dock (GD-11, #373; HC-33, #800).
+# The tree is a host widget (`view_widgets::files`): its rows are the project index's, drawn by `files::keep_the_tree`. The notice under the title says when the
+# project has more than the tree lists, or why it cannot be listed; `files::keep_the_tree` writes it. The block of the search (`files_search.yaml`) and the outline
+# (`file_outline.yaml`) are put at the foot of this panel when they are asked for. The panel is 300 logical pixels wide (`files::TREE_PANEL_W`).
+root:
+  widget: chrome_panel_root
+  id: panel
+  mark: [files_panel_root]
+  props: {side: left, width_px: 300.0, full_height: true}
+  text: !Word title
+  children:
+    - {widget: chrome_spaced, id: title, props: {role: title, ink: text, wrap: word_or_character, margin: {bottom: {Step: 1}}}, text: !Word title}
+    - {widget: label, id: notice, mark: [files_panel_notice], text: !Glyph ""}
+    - widget: fill_region
+      id: region
+      children:
+        - {widget: files_tree, id: tree}

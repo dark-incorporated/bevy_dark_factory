@@ -28,15 +28,54 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, ValueChange};
-use bevy_gooey::{CodeFind, Modifiers, SelectMode, Shortcut, Table, TableSelection, Tree, TreeNode, button, column, label, observe, row, text_input, toggle, tree};
+use bevy::ui_widgets::ValueChange;
+use bevy_gooey::{CodeFind, Modifiers, Shortcut, Table, TableSelection, Tree, TreeNode, ViewApp as _, ViewCall, ViewRoot};
+use serde_json::{Value, json};
 
 use crate::editor::EditorState;
 use crate::files::{self, FilesPanel, Files};
 use crate::files_search::{self, FileHits, Plan, Query as SearchQuery, Refused};
 use crate::jobs::Jobs;
 use crate::project::Project;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 use crate::workspace::Workspace;
+
+// **The words the search block's Rust sites say** (`src/words/files_search.yaml`, HC-33, #800): the sentence under the buttons, and what the status band says of the
+// job. The block's own words (its heading, its field names, its buttons) are the view's (`src/views/files_search.yaml`).
+/// Pressed with nothing to find.
+const TYPE_FIND: Word = Word("files_search.type_find");
+/// A search is running.
+const SEARCHING: Word = Word("files_search.searching");
+/// A search was stopped.
+const STOPPED: Word = Word("files_search.stopped(matches,files)");
+/// A replace was asked for with nothing to find.
+const TYPE_REPLACE: Word = Word("files_search.type_replace");
+/// A replace is being planned.
+const PLANNING: Word = Word("files_search.planning");
+/// Replace all was pressed with no preview on screen.
+const REVIEW: Word = Word("files_search.review");
+/// A replace was applied: the operation's summary, then what the history holds.
+const REPLACED: Word = Word("files_search.replaced(summary)");
+/// A search is still running, with what it has found.
+const PROGRESS: Word = Word("files_search.progress(matches,files)");
+/// A search ended with nothing.
+const NO_MATCHES: Word = Word("files_search.no_matches");
+/// A search ended with what it found.
+const FOUND: Word = Word("files_search.found(matches,files)");
+/// A search ended because its pattern cannot be searched.
+const BAD_PATTERN: Word = Word("files_search.bad_pattern(why)");
+/// A replace was planned: what it would change.
+const WOULD_REPLACE: Word = Word("files_search.would_replace(matches,files,skipped)");
+/// The part of that sentence that names the read-only files left alone.
+const SKIPPED: Word = Word("files_search.skipped(count)");
+/// The status band's name for the search job.
+const JOB_NAME: Word = Word("files_search.job_name");
+/// The status band's detail of the search job: how many files are read.
+const JOB_DETAIL: Word = Word("files_search.job_detail(read,of)");
+
+/// The search block's view (`src/views/files_search.yaml`).
+const VIEW: &str = "files_search";
 
 /// The status band's key for the search job.
 pub const JOB_KEY: &str = "files_search";
@@ -91,32 +130,10 @@ pub struct SearchPanel {
 }
 
 /// The query field.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct QueryField;
-/// The path filter field.
-#[derive(Component)]
-pub struct PathsField;
-/// The replacement field.
-#[derive(Component)]
-pub struct ReplaceField;
-/// One of the three option toggles.
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
-pub enum OptionToggle {
-    Case,
-    Word,
-    Regex,
-}
-/// The buttons.
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SearchButton {
-    Search,
-    Cancel,
-    Preview,
-    ReplaceAll,
-    Close,
-}
 /// The sentence under the buttons.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct SearchStatus;
 /// The results tree.
 #[derive(Component)]
@@ -127,6 +144,17 @@ pub struct FilesPanelPlugin;
 
 impl Plugin for FilesPanelPlugin {
     fn build(&self, app: &mut App) {
+        crate::view_host::ensure(app);
+        app.require_words(&[
+            TYPE_FIND, SEARCHING, STOPPED, TYPE_REPLACE, PLANNING, REVIEW, REPLACED, PROGRESS, NO_MATCHES, FOUND, BAD_PATTERN, WOULD_REPLACE, SKIPPED, JOB_NAME, JOB_DETAIL,
+        ]);
+        app.view_mark::<QueryField>("files_search_query").view_mark::<SearchStatus>("files_search_status");
+        app.add_view_source("files_search_state", files_search_state);
+        app.add_view_verb("files_search_query", files_search_query)
+            .add_view_verb("files_search_paths", files_search_paths)
+            .add_view_verb("files_search_replacement", files_search_replacement)
+            .add_view_verb("files_search_option", files_search_option)
+            .add_view_verb("files_search_press", files_search_press);
         app.add_systems(
             Update,
             (open_the_search, drain_the_search, keep_the_status)
@@ -186,50 +214,14 @@ fn open_the_search(
     }
     let Ok(side) = sides.single() else { return };
     let panel = SearchPanel {
-        query: SearchQuery { text: seed.0.clone(), case_sensitive: seed.1.case_sensitive, whole_word: seed.1.whole_word, regex: seed.1.regex, paths: String::new() },
+        query: SearchQuery { text: seed.0, case_sensitive: seed.1.case_sensitive, whole_word: seed.1.whole_word, regex: seed.1.regex, paths: String::new() },
         ..SearchPanel::default()
     };
-    let query = seed.0;
-    let options = (panel.query.case_sensitive, panel.query.whole_word, panel.query.regex);
-    let block = commands
-        .spawn((column(0.5), panel))
-        .with_children(|block| {
-            block.spawn(label("SEARCH"));
-            block.spawn((text_input("Find in files", query), QueryField, observe(on_query)));
-            block.spawn((
-                row(0.5),
-                children![
-                    (toggle("Aa", options.0), OptionToggle::Case, observe(on_toggle)),
-                    (toggle("Word", options.1), OptionToggle::Word, observe(on_toggle)),
-                    (toggle("Regex", options.2), OptionToggle::Regex, observe(on_toggle)),
-                ],
-            ));
-            block.spawn((text_input("Paths (*.yaml, assets/)", ""), PathsField, observe(on_paths)));
-            block.spawn((text_input("Replace with", ""), ReplaceField, observe(on_replacement)));
-            block.spawn((
-                row(0.5),
-                children![
-                    (button("Search"), SearchButton::Search, observe(on_button)),
-                    (button("Cancel"), SearchButton::Cancel, observe(on_button)),
-                    (button("Preview"), SearchButton::Preview, observe(on_button)),
-                    (button("Replace all"), SearchButton::ReplaceAll, observe(on_button)),
-                    (button("\u{00D7}"), SearchButton::Close, observe(on_button)),
-                ],
-            ));
-            block.spawn((label(String::new()), SearchStatus));
-            block
-                .spawn(bevy_gooey::fill_region())
-                .with_children(|results| {
-                    results.spawn((tree(Vec::<TreeNode>::new()), SearchResults, SelectMode::Single, observe(on_result)));
-                });
-        })
-        .id();
-    // The block takes twice the room of its siblings and may shrink to nothing: a fill region that stands a row gap between its parts.
-    commands.entity(block).insert((
-        (bevy_gooey::fill_region_with(0.0), crate::chrome::Gap::Row.class()),
-        bevy_gooey::TextFlow { grow: Some(2.0), ..default() },
-    ));
-    commands.entity(side).add_child(block);
+    // **The block is a view** (`src/views/files_search.yaml`) on a mount that takes twice the room of its siblings; the panel's state is on the mount, which every node of
+    // the view stands under.
+    commands.entity(side).with_children(|side| {
+        side.spawn((panel, ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::files::search_mount(), Name::new("search")));
+    });
 }
 
 fn panel_of<'a>(entity: Entity, parents: &Query<&ChildOf>, panels: &'a mut Query<&mut SearchPanel>) -> Option<Mut<'a, SearchPanel>> {
@@ -242,51 +234,86 @@ fn panel_of<'a>(entity: Entity, parents: &Query<&ChildOf>, panels: &'a mut Query
     }
 }
 
-fn on_query(change: On<ValueChange<String>>, parents: Query<&ChildOf>, mut panels: Query<&mut SearchPanel>, mut commands: Commands) {
-    if let Some(mut panel) = panel_of(change.source, &parents, &mut panels) {
-        panel.query.text = change.value.clone();
-        // **A preview is of one query**: any change to it takes the preview away, so Replace all never applies another.
+/// **What the search block shows of the panel's state**: the three fields and the three options it was opened with and the person has changed. A field shows it
+/// when it moves, never while the person types in it.
+fn files_search_state(panels: Query<&SearchPanel>) -> Value {
+    let Ok(panel) = panels.single() else {
+        return json!({"query": "", "paths": "", "replacement": "", "case": false, "word": false, "regex": false});
+    };
+    json!({
+        "query": panel.query.text,
+        "paths": panel.query.paths,
+        "replacement": panel.replacement,
+        "case": panel.query.case_sensitive,
+        "word": panel.query.whole_word,
+        "regex": panel.query.regex,
+    })
+}
+
+/// The text a field's change carries.
+fn typed(call: &ViewCall) -> Result<String, String> {
+    call.args.get("value").and_then(Value::as_str).map(str::to_owned).ok_or_else(|| "a search field's value is a string".to_owned())
+}
+
+/// **The query changed**: a preview is of one query, so any change to it takes the preview away and Replace all never applies another.
+fn files_search_query(In(call): In<ViewCall>, parents: Query<&ChildOf>, mut panels: Query<&mut SearchPanel>, mut commands: Commands) -> Result<(), String> {
+    let value = typed(&call)?;
+    if let Some(mut panel) = panel_of(call.node, &parents, &mut panels) {
+        panel.query.text = value;
         panel.preview = None;
     }
     // Enter in the query field searches, as it does in a find bar.
-    if change.is_final {
+    if call.args.get("is_final").and_then(Value::as_bool) == Some(true) {
         commands.queue(start_the_search);
     }
+    Ok(())
 }
 
-fn on_paths(change: On<ValueChange<String>>, parents: Query<&ChildOf>, mut panels: Query<&mut SearchPanel>) {
-    if let Some(mut panel) = panel_of(change.source, &parents, &mut panels) {
-        panel.query.paths = change.value.clone();
+/// The path filter changed.
+fn files_search_paths(In(call): In<ViewCall>, parents: Query<&ChildOf>, mut panels: Query<&mut SearchPanel>) -> Result<(), String> {
+    let value = typed(&call)?;
+    if let Some(mut panel) = panel_of(call.node, &parents, &mut panels) {
+        panel.query.paths = value;
         panel.preview = None;
     }
+    Ok(())
 }
 
-fn on_replacement(change: On<ValueChange<String>>, parents: Query<&ChildOf>, mut panels: Query<&mut SearchPanel>) {
-    if let Some(mut panel) = panel_of(change.source, &parents, &mut panels) {
-        panel.replacement = change.value.clone();
+/// The replacement changed.
+fn files_search_replacement(In(call): In<ViewCall>, parents: Query<&ChildOf>, mut panels: Query<&mut SearchPanel>) -> Result<(), String> {
+    let value = typed(&call)?;
+    if let Some(mut panel) = panel_of(call.node, &parents, &mut panels) {
+        panel.replacement = value;
         panel.preview = None;
     }
+    Ok(())
 }
 
-fn on_toggle(change: On<ValueChange<bool>>, toggles: Query<&OptionToggle>, parents: Query<&ChildOf>, mut panels: Query<&mut SearchPanel>) {
-    let (Ok(which), Some(mut panel)) = (toggles.get(change.source), panel_of(change.source, &parents, &mut panels)) else { return };
-    match which {
-        OptionToggle::Case => panel.query.case_sensitive = change.value,
-        OptionToggle::Word => panel.query.whole_word = change.value,
-        OptionToggle::Regex => panel.query.regex = change.value,
+/// **An option was switched**: the verb's `option` is `case`, `word` or `regex`.
+fn files_search_option(In(call): In<ViewCall>, parents: Query<&ChildOf>, mut panels: Query<&mut SearchPanel>) -> Result<(), String> {
+    let on = call.args.get("value").and_then(Value::as_bool).ok_or("a search option is on or off")?;
+    let Some(mut panel) = panel_of(call.node, &parents, &mut panels) else { return Ok(()) };
+    match call.args.get("option").and_then(Value::as_str) {
+        Some("case") => panel.query.case_sensitive = on,
+        Some("word") => panel.query.whole_word = on,
+        Some("regex") => panel.query.regex = on,
+        other => return Err(format!("an option is `case`, `word` or `regex`, not {other:?}")),
     }
     panel.preview = None;
+    Ok(())
 }
 
-fn on_button(activate: On<Activate>, buttons: Query<&SearchButton>, mut commands: Commands) {
-    let Ok(button) = buttons.get(activate.entity) else { return };
-    match button {
-        SearchButton::Search => commands.queue(start_the_search),
-        SearchButton::Cancel => commands.queue(stop_the_search),
-        SearchButton::Preview => commands.queue(start_the_preview),
-        SearchButton::ReplaceAll => commands.queue(replace_all),
-        SearchButton::Close => commands.queue(close_the_search),
+/// **A button was pressed**: the verb's `button` is `search`, `cancel`, `preview`, `replace_all` or `close`.
+fn files_search_press(In(call): In<ViewCall>, mut commands: Commands) -> Result<(), String> {
+    match call.args.get("button").and_then(Value::as_str) {
+        Some("search") => commands.queue(start_the_search),
+        Some("cancel") => commands.queue(stop_the_search),
+        Some("preview") => commands.queue(start_the_preview),
+        Some("replace_all") => commands.queue(replace_all),
+        Some("close") => commands.queue(close_the_search),
+        other => return Err(format!("a button is `search`, `cancel`, `preview`, `replace_all` or `close`, not {other:?}")),
     }
+    Ok(())
 }
 
 // ── Running ──────────────────────────────────────────────────────────────────
@@ -322,16 +349,22 @@ fn stop_run(panel: &mut SearchPanel) {
     }
 }
 
+/// **A word, said**: the text of `word` with its arguments, from the words the editor holds.
+fn say(world: &World, word: Word, args: &[(&str, &str)]) -> String {
+    world.resource::<Words>().format(word, args)
+}
+
 /// **Start a search** of the project for what the query says, on a thread of its own.
 pub fn start_the_search(world: &mut World) {
     let (Some(panel_entity), Some(root)) = (the_panel(world), world.get_resource::<Project>().map(|p| p.root.clone())) else { return };
     clear_results(world);
+    let (type_find, searching, job_name) = (say(world, TYPE_FIND, &[]), say(world, SEARCHING, &[]), say(world, JOB_NAME, &[]));
     let Some(mut panel) = world.get_mut::<SearchPanel>(panel_entity) else { return };
     stop_run(&mut panel);
     panel.preview = None;
     panel.done = false;
     if panel.query.text.is_empty() {
-        panel.status = "Type what to find.".to_owned();
+        panel.status = type_find;
         return;
     }
     let query = panel.query.clone();
@@ -353,20 +386,23 @@ pub fn start_the_search(world: &mut World) {
         let _ = tx.send(Msg::Done(done.map_err(|e| e.to_string())));
     });
     panel.run = Some(Run { rx: Mutex::new(rx), cancel });
-    panel.status = "Searching\u{2026}".to_owned();
+    panel.status = searching;
     if let Some(jobs) = world.get_resource::<Jobs>() {
-        jobs.set(JOB_KEY, "Searching the project", "", None);
+        jobs.set(JOB_KEY, job_name, "", None);
     }
 }
 
 /// **Stop the search** the band's Cancel or this panel's asked to stop.
 pub fn stop_the_search(world: &mut World) {
     if let Some(panel) = the_panel(world)
-        && let Some(mut panel) = world.get_mut::<SearchPanel>(panel)
+        && let Some((matches, files)) = world.get::<SearchPanel>(panel).map(|p| (p.matches.to_string(), p.files.to_string()))
     {
-        stop_run(&mut panel);
-        panel.done = true;
-        panel.status = format!("Stopped: {} match(es) in {} file(s) so far.", panel.matches, panel.files);
+        let said = say(world, STOPPED, &[("matches", &matches), ("files", &files)]);
+        if let Some(mut panel) = world.get_mut::<SearchPanel>(panel) {
+            stop_run(&mut panel);
+            panel.done = true;
+            panel.status = said;
+        }
     }
     if let Some(jobs) = world.get_resource::<Jobs>() {
         jobs.finish(JOB_KEY);
@@ -377,12 +413,13 @@ pub fn stop_the_search(world: &mut World) {
 fn start_the_preview(world: &mut World) {
     let (Some(panel_entity), Some(root)) = (the_panel(world), world.get_resource::<Project>().map(|p| p.root.clone())) else { return };
     clear_results(world);
+    let (type_replace, planning) = (say(world, TYPE_REPLACE, &[]), say(world, PLANNING, &[]));
     let Some(mut panel) = world.get_mut::<SearchPanel>(panel_entity) else { return };
     stop_run(&mut panel);
     panel.preview = None;
     panel.done = false;
     if panel.query.text.is_empty() {
-        panel.status = "Type what to find, and what to replace it with.".to_owned();
+        panel.status = type_replace;
         return;
     }
     let (query, replacement) = (panel.query.clone(), panel.replacement.clone());
@@ -392,7 +429,7 @@ fn start_the_preview(world: &mut World) {
         let _ = tx.send(Msg::Planned(files_search::plan(&root, &query, &replacement, None)));
     });
     panel.run = Some(Run { rx: Mutex::new(rx), cancel });
-    panel.status = "Planning the replace\u{2026}".to_owned();
+    panel.status = planning;
 }
 
 /// **Apply the previewed replace as the one operation `files_replace`**, and put it on the undo stack. With no
@@ -405,8 +442,9 @@ fn replace_all(world: &mut World) {
     };
     let Some(plan) = preview else {
         start_the_preview(world);
+        let review = say(world, REVIEW, &[]);
         if let Some(mut panel) = world.get_mut::<SearchPanel>(panel_entity) {
-            panel.status = "Review the preview, then press Replace all again.".to_owned();
+            panel.status = review;
         }
         return;
     };
@@ -427,7 +465,7 @@ fn replace_all(world: &mut World) {
                 state.status.note(outcome.summary.clone());
                 state.record_logged(operation_id, outcome.summary.clone(), false);
             }
-            format!("{}. It is one step in the history: Cmd+Z on the Map takes it back whole (Undo is the Map's key).", outcome.summary)
+            say(world, REPLACED, &[("summary", &outcome.summary)])
         }
         Ok(crate::ops::Applied::Refused(e)) | Err(e) => {
             if let Some(mut state) = world.get_resource_mut::<EditorState>() {
@@ -451,7 +489,7 @@ fn close_the_search(world: &mut World) {
 }
 
 /// **Take what the thread found**, a little each frame, into the results tree.
-fn drain_the_search(mut panels: Query<&mut SearchPanel>, mut results: Query<&mut Table, With<SearchResults>>, jobs: Option<Res<Jobs>>) {
+fn drain_the_search(mut panels: Query<&mut SearchPanel>, mut results: Query<&mut Table, With<SearchResults>>, jobs: Option<Res<Jobs>>, words: Res<Words>) {
     let Ok(mut panel) = panels.single_mut() else { return };
     let (Ok(mut table), true) = (results.single_mut(), panel.run.is_some()) else { return };
     // The band's Cancel is a request: the thread's own flag is what it reads.
@@ -501,11 +539,11 @@ fn drain_the_search(mut panels: Query<&mut SearchPanel>, mut results: Query<&mut
                 tree.insert(None, TreeNode::new(file_key, label).expanded().children(children));
                 panel.files += 1;
                 panel.matches += hits.len();
-                panel.status = format!("{} match(es) in {} file(s)\u{2026}", panel.matches, panel.files);
+                panel.status = words.format(PROGRESS, &[("matches", &panel.matches.to_string()), ("files", &panel.files.to_string())]);
             }
             Msg::Progress(read, of) => {
                 if let Some(jobs) = jobs.as_deref() {
-                    jobs.set(JOB_KEY, "Searching the project", format!("{read} of {of} files"), Some(read as f32 / of.max(1) as f32));
+                    jobs.set(JOB_KEY, words.text(JOB_NAME), words.format(JOB_DETAIL, &[("read", &read.to_string()), ("of", &of.to_string())]), Some(read as f32 / of.max(1) as f32));
                 }
             }
             Msg::Done(done) => {
@@ -515,9 +553,9 @@ fn drain_the_search(mut panels: Query<&mut SearchPanel>, mut results: Query<&mut
                     jobs.finish(JOB_KEY);
                 }
                 panel.status = match done {
-                    Ok(()) if panel.matches == 0 => "No matches.".to_owned(),
-                    Ok(()) => format!("{} match(es) in {} file(s).", panel.matches, panel.files),
-                    Err(why) => format!("This pattern cannot be searched: {why}"),
+                    Ok(()) if panel.matches == 0 => words.text(NO_MATCHES).to_owned(),
+                    Ok(()) => words.format(FOUND, &[("matches", &panel.matches.to_string()), ("files", &panel.files.to_string())]),
+                    Err(why) => words.format(BAD_PATTERN, &[("why", &why)]),
                 };
             }
             Msg::Planned(planned) => {
@@ -541,8 +579,8 @@ fn drain_the_search(mut panels: Query<&mut SearchPanel>, mut results: Query<&mut
                             panel.targets.insert(file_key, Target { rel: file.rel.clone(), line: 0, col: 0, len: 0 });
                             tree.insert(None, TreeNode::new(file_key, format!("{}  ({})", file.rel, file.replacements)).expanded().children(children));
                         }
-                        let skipped = if plan.skipped.is_empty() { String::new() } else { format!("; {} read-only file(s) left alone", plan.skipped.len()) };
-                        panel.status = format!("Would replace {} match(es) in {} file(s){skipped}. Replace all applies it as one step.", plan.replacements(), plan.files.len());
+                        let skipped = if plan.skipped.is_empty() { String::new() } else { words.format(SKIPPED, &[("count", &plan.skipped.len().to_string())]) };
+                        panel.status = words.format(WOULD_REPLACE, &[("matches", &plan.replacements().to_string()), ("files", &plan.files.len().to_string()), ("skipped", &skipped)]);
                         panel.preview = Some(plan);
                     }
                 }
@@ -562,7 +600,7 @@ fn keep_the_status(panels: Query<&SearchPanel>, mut statuses: Query<&mut Text, W
 // ── A result row ─────────────────────────────────────────────────────────────
 
 /// **A click on a result opens its file at the match.**
-fn on_result(picked: On<ValueChange<TableSelection>>, panels: Query<&SearchPanel>, mut commands: Commands) {
+pub(crate) fn on_result(picked: On<ValueChange<TableSelection>>, panels: Query<&SearchPanel>, mut commands: Commands) {
     let (Some(key), Ok(panel)) = (picked.value.iter().next(), panels.single()) else { return };
     let Some(target) = panel.targets.get(&key).cloned() else { return };
     commands.queue(move |world: &mut World| open_at(world, &target));
@@ -571,8 +609,9 @@ fn on_result(picked: On<ValueChange<TableSelection>>, panels: Query<&SearchPanel
 /// **Open `target.rel` in the Files workspace and bring the match into view**, selected.
 pub fn open_at(world: &mut World, target: &Target) {
     if let Err(why) = files::open_file(world, &target.rel) {
+        let said = world.resource::<Words>().format(files::NOT_OPENED, &[("why", &why.to_string())]);
         if let Some(mut state) = world.get_resource_mut::<EditorState>() {
-            state.status.problem(format!("NOT OPENED: {why}"));
+            state.status.problem(said);
         }
         return;
     }

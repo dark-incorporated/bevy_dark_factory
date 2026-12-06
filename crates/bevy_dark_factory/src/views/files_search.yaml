@@ -1,0 +1,51 @@
+version: 1
+# The Files panel's search block (GD-13, #375; HC-33, #800): a query, the three options the find bar has (case, whole word, regular expression), a path filter, a
+# replacement, the buttons, the sentence under them and the results. `Cmd`/`Ctrl`+`Shift`+`F` puts it at the foot of the panel (`files_panel::open_the_search`), on a mount
+# that takes twice the room of the tree and holds the search's state; Close takes it away whole.
+# The three fields and the options show the panel's state when it moves, never while a person types in them. The results are a tree, the one host widget
+# (`view_widgets::files`): its rows are drawn from what the search thread finds, by `files_panel::drain_the_search`, and the sentence under the buttons by
+# `files_panel::keep_the_status`.
+root:
+  widget: fill_region_with
+  id: block
+  class: chrome-gap-row
+  props: {gap: 0.0}
+  children:
+    - {widget: label, id: heading, text: !Word heading}
+    - widget: text_input
+      id: query
+      mark: [files_search_query]
+      text: !Word find
+      value: files_search_state.query
+      on_change: {verb: files_search_query}
+    - widget: row
+      id: options
+      props: {gap: 0.5}
+      children:
+        - {widget: toggle, id: case, text: !Word case, value: files_search_state.case, on_change: {verb: files_search_option, with: {option: case}}}
+        - {widget: toggle, id: word, text: !Word whole_word, value: files_search_state.word, on_change: {verb: files_search_option, with: {option: word}}}
+        - {widget: toggle, id: regex, text: !Word regex, value: files_search_state.regex, on_change: {verb: files_search_option, with: {option: regex}}}
+    - widget: text_input
+      id: paths
+      text: !Word paths
+      value: files_search_state.paths
+      on_change: {verb: files_search_paths}
+    - widget: text_input
+      id: replacement
+      text: !Word replace_with
+      value: files_search_state.replacement
+      on_change: {verb: files_search_replacement}
+    - widget: row
+      id: buttons
+      props: {gap: 0.5}
+      children:
+        - {widget: button, id: search, text: !Word search, on_press: {verb: files_search_press, with: {button: search}}}
+        - {widget: button, id: cancel, text: !Word cancel, on_press: {verb: files_search_press, with: {button: cancel}}}
+        - {widget: button, id: preview, text: !Word preview, on_press: {verb: files_search_press, with: {button: preview}}}
+        - {widget: button, id: replace_all, text: !Word replace_all, on_press: {verb: files_search_press, with: {button: replace_all}}}
+        - {widget: button, id: close, text: !Glyph "×", on_press: {verb: files_search_press, with: {button: close}}}
+    - {widget: label, id: status, mark: [files_search_status], text: !Glyph ""}
+    - widget: fill_region
+      id: results_region
+      children:
+        - {widget: files_search_results, id: results}

@@ -1,0 +1,31 @@
+version: 1
+# The Files tree's right-click menu (#507; HC-33, #800): New file, New folder, Rename, Duplicate, Delete, with Delete last. Every item is a front end for an operation
+# (`ops_files_verbs`), so a menu choice is one log line and one `Cmd+Z`. The three naming rows are text inputs whose draft is the row's own `PendingName` (the marks
+# put it on the row as it is built) and whose press runs it; a menu that closes loses the draft. `files_menu::mount_the_menu` mounts it once for the door, and the tree and
+# every row of it name it (`files_menu_root` is the mark they find it by).
+root:
+  widget: context_menu
+  id: menu
+  mark: [files_menu_root]
+  children:
+    - widget: text_input
+      id: new_file
+      mark: [files_menu_new_file]
+      text: !Word new_file
+      on_change: {verb: files_menu_typed}
+      on_press: {verb: files_menu_naming}
+    - widget: text_input
+      id: new_folder
+      mark: [files_menu_new_folder]
+      text: !Word new_folder
+      on_change: {verb: files_menu_typed}
+      on_press: {verb: files_menu_naming}
+    - widget: text_input
+      id: rename
+      mark: [files_menu_rename]
+      text: !Word rename
+      on_change: {verb: files_menu_typed}
+      on_press: {verb: files_menu_naming}
+    - {widget: separator, id: divider}
+    - {widget: menu_item, id: duplicate, text: !Word duplicate, on_press: {verb: files_menu_duplicate}}
+    - {widget: menu_item, id: delete, text: !Word delete, on_press: {verb: files_menu_delete}}
