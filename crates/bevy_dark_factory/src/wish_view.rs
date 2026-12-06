@@ -906,11 +906,11 @@ fn make_the_chip(mut world: DeferredWorld, HookContext { entity, .. }: HookConte
 
 /// Where the chip's view is mounted in the status band: a node that is in the band exactly while the chip is shown.
 #[derive(Component)]
-struct ChipMount;
+pub(crate) struct ChipMount;
 
 /// **Mount the chip in the status band the frame just built**, once per frame the editor builds, for the reason the jobs item is: everything a wish is — its
 /// row, its count, the answers — is one module's, and a band that grew a row per feature would put the second such feature in a second place.
-fn mount_the_chip(mut commands: Commands, frame: Option<Res<crate::chrome::Frame>>, mounts: Query<&ChildOf, With<ChipMount>>) {
+pub(crate) fn mount_the_chip(mut commands: Commands, frame: Option<Res<crate::chrome::Frame>>, mounts: Query<&ChildOf, With<ChipMount>>) {
     let Some(frame) = frame else { return };
     if mounts.iter().any(|parent| parent.parent() == frame.status) {
         return;
@@ -918,7 +918,8 @@ fn mount_the_chip(mut commands: Commands, frame: Option<Res<crate::chrome::Frame
     commands.spawn((
         ChipMount,
         ViewRoot { view: CHIP_VIEW.to_owned() },
-        Node { display: Display::None, ..crate::agent_marks::mount_node() },
+        crate::view_widgets::mount_node(),
+        bevy_gooey::Shown::closed(),
         ChildOf(frame.status),
     ));
 }
@@ -926,7 +927,7 @@ fn mount_the_chip(mut commands: Commands, frame: Option<Res<crate::chrome::Frame
 /// **The rows' view, in the container the AGENT block spawns.**
 fn mount_the_rows(mut commands: Commands, lists: Query<Entity, Added<WishRows>>) {
     for list in &lists {
-        commands.spawn((ViewRoot { view: ROWS_VIEW.to_owned() }, crate::agent_marks::mount_node(), ChildOf(list)));
+        commands.spawn((ViewRoot { view: ROWS_VIEW.to_owned() }, crate::view_widgets::mount_node(), ChildOf(list)));
     }
 }
 
@@ -1056,7 +1057,7 @@ fn follow_the_chip(
     blocks: Query<(), With<crate::night_shift::NightShift>>,
     mut chips: Query<(&mut bevy_gooey::Shown, &mut ChipShown), With<WishChip>>,
     mut texts: Query<&mut Text, With<WishChipText>>,
-    mut mounts: Query<&mut Node, With<ChipMount>>,
+    mut mounts: Query<&mut bevy_gooey::Shown, (With<ChipMount>, Without<WishChip>)>,
 ) {
     let Some(wishes) = wishes else { return };
     let hiding = blocks.is_empty();
@@ -1064,10 +1065,10 @@ fn follow_the_chip(
     let waiting = crate::activity_bar::waiting_on_you(Some(&wishes), lessons.as_deref(), styles.as_deref());
     let said = if hiding { chip_says(waiting) } else { String::new() };
     // **The mount stands in the band as the chip does**: a node that is there and empty would still take the band's gap, which the hidden chip never did.
-    let display = if said.is_empty() { Display::None } else { Display::Flex };
+    let standing = !said.is_empty();
     for mut mount in &mut mounts {
-        if mount.display != display {
-            mount.display = display;
+        if mount.0 != standing {
+            mount.0 = standing;
         }
     }
     for (mut visible, mut shown) in &mut chips {

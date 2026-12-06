@@ -862,6 +862,7 @@ mod the_agent_led_is_dark_with_no_agent_tab;
 mod the_agent_block_lists_the_plan;
 mod the_agent_blocks_look_is_the_same_step_as_the_chord;
 mod the_agent_workspace_holds_the_night_shift;
+mod the_agent_workspace_keeps_its_gap;
 mod the_agent_guide_has_three_layers;
 mod the_agent_guide_on_the_project_page;
 mod the_agent_guide_is_edited_by_label;

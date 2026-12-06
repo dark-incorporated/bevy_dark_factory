@@ -24,7 +24,9 @@ use crate::fixtures;
 /// Frames a switch is given to settle: the transition runs in the first, gooey's rows settle in the next few.
 const SETTLE_FRAMES: usize = 10;
 
-/// **The most UI nodes a second switch may spawn**: the largest measured (Animation → Map, 667–668) with room for a row.
+/// **The most UI nodes a second switch may spawn**: the largest measured (Animation → Map, 667–668) with room for a row. **The `ViewRoot` mount boxes
+/// are not counted**: a mount is the seam of a view, one box beside the view's own root for each panel a view draws, so every row that moves a panel to
+/// a view adds one, and a budget raised by hand for each would say nothing; the budget is for the chrome that is drawn.
 const NODE_BUDGET: usize = 700;
 
 /// **The most texts a second switch may spawn**: the largest measured (Animation → Map, 259–260) with room for a row.
@@ -95,9 +97,12 @@ fn a_switch_spawns_no_more_than_its_measured_budget() {
     for to in [Workspace::Kit, Workspace::Map, Workspace::World, Workspace::Animation, Workspace::Map] {
         let (nodes, texts) = (with::<Node>(&mut app), with::<Text>(&mut app));
         switch(&mut app, to);
-        let new_nodes = with::<Node>(&mut app).difference(&nodes).count();
+        let spawned = with::<Node>(&mut app);
+        let mounts = with::<bevy_gooey::ViewRoot>(&mut app);
+        let total = spawned.difference(&nodes).count();
+        let new_nodes = spawned.difference(&nodes).filter(|node| !mounts.contains(*node)).count();
         let new_texts = with::<Text>(&mut app).difference(&texts).count();
-        println!("to {}: {new_nodes} nodes and {new_texts} texts spawned", to.title());
+        println!("to {}: {total} nodes ({} of them view mounts, {new_nodes} counted) and {new_texts} texts spawned", to.title(), total - new_nodes);
         assert!(new_nodes <= NODE_BUDGET, "the switch to {} spawned {new_nodes} UI nodes, over the {NODE_BUDGET} budget", to.title());
         assert!(new_texts <= TEXT_BUDGET, "the switch to {} spawned {new_texts} texts, over the {TEXT_BUDGET} budget", to.title());
     }

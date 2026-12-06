@@ -34,7 +34,7 @@ use crate::words::{Word, Words};
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::world::DeferredWorld;
 
-mod mesh_detail;
+pub(crate) mod mesh_detail;
 
 /// **The status notes this module says, as words** (HC-21, #788; `docs/design/hot-chrome.md` C5): every one is a key of `src/words/tiles.yaml`,
 /// filled by `Words::format` where it carries a `{name}`, and named once in `require_words` by the plugin so a file that lacks one refuses the load.
@@ -4663,7 +4663,7 @@ fn spawn_tiles_panel(
 
 /// **Where the two panels' views are to be mounted**, said by [`spawn_tiles_panel`] and acted on by [`mount_the_tiles`] (HC-21, #788).
 #[derive(Resource)]
-struct MountTiles {
+pub(crate) struct MountTiles {
     /// The left dock, which the controls' panel (`src/views/tiles_inspector.yaml`) stands in.
     left: Entity,
     /// The right dock, which the list's panel (`src/views/tiles_list.yaml`) stands in.
@@ -4684,7 +4684,7 @@ struct MountTiles {
 /// map tab's palette, so moving between the two tabs does not mean learning a second layout. The list used to be a `max_height: 300` box a
 /// third of the way down the left panel, which a `max_height` inside a panel that is not pinned to the bottom is never reached by: 318
 /// candidates scrolled in a 300 px window. Now it is `chrome_scroll_list` inside a `full_height` panel, which is bounded by construction.
-fn mount_the_tiles(mut commands: Commands, pending: Option<Res<MountTiles>>) {
+pub(crate) fn mount_the_tiles(mut commands: Commands, pending: Option<Res<MountTiles>>) {
     let Some(pending) = pending else { return };
     for (dock, view) in [(pending.left, INSPECTOR_VIEW), (pending.right, LIST_VIEW)] {
         // The mount is the panel's dock entry, so it is a ground of its own kind (`headless::every_panel_and_band_is_ground` reads a dock's direct

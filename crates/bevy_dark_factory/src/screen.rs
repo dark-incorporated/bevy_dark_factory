@@ -509,11 +509,13 @@ door_state![
     crate::tiles::AutoScanned,
     crate::tiles::DrawnRows,
     crate::tiles::ShelfStrip,
+    crate::tiles::mesh_detail::MeshDetail,
     crate::compose::ComposeState,
     crate::compose::Budget,
     crate::compose::StagedCarousel,
     crate::anim_tab::BenchState,
     crate::anim_tab::AdoptExclude,
+    crate::anim_tab::RigBenchOpen,
     crate::anim_stage::BenchAb,
     crate::anim_stage::BenchCamera,
     crate::anim_stage::BenchScrub,
@@ -1425,6 +1427,18 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // not the next one's.
     ("bevy_dark_factory::layout_arrangements::SwapBack", Ownership::Session),
     ("bevy_dark_factory::layout_arrangements::ArrangementName", Ownership::Workspace),
+    // **The Agent workspace's views (HC-25, #792).** `Session`: a once-only flag saying the shared text marks are registered, true for as long as the app runs.
+    ("bevy_dark_factory::agent_marks::ensure::Registered", Ownership::Session),
+    // `Workspace`: whether the rig list is shown is the bench's own working state, kept beside its node so a list drawn again comes back as it stood.
+    ("bevy_dark_factory::anim_tab::RigBenchOpen", Ownership::Workspace),
+    // `Project`: the words the PLAN row says are read off the project's plan file.
+    ("bevy_dark_factory::night_shift::PlanSaid", Ownership::Project),
+    // `Project`: the card's two pictures are read off the project's ledger and files, and read again when the project is.
+    ("bevy_dark_factory::night_shift::Shots", Ownership::Project),
+    // `Session`: a harness switch that makes a run report no file chooser, inserted by a test and true for the whole run.
+    ("bevy_dark_factory::picker::PickerOff", Ownership::Session),
+    // `Workspace`: what the Meshes tab's detail view reads is the open mesh's own working state, reset with the door that shows it.
+    ("bevy_dark_factory::tiles::mesh_detail::MeshDetail", Ownership::Workspace),
 ];
 
 /// What a door change does to this resource, or `None` if nobody has said.

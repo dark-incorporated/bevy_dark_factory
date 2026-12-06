@@ -257,7 +257,7 @@ impl Asked {
 /// **The bar's bundle**, spawned under the history list: empty until a step is picked or a question is asked.
 /// Its view is mounted in it by `mount_the_bar`.
 pub fn step_bar() -> impl Bundle {
-    (StepBar, Name::new("step bar"), crate::agent_marks::mount_node())
+    (StepBar, Name::new("step bar"), crate::view_widgets::mount_node())
 }
 
 /// **The plugin**: the pick and the question, the bar's source and its marks.

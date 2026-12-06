@@ -72,6 +72,41 @@ fn view_headings() -> Vec<String> {
     found
 }
 
+/// **The headings a view draws through `chrome_panel_heading`** (HC-19, #786; owner-approved contract change, 2026-12-05): the panel's title and its "?" are one
+/// node of a view file now, in any `src/views/*.yaml` (the Map's `map.yaml` and `map_palette.yaml`), and its words are a `!Word` of the view's own area,
+/// or of a dotted `<area>.<key>`, resolved through `src/words/<area>.yaml`. Each is `(the file it is in, its words)`, so a failure names the file.
+fn panel_heading_nodes() -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let views = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/views");
+    let Ok(entries) = std::fs::read_dir(&views) else { return found };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".yaml") else { continue };
+        let text = std::fs::read_to_string(entry.path()).unwrap_or_else(|e| panic!("{}: {e}", entry.path().display()));
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.contains("widget: chrome_panel_heading") {
+                continue;
+            }
+            // The node is one flow line, or a block whose `text:` is among the lines up to the next sibling.
+            let word = line.split("text: !Word ").nth(1).map(|rest| rest.trim_end_matches('}').trim()).or_else(|| {
+                lines[i + 1..].iter().take_while(|l| !l.trim_start().starts_with("- ")).find_map(|l| l.trim().strip_prefix("text: !Word "))
+            });
+            let word = word.unwrap_or_else(|| panic!("src/views/{name}: a `chrome_panel_heading` node has no `text: !Word`: `{}`", line.trim()));
+            let (area, key) = word.split_once('.').unwrap_or((stem, word));
+            let words = source(&format!("words/{area}.yaml"));
+            let wanted = format!("  {key}: \"");
+            let value = words
+                .lines()
+                .find_map(|l| l.strip_prefix(wanted.as_str()))
+                .and_then(|rest| rest.split('"').next())
+                .unwrap_or_else(|| panic!("src/views/{name}: the heading's word `{word}` is not in src/words/{area}.yaml"));
+            found.push((format!("src/views/{name}"), value.to_owned()));
+        }
+    }
+    found
+}
+
 /// Every heading the editor draws at the top of a panel: `chrome::title` for a left dock and `chrome::list_heading_in` for a
 /// right one. Read from the source, and from the views, so a panel added tomorrow is not silently without a "?".
 fn drawn_panel_headings() -> Vec<String> {
@@ -90,6 +125,7 @@ fn drawn_panel_headings() -> Vec<String> {
         }
     }
     found.extend(view_headings());
+    found.extend(panel_heading_nodes().into_iter().map(|(_, words)| words));
     assert!(found.len() >= 5, "the panels' headings are read from the source: found {found:?}");
     found
 }
@@ -126,6 +162,12 @@ fn every_page_is_a_file_the_guides_index_lists() {
 #[test]
 fn every_panel_the_editor_draws_has_a_page_and_every_page_opened_is_that_panels() {
     let headings = drawn_panel_headings();
+    for (file, heading) in panel_heading_nodes() {
+        assert!(
+            help::page_for_panel(&heading).is_some(),
+            "{file} draws a `{heading}` panel heading and the guide has no page for it, so that header would have no \"?\""
+        );
+    }
     for heading in &headings {
         assert!(
             help::page_for_panel(heading).is_some(),

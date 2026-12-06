@@ -41,6 +41,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, WordsAppExt as _};
 
 /// **One job, as the editor reports it.**
 ///
@@ -211,6 +212,11 @@ pub struct JobsPopover;
 const BAND_VIEW: &str = "jobs";
 const LIST_VIEW: &str = "jobs_list";
 
+/// **The words the list's view draws through `!Format`**, which the ratchet that every word is drawn somewhere cannot read: named here, so a file
+/// that lost the Stop row's words or its `{job}` is refused on load.
+const STOP_WORD: Word = Word("jobs_list.stop(job)");
+const REQUIRED_WORDS: &[Word] = &[STOP_WORD];
+
 /// Adds the job record and the two surfaces that show it.
 ///
 /// **The band's item is mounted here, not in `chrome::spawn_status_band`**, because everything a job
@@ -222,12 +228,15 @@ impl Plugin for JobsPlugin {
     fn build(&self, app: &mut App) {
         crate::chrome_files::ensure(app);
         crate::view_host::ensure(app);
+        app.require_words(REQUIRED_WORDS);
         app.view_mark::<BandItem>("jobs_item").view_data_mark::<CancelJob>("jobs_list_cancel");
         app.add_view_source("jobs_list_state", list_state);
         app.init_resource::<Jobs>().add_systems(
             Update,
             (
-                mount_the_band_item.after(crate::view_host::sync_views).before(ViewSet::Bind),
+                // **After the wish chip's mount, so the band's two mounts stand in the same order whatever else is scheduled** (a development build adds systems,
+                // and two systems with no order between them are run in whichever order the schedule settles on).
+                mount_the_band_item.after(crate::view_host::sync_views).after(crate::wish_view::mount_the_chip).before(ViewSet::Bind),
                 refresh_band.before(bevy_gooey::GooeySystems::Style),
                 close_the_empty_popover,
             )
@@ -267,7 +276,8 @@ fn mount_the_band_item(mut commands: Commands, frame: Option<Res<crate::chrome::
     commands.spawn((
         BandMount,
         ViewRoot { view: BAND_VIEW.to_owned() },
-        Node { display: Display::None, ..crate::agent_marks::mount_node() },
+        crate::view_widgets::mount_node(),
+        bevy_gooey::Shown::closed(),
         ChildOf(frame.status),
     ));
 }
@@ -278,15 +288,15 @@ fn refresh_band(
     jobs: Option<Res<Jobs>>,
     mut items: Query<(&mut bevy_gooey::Shown, &Children), With<JobsItem>>,
     mut texts: Query<&mut Text>,
-    mut mounts: Query<&mut Node, With<BandMount>>,
+    mut mounts: Query<&mut bevy_gooey::Shown, (With<BandMount>, Without<JobsItem>)>,
 ) {
     let Some(jobs) = jobs else { return };
     let said = jobs.line();
     // **The mount stands in the band as the item does**: a node that is there and empty would still take the band's gap, which the hidden item never did.
-    let display = if said.is_empty() { Display::None } else { Display::Flex };
+    let standing = !said.is_empty();
     for mut mount in &mut mounts {
-        if mount.display != display {
-            mount.display = display;
+        if mount.0 != standing {
+            mount.0 = standing;
         }
     }
     for (mut shown, children) in &mut items {

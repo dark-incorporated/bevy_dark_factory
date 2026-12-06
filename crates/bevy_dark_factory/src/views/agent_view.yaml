@@ -11,7 +11,7 @@ root:
     - widget: chrome_typed
       id: title
       class: agent-view-title
-      mark: [agent_wraps_anywhere]
+      mark: [agent_view_sized, agent_wraps_anywhere]
       props: {role: title, ink: text}
       text: !Bind agent_view_state.title
     # FOLLOW-OK: a block of lines, buttons and rows, not a list the arrows walk: the scroll exists for height.

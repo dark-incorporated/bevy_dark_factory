@@ -43,7 +43,10 @@ const ROWS_VIEW: &str = "undo_ask_view";
 
 /// **What the module says in Rust**: the status line's refusal. The rows' own words are the view's.
 const CANNOT_ANSWER: Word = Word("undo_ask_view.cannot_answer(why)");
-const REQUIRED_WORDS: &[Word] = &[CANNOT_ANSWER];
+/// **And the line the view draws through `!Format`**, which the ratchet that every word is drawn somewhere cannot read: named here, so a file that
+/// lost a placeholder of it is refused on load.
+const TABLE_LINE: Word = Word("undo_ask_view.table_line(id,op,who,said)");
+const REQUIRED_WORDS: &[Word] = &[CANNOT_ANSWER, TABLE_LINE];
 
 /// **The plugin**: the systems, in the order an answer travels, the rows' source and the verb that answers.
 pub struct UndoAskViewPlugin;
@@ -67,7 +70,7 @@ impl Plugin for UndoAskViewPlugin {
 /// is read is never built. The view's column is the container's one child.
 fn mount_the_rows(mut commands: Commands, containers: Query<Entity, Added<UndoAskRows>>) {
     for container in &containers {
-        commands.spawn((ViewRoot { view: ROWS_VIEW.to_owned() }, crate::agent_marks::mount_node(), ChildOf(container)));
+        commands.spawn((ViewRoot { view: ROWS_VIEW.to_owned() }, crate::view_widgets::mount_node(), ChildOf(container)));
     }
 }
 
