@@ -1238,14 +1238,21 @@ pub(crate) fn float_the_art_share(
             node.bottom = inset;
         } else if !look {
             if let Some((line, kids)) = line {
+                // **Not before the line's view has been built to its problems count**: a control put in earlier would stand first, ahead of the menu.
+                let Some(at) = kids.iter().position(|kid| problems.contains(kid)) else { continue };
                 if parent != line {
                     if let Some(at) = in_band(control) {
                         *home = at;
                     }
-                    // **Not before the line's view has been built to its problems count**: a control put in earlier would stand first, ahead of the menu.
-                    let Some(at) = kids.iter().position(|kid| problems.contains(kid)) else { continue };
                     commands.entity(line).insert_children(at, &[control]);
                     in_flow(&mut node);
+                } else if at == 0 || kids[at - 1] != control {
+                    // **Kept at the problems count's place on every frame**: the line is a view, and a view that patches its row stands the children it did not draw
+                    // (this control) ahead of the ones it did (`bevy_gooey::view::put_in_order`), which put the chip at the row's left, next to the title.
+                    let mut order: Vec<Entity> = kids.iter().filter(|kid| *kid != control).collect();
+                    let before = order.iter().position(|kid| problems.contains(*kid)).unwrap_or(order.len());
+                    order.insert(before, control);
+                    commands.entity(line).replace_children(&order);
                 }
             } else if parent != frame.status {
                 let at = (*home).min(children.get(frame.status).map_or(0, |kids| kids.len()));
