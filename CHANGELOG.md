@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-06
 
+- **hc13-report-ack-when-taken** `5333e74438` The editor development agent's extension tells the editor a report was handed over when omp has taken its message, not when the agent's whole turn ends, so the report clock's delivered mark is 1.1 s after the report and not 19.8 s *No clip: a development tool's timing, found by a live run of the report loop; proved by a_report_is_acknowledged_when_omp_takes_it*
 - **hc36-palette-mount** `075832b2d6` The command palette's mount is taken down with the palette, so an editor that rereads its views opens no stale palette and the editor keeps no node per opening *No clip: a lifecycle fix with no new picture; proved by a_commands_title_is_a_word::a_saved_title_reaches_the_palette_and_a_missing_one_is_refused_by_name*
 - **hc36-dialogs-pixels** `0ea30155ce` The "?" beside a panel heading, the decision-model light in the status band and the Game workspace's Build button are back at their own size and place after their move to views, and three measured numbers hold them *No clip: visible, not yet recorded: fleet worker*
 
