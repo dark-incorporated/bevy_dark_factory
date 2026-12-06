@@ -834,6 +834,9 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::settings_screen::Readouts", Ownership::Session),
     ("bevy_dark_factory::settings_screen::HeldFocus", Ownership::Session),
     ("bevy_dark_factory::keymap_screen::Shown", Ownership::Session),
+    // **`Session`: the names written beside the style areas' outlines** (`crate::design_areas`, HC-30, #797): worked out each frame from the areas and the camera
+    // and dropped, with the view that draws them, the frame the overlay is off.
+    ("bevy_dark_factory::design_areas::AreaNames", Ownership::Session),
     // **`Session`: the lines the Reload panel's view draws** (`crate::editor`, HC-09, #776): decided from `EditorReloads`, which is
     // `Session`, and redecided every frame the panel is open.
     ("bevy_dark_factory::editor::ReloadLines", Ownership::Session),

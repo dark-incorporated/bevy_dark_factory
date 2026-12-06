@@ -1,0 +1,16 @@
+version: 1
+# The inspector's Style link (SG-06, #405; HC-30, #797): a heading and one button naming the page it opens. `design_areas` mounts this view in the Map
+# inspector's first slot while the cursor's area, or the level, has a page to open, and takes it out whole when none has (a button that is not drawn is
+# still a button to every screen that counts them). The page is the source's, so a press opens the one the link names now.
+root:
+  widget: column
+  id: block
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  children:
+    - {widget: chrome_typed, id: heading, props: {role: heading, ink: label}, text: !Word heading}
+    - widget: button
+      id: open
+      mark_bind: {design_areas_page: design_areas_link.page}
+      text: !Format {word: open, args: {what: design_areas_link.what}}
+      on_press: {verb: design_areas_open, bind: {page: design_areas_link.page}}

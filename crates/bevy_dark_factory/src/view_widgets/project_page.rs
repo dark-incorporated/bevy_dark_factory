@@ -128,6 +128,16 @@ pub fn dock_mount() -> impl Bundle {
     (bevy_gooey::fill_region(), Pickable::IGNORE)
 }
 
+/// **The mount of a block that stands in a panel's column**: gooey's column with no gap, so the view's own root keeps the gap it asks for.
+pub fn inline_mount() -> impl Bundle {
+    bevy_gooey::column(0.0)
+}
+
+/// **Where a label that follows a point of the screen is put**: gooey's placed node at `left`, `top` in logical pixels.
+pub fn placed_at_point(left: f32, top: f32) -> impl Bundle {
+    bevy_gooey::placed_at(left, top)
+}
+
 /// **The mount of a context-menu overlay**: gooey's placed node with no side pinned, which takes no room in the column it stands in; the menu's
 /// panel inside it is absolute and hidden until it is opened.
 pub fn menu_mount() -> impl Bundle {
