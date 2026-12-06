@@ -2,6 +2,10 @@
 
 What each change added, newest first. A visible change has a clip: click the still to play it. `python3 tools/changelog/changelog.py page --open` plays them all in one page.
 
+## 2026-12-06
+
+- **hc36-dialogs-pixels** `0ea30155ce` The "?" beside a panel heading, the decision-model light in the status band and the Game workspace's Build button are back at their own size and place after their move to views, and three measured numbers hold them *No clip: visible, not yet recorded: fleet worker*
+
 ## 2026-12-05
 
 - **hc35-term-views** `b128417e84` The console, the frame profile and the terminal's pane, bar, find box, self-test card, invitation, context menu and status label are drawn from views and words files, with the terminal grid the one host widget, so a saved word or class redraws them and the shell's selection and scrollback stay *No clip: visible, not yet recorded: fleet worker*

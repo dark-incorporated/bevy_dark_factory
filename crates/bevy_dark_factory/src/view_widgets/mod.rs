@@ -45,6 +45,7 @@ pub mod badges;
 pub mod compass;
 pub mod design;
 pub mod files;
+pub mod help;
 pub mod home;
 pub mod kit;
 pub mod map;

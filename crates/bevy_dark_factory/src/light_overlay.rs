@@ -115,9 +115,9 @@ const SHOWN: Word = Word("light_overlay.shown(summary)");
 /// The words this module draws.
 const REQUIRED_WORDS: &[Word] = &[HIDDEN, SHOWN];
 
-/// The LIGHT MAP section of the controls panel: a mount the section's view fills, `VIEW`.
+/// The LIGHT MAP section of the controls panel: a mount the section's view fills, `VIEW`. The mount takes the section's own height, as a bare `ViewRoot`, which fills its host, would not.
 pub fn spawn_section(s: &mut ChildSpawnerCommands) {
-    s.spawn(ViewRoot { view: VIEW.to_owned() });
+    s.spawn((ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::mount_node()));
 }
 
 /// Register the section's mark (`light_map_toggle`) and the words above. Called from `view_widgets::register` under this module's feature.

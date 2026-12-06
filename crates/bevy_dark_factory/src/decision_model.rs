@@ -288,9 +288,10 @@ fn size_the_led(mut world: bevy::ecs::world::DeferredWorld, bevy::ecs::lifecycle
 }
 
 /// Where the LED's chip is mounted in the band, named for the shipped default until [`paint_the_led`] reads the setting. Its view is mounted by `mount_the_chip` once
-/// the editor's views are read: the band is built the frame the editor opens, which may be before they are.
+/// the editor's views are read: the band is built the frame the editor opens, which may be before they are. **The mount stands in the band's order at its own
+/// width**: a bare `ViewRoot` fills its host and would stand on top of the Agent label before it.
 pub fn chip() -> impl Bundle {
-    DecisionChipMount
+    (DecisionChipMount, crate::view_widgets::mount_node())
 }
 
 /// The mount the chip's view stands on.

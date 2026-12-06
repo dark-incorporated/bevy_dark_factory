@@ -11,18 +11,18 @@
 //! A page that is not in [`PAGES`] cannot be opened, and a heading no page names gets no "?"; the test fails on both, so the
 //! catalog cannot go stale in either direction.
 //!
-//! # Why the button is a view
+//! # Why the button is gooey's `icon_button`
 //!
 //! The interface's own tests count every `Role::ButtonText` in the world (a question's two answers are the whole list), so a
-//! panel header cannot hold a worded `button`. The "?" is the shell's `shell_icon_button` (`views/help_button.yaml`): a button with
-//! a picture and a tooltip and no `ButtonText`, which is what a "?" is, and the glyph is in the editor's own atlas as `panel.help`.
+//! panel header cannot hold a worded `button`. `icon_button` is a button with a picture and a tooltip and no `ButtonText`, which
+//! is what a "?" is, and the glyph is in the editor's own atlas as `panel.help`. It is spawned as the heading row's own child, at its own size: a
+//! view's mount fills its host, which made the "?" a wide box, so it is not a view. The heading row is a host widget (`view_widgets::help`).
 
 use bevy::prelude::*;
-use bevy_gooey::{Activate, ViewRoot};
+use bevy_gooey::{Activate, IconSource, Tooltip, icon_button};
 
 use crate::app_verbs::{AppVerb, open_link};
 use crate::chrome::PanelGround;
-use crate::view_widgets::shell::TipWords;
 use crate::words::{Word, Words, WordsAppExt as _};
 
 /// One page of the written guide.
@@ -129,9 +129,8 @@ fn mark_the_panel_headings(
     rowed: Query<(), With<PanelHeading>>,
     words: Res<Words>,
 ) {
-    if atlas.is_none() || crate::icons::index(HELP_ICON).is_none() {
-        return;
-    }
+    let Some(atlas) = atlas else { return };
+    let Some(index) = crate::icons::index(HELP_ICON) else { return };
     for (panel, name, children) in &panels {
         let Some(page) = page_for_panel(&name.0) else { continue };
         // The heading is the panel's child drawn in the panel's own words: `chrome::title` and
@@ -162,13 +161,13 @@ fn mark_the_panel_headings(
         // The air is not deleted, it is moved to the row: the gap the column needed is still between
         // this row and what follows it, and the three things in the row now share one centre line
         // because none of them carries a margin of its own.
-        let row = commands.spawn((ViewRoot { view: HEADING_ROW_VIEW.to_owned() }, PanelHeading, bevy::picking::Pickable::IGNORE)).id();
+        let row = commands.spawn((PanelHeading, crate::view_widgets::help::heading_row(), bevy::picking::Pickable::IGNORE)).id();
         commands.entity(panel).insert_children(at, &[row]);
         // The heading keeps its `Spacing` bundle (`spaced` writes `Role::Sized` too), so the margin is
         // cleared on it rather than bundled a second time.
         commands.entity(heading).insert(bevy_gooey::Spacing { margin: crate::chrome::NO_MARGIN, padding: Default::default() });
         commands.entity(row).add_child(heading);
-        spawn_the_help_button(&mut commands, row, page, &words);
+        spawn_the_help_button(&mut commands, row, page, &words, &atlas, index);
     }
 }
 
@@ -183,30 +182,26 @@ fn give_the_view_headings_their_help(
     texts: Query<&Text>,
     helps: Query<(), With<PanelHelp>>,
 ) {
-    if atlas.is_none() || crate::icons::index(HELP_ICON).is_none() {
-        return;
-    }
+    let Some(atlas) = atlas else { return };
+    let Some(index) = crate::icons::index(HELP_ICON) else { return };
     for (row, kids) in &rows {
         if kids.iter().any(|kid| helps.contains(kid)) {
             continue;
         }
         let Some(page) = kids.iter().find_map(|kid| texts.get(kid).ok()).and_then(|text| page_for_panel(&text.0)) else { continue };
-        spawn_the_help_button(&mut commands, row, page, &words);
+        spawn_the_help_button(&mut commands, row, page, &words, &atlas, index);
     }
 }
 
-/// **The "?" of a heading row**: the shell's icon button over the atlas, opening `page`, with the guide's words as its tooltip.
-fn spawn_the_help_button(commands: &mut Commands, row: Entity, page: &GuidePage, words: &Words) {
-    let tip = words.format(GUIDE_TIP, &[("title", page.title)]);
-    commands.entity(row).with_child((PanelHelp { page: page.id }, ViewRoot { view: HELP_BUTTON_VIEW.to_owned() }, TipWords(tip)));
+/// **The "?" of a heading row**: gooey's icon button over the atlas, opening `page`, with the guide's words as its tooltip.
+fn spawn_the_help_button(commands: &mut Commands, row: Entity, page: &GuidePage, words: &Words, atlas: &crate::toolbar::ToolbarAtlas, index: usize) {
+    let tip = Tooltip { text: words.format(GUIDE_TIP, &[("title", page.title)]), shortcut: None };
+    commands.entity(row).with_child((PanelHelp { page: page.id }, icon_button(IconSource::Atlas { image: atlas.image.clone(), layout: atlas.layout.clone(), index }, tip)));
 }
 
 /// The glyph a panel's "?" draws, from the editor's own atlas.
 pub const HELP_ICON: &str = "panel.help";
 
-/// The row a panel's heading and its "?" share is `views/help_heading.yaml`, and its "?" is `views/help_button.yaml`.
-const HEADING_ROW_VIEW: &str = "help_heading";
-const HELP_BUTTON_VIEW: &str = "help_button";
 /// The "?"'s tooltip: the guide page it opens, by its title.
 const GUIDE_TIP: Word = Word("help.guide_tip(title)");
 
