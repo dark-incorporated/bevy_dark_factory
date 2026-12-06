@@ -300,6 +300,11 @@ fn a_switch_builds_the_panels_the_new_workspace_shows() {
 /// where a switch goes, so the profile's answer used to be "no system named". Every frame now keeps one share per main
 /// schedule, and a switch's frame names `StateTransition` — where `OnExit(Editor)` sweeps the frame and `OnEnter(Editor)`
 /// builds it again — with the switch's time in it. `--no-capture` prints the split.
+///
+/// **The baseline is the median of the last settled frames, not the last one.** One settled frame is a sample of the host's noise: on a busy host
+/// its `StateTransition` share moves by a factor of several from frame to frame, and the switch's own time is spread over schedules now that panels
+/// mount from `Update`, so a ratio of ten against a single sample sat at its edge (9.0 ms against a settled 1.3 ms failed at the gate). The claim is
+/// unchanged: at least `MIN_SWITCH_MS` and more than `SWITCH_OVER_SETTLED` times what a settled frame spends.
 #[test]
 fn a_switch_frame_names_the_schedule_it_spent_its_time_in() {
     use bevy_dark_factory::profile::{Frame, Profiler};
@@ -308,8 +313,21 @@ fn a_switch_frame_names_the_schedule_it_spent_its_time_in() {
         frame.schedules.iter().filter(|s| s.name() == "StateTransition").map(|s| s.ms).sum()
     }
 
+    /// The fewest settled frames the baseline is the median of.
+    const SETTLED_SAMPLES: usize = 5;
+    /// The least time the switch's `StateTransition` names, in milliseconds.
+    const MIN_SWITCH_MS: f64 = 1.0;
+    /// How many times a settled frame's `StateTransition` the switch's must exceed.
+    const SWITCH_OVER_SETTLED: f64 = 10.0;
+
     let mut app = editor("profile");
     let settled = app.world().resource::<Profiler>().last().cloned().expect("a settled frame is in the ring");
+    let settled_transition_ms = {
+        let mut samples: Vec<f64> = app.world().resource::<Profiler>().frames().rev().take(SETTLED_SAMPLES).map(transition_ms).collect();
+        assert!(samples.len() >= SETTLED_SAMPLES, "the ring holds {} settled frames, fewer than the {SETTLED_SAMPLES} the baseline is a median of", samples.len());
+        samples.sort_by(f64::total_cmp);
+        samples[samples.len() / 2]
+    };
     chord_to(&mut app, Workspace::Kit);
     let profiler = app.world().resource::<Profiler>();
     let switch = profiler
@@ -325,10 +343,9 @@ fn a_switch_frame_names_the_schedule_it_spent_its_time_in() {
     let shares: f64 = switch.schedules.iter().map(|s| s.ms).sum();
     assert!((shares - switch.busy_ms).abs() < 1e-6, "the shares are the busy time, split: {shares} against {switch:?}");
     assert!(
-        transition_ms(&switch) >= 1.0 && transition_ms(&switch) > 10.0 * transition_ms(&settled),
-        "the switch's frame names StateTransition with the switch's time in it ({:.3} ms; a settled frame's is {:.3} ms): {split:?}",
-        transition_ms(&switch),
-        transition_ms(&settled)
+        transition_ms(&switch) >= MIN_SWITCH_MS && transition_ms(&switch) > SWITCH_OVER_SETTLED * settled_transition_ms,
+        "the switch's frame names StateTransition with the switch's time in it ({:.3} ms; the median settled frame's is {settled_transition_ms:.3} ms): {split:?}",
+        transition_ms(&switch)
     );
 }
 

@@ -434,11 +434,32 @@ fn rel_of(root: &Path, path: &Path) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
-/// **A list's rows, as the view draws them**: each with its place as its key, because a row has no identity beyond where it stands and two
-/// rows may say the same words (two springs at one point). Nothing held yet is an empty list: a list that has nothing to say waits.
-fn rows_value(rows: Option<&[String]>) -> Value {
-    let rows = rows.unwrap_or_default();
-    json!({ "rows": rows.iter().enumerate().map(|(n, text)| json!({ "n": n, "text": text })).collect::<Vec<_>>() })
+/// **The rows a list says, and a note of when its nodes lost them.**
+///
+/// A view patches only when a source's value moves, so a list whose row nodes were despawned (a saved view respawned the list, a door change took its
+/// rows with it) while its rows did not change would stay empty until a row changed. [`Refill::value`] counts the frames the list's node held a number of
+/// children other than the rows held; the count is part of the value, so the view patches that frame and draws the rows from the ones held, with no read.
+#[derive(Default)]
+struct Refill {
+    /// How many frames a list's children and the held rows disagreed; only its changing matters.
+    mismatches: u64,
+}
+
+impl Refill {
+    /// **A list's rows, as the view draws them**: each with its place as its key, because a row has no identity beyond where it stands and two
+    /// rows may say the same words (two springs at one point). Nothing held yet is an empty list: a list that has nothing to say waits.
+    ///
+    /// `lists` are the nodes the rows are drawn under: each holds one child per row, so a node with any other number has lost its rows.
+    fn value<M: Component>(&mut self, rows: Option<&[String]>, lists: &Query<Option<&Children>, With<M>>) -> Value {
+        let rows = rows.unwrap_or_default();
+        if lists.iter().any(|children| children.map_or(0, Children::len) != rows.len()) {
+            self.mismatches += 1;
+        }
+        json!({
+            "rows": rows.iter().enumerate().map(|(n, text)| json!({ "n": n, "text": text })).collect::<Vec<_>>(),
+            "refill": self.mismatches,
+        })
+    }
 }
 
 /// What a list that follows a file keeps between frames: the rows it shows and the file it follows.
@@ -470,11 +491,11 @@ fn changed<T: Resource>(resource: &Option<Res<T>>) -> bool {
 /// panel, which has already parsed the file as the crate's own `SirenSettings` and `CueTable` and knows why it
 /// did not read; a build without the crate reads the `cues:` names as plain values ([`cue_names_at`]).
 #[cfg(feature = "bevy_siren")]
-fn cues_source(selected: Option<Res<SelectedCue>>, panel: Option<Res<crate::audio_panel::AudioPanel>>, mut held: Local<CuesHeld>) -> Value {
+fn cues_source(selected: Option<Res<SelectedCue>>, panel: Option<Res<crate::audio_panel::AudioPanel>>, mut held: Local<CuesHeld>, mut refill: Local<Refill>, lists: Query<Option<&Children>, With<CueList>>) -> Value {
     // **No panel, no rows**: the crate's store is what the panel reads into, and a build that never made one
     // has nothing to show. Waiting for it is the honest answer, not a second reader with a second wording.
     let CuesHeld { rows, names } = &mut *held;
-    let Some(panel) = panel else { return rows_value(rows.as_deref()) };
+    let Some(panel) = panel else { return refill.value(rows.as_deref(), &lists) };
     let read = match panel.unread.as_deref() {
         Some(why) => Err(why.to_owned()),
         None => Ok(panel.cues.clone()),
@@ -487,12 +508,12 @@ fn cues_source(selected: Option<Res<SelectedCue>>, panel: Option<Res<crate::audi
         let chosen = selected.as_deref().and_then(|s| s.0.as_deref());
         *rows = Some(cue_rows_of(read, chosen));
     }
-    rows_value(rows.as_deref())
+    refill.value(rows.as_deref(), &lists)
 }
 
 /// **The cue list's rows read from the file** (a build without `bevy_siren`, where no crate parses it): the source `common_cues`.
 #[cfg(not(feature = "bevy_siren"))]
-fn cues_source(index: Res<ProjectIndex>, project: Option<Res<Project>>, selected: Option<Res<SelectedCue>>, mut held: Local<CuesHeld>) -> Value {
+fn cues_source(index: Res<ProjectIndex>, project: Option<Res<Project>>, selected: Option<Res<SelectedCue>>, mut held: Local<CuesHeld>, mut refill: Local<Refill>, lists: Query<Option<&Children>, With<CueList>>) -> Value {
     let CuesHeld { rows, file, names } = &mut *held;
     // **A choice is shown on the frame it is made.**
     let mut stale = changed(&selected) || rows.is_none();
@@ -513,35 +534,35 @@ fn cues_source(index: Res<ProjectIndex>, project: Option<Res<Project>>, selected
         }
         None => {}
     }
-    let Some(names) = names.as_ref() else { return rows_value(rows.as_deref()) };
+    let Some(names) = names.as_ref() else { return refill.value(rows.as_deref(), &lists) };
     if stale {
         let chosen = selected.as_deref().and_then(|s| s.0.as_deref());
         *rows = Some(cue_rows_of(names.clone(), chosen));
     }
-    rows_value(rows.as_deref())
+    refill.value(rows.as_deref(), &lists)
 }
 
 /// **The files that name the selected cue**: the source `common_cue_uses`, nothing at all while no cue is selected.
-fn cue_uses_source(selected: Option<Res<SelectedCue>>, index: Res<crate::goto::GotoIndex>, mut held: Local<Option<Vec<String>>>) -> Value {
+fn cue_uses_source(selected: Option<Res<SelectedCue>>, index: Res<crate::goto::GotoIndex>, mut held: Local<Option<Vec<String>>>, mut refill: Local<Refill>, lists: Query<Option<&Children>, With<CueUses>>) -> Value {
     if held.is_none() || changed(&selected) || index.is_changed() {
         let chosen = selected.as_deref().and_then(|s| s.0.as_deref());
         *held = Some(cue_use_rows(chosen, &index));
     }
-    rows_value(held.as_deref())
+    refill.value(held.as_deref(), &lists)
 }
 
 /// **The fixtures the map carries**: the source `world_panel_lights`, which follows the map on the frame it changes and reads no file.
-fn lights_source(open: Option<Res<OpenMap>>, mut held: Local<Option<Vec<String>>>) -> Value {
+fn lights_source(open: Option<Res<OpenMap>>, mut held: Local<Option<Vec<String>>>, mut refill: Local<Refill>, lists: Query<Option<&Children>, With<LightsList>>) -> Value {
     if (held.is_none() || changed(&open))
         && let Some(open) = open.as_deref()
     {
         *held = Some(light_rows(&open.map));
     }
-    rows_value(held.as_deref())
+    refill.value(held.as_deref(), &lists)
 }
 
 /// **What the map's water plan holds**: the source `world_panel_water`.
-fn water_source(index: Res<ProjectIndex>, project: Option<Res<Project>>, open: Option<Res<OpenMap>>, mut held: Local<Held>) -> Value {
+fn water_source(index: Res<ProjectIndex>, project: Option<Res<Project>>, open: Option<Res<OpenMap>>, mut held: Local<Held>, mut refill: Local<Refill>, lists: Query<Option<&Children>, With<WaterList>>) -> Value {
     let Held { rows, file } = &mut *held;
     let moved = file.moved(&index, project.as_deref(), changed(&project) || changed(&open), |p| crate::ops_water::plan_path_of(p, open.as_deref()?));
     if let Some(moved) = moved {
@@ -563,11 +584,11 @@ fn water_source(index: Res<ProjectIndex>, project: Option<Res<Project>>, open: O
             }
         });
     }
-    rows_value(rows.as_deref())
+    refill.value(rows.as_deref(), &lists)
 }
 
 /// **What the map's forest holds**: the source `world_panel_forest`.
-fn forest_source(index: Res<ProjectIndex>, project: Option<Res<Project>>, open: Option<Res<OpenMap>>, mut held: Local<Held>) -> Value {
+fn forest_source(index: Res<ProjectIndex>, project: Option<Res<Project>>, open: Option<Res<OpenMap>>, mut held: Local<Held>, mut refill: Local<Refill>, lists: Query<Option<&Children>, With<ForestList>>) -> Value {
     let Held { rows, file } = &mut *held;
     let moved = file.moved(&index, project.as_deref(), changed(&project) || changed(&open), |p| {
         let name = &open.as_deref()?.map.name;
@@ -592,5 +613,5 @@ fn forest_source(index: Res<ProjectIndex>, project: Option<Res<Project>>, open: 
             }
         });
     }
-    rows_value(rows.as_deref())
+    refill.value(rows.as_deref(), &lists)
 }
