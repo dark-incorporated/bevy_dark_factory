@@ -1324,6 +1324,7 @@ struct RowMenu<'w, 's> {
     state: Option<ResMut<'w, crate::editor::EditorState>>,
     eyes: ResMut<'w, Eyes>,
     locks: ResMut<'w, Locks>,
+    words: Res<'w, crate::words::Words>,
 }
 
 impl RowMenu<'_, '_> {
@@ -1339,7 +1340,7 @@ impl RowMenu<'_, '_> {
         match verb {
             RowVerb::Pin => {
                 let (Some(project), Some(open), Some(state)) = (project, open, state) else { return };
-                crate::editor::pin_or_unpin(project, open, state, &id);
+                crate::editor::pin_or_unpin(project, open, state, &id, &self.words);
             }
             RowVerb::Hide => {
                 let params = serde_json::json!({ "id": id, "hidden": !self.eyes.is_hidden(&id) });

@@ -1842,6 +1842,10 @@ pub struct Status {
     /// it dropped instead. A log that silently forgot its first entries would be a log that reads
     /// complete and is not.
     dropped: usize,
+    /// **Notes a caller without the words table owes this status** (HC-19, #787): each is a word and the values for its
+    /// placeholders, said by [`Status::say_what_is_owed`] on the next frame, so a function whose signature the tests hold
+    /// need not take the table.
+    owed: Vec<(crate::words::Word, Vec<(String, String)>)>,
 }
 
 /// One problem, and how many times it has been raised back to back.
@@ -1918,6 +1922,21 @@ impl Status {
     /// author looks, while the ghost's refusal for the same piece was plainly visible.
     pub fn note(&mut self, text: impl Into<String>) {
         self.note = text.into();
+    }
+
+    /// **A note said in a word the caller cannot read** (HC-19, #787): the word and its values are kept until
+    /// [`Status::say_what_is_owed`] has the words table, so a caller whose signature is held by tests still says its note in
+    /// a word. The last one owed is the note shown, as with [`Status::note`].
+    pub fn note_in_words(&mut self, word: crate::words::Word, args: &[(&str, &str)]) {
+        self.owed.push((word, args.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect()));
+    }
+
+    /// **Says every note [`Status::note_in_words`] was handed**, in the order they were owed.
+    pub fn say_what_is_owed(&mut self, words: &crate::words::Words) {
+        for (word, args) in std::mem::take(&mut self.owed) {
+            let args: Vec<(&str, &str)> = args.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+            self.note = words.format(word, &args);
+        }
     }
 
     /// **The editor could not do what was asked, or did only part of it.**
@@ -3333,7 +3352,12 @@ pub fn text_cell(row: &mut ChildSpawnerCommands, width_px: f32, text: impl Into<
 
 /// **An empty fixed-width gap between two cells of a row** (UI-59, #245): a gooey `cell` holding nothing, sized like [`text_cell`].
 pub fn gap_cell(row: &mut ChildSpawnerCommands, width_px: f32) {
-    row.spawn(bevy_gooey::cell(width_px / text::BODY.px()));
+    row.spawn(gap_cell_bundle(width_px));
+}
+
+/// **What a [`gap_cell`] is made of**, for the view host's `chrome_gap_cell`.
+pub fn gap_cell_bundle(width_px: f32) -> impl Bundle {
+    bevy_gooey::cell(width_px / text::BODY.px())
 }
 
 /// **A trailing number, in a column of its own.**

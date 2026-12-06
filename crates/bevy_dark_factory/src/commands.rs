@@ -118,7 +118,7 @@ pub const TITLE_AREA: &str = "commands";
 /// **The compiled words**, read once from the files this binary was built with: what a caller with no world reads, the
 /// precedent of `style.rs`' `COMPILED` and [`crate::chrome_defaults::compiled`]. A compiled file that does not read is a build
 /// that cannot be made, which `tests/every_compiled_chrome_file_reads_clean.rs` catches.
-static COMPILED_WORDS: LazyLock<Words> = LazyLock::new(|| {
+pub(crate) static COMPILED_WORDS: LazyLock<Words> = LazyLock::new(|| {
     Words::load(&ChromeFiles::default(), &[]).unwrap_or_else(|refusals| {
         let said: Vec<String> = refusals.iter().map(crate::words::WordsRefusal::sentence).collect();
         panic!("the compiled words are refused:\n{}", said.join("\n"))

@@ -1,0 +1,112 @@
+version: 1
+# The Agent workspace's panel (NV-10, #387; HC-25, #792): the AGENT block at full size, and under it the agent's history, read from the
+# operation log: each change the agent made that still stands, with Look and Undo, then the hand-backs the person answered.
+root:
+  widget: chrome_panel_root
+  id: panel
+  mark: [agent_view_panel]
+  props: {side: left, width_px: 380.0, full_height: true}
+  text: !Word panel_label
+  children:
+    - widget: chrome_typed
+      id: title
+      class: agent-view-title
+      mark: [agent_view_sized, agent_wraps_anywhere]
+      props: {role: title, ink: text}
+      text: !Bind agent_view_state.title
+    # FOLLOW-OK: a block of lines, buttons and rows, not a list the arrows walk: the scroll exists for height.
+    - widget: chrome_scroll_list
+      id: scroll
+      mark: [agent_view_pane]
+      children:
+        - {widget: column_with, id: block, mark: [agent_view_block_slot], props: {gap: 0.0, shrink: 0.0}}
+        # The history keeps its height when the pane is short.
+        - widget: column_with
+          id: history_box
+          class: chrome-gap-tight
+          props: {gap: 0.0, shrink: 0.0}
+          children:
+            - {widget: chrome_section, id: heading, text: !Word history}
+            - widget: column
+              id: history
+              class: chrome-gap-tight
+              mark: [agent_view_history]
+              props: {gap: 0.0}
+              children:
+                - widget: chrome_typed
+                  id: none
+                  when: agent_view_state.has_none
+                  mark: [agent_view_change_row, agent_wraps_anywhere]
+                  props: {role: body, ink: dim}
+                  text: !Word none
+                - widget: column
+                  id: changes
+                  when: agent_view_state.has_changes
+                  class: chrome-gap-tight
+                  props: {gap: 0.0}
+                  for: agent_view_state.changes
+                  key: item.n
+                  children:
+                    - widget: chrome_gapped_row
+                      id: change
+                      props: {gap: tight, align: start}
+                      children:
+                        - widget: fill_column
+                          id: change_words
+                          props: {gap: 0.0}
+                          children:
+                            - widget: chrome_typed
+                              id: change_text
+                              mark: [agent_view_change_row, agent_wraps_anywhere]
+                              props: {role: body, ink: text}
+                              text: !Bind item.text
+                        - widget: button
+                          id: look
+                          mark_bind: {agent_view_look: item.look}
+                          text: !Word look
+                        - widget: button
+                          id: undo
+                          mark_bind: {agent_view_undo: item.undo}
+                          text: !Word undo
+                - widget: column
+                  id: hands
+                  when: agent_view_state.has_hands
+                  class: chrome-gap-tight
+                  props: {gap: 0.0}
+                  for: agent_view_state.hands
+                  key: item.n
+                  children:
+                    - widget: chrome_gapped_row
+                      id: hand
+                      props: {gap: tight, align: start}
+                      children:
+                        - widget: fill_column
+                          id: hand_words
+                          props: {gap: 0.0}
+                          children:
+                            - widget: chrome_typed
+                              id: hand_text
+                              when: item.standing
+                              mark: [agent_view_hand_row, agent_wraps_anywhere]
+                              props: {role: body, ink: text}
+                              text: !Bind item.words
+                            - widget: chrome_typed
+                              id: hand_text_taken_back
+                              when: item.taken_back
+                              mark: [agent_view_hand_row, agent_wraps_anywhere]
+                              props: {role: body, ink: dim}
+                              text: !Bind item.words
+                        - widget: button
+                          id: hand_look
+                          mark_bind: {agent_view_turn_look: item.look, agent_disabled: item.no_frame, agent_tip: item.no_place}
+                          text: !Word look
+                        - widget: button
+                          id: make
+                          when: item.make
+                          mark_bind: {agent_view_make_task: item.id, agent_disabled: item.cannot, agent_tip: item.why}
+                          text: !Word make_task
+                        - widget: button
+                          id: open
+                          when: item.open
+                          mark_bind: {agent_view_make_task: item.id}
+                          text: !Word open_task

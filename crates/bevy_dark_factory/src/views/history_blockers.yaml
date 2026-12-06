@@ -1,0 +1,55 @@
+version: 1
+# The bar under the history list (UX-09, #743; HC-25, #792): the step a person picked with its "Undo step" button, and the table of what a
+# question would cost, one row each with who made it. Empty until a step is picked or a question is asked.
+root:
+  widget: column
+  id: bar
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  children:
+    - widget: chrome_gapped_row
+      id: picked
+      when: history_blockers_bar.has_pick
+      props: {gap: tight, align: center}
+      children:
+        - widget: fill_column
+          id: pick_column
+          props: {gap: 0.0}
+          children:
+            - widget: chrome_typed
+              id: pick_label
+              mark: [history_blockers_picked, agent_wraps_anywhere]
+              props: {ink: text, role: body}
+              text: !Bind history_blockers_bar.pick_label
+        - widget: button
+          id: undo_step
+          mark: [history_blockers_undo_step]
+          text: !Word undo_step
+    - widget: column
+      id: table
+      when: history_blockers_bar.has_question
+      class: chrome-gap-tight
+      mark: [history_blockers_table]
+      props: {gap: 0.0}
+      children:
+        - widget: chrome_typed
+          id: title
+          props: {ink: label, role: heading}
+          text: !Bind history_blockers_bar.title
+        - widget: column
+          id: rows
+          when: history_blockers_bar.has_rows
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          for: history_blockers_bar.rows
+          key: item.n
+          children:
+            - widget: chrome_typed
+              id: row
+              props: {ink: text, role: body}
+              text: !Bind item.label
+        - widget: chrome_typed
+          id: more
+          when: history_blockers_bar.has_more
+          props: {ink: dim, role: label}
+          text: !Bind history_blockers_bar.more

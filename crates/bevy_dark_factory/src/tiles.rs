@@ -34,6 +34,8 @@ use crate::words::{Word, Words};
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::world::DeferredWorld;
 
+pub(crate) mod mesh_detail;
+
 /// **The status notes this module says, as words** (HC-21, #788; `docs/design/hot-chrome.md` C5): every one is a key of `src/words/tiles.yaml`,
 /// filled by `Words::format` where it carries a `{name}`, and named once in `require_words` by the plugin so a file that lacks one refuses the load.
 const NOTE_DESCRIBE: Word = Word("tiles.note_describe");
@@ -46,6 +48,7 @@ const NOTE_WIDTH_ALREADY: Word = Word("tiles.note_width_already(id,want)");
 const NOTE_WIDTH_UNCHANGED: Word = Word("tiles.note_width_unchanged");
 const NOTE_WIDTH_SCALED: Word = Word("tiles.note_width_scaled(id,w,dep,scale)");
 const NOTE_WIDTH_AUTHORED: Word = Word("tiles.note_width_authored(id,w,dep)");
+const NOTE_HEIGHT_OPEN: Word = Word("tiles.note_height_open");
 const NOTE_HEIGHT_NOTHING: Word = Word("tiles.note_height_nothing");
 const NOTE_HEIGHT_SET: Word = Word("tiles.note_height_set(id,want)");
 const NOTE_HEIGHT_UNCHANGED: Word = Word("tiles.note_height_unchanged");
@@ -85,6 +88,7 @@ const NOTE_WORDS: &[Word] = &[
     NOTE_WIDTH_UNCHANGED,
     NOTE_WIDTH_SCALED,
     NOTE_WIDTH_AUTHORED,
+    NOTE_HEIGHT_OPEN,
     NOTE_HEIGHT_NOTHING,
     NOTE_HEIGHT_SET,
     NOTE_HEIGHT_UNCHANGED,
@@ -633,7 +637,7 @@ pub(crate) const TILE_VIEW_HEIGHT: f32 = 4.0;
 ///
 /// What is left is worth showing, because an author placing an edge token needs to know what a cell
 /// is worth: the derived `x x y x z` and the subunit's size in millimetres.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct DivReadout;
 
 /// **Which piece an edit was opened against.**
@@ -663,7 +667,7 @@ pub struct Rename {
 }
 
 /// A verb that acts on the selected cell.
-#[derive(Component, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Component, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
 pub enum CellVerb {
     /// Occupancy — the common one, so it is first, is a toggle rather than a field, and is what a
     /// header does before any chip has been touched.
@@ -686,11 +690,11 @@ impl CellVerb {
 }
 
 /// One cell button in the layer grid, carrying its (x, z).
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, serde::Deserialize)]
 pub struct CellButton(pub u32, pub u32);
 
 /// What a header covers.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 pub enum Span {
     /// Every cell in the layer.
     Layer,
@@ -705,7 +709,7 @@ pub enum Span {
 /// Marking a wall's outward face is nine identical clicks on a 3x3 lattice and rather more on a finer
 /// one; the shape being marked is almost always a row, a column or a whole slice, so those are the
 /// three shapes with a button.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, serde::Deserialize)]
 pub struct FillHeader {
     pub layer: u32,
     pub span: Span,
@@ -713,7 +717,7 @@ pub struct FillHeader {
 
 /// Which layer a cell button or glyph belongs to. Every layer is drawn at once, so `(x, z)` alone no
 /// longer names a cell.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, serde::Deserialize)]
 pub struct CellLayer(pub u32);
 
 /// The glyph inside a [`CellButton`], carrying the same `(x, z)`.
@@ -721,7 +725,7 @@ pub struct CellLayer(pub u32);
 pub struct CellGlyph(pub u32, pub u32);
 
 /// The line under the grid saying what the selected cell holds.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct SelectedCellLine;
 
 /// The description's text, refreshed in place while it is typed into.
@@ -1268,6 +1272,7 @@ pub struct MountHeightField;
 #[derive(Component)]
 pub struct MountHeightReadout;
 
+#[allow(clippy::too_many_arguments)]
 fn on_mount_height_click(
     activate: On<Activate>,
     fields: Query<&MountHeightField>,
@@ -1276,6 +1281,7 @@ fn on_mount_height_click(
     width: Option<ResMut<ScaleEdit>>,
     note: Option<ResMut<NoteEdit>>,
     cell: Option<ResMut<CellEdit>>,
+    words: Option<Res<Words>>,
 ) {
     // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in
     // the application, and in Bevy 0.20 a missing resource panics at param validation rather
@@ -1296,6 +1302,9 @@ fn on_mount_height_click(
     let Some(mut cell) = cell else {
         return;
     };
+    let Some(words) = words else {
+        return;
+    };
     if fields.get(activate.entity).is_err() {
         return;
     }
@@ -1310,9 +1319,7 @@ fn on_mount_height_click(
     // Starts empty, the same call `on_size_field_click` and `on_scale_click` make — seeding it means
     // the first digit appends to the number already there.
     edit.active = Some((target, String::new()));
-    state.status.note(
-        "height: type the metres up the wall, Enter to keep it, Esc to leave it alone".to_owned(),
-    );
+    state.status.note(words.text(NOTE_HEIGHT_OPEN));
 }
 
 /// Digits and a single point, filtered at the keystroke — the rule `size_edit_keys` states.
@@ -1636,33 +1643,6 @@ fn on_cell_click(
     // cell respawn the whole detail block. One fact, one place, no bounce.
 }
 
-/// What a layer is called. Bottom, top, and the numbers in between — a three-layer lattice reads as
-/// words, and a nine-layer one has to read as numbers.
-fn layer_label(y: u32, dy: u32) -> String {
-    match (y, dy) {
-        (_, 1) => "only layer".to_owned(),
-        (0, _) => "bottom".to_owned(),
-        (y, dy) if y + 1 == dy => "top".to_owned(),
-        (1, 3) => "middle".to_owned(),
-        (y, _) => format!("y {y}"),
-    }
-}
-
-/// One header button. `*` fills the layer, [`crate::marks::FILL_COLUMN`] a column, [`crate::marks::FILL_ROW`] a row.
-///
-/// The marks are characters from the shipped face rather than the ASCII letters `v` and `>` they used to be (#493,
-/// `docs/design/icon-vocabulary.md`): `↓` and `→` say what pressing the header does, where a letter read as text.
-fn header_button(row: &mut ChildSpawnerCommands, header: FillHeader, glyph: char) {
-    // **Gooey's `glyph_button`** (UI-59, #245): a button for a mark too small to press, whose hit area is the skin's target on each
-    // side whatever the glyph, with a button's fill, frame, focus ring and states. Its name is what a screen reader says and its tooltip.
-    let name = match header.span {
-        Span::Layer => "Fill the whole layer".to_owned(),
-        Span::Column(x) => format!("Fill column {x}"),
-        Span::Row(z) => format!("Fill row {z}"),
-    };
-    row.spawn((bevy_gooey::glyph_button(glyph.to_string(), name), header));
-}
-
 /// **Put markers on the words a gooey widget spawned for itself.**
 ///
 /// A widget bundle such as `glyph_button` or `edge_tab` carries its own label as a child, so a panel that repaints that text in place
@@ -1684,18 +1664,18 @@ fn tag_the_words<B: Bundle>(widget: &mut EntityCommands, markers: B) {
 }
 
 /// One cell, in words. Used for the status line and the button glyph's tooltip role.
-fn describe_cell(c: &blueprint_model::descriptor::SubCell) -> String {
+fn describe_cell(words: &Words, c: &blueprint_model::descriptor::SubCell) -> String {
     let mut parts: Vec<String> = Vec::new();
     if c.solid {
-        parts.push("solid".to_owned());
+        parts.push(words.text(mesh_detail::CELL_SOLID).to_owned());
     }
     if let Some(e) = &c.edge {
-        parts.push(format!("edge `{e}`"));
+        parts.push(words.format(mesh_detail::CELL_EDGE, &[("edge", e.as_str())]));
     }
     if parts.is_empty() {
-        "open".to_owned()
+        words.text(mesh_detail::CELL_OPEN).to_owned()
     } else {
-        parts.join(", ")
+        parts.join(words.text(mesh_detail::CELL_JOIN))
     }
 }
 
@@ -1763,11 +1743,11 @@ fn apply_verb(verb: CellVerb, edit: &mut CellEdit, project: &mut Project, state:
 }
 
 /// The button that reads occupancy off the mesh. See `scan_mesh`.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct ScanMeshButton;
 
 /// Which axis a rotate chip turns about.
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 pub enum RotateAxis {
     X,
     Y,
@@ -3038,6 +3018,7 @@ fn pending_proposal<'a>(
 /// which is the layer the field writes to — the width above was already forked that way and fixed
 /// for the same reason.
 fn note_field_text(
+    words: &Words,
     editing: Option<&str>,
     note: Option<&str>,
     proposed: Option<&str>,
@@ -3050,7 +3031,7 @@ fn note_field_text(
         match (proposed, note) {
             (Some(p), _) => (p.to_owned(), crate::chrome::ink().suggest),
             (None, Some(n)) if !n.is_empty() => (n.to_owned(), crate::chrome::ink().text),
-            _ => ("describe it\u{2026}".to_owned(), crate::chrome::ink().label),
+            _ => (words.text(mesh_detail::NOTE_FIELD_EMPTY).to_owned(), crate::chrome::ink().label),
         },
     )
 }
@@ -3081,7 +3062,11 @@ fn refresh_cells(
         note_edit,
         scale_edit,
         height_edit,
+        words,
     } = edits;
+    let Some(words) = words else {
+        return;
+    };
     let CellReadouts {
         mut glyphs,
         mut lines,
@@ -3117,21 +3102,7 @@ fn refresh_cells(
         }
     }
 
-    let detail = match cell_edit.at {
-        Some(at) => match &cell_edit.active {
-            Some(raw) => format!("{},{},{}  edge `{raw}_`", at.0, at.1, at.2),
-            None => format!(
-                "{},{},{}  {}",
-                at.0,
-                at.1,
-                at.2,
-                grid.at(at)
-                    .map(describe_cell)
-                    .unwrap_or_else(|| "open".to_owned())
-            ),
-        },
-        None => "no cell picked".to_owned(),
-    };
+    let detail = mesh_detail::cell_line(&words, &cell_edit, grid);
     for (mut text, mut colour) in &mut lines {
         if text.0 != detail {
             text.0 = detail.clone();
@@ -3152,6 +3123,7 @@ fn refresh_cells(
     let measured = state.editing(&project.measured);
     let proposal = measured.and_then(|m| pending_proposal(&state, suggestions.as_deref(), m));
     let (note_text, note_tint) = note_field_text(
+        &words,
         note_edit.active.as_ref().map(|(_, raw)| raw.as_str()),
         measured.and_then(|m| m.note.as_deref()),
         proposal
@@ -3298,6 +3270,8 @@ struct CellEdits<'w> {
     note_edit: Res<'w, NoteEdit>,
     scale_edit: Res<'w, ScaleEdit>,
     height_edit: Res<'w, HeightEdit>,
+    /// The words the cell line and the description's placeholder say. `Option`: a harness that never ran the words plugin draws no words.
+    words: Option<Res<'w, Words>>,
 }
 
 /// Candidates grouped by the directory they came from, in scan order.
@@ -3815,7 +3789,7 @@ pub struct AnimRoot;
 pub struct ComposeRoot;
 
 /// One tag chip: which axis, and which token.
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 struct TagChip {
     axis: Axis,
     /// Index into that axis's token table. The token itself lives in the vocabulary; carrying an
@@ -3824,12 +3798,12 @@ struct TagChip {
 }
 
 /// The `+` chip at the end of an axis row — the mouse half of the vocabulary prompt.
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 struct NewTokenChip {
     axis: Axis,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 enum Axis {
     Kind,
     Effects,
@@ -4114,44 +4088,13 @@ impl Plugin for TilesPlugin {
                         // A row the bind spawned this frame is armed this frame.
                         arm_list_rows.after(bevy_gooey::ViewSet::Bind),
                     ),
-                    // **Structure only.** The selection and the carets are repainted in place by
-                    // `refresh_cells`; rebuilding the pane for them is the bounce.
-                    // **And on the tile in hand.** `Mode` and `Build` are here because this one pane
-                    // serves two tabs: without them the tab key changed the strip and left the mesh
-                    // inspector on screen, and walking the cursor moved nothing anybody could see.
-                    rebuild_detail.run_if(
-                        resource_changed::<ImportState>
-                            .or_else(resource_changed::<crate::labels::LabelGeneration>)
-                            .or_else(resource_exists_and_changed::<Mode>)
-                            .or_else(resource_changed::<crate::build::Build>)
-                            // `build_detail` reads `Project` — the members' descriptors, the
-                            // cell size — and the pane was not rebuilt for them (T10).
-                            //
-                            // **`exists_and_changed`, not `changed`.** The door's teardown drops the
-                            // `Project`, and a bare `Res<Project>` in a condition panics on the
-                            // first frame after it: `Cmd+O` and `‹ kits & maps` killed the editor
-                            // (`leaving_a_door_survives_the_frames_after_it`).
-                            .or_else(resource_exists_and_changed::<Project>)
-                            // **A respawned pane is empty** (HC-21, #788): a saved view file builds the pane's node again, and the
-                            // rows `build_detail` drew into the old one went with it.
-                            .or_else(any_match_filter::<Added<DetailPane>>)
-                            // **The tag filter, and only the tag filter.** Not
-                            // `resource_changed::<Filters>`: one resource holds all four boxes, so
-                            // that condition would despawn and respawn this whole pane on every
-                            // keystroke typed into the *candidate* list beside it — a rebuild for a
-                            // change this pane cannot show. See `tag_filter_changed`.
-                            //
-                            // **`or_eager`, because `tag_filter_changed` holds a `Local`.** `or_else`
-                            // combines with `||` and short-circuits, so on any frame one of the four
-                            // conditions above already answered true this one never ran and its
-                            // remembered needle went stale. `take_the_one_match` writes the
-                            // descriptor *and* clears the box in the same frame, so that is not a
-                            // corner: the next keystroke compared against a needle two edits old.
-                            .or_eager(tag_filter_changed),
-                    )
-                    // **After the views are bound** (HC-21, #788): the Tiles tab's detail is a view root, which gooey refuses while `ViewDefs` is empty, and a saved view
-                    // file respawns the pane inside the bind, so its content must be back before layout clamps the scroll the person left.
-                    .after(bevy_gooey::ViewSet::Bind),
+                    // **The detail pane's view is mounted whenever it is not** (`rebuild_detail`): the tab changed, the pane is new, or the views were not read yet. What the
+                    // views say is patched in place: the tile's from a live source, the mesh's from the state `mesh_detail::describe_mesh_detail` writes when its
+                    // inputs change.
+                    rebuild_detail
+                        // **After the views are bound** (HC-21, #788): a saved view file respawns the pane inside the bind, so its content must be back before
+                        // layout clamps the scroll the person left.
+                        .after(bevy_gooey::ViewSet::Bind),
                     // **Both stages, nested as one.** A system tuple caps at twenty in 0.20, and these
                     // are one idea on two tabs: Meshes stands one mesh up, Tiles stands the tile up
                     // with the grid you steer it by. They are mutually exclusive on the tab.
@@ -4249,6 +4192,8 @@ impl Plugin for TilesPlugin {
                 .view_mark::<MembersSection>("tiles_section_members")
                 .view_data_mark::<MemberRow>("tiles_member_row");
             app.add_view_source("tiles_tile_detail_state", tiles_tile_detail);
+            // **The mesh in hand** (`src/views/tiles_mesh_detail.yaml`), drawn on the Meshes tab: its marks, its source, its words and the systems that write and name it.
+            mesh_detail::register(app);
             app.add_view_source("tiles_list_lines", tiles_list_lines).add_view_source("tiles_list_shelf", tiles_shelf).add_view_source("tiles_list_rows", tiles_list_rows);
             app.require_words(&[LABEL_HELD, LABEL_RUNNING, SHELF_CANDIDATES, SHELF_LIBRARY, SHELF_TILES, SHELF_COUNT_OF, MEMBER_AT, MEMBER_AT_YAW])
                 // The tile detail view's `!Format` words: a view's own words are named by the view, but `every_word_is_drawn_somewhere` reads `!Word` only.
@@ -4718,7 +4663,7 @@ fn spawn_tiles_panel(
 
 /// **Where the two panels' views are to be mounted**, said by [`spawn_tiles_panel`] and acted on by [`mount_the_tiles`] (HC-21, #788).
 #[derive(Resource)]
-struct MountTiles {
+pub(crate) struct MountTiles {
     /// The left dock, which the controls' panel (`src/views/tiles_inspector.yaml`) stands in.
     left: Entity,
     /// The right dock, which the list's panel (`src/views/tiles_list.yaml`) stands in.
@@ -4739,7 +4684,7 @@ struct MountTiles {
 /// map tab's palette, so moving between the two tabs does not mean learning a second layout. The list used to be a `max_height: 300` box a
 /// third of the way down the left panel, which a `max_height` inside a panel that is not pinned to the bottom is never reached by: 318
 /// candidates scrolled in a 300 px window. Now it is `chrome_scroll_list` inside a `full_height` panel, which is bounded by construction.
-fn mount_the_tiles(mut commands: Commands, pending: Option<Res<MountTiles>>) {
+pub(crate) fn mount_the_tiles(mut commands: Commands, pending: Option<Res<MountTiles>>) {
     let Some(pending) = pending else { return };
     for (dock, view) in [(pending.left, INSPECTOR_VIEW), (pending.right, LIST_VIEW)] {
         // The mount is the panel's dock entry, so it is a ground of its own kind (`headless::every_panel_and_band_is_ground` reads a dock's direct
@@ -5707,8 +5652,57 @@ fn cycle_mount(
 }
 
 /// The mount value, which is a button. Marked so one observer can hang on it wherever the pane put it.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct MountChip;
+
+/// **The mesh detail's controls, as marks its view names** (`src/views/tiles_mesh_detail.yaml`): the census homes a verb's badge on the node that carries
+/// `chrome::Control(id)`, and a `Control` holds a value and has no default, so each id the pane's blocks carry is a mark whose hook puts it on. They are here and
+/// not beside the host widgets because `every_key_has_a_home` reads the attachments from this file.
+///
+/// The headline `I` types into.
+#[derive(Component, Default)]
+#[component(on_add = put_id_field_control)]
+pub struct IdFieldControl;
+
+fn put_id_field_control(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(crate::chrome::Control(crate::keys::ControlId::IdField));
+}
+
+/// The row `M` cycles.
+#[derive(Component, Default)]
+#[component(on_add = put_mount_control)]
+pub struct MountControl;
+
+fn put_mount_control(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(crate::chrome::Control(crate::keys::ControlId::Mount));
+}
+
+/// The tag block the label verbs belong on.
+#[derive(Component, Default)]
+#[component(on_add = put_tags_control)]
+pub struct TagsControl;
+
+fn put_tags_control(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(crate::chrome::Control(crate::keys::ControlId::Tags));
+}
+
+/// What the cell cursor walks and what solid, edge and clear paint: all eleven of those chords belong here rather than against the pane's edge.
+#[derive(Component, Default)]
+#[component(on_add = put_cell_grid_control)]
+pub struct CellGridControl;
+
+fn put_cell_grid_control(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(crate::chrome::Control(crate::keys::ControlId::CellGrid));
+}
+
+/// Where turning and rescanning the mesh live, so `B N O P` land on the chips a pointer would click rather than against the pane's edge.
+#[derive(Component, Default)]
+#[component(on_add = put_mesh_control)]
+pub struct MeshControl;
+
+fn put_mesh_control(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(crate::chrome::Control(crate::keys::ControlId::Mesh));
+}
 
 /// **The click, through the one step.** `Option<ResMut<..>>` and an entity check first: a global
 /// observer fires for any `Activate` anywhere, and in Bevy 0.20 a missing `Res<T>` panics rather than
@@ -9576,34 +9570,11 @@ fn tag_filter_changed(filters: Res<crate::filter::Filters>, mut last: Local<Stri
     true
 }
 
-/// What the detail pane reads, bundled so the system stays under the parameter cap. Every field is
-/// the same access the bare parameter had; only the grouping is new.
-#[derive(bevy::ecs::system::SystemParam)]
-struct DetailInputs<'w, 's> {
-    commands: Commands<'w, 's>,
-    state: Res<'w, ImportState>,
-    cell_edit: Res<'w, CellEdit>,
-    note_edit: Res<'w, NoteEdit>,
-    scale_edit: Res<'w, ScaleEdit>,
-    height_edit: Res<'w, HeightEdit>,
-    suggestions: Option<Res<'w, crate::labels::Suggestions>>,
-    project: Res<'w, Project>,
-    mode: Res<'w, Mode>,
-    // The tag block narrows by typing, so the pane that draws it has to know what was typed.
-    filters: Res<'w, crate::filter::Filters>,
-    /// **The running skin** (UI-02, #210): this pane draws a model-written label in
-    /// `GooeySkin::unchecked`, so a theme edit reaches "a machine decided this" everywhere it is said.
-    /// `Option` for a headless harness that never ran `EditorUiPlugin`; the constant is the fallback.
-    skin: Option<Res<'w, bevy_gooey::GooeySkin>>,
-    panes: Query<'w, 's, Entity, With<DetailPane>>,
-}
-
 /// **The ink a model-written label is drawn in** (UI-02, #210): the running skin's `unchecked`, or
 /// `chrome::ink().unchecked` when there is no skin (a headless harness that never ran `EditorUiPlugin`).
 ///
-/// One function, read by the pane and by
-/// `tests/the_model_written_ink_comes_from_the_skin.rs`, so an assertion about it is an assertion about
-/// what is painted rather than about a resource that happens to hold the same value.
+/// One function, read by `tests/the_model_written_ink_comes_from_the_skin.rs`. The Meshes pane's view draws the ink as its `unchecked` ink
+/// (`view_widgets::InkName::Unchecked`, `chrome::ink().unchecked`), which the skin's `unchecked` equals and the theme moves.
 pub fn unchecked_ink(skin: Option<&bevy_gooey::GooeySkin>) -> Color {
     skin.and_then(|s| s.unchecked).unwrap_or(crate::chrome::ink().unchecked)
 }
@@ -9638,1202 +9609,40 @@ impl ListInk {
     }
 }
 
-/// **What the Meshes pane says about `piece` and the project's standards** (#138 slice 4): one line
-/// per breach, `rule: dim found m, why bound m`, in file order; then one line per pair of sub-kit
-/// modules that do not nest where a rule covering the piece is one of the two (#168 slice 3), in
-/// `blueprint_state`'s words; or one line naming the file when it does not parse. Empty when the piece
-/// breaks no rule, is in no such pair, or there is no `standards.yaml`.
-fn standards_lines(piece: &Descriptor, project_dir: &std::path::Path) -> Vec<String> {
-    use blueprint_model::standards::{Dim, Why};
-    let standards = match crate::ops_brp::load_standards(project_dir) {
-        Ok(s) => s,
-        Err(e) => return vec![format!("not read: {e}")],
+/// **Mount the view the detail pane shows for the tab** (HC-21, #788): the tile in hand on the Tiles tab (`src/views/tiles_tile_detail.yaml`) or the mesh in hand on the
+/// Meshes tab (`src/views/tiles_mesh_detail.yaml`). One pane serves both tabs: they show different subjects but the same shape of thing, and two panes would be two
+/// layouts to keep in step. Which subject is the tab's to say.
+///
+/// **The pane is mounted when its view is not, and only then.** What a view says changes in place: the mesh's state is written by
+/// [`mesh_detail::describe_mesh_detail`] and the tile's is a source of its own, so a cursor step patches the words that moved and respawns nothing. The tab changing
+/// leaves the other tab's view mounted, and a saved view file respawns the pane's own node inside the bind: both are a pane that does not hold the tab's view.
+/// Rijnders et al. 2020, 10.4230/lipics.ecoop.2020.12: a node of the same identity is patched and one of another is unmounted and mounted, which is what a tab change and a
+/// cursor step each are here.
+///
+/// **A view that has not been read is waited for**: gooey refuses a `ViewRoot` spawned while its view is not in [`bevy_gooey::ViewDefs`] and never builds it, and a stepped editor
+/// runs its first state transition before any view is read, so the root is spawned in the first frame that has the view.
+fn rebuild_detail(
+    mut commands: Commands,
+    mode: Option<Res<Mode>>,
+    defs: Option<Res<bevy_gooey::ViewDefs>>,
+    panes: Query<(Entity, Option<&Children>), With<DetailPane>>,
+    roots: Query<&bevy_gooey::ViewRoot>,
+) {
+    let Some(mode) = mode else {
+        return;
     };
-    let mut lines: Vec<String> = crate::ops_brp::piece_breaches(piece, &standards)
-        .iter()
-        .map(|b| {
-            let dim = match b.dim {
-                Dim::Width => "width",
-                Dim::Depth => "depth",
-                Dim::Height => "height",
-            };
-            let found = b
-                .found
-                .map(|v| format!(" {v:.2} m"))
-                .unwrap_or_default();
-            let why = match b.why {
-                Why::Unmeasured => "unmeasured".to_owned(),
-                Why::BelowMin(v) => format!("under min {v:.2} m"),
-                Why::AboveMax(v) => format!("over max {v:.2} m"),
-                Why::NotMultipleOf(v) => format!("not a multiple of {v:.2} m"),
-            };
-            format!("{}: {dim}{found}, {why}", b.rule)
-        })
-        .collect();
-    lines.extend(
-        crate::ops_brp::piece_unnested(piece, &standards)
-            .iter()
-            .map(crate::ops_brp::unnested_message),
-    );
-    lines
-}
-
-/// Rebuild the detail for whichever candidate is selected.
-fn rebuild_detail(detail: DetailInputs<'_, '_>) {
-    let DetailInputs {
-        mut commands,
-        state,
-        cell_edit,
-        note_edit,
-        scale_edit,
-        height_edit,
-        suggestions,
-        project,
-        mode,
-        filters,
-        panes,
-        skin,
-    } = detail;
-    // **The colour a model-written label is drawn in** (UI-02, #210): the skin's `unchecked` when there
-    // is a skin, `chrome::ink().unchecked` otherwise. Both draw sites in this pane use it, so a theme edit
-    // reaches every "a machine decided this" in one place.
-    // **The pane's ink, from the skin** (UI-02, #210): `suggest` (a model's proposal), `danger` (a
-    // refusal) and `accent` (the one live-edit colour). Each falls back to its constant for a harness
-    // with no skin, exactly as `unchecked_ink` does.
-    // `SUGGEST` is a **tone**, not a skin field (gooey#33's `tones` is where a host keeps its own
-    // colours), and `danger`/`accent` are plain fields rather than `Option`s.
-    let suggest_ink = skin.as_deref().and_then(|s| s.tone("suggest")).unwrap_or(crate::chrome::ink().suggest);
-    let danger_ink = skin.as_deref().map_or(crate::chrome::ink().danger, |s| s.danger);
-    let accent_ink = skin.as_deref().map_or(crate::chrome::ink().accent, |s| s.accent);
-    let unchecked_ink = unchecked_ink(skin.as_deref());
-    // **A quiet note's ink** (UI-02, #210, slice 5): the "m up the wall", the size note, a remedy under
-    // a warning, a layer's label. All five used `chrome::ink().label` beside `chrome::typed(text::LABEL)` — a
-    // colour and a *font size* that share a name, which is what made the colour table's ratchet count
-    // them twice. `quiet` is the skin's `text_muted`, falling back to the constant.
-    let quiet_ink = skin.as_deref().map_or(crate::chrome::ink().label, |s| s.text_muted);
-    // Borrowed for the tag box's placeholder; `skin` itself is not needed past here.
-    let skin_ref = skin.as_deref();
-    for pane in &panes {
+    let wanted = if *mode == Mode::Tiles { TILE_DETAIL_VIEW } else { mesh_detail::MESH_DETAIL_VIEW };
+    if !defs.is_some_and(|defs| defs.0.contains_key(wanted)) {
+        return;
+    }
+    for (pane, children) in &panes {
+        let mounted = children.is_some_and(|children| children.iter().any(|child| roots.get(child).is_ok_and(|root| root.view == wanted)));
+        if mounted {
+            continue;
+        }
         commands.entity(pane).despawn_related::<Children>();
         commands.entity(pane).with_children(|p| {
-            // **The Tiles tab draws the tile, not the mesh.** One pane serves both tabs: they show
-            // different subjects but the same shape of thing, and two panes would be two layouts to
-            // keep in step. Which subject is the tab's to say.
-            if *mode == Mode::Tiles {
-                // **The tile in hand is a view** (HC-21, #788): `src/views/tiles_tile_detail.yaml`, from the source `tiles_tile_detail_state`.
-                p.spawn((bevy_gooey::ViewRoot { view: TILE_DETAIL_VIEW.to_owned() }, crate::view_widgets::tiles::detail_mount()));
-                return;
-            }
-            // **The pane follows the focus, not the candidate list.** It used to return here unless a
-            // candidate was selected, which is why an accepted tile's lattice could only be reached
-            // by hand-editing `library.yaml`.
-            // **Both layers, because this pane shows both things.** `d` is the measurement — the
-            // size row below is about exactly that, and the id and note it displays are the
-            // ones an edit would be written back to. `placed` is the same piece as it will stand,
-            // which is the only honest source for the lattice's shape: see [`ImportState::placed`].
-            //
-            // One guard for the pair. They are `Some` together or `None` together — the layered
-            // library is derived from the measurements and `Policy::apply` patches entries without
-            // renaming them — so a second `else` arm here would be a branch nothing can reach.
-            //
-            // **The empty case reads.** The pane used to bail to nothing on a new kit, where its
-            // Tiles sibling keeps its heading and says what would fill it (N14). The populated pane
-            // is headed by the id itself, so the section heading is the empty arm's alone.
-            let (Some(d), Some(placed)) =
-                (state.editing(&project.measured), state.placed(&project))
-            else {
-                crate::chrome::section(p, "MESH");
-                p.spawn((
-                    Text::new("no mesh selected — walk NOT IMPORTED and press Enter to bring one in"),
-                    TextColor(crate::chrome::ink().dim),
-                    crate::chrome::typed(crate::chrome::text::BODY),
-                ));
-                return;
-            };
-            // The candidate behind the focus, when the focus IS a candidate. The findings and the
-            // triangle count are import measurement — a library entry has no such thing, and
-            // showing an empty finding for one would be inventing a fact.
-            let cand = match state.selected_library_id {
-                Some(_) => None,
-                None => state.current(),
-            };
-            // The VLM's pending proposal for this piece, if one exists AND still describes this
-            // mesh — a re-import under the same id must not wear another mesh's labels.
-            let proposal = pending_proposal(&state, suggestions.as_deref(), d);
-
-            // The id, showing what is being typed when it is being typed — with a caret, so an
-            // empty field reads as "waiting for you" rather than as the id having been wiped.
-            let (id_text, id_tint) = match &state.renaming {
-                Some(raw) => (
-                    format!("id  {}_", blueprint_model::naming::to_snake_case(&raw.raw)),
-                    crate::chrome::ink().accent,
-                ),
-                // **One value per line, never two joined by a middle dot** (#519). This read
-                // `id  chair   ·   placed in bedroom`: the piece's id and the maps that place it,
-                // two values on one line with a caret between them, which the owner read as
-                // *"separate text values in one row. It looks jank."* The maps are still stated —
-                // they are why this line exists (NV-07, #384), and the check that refuses a removal
-                // reads the same sentence — but on their own line, one field under the other.
-                //
-                // **Both facts stay in one text node** because the detail's controls are placed by a
-                // packer with no give-up arm: a row added here is a row the badges can be packed
-                // through (`headless::no_badge_cluster_draws_through_another`). A second line inside
-                // the node is a height, not a second child to pack around.
-                None => (
-                    format!("id  {}\n{}", d.id, crate::crosslinks::used_by_line(&project, &d.id).unwrap_or_else(|why| why)),
-                    crate::chrome::ink().text,
-                ),
-            };
-            // **The headline.** It is the thing being named, so it is the only 13 px line in the
-            // block — hierarchy by size, so the eye lands here first without reading anything.
-            p.spawn((
-                Text::new(id_text),
-                TextColor(id_tint),
-                crate::chrome::typed(crate::chrome::text::TAB),
-                crate::chrome::spaced(crate::chrome::margin_bottom(crate::chrome::STEP_ROW)),
-                // The line `I` types into, so that is where its badge goes.
-                crate::chrome::Control(crate::keys::ControlId::IdField),
-            ));
-            // **Used by** (NV-07, #384): the maps that place this piece, from the project's one reader of `maps/`
-            // (`Project::maps_that_place`), so the sentence and the check that refuses a removal cannot disagree.
-            // **The description.** `Descriptor::note` is free text and nothing could write it before,
-            // so every description in the shipped libraries is whatever a generator left there. The id
-            // says what a piece *is* and the tags say what it *offers*; neither can carry "the one
-            // with the cracked screen", which is the sort of thing a later reader — human or model —
-            // needs to tell two crates apart.
-            // **One description in the box, never two.**
-            //
-            // It used to show the author's note here and the model's proposal as a second, differently
-            // coloured line further down, with the model's *identification* in a third colour between
-            // them. Reported from the keyboard: *"you have proposal in light blue, and then you have
-            // the old text description in white, and the more proposal below it… there's no intuition
-            // to be drawn."* Two answers to one question, stacked, is not a comparison — it is a
-            // puzzle about which one is live.
-            //
-            // So a pending proposal simply **is** what the box says, in `SUGGEST` so it reads as a
-            // question rather than an answer — one `apply_what_arrives` settles on its own a frame
-            // later (`Cmd+Z` undoes it; `Shift+Y` abandons a batch with everything it staged). What
-            // is being typed always wins over both, because that is the author speaking now.
-            // `description()` rather than `note`, so this box and `labels::apply_fields` cannot
-            // disagree about what a proposal offers. **Since the decision path is the only
-            // labeller, that is usually `None`** — it answers a probability per token and has no
-            // sentence to offer, and its `what` is the token list, which is not a description of
-            // anything. An empty box with a full identification beside it is the honest state.
-            let (note_text, note_tint) = note_field_text(
-                note_edit.active.as_ref().map(|(_, raw)| raw.as_str()),
-                d.note.as_deref(),
-                proposal
-                    .as_ref()
-                    .and_then(|e| e.suggestion.description()),
-            );
-            crate::chrome::text_field(
-                p,
-                crate::chrome::FieldWidth::Hug,
-                NoteField,
-                crate::chrome::text::CONTROL,
-                (note_text, note_tint),
-                NoteReadout,
-            )
-            // A field's own class with a row step below it (`.tiles-note-field`).
-            .insert(bevy_gooey::StyleClass::of("chrome-field tiles-note-field"));
-
-            // **The proposal header** — machine-proposed, human-unconfirmed, and it says so with
-            // its provenance and its verbs. Everything below in `SUGGEST` is part of this question.
-            if let Some(entry) = &proposal {
-                let s = &entry.suggestion;
-                let p_ = &entry.provenance;
-                let attempts = if p_.attempts > 1 {
-                    format!(", {} attempts", p_.attempts)
-                } else {
-                    String::new()
-                };
-                p.spawn((
-                    // **Provenance, and nothing else.** It carried `- U apply, Y discard` until the
-                    // badges started naming those two keys on this very block; a header that repeats
-                    // what the overlay already says is the second census one layer up.
-                    //
-                    // **And it no longer names the model.** Reported from the keyboard: *"I'm not
-                    // sure we really need to say what model the descriptions [are] proposed by."*
-                    // Which model is answering is a property of the **connection**, not of each
-                    // description — the same fact restated once per proposal — so it is stated once,
-                    // in the status band, by `labels::Labeler`. What stays here is what varies per
-                    // proposal: when it was made, how many attempts it took, and how sure it was.
-                    Text::new(format!(
-                        "PROPOSED {}{attempts}, confidence {}",
-                        p_.date, s.confidence
-                    )),
-                    TextColor(suggest_ink),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                ));
-                // **The identification is not a second line here.** It used to be, in a third
-                // colour between the header and the proposed note — *"you have proposal in light
-                // blue, and then you have the old text description in white, and the more proposal
-                // below it… there's no intuition to be drawn."* `what` is now what the description
-                // box says when the model offered nothing better (`label_suggestion::Suggestion::description`),
-                // so printing it again here would be the same sentence twice.
-                // The proposed note as a ghost line — never in the editable buffer.
-                // A righting turn changes what U does: it turns the piece (the same re-measure
-                // the N/P keys run) and re-asks the model, because labels judged from a sideways
-                // render describe the wrong orientation.
-                if let Some(turn) = &s.needs_turn {
-                    let key = if turn.axis == "x" { "N" } else { "P" };
-                    p.spawn((
-                        Text::new(format!(
-                            "appears to lie down - U rights it about {} and re-asks the model \
-                             (hand turn: key {key}): {}",
-                            turn.axis.to_uppercase(),
-                            turn.why
-                        )),
-                        TextColor(suggest_ink),
-                        crate::chrome::typed(crate::chrome::text::HINT),
-                    ));
-                }
-                // Vocabulary the model wanted and could not have — a human's decision, elsewhere.
-                // Still SUGGEST, not DIM: the header's contract is that everything in this block
-                // is part of the machine-proposed question, and this line is no less a proposal
-                // for pointing at a different door.
-                for t in &s.token_proposals {
-                    p.spawn((
-                        Text::new(format!(
-                            "wants `{}` on {} ({}) - needs a human vocab edit; see \
-                             slop/llm/vocab_proposals.yaml",
-                            t.token, t.axis, t.why
-                        )),
-                        TextColor(suggest_ink),
-                        crate::chrome::typed(crate::chrome::text::HINT),
-                    ));
-                }
-            }
-
-            // **How big it is, on one line.**
-            //
-            // This was two headed blocks — `MEASURED` (cells, tris) above `SIZE (m)` (an editable
-            // width beside a note restating the same width) — and it was reported twice from the
-            // keyboard: *"what's the difference between measured and size? Can't those be
-            // combined?"*, then *"size and measured still aren't combined in a real readable
-            // fashion."*
-            //
-            // The literature names both halves of the defect exactly:
-            //
-            // - **Wickens & Carswell 1995** (`10.1518/001872095779049408`), the proximity
-            //   compatibility principle: *"displays relevant to a common task or mental operation
-            //   (close task or mental proximity) should be rendered close together in perceptual
-            //   space."* "Is this the right size, and does it fit a tile?" is ONE integration task
-            //   answered from `w`, `d`, `h` and `cells` — so they are one object here, not two
-            //   blocks a reader has to join. Its other half is why the width keeps its own box: a
-            //   value you TYPE wants focused attention and must stay a distinct target.
-            // - **Kalyuga, Chandler & Sweller 2004** (`10.1518/hfes.46.3.567.50405`), the
-            //   redundancy effect: the same information in two forms does not merely waste space,
-            //   it *interferes*. `0.51` in the field and `0.51 w` in the note beside it was that,
-            //   on one line, on every piece.
-            // - **Vicente & Rasmussen 1992** (`10.1109/21.156574`):
-            //   *"interfaces should be designed to allow people to effectively meet the demands of
-            //   the task by relying on lower levels of cognitive control."* Dividing metres by the
-            //   snap in your head to check the cell count is knowledge-based work for a fact the
-            //   display can simply state.
-            //
-            // **`tris` is what forced the second heading to exist** — the only member of `MEASURED`
-            // that is not about size — and it now sits on the rescan row at the foot of the pane,
-            // beside the mesh it counts.
-            //
-            // Read off `d`, the measurement layer, which is the same layer this field writes to and
-            // the same call `on_note_click` makes. Reading the layered `placed` here would show a
-            // width a project patch supplied and then write the author's answer one level below it.
-            // Not `placed` as a name — that is already the layered *descriptor* in this scope.
-            let placed_fp = blueprint_model::descriptor::placed_footprint(d);
-            let (width_text, width_tint) = crate::chrome::field_text(
-                scale_edit.active.as_ref().map(|(_, raw)| raw.as_str()),
-                match placed_fp {
-                    Some((w, _)) => (format!("{w:.2}"), crate::chrome::ink().text),
-                    None => ("--".to_owned(), crate::chrome::ink().label),
-                },
-            );
-            // **The cells come off the same footprint the row shows**, so the two cannot disagree —
-            // which they could when this was derived from the candidate's raw measurement: a
-            // rotation is baked into the extent at import (`import::remeasure_rotated`) and the raw
-            // measurement is pre-rotation, so a barrel on its side reported `1 x 1` while occupying
-            // `1 x 2`. It is also no longer candidates-only: a library entry has a size too, and
-            // the block that was candidates-only is what split this in the first place.
-            let size_note = match placed_fp {
-                Some((w, dep)) => {
-                    let tall = blueprint_model::descriptor::placed_height(d)
-                        .map(|h| format!(" x {h:.2}"))
-                        .unwrap_or_default();
-                    let (cells_x, _) = blueprint_model::grid::cells(w);
-                    let (cells_z, _) = blueprint_model::grid::cells(dep);
-                    // The two facts that are not the size and are not always there: what a resize
-                    // baked, and which way a turn left the piece. Suffixes rather than rows —
-                    // stating them costs a clause; giving each a row of its own is the block this
-                    // change deleted.
-                    // **A resize and a turn are clauses of the size's own sentence** (#519): they
-                    // read `... fills 1 x 2 cells · mesh scaled 2.000x · turned 0,90,0 deg`, two
-                    // more values glued on with a caret. Each is a parenthetical about the size the
-                    // em dash already introduces, joined with the sentence's own punctuation.
-                    let scaled = d
-                        .align
-                        .scale
-                        .map(|s| format!(" (mesh scaled {s:.3}x)"))
-                        .unwrap_or_default();
-                    let turned = d
-                        .align
-                        .rotate
-                        .map(|(x, y, z)| format!(" (turned {x},{y},{z} deg)"))
-                        .unwrap_or_default();
-                    format!(
-                        "  x {dep:.2}{tall} m \u{2014} fills {cells_x} x {cells_z} cells{scaled}{turned}"
-                    )
-                }
-                None => "  no measured footprint to size".to_owned(),
-            };
-            crate::chrome::spaced_row(p, crate::chrome::margin_top(crate::chrome::STEP_GROUP), AlignItems::Center)
-            .with_children(|row| {
-                crate::chrome::row_label(row, crate::chrome::Col::Label.name(), "size");
-                crate::chrome::text_field(
-                    row,
-                    crate::chrome::FieldWidth::Number,
-                    ScaleField,
-                    crate::chrome::text::BODY,
-                    (width_text, width_tint),
-                    ScaleReadout,
-                );
-                row.spawn((
-                    Text::new(size_note),
-                    TextColor(quiet_ink),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                ));
-            });
-
-            // **The project standards this piece breaks** (#138 slice 4), one line per breach, under
-            // the size they are about, then the sub-kit module pairs it is part of that do not nest
-            // (#168 slice 3): it can meet its own rule while its kit drifts off another's grid. Off
-            // `placed`, the layered piece, because that is what a map places and what
-            // `blueprint_state.standards` checks. Nothing to report, no row: a met rule is not news.
-            // Read from `standards.yaml` on each rebuild, and `watch` rebuilds the pane when that file
-            // changes; a file that does not parse is named, never read as no rules.
-            let standards_lines = standards_lines(placed, &project.project_dir);
-            if !standards_lines.is_empty() {
-                crate::chrome::spaced_row(p, crate::chrome::margin_top(crate::chrome::STEP_ROW), AlignItems::FlexStart)
-                .with_children(|row| {
-                    crate::chrome::row_label(row, crate::chrome::Col::Label.name(), "standards");
-                    row.spawn(bevy_gooey::column(0.0))
-                    .with_children(|col| {
-                        for line in standards_lines {
-                            col.spawn((
-                                Text::new(line),
-                                TextColor(danger_ink),
-                                crate::chrome::typed(crate::chrome::text::LABEL),
-                            ));
-                        }
-                    });
-                });
-            }
-
-            // **The faces of this piece nothing in the kit meets** (#142 slice 2), one line per
-            // side: `E: jamb_l jamb_r, nothing meets it`. Off the layered library and the project's
-            // divisions, the same call `blueprint_state.dead_ends` makes, so the two cannot disagree.
-            // No dead face, no row.
-            let dead: Vec<String> =
-                blueprint_model::adjacency::dead_ends(&project.library, project.lattice.face_bands)
-                    .into_iter()
-                    .filter(|e| e.piece == placed.id)
-                    .map(|e| {
-                        let face: Vec<&str> =
-                            e.face.iter().map(|t| t.as_deref().unwrap_or("-")).collect();
-                        // The piece nearest to closing it (#145), so the author knows what to fix.
-                        let near = e.closest.as_ref().map_or(String::new(), |c| {
-                            format!(
-                                "; closest {} at {}°, {} off",
-                                c.piece,
-                                u32::from(c.turn) * 90,
-                                c.misses.len()
-                            )
-                        });
-                        format!(
-                            "{}: {}, nothing meets it{near}",
-                            blueprint_model::adjacency::dir_name(e.dir),
-                            face.join(" ")
-                        )
-                    })
-                    .collect();
-            if !dead.is_empty() {
-                crate::chrome::spaced_row(p, crate::chrome::margin_top(crate::chrome::STEP_ROW), AlignItems::FlexStart)
-                .with_children(|row| {
-                    crate::chrome::row_label(row, crate::chrome::Col::Label.name(), "dead ends");
-                    row.spawn(bevy_gooey::column(0.0))
-                    .with_children(|col| {
-                        for line in dead {
-                            col.spawn((
-                                Text::new(line),
-                                TextColor(danger_ink),
-                                crate::chrome::typed(crate::chrome::text::LABEL),
-                            ));
-                        }
-                    });
-                });
-            }
-
-            // **How this piece sits, on one line.** It is what replaced `Role`, `rests_on` and the
-            // height heuristic that once decided a 10.9 cm mug was a floor decal — so it is worth a
-            // line of its own rather than a place in a list of tags.
-            //
-            // **`mount` and `front` share that line**, asked for at the keyboard: *"I'd like mount
-            // and the front direction to be on the same line, not one over the other."* They are one
-            // fact in two parts — where the piece rests and which way it faces — and the same
-            // proximity argument the size row was collapsed under (Wickens & Carswell 1995,
-            // `10.1518/001872095779049408`) applies to a pair a reader takes together.
-            //
-            // The row still carries `ControlId::Mount` because that is where `M`'s badge belongs and
-            // the mount chip is on it. `front` has no key; it follows the mount that turns it.
-            let proposed_mount = proposal
-                .as_ref()
-                .and_then(|e| e.suggestion.mount.as_ref())
-                .filter(|m| d.mount.as_ref() != Some(*m));
-            // **One value, and it is a button.**
-            //
-            // It was a word with `-> proposed: on floor` appended — two answers on one line, the
-            // same puzzle the description had, and the word itself did nothing when clicked. A
-            // pending proposal simply *is* what the chip says, in `SUGGEST`, until
-            // `apply_what_arrives` settles it. Clicking steps the mount, which is what `M` does.
-            let (mount_text, mount_ink) = match (proposed_mount, d.mount.as_ref()) {
-                (Some(m), _) => (mount_label(Some(m)), suggest_ink),
-                (None, Some(m)) => (mount_label(Some(m)), crate::chrome::ink().text),
-                (None, None) => (mount_label(None), crate::chrome::ink().accent),
-            };
-            // The front used to be a row inside the old `MEASURED` block *and* a proposal line
-            // above it in a different colour, saying `front unset -> proposed: South`. One value,
-            // the proposal shown in its place when there is one.
-            let proposed_front = proposal
-                .as_ref()
-                .and_then(|e| e.suggestion.front)
-                .filter(|f| d.align.front != Some(*f));
-            let (front_text, front_ink) = match (proposed_front, d.align.front) {
-                (Some(f), _) => (format!("{} face", f.label()), suggest_ink),
-                (None, Some(f)) => (format!("{} face", f.label()), crate::chrome::ink().text),
-                (None, None) => ("none".to_owned(), crate::chrome::ink().label),
-            };
-            // **The row wraps, because two label/value pairs are not one line at a narrow panel**
-            // (#520, `feedback-1795094167584`: *"This is squished to the point we can't see it."*).
-            // At the capture's window (2176 x 1406, `ui_scale` 2.4) the INSPECTOR panel is 494
-            // physical px wide and its content edge stands at 553, while the row's cells ask for
-            // more than that: two `row_label`s that cannot shrink (125 each, `shrink: Some(0.0)`),
-            // the mount chip (149), the group gap (38) and the front's value (36). A plain row laid
-            // all of it out from `x=120`, so `E face` was broken over **3 lines** and drawn to
-            // **578.3 — 25.3 px past the content edge**, over the border and into the gutter.
-            // Wrapping gives the second pair a line of its own: measured on the same window after
-            // this, the row is two lines tall and every word is one line inside the panel. That is
-            // the fix `tiles::shelf_strip` and the page's kit row (#516) state for the same class.
-            crate::chrome::wrapping_row(p, None, crate::chrome::margin_top(crate::chrome::STEP_GROUP), AlignItems::Center)
-                // The row `M` cycles.
-                .insert(crate::chrome::Control(crate::keys::ControlId::Mount))
-            .with_children(|row| {
-                // **"mount", not "layer".** The subgrid below has its own `layer y` picker, and
-                // one panel saying "layer" twice about two different things is the confusion the
-                // key census already fixed on its side (`Action::CycleMount`).
-                crate::chrome::row_label(row, crate::chrome::Col::Label.name(), "mount");
-                crate::chrome::chip(
-                    row,
-                    MountChip,
-                    &mount_text,
-                    crate::chrome::text::CONTROL,
-                    mount_ink,
-                    crate::chrome::ink().row_bg,
-                    Color::NONE,
-                );
-                // The second pair, spaced off the first by a group gap so the line reads as two
-                // label/value pairs rather than four words.
-                crate::chrome::gap_cell(row, crate::chrome::space(crate::chrome::STEP_GROUP));
-                crate::chrome::row_label(row, crate::chrome::Col::Label.name(), "front");
-                crate::chrome::row_value(row, front_text, front_ink, ());
-            });
-
-            // **The mesh behind this piece, and where its labels came from.** Both are read-only
-            // facts about the descriptor: the path is the file the piece was imported from, and the
-            // provenance is who wrote the labels and when. `row_value` wraps, which a long mesh
-            // path needs; `chip` is `NoWrap` and would clip it.
-            let (mesh_text, mesh_ink) = match d.mesh.as_deref() {
-                Some(path) => (path.to_owned(), crate::chrome::ink().text),
-                // A descriptor with no mesh is legal — `remove_blockers` reasons about exactly
-                // that case — so the row reads as an absence, not an error.
-                None => ("—".to_owned(), crate::chrome::ink().label),
-            };
-            crate::chrome::spaced_row(p, crate::chrome::margin_top(crate::chrome::STEP_TIGHT), AlignItems::Center)
-            .with_children(|row| {
-                crate::chrome::row_label(row, crate::chrome::Col::Label.name(), "mesh");
-                crate::chrome::row_value(row, mesh_text, mesh_ink, ());
-            });
-
-            // **Who wrote the labels, and when.** `None` means no record at all — a
-            // manifest-generated descriptor — which is a different fact from "by hand". The
-            // per-axis author already drives the tag-chip colour and is not duplicated as text.
-            let (labels_text, labels_ink) = match &d.labels {
-                None => ("not labelled".to_owned(), crate::chrome::ink().label),
-                Some(l) => {
-                    // **How sure the model said it was**, read first on the row, so the word a person
-                    // scans for is the part a long model name cannot push past the panel's edge. A
-                    // hand-written record carries no confidence, so it has none to show.
-                    let sure = l.confidence.map(|c| format!("confidence {c}"));
-                    // **Who wrote each axis, by name.** A model's name and date belong only to the axes
-                    // it still owns. An agent's or a person's write is named by its axis and carries no
-                    // date: the record's `at` is the latest write of any source, and it cannot say which
-                    // source that was.
-                    const AXES: [(blueprint_model::descriptor::Axis, &str); 6] = [
-                        (blueprint_model::descriptor::Axis::Kind, "kind"),
-                        (blueprint_model::descriptor::Axis::Effects, "effects"),
-                        (blueprint_model::descriptor::Axis::Look, "look"),
-                        (blueprint_model::descriptor::Axis::Surfaces, "surfaces"),
-                        (blueprint_model::descriptor::Axis::Mount, "mount"),
-                        (blueprint_model::descriptor::Axis::Note, "note"),
-                    ];
-                    let named = |by: blueprint_model::descriptor::By| {
-                        AXES.iter()
-                            .filter(|(axis, _)| l.by.get(*axis) == Some(by))
-                            .map(|(_, name)| *name)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    };
-                    // The row's parts, in reading order, joined with the one separator the row uses.
-                    let joined = |parts: &[Option<String>]| {
-                        parts.iter().flatten().map(String::as_str).collect::<Vec<_>>().join(" · ")
-                    };
-                    if !l.by.any_unconfirmed() {
-                        // **Every axis is confirmed**: the row says when a person checked it.
-                        match &l.model {
-                            Some(m) => {
-                                let short = crate::labels::model_short(m).to_owned();
-                                (joined(&[sure, Some(short), Some(format!("checked {}", l.at))]), crate::chrome::ink().text)
-                            }
-                            None => (joined(&[Some("by hand".to_owned()), Some(l.at.clone())]), crate::chrome::ink().text),
-                        }
-                    } else {
-                        // **Some axis is unconfirmed**: the unchecked colour. The model's name and date
-                        // appear only while the model still owns an axis, then the agent's and the
-                        // person's axes follow, each named with its own verb.
-                        let model_axes = named(blueprint_model::descriptor::By::Model);
-                        let agent_axes = named(blueprint_model::descriptor::By::Agent);
-                        let human_axes = named(blueprint_model::descriptor::By::Human);
-                        let mut parts: Vec<Option<String>> = Vec::new();
-                        if let (Some(m), false) = (&l.model, model_axes.is_empty()) {
-                            parts.push(sure);
-                            parts.push(Some(crate::labels::model_short(m).to_owned()));
-                            parts.push(Some(l.model_date().unwrap_or(&l.at).to_owned()));
-                        }
-                        if !agent_axes.is_empty() {
-                            parts.push(Some(format!("agent set {agent_axes}")));
-                        }
-                        if !human_axes.is_empty() {
-                            parts.push(Some(format!("by hand set {human_axes}")));
-                        }
-                        (joined(&parts), unchecked_ink)
-                    }
-                }
-            };
-            crate::chrome::spaced_row(p, crate::chrome::margin_top(crate::chrome::STEP_TIGHT), AlignItems::Center)
-            .with_children(|row| {
-                crate::chrome::row_label(row, crate::chrome::Col::Label.name(), "labels");
-                // **Wraps, like the mesh row above it.** The value used to be one no-wrap line clipped
-                // at the row's edge, so a long model stem cut the confidence word off the panel.
-                crate::chrome::row_value(row, labels_text, labels_ink, ());
-            });
-
-            // **How far up, for the two mounts that have an up.**
-            //
-            // Drawn only when the mount carries a height — `mount_height` is the one place that
-            // decides which those are, so this cannot drift from the schema. A dead field beside
-            // `on floor` would be the panel asking a question with no answer.
-            if let Some(now) = d.mount.as_ref().and_then(blueprint_model::descriptor::mount_height) {
-                let (height_text, height_tint) = crate::chrome::field_text(
-                    height_edit.active.as_ref().map(|(_, raw)| raw.as_str()),
-                    (format!("{now:.2}"), crate::chrome::ink().text),
-                );
-                crate::chrome::spaced_row(p, crate::chrome::margin_top(crate::chrome::STEP_TIGHT), AlignItems::Center)
-                .with_children(|row| {
-                    crate::chrome::row_label(row, crate::chrome::Col::Label.name(), "height");
-                    crate::chrome::text_field(
-                        row,
-                        crate::chrome::FieldWidth::Number,
-                        MountHeightField,
-                        crate::chrome::text::BODY,
-                        (height_text, height_tint),
-                        MountHeightReadout,
-                    );
-                    row.spawn((
-                        Text::new("  m up the wall, from the map floor"),
-                        TextColor(quiet_ink),
-                        crate::chrome::typed(crate::chrome::text::LABEL),
-                    ));
-                });
-            }
-
-            // Tag chips, one row per axis. Every token the project has, lit when this piece carries
-            // it — so an author sees the whole vocabulary rather than having to remember it, which is
-            // the difference between a closed vocabulary being a help and being an obstacle.
-            // **One block, so the label verbs have somewhere to be.** The four axes are four
-            // sections and four chip rows; a badge needs a single node to sit on, and the
-            // alternative was leaving `L Shift+L U Y Shift+Y` piled against the pane with
-            // nothing under them saying what they do. A plain column changes no spacing — every
-            // margin below is still its own.
-            // **One scrolling area, the axes as headings inside it.**
-            //
-            // Four axes and their whole vocabulary is a wall — `KIND` alone is eighteen chips over
-            // three rows — and it pushed everything below it off the pane. So the block is bounded
-            // and scrolls within itself, and the pane around it stops growing with the kit's
-            // vocabulary, which is what made this panel worse the bigger a kit got.
-            //
-            // `chrome::scroll_list`, not a hand-rolled one: it carries the `ScrollArea` the wheel
-            // handler needs and the scrollbar, which `nobody_spawns_their_own_scroll_container`
-            // exists to enforce. The explicit `max_height` is the difference from every other caller
-            // — this one nests inside the detail pane's own scroll, where `flex_grow` has nothing to
-            // bound it against.
-            // **One scrollbar in this pane, not two.**
-            //
-            // This was a `chrome::scroll_box` — a bounded, scrolling block of its own — because four
-            // axes and their whole vocabulary is a wall that pushed everything below it off the
-            // pane. The log at the foot of this panel went behind `Cmd+E` on 2026-08-19 and took its
-            // height with it: *"I think that should provide enough room on the left pane to not have
-            // one of the scroll bars."* A scroll inside a scroll is two bars a hand has to choose
-            // between, and the pane already scrolls.
-            //
-            // So the block is an ordinary column again and the pane's own scroll carries it.
-            // The tag block is the ancestor of four wrapping chip rows, and a flex item's automatic minimum size is its
-            // content — a gooey column floors its width at nothing, so a chip row that would not fit wraps inside it (F7).
-            let mut tags = p.spawn((bevy_gooey::column(0.0), crate::chrome::Control(crate::keys::ControlId::Tags)));
-            // **What survives the filter, worked out before anything is spawned.**
-            //
-            // The count line has to stand *under the box* and above the axes — a count printed after
-            // the block it describes is a footnote, and the thing it answers ("is `Enter` going to
-            // take one, or am I still narrowing?") is wanted before the eye moves. So the pass that
-            // decides which chips are drawn happens first and the render reads its answer.
-            //
-            // Vocabulary order is untouched by all of this. Narrowing removes; it never promotes,
-            // sorts or re-ranks — Sears & Shneiderman 1994 (`10.1145/174630.174632`) measured users
-            // slower on menus whose items moved, and preferring the ones that did not; `filter.rs`'s
-            // own module note states the same rule for the three lists. A block whose chips changed
-            // places as you typed would cost exactly what the filter is here to save.
-            let needle = filters.text(crate::filter::Pane::Tags).to_owned();
-            type Surviving = Vec<(Axis, usize, Vec<(usize, String)>)>;
-            let surviving: Surviving =
-                [Axis::Kind, Axis::Effects, Axis::Look, Axis::Surfaces]
-                    .into_iter()
-                    .filter_map(|axis| {
-                        let vocab = axis.tokens(&project.vocab);
-                        if vocab.tokens.is_empty() {
-                            return None;
-                        }
-                        let kept: Vec<(usize, String)> = vocab
-                            .names()
-                            .enumerate()
-                            .filter(|(_, n)| filters.keeps(crate::filter::Pane::Tags, n))
-                            .map(|(i, n)| (i, n.to_owned()))
-                            .collect();
-                        Some((axis, vocab.tokens.len(), kept))
-                    })
-                    .collect();
-            let total: usize = surviving.iter().map(|(_, all, _)| all).sum();
-            let shown: usize = surviving.iter().map(|(_, _, kept)| kept.len()).sum();
-            tags.with_children(|p| {
-                // **The box, and the block's first keyboard path.** 55 chips were 55 mouse targets:
-                // `on_tag_chip` was their only writer, on an editor whose whole argument is that
-                // keystrokes are faster. `/` puts the cursor here, typing narrows, `Enter` takes the
-                // one match, `Esc` gives everything back.
-                crate::filter::spawn(p, crate::filter::Pane::Tags, skin_ref);
-                // **What `Enter` will do, said before it is pressed** — and nothing at all while the
-                // box is empty, where `55 of 55` would be a line that never changes and never helps.
-                if !needle.is_empty() {
-                    let line = match shown {
-                        0 => format!("nothing matches `{needle}`"),
-                        1 => format!("1 of {total}  -  Enter takes it"),
-                        n => format!("{n} of {total}  -  keep typing"),
-                    };
-                    p.spawn((
-                        Text::new(line),
-                        TextColor(crate::chrome::ink().dim),
-                        crate::chrome::typed(crate::chrome::text::HINT),
-                        crate::chrome::spaced(crate::chrome::margin_top(crate::chrome::STEP_TIGHT)),
-                    ));
-                }
-                for (axis, _, kept) in &surviving {
-                    let axis = *axis;
-                    let held: Vec<String> = match axis {
-                        Axis::Kind => d.kind.clone(),
-                        Axis::Effects => d.effects.clone(),
-                        Axis::Look => d.look.clone(),
-                        Axis::Surfaces => d.offers.surfaces.clone(),
-                    };
-                    // **What applying would actually write** — the chips' third state.
-                    //
-                    // For every axis but `effects` that is the model's answer verbatim. `effects` has a
-                    // derived half the model is deliberately never asked for (`implies` on a `kind`
-                    // token in `vocab.yaml` — a bed recharges stamina because this game says beds do,
-                    // and no render can show it), so ghosting the raw answer meant a bed's proposal
-                    // read `effects: []` while
-                    // applying it wrote `stamina-recharge`. Reported as the model refusing to
-                    // acknowledge a bed; it was the preview refusing to admit what the editor would do.
-                    let proposed: Vec<String> = proposal
-                        .as_ref()
-                        .map(|e| match axis {
-                            Axis::Kind => e.suggestion.kind.clone(),
-                            Axis::Effects => crate::labels::settled_effects(
-                                &e.suggestion.kind,
-                                &e.suggestion.effects,
-                                &project.vocab,
-                            ),
-                            Axis::Look => e.suggestion.look.clone(),
-                            Axis::Surfaces => e.suggestion.offers_surfaces.clone(),
-                        })
-                        .unwrap_or_default();
-                    // **Has a PERSON checked this axis?** Anything else is unchecked.
-                    //
-                    // It asked `== Some(By::Model)`, which made `None` — no provenance record at
-                    // all, which is every descriptor written before the labeller existed and every
-                    // one a hand edit produced — paint in `TEXT`. `TEXT` on a chip means *you did*
-                    // (see `chrome::ink().unchecked`), so the pane claimed a human confirmation that no
-                    // file records. `By` has two variants and `None` is a third answer; only `Human`
-                    // is the one that clears the doubt.
-                    //
-                    // Read once per axis rather than per chip: it is a property of the axis, and
-                    // asking it 21 times for `KIND` would be the same lookup 21 times.
-                    let unchecked = d
-                        .labels
-                        .as_ref()
-                        .and_then(|l| l.by.get(axis.origin()))
-                        != Some(blueprint_model::descriptor::By::Human);
-                    crate::chrome::section(p, axis.label());
-                    // **An axis the filter emptied keeps its heading, says `-`, and still offers `+`.**
-                    //
-                    // Dropping the whole axis would move the three below it every time a letter is
-                    // typed, which is the moving-menu cost the filter exists to avoid — and it would
-                    // make "not on this axis" look identical to "this kit has no such axis". A dash
-                    // is an answer; a gap is a question.
-                    //
-                    // The dash used to `continue` past the chip row, which took the `+` with it —
-                    // and "the filter matched nothing" is precisely the moment an author wants to add
-                    // the word they just typed. So the row is spawned unconditionally and the dash
-                    // moves inside it, where it can stand beside the `+` alone.
-                    crate::chrome::wrapping_row(p, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center)
-                    .with_children(|chips| {
-                        if kept.is_empty() {
-                            chips.spawn((
-                                Text::new("-"),
-                                TextColor(quiet_ink),
-                                crate::chrome::typed(crate::chrome::text::LABEL),
-                            ));
-                        }
-                        for (ix, name) in kept.iter().map(|(i, n)| (*i, n.as_str())) {
-                            let on = held.iter().any(|h| h == name);
-                            // Proposed-but-not-held: ghost-lit in SUGGEST with a hairline border —
-                            // visibly a question, not a selection. A token both held and proposed is
-                            // simply held; agreement is not news.
-                            let ghost = !on && proposed.iter().any(|t| t == name);
-                            crate::chrome::chip(
-                                chips,
-                                TagChip { axis, token: ix },
-                                name,
-                                crate::chrome::text::CONTROL,
-                                // **Four states, and the fourth is new.** Held-and-yours is
-                                // `TEXT`; held-but-a-model-wrote-it is `UNCHECKED`, the same slate
-                                // as a proposal, lightened because it now sits on the selected fill;
-                                // proposed-not-held is `SUGGEST` with a border; everything else is
-                                // `LABEL`. Held and ghost are told apart by the fill, which is why
-                                // the two blues can be siblings rather than rivals.
-                                if on && unchecked {
-                                    unchecked_ink
-                                } else if on {
-                                    crate::chrome::ink().text
-                                } else if ghost {
-                                    crate::chrome::ink().suggest
-                                } else {
-                                    crate::chrome::ink().label
-                                },
-                                if on { crate::chrome::ink().row_selected } else { crate::chrome::ink().row_bg },
-                                // **A held chip carries a SHAPE, not only a fill** — B-047.
-                                //
-                                // The palette is built so that a selected thing is told apart by
-                                // its leading rail, because `ROW_HOVER` sits only ΔL* 3.89 under
-                                // `ROW_SELECTED` (`chrome.rs`, "It steps only ΔL* 3.89 over
-                                // ROW_HOVER and does not need more, because … selection also
-                                // carries a shape"). **Chips never got that shape**: measured on
-                                // the running editor, rest is `(42,39,34)`, a hovered chip is
-                                // `(54,50,44)` — 60% of the way to held — and a held chip is
-                                // `(63,59,51)`, with the same `1 px` dark border on all three.
-                                // So a screenshot taken with the pointer resting on a chip cannot
-                                // say whether that chip is held, which is exactly how B-047 was
-                                // reported: *"the cursor ring sat over it"*.
-                                //
-                                // `ACCENT` on a held chip's own edge is the same remedy the rows
-                                // use, at the border the chip already draws — no new node, no
-                                // second layout. A proposal still wins, because a ghost is a
-                                // question and a held token is an answer.
-                                if ghost {
-                                    crate::chrome::ink().suggest
-                                } else if on {
-                                    accent_ink
-                                } else {
-                                    Color::NONE
-                                },
-                            );
-                        }
-                        // **The `+` chip — the mouse half of the vocabulary prompt.** Growing the
-                        // vocabulary was a hand edit to `vocab.yaml`; this opens the same prompt
-                        // `Shift+T` does, with the axis preset to this row's. `Shift+T` is the
-                        // keyboard half, and both go through `token_prompt::open`.
-                        crate::chrome::chip(
-                            chips,
-                            NewTokenChip { axis },
-                            "+",
-                            crate::chrome::text::CONTROL,
-                            crate::chrome::ink().label,
-                            crate::chrome::ink().row_bg,
-                            Color::NONE,
-                        );
-                    });
-                }
-            });
-
-            // **Rooms and group** — the first UI these placement fields have ever had. Read-only:
-            // apply writes them, and hand-editing free text stays a `library.yaml` edit, as today.
-            {
-                let p_rooms = proposal
-                    .as_ref()
-                    .map(|e| e.suggestion.rooms.clone())
-                    .unwrap_or_default();
-                let p_group = proposal.as_ref().and_then(|e| e.suggestion.group.clone());
-                let show_rooms = !d.placement.rooms.is_empty() || !p_rooms.is_empty();
-                let show_group = d.placement.group.is_some() || p_group.is_some();
-                if show_rooms || show_group {
-                    crate::chrome::section(p, "PLACEMENT");
-                }
-                let mut line = |label: &str, now: String, prop: Option<String>| {
-                    p.spawn(bevy_gooey::row(0.0))
-                    .with_children(|row| {
-                        crate::chrome::row_label(row, "tiles-placement-label", label);
-                        // 11 px like every other value beside a label — this pane rendered 10/10
-                        // until the 2026-08-17 type-role decision unified the pair at 10/11.
-                        // **One value.** It read `rooms  -  -> proposed: bedroom, office`, which
-                        // asks a reader to hold two answers and a punctuation mark at once —
-                        // reported as *"how is a human supposed to read that?"*. A pending proposal
-                        // is simply what the row says, in `SUGGEST` so it reads as a question, until
-                        // `apply_what_arrives` settles it. The same rule the description and the
-                        // mount now follow, so the block has one grammar instead of three.
-                        let (value, ink) = match (prop, now.is_empty()) {
-                            (Some(p), _) => (p, suggest_ink),
-                            (None, false) => (now, crate::chrome::ink().text),
-                            (None, true) => ("-".to_owned(), crate::chrome::ink().label),
-                        };
-                        crate::chrome::row_value(row, value, ink, ());
-                    });
-                };
-                if show_rooms {
-                    let now = d.placement.rooms.join(", ");
-                    let prop = (!p_rooms.is_empty() && p_rooms != d.placement.rooms)
-                        .then(|| p_rooms.join(", "));
-                    line("rooms", now, prop);
-                }
-                if show_group {
-                    let now = d.placement.group.clone().unwrap_or_default();
-                    let prop = p_group.filter(|g| Some(g) != d.placement.group.as_ref());
-                    line("group", now, prop);
-                }
-            }
-
-            // **What the importer noticed**, one block per finding.
-            //
-            // This was a bare run of `Text` nodes: every message in its severity's colour, and the
-            // remedy prefixed with three literal spaces. Three spaces indent the *first* line only,
-            // so the moment a remedy wrapped — which at this width is always — its continuation went
-            // flush left and ran into the next finding. Nothing said where one finding ended and the
-            // next began, and a whole paragraph in DANGER red is a paragraph nobody reads twice.
-            //
-            // So: a coloured rail down the left groups a message with its own remedy, the severity is
-            // a *word* rather than only a hue, and the prose is plain `TEXT` — colour locates the
-            // thing, it does not shout it. Vicente & Rasmussen's test is "does
-            // this force interpretation?", and the fix for a crowded panel is grouping and spacing
-            // rather than deleting readouts.
-            let findings: Vec<_> = cand.iter().flat_map(|c| c.findings.iter()).collect();
-            if !findings.is_empty() {
-                crate::chrome::section(p, "FINDINGS");
-                p.spawn((
-                    Text::new("what the importer noticed about this mesh"),
-                    TextColor(crate::chrome::ink().dim),
-                    crate::chrome::typed(crate::chrome::text::HINT),
-                    crate::chrome::spaced(crate::chrome::margin_bottom(crate::chrome::STEP_ROW)),
-                ));
-                for f in findings {
-                    let (tint, word) = crate::chrome::severity_style(f.severity);
-                    crate::chrome::severity_rail(p, tint, ()).with_children(|block| {
-                        block.spawn((
-                            Text::new(word),
-                            TextColor(tint),
-                            crate::chrome::typed(crate::chrome::text::HINT),
-                        ));
-                        block.spawn((
-                            Text::new(f.message.clone()),
-                            TextColor(crate::chrome::ink().text),
-                            crate::chrome::typed(crate::chrome::text::LABEL),
-                            // Wrapped prose at 10 px needs the leading; the 1.2 default packs these
-                            // into the block of text the screenshot showed.
-                            bevy::text::LineHeight::RelativeToFont(1.35),
-                        ));
-                        // The remedy, under what it fixes. A warning with no answer is a warning read
-                        // once.
-                        if let Some(fix) = &f.fix {
-                            block.spawn((
-                                Text::new(fix.clone()),
-                                TextColor(quiet_ink),
-                                crate::chrome::typed(crate::chrome::text::LABEL),
-                                bevy::text::LineHeight::RelativeToFont(1.35),
-                                crate::chrome::spaced(crate::chrome::margin_top(crate::chrome::STEP_TIGHT)),
-                            ));
-                        }
-                    });
-                }
-            }
-
-            // **The lattice, last.** It sits at the foot of the pane because it is derived and
-            // rarely touched — the divisions come from the piece's own size and the project's
-            // `face_bands`, so an author reads it far more often than they edit it. Reported from
-            // the keyboard: *"the subgrid doesn't feel very important since that's auto taken care
-            // of. Drop this to the very bottom of the left pane UI."*
-            //
-            // Its early `return` on an underivable lattice is now the last statement in the pane
-            // rather than a jump over half of it, which is strictly safer than it was.
-            // A piece whose size is not measured yet has no derivable lattice, and the honest thing
-            // is to say which piece and why rather than draw an empty grid that looks authored.
-            let div = match project.divisions_of(placed) {
-                Ok(div) => div,
-                Err(why) => {
-                    crate::chrome::section(p, "SUBGRID");
-                    p.spawn((
-                        Text::new(why),
-                        TextColor(crate::chrome::ink().accent),
-                        crate::chrome::typed(crate::chrome::text::HINT),
-                    ));
-                    return;
-                }
-            };
-            let (dx, dy, dz) = div;
-            let empty = blueprint_model::descriptor::Subgrid::default();
-            let grid = d.subgrid.as_ref().unwrap_or(&empty);
-            let marked = grid.cells.len();
-
-            // **The subgrid.** Its shape first, because it frames every cell below it.
-            crate::chrome::section(p, "SUBGRID");
-            // **Derived, so it reads rather than edits.** The divisions come from this piece's own
-            // size and the project's `divisions`, which is what lets an edge token on a 3 m wall
-            // mean the same thing as one on a 0.5 m chair. The subunit's size in millimetres is
-            // there because that is the number an author placing a token actually needs.
-            let subunit_mm = blueprint_model::grid::SNAP / project.lattice.face_bands as f32 * 1000.0;
-            p.spawn((
-                Text::new(format!("{dx} x {dy} x {dz} cells of {subunit_mm:.0} mm")),
-                TextColor(crate::chrome::ink().text),
-                crate::chrome::typed(crate::chrome::text::BODY),
-                DivReadout,
-            ));
-            p.spawn((
-                Text::new(format!(
-                    // **`from the map`, not `from project.yaml`.** The setting moved on 2026-08-16,
-                    // and a row telling an author to go and edit a file that no longer holds the
-                    // number is worse than a row saying nothing.
-                    "{marked} of {} marked — {} division(s) per {:.1} m tile, from the map",
-                    blueprint_model::descriptor::Subgrid::volume(div),
-                    project.lattice.face_bands,
-                    blueprint_model::grid::SNAP,
-                )),
-                TextColor(crate::chrome::ink().dim),
-                crate::chrome::typed(crate::chrome::text::HINT),
-                crate::chrome::spaced(crate::chrome::margin_top(crate::chrome::STEP_TIGHT)),
-            ));
-
-            // **Every layer at once, side by side, bottom on the left.** A picker showed one slice
-            // and hid the other two, so reading a shape meant clicking through it and holding the
-            // rest in your head — and a lattice is a 3D shape, which is the one thing a single slice
-            // cannot show.
-            //
-            // Side by side rather than stacked because three 3x3 grids in a column is a tall thin
-            // strip the eye has to scan, while three in a row is one picture. Bottom on the left, and
-            // the labels say so rather than leaving `y = 0` to be inferred.
-            // Wraps rather than overflowing: a finer lattice, or a narrower panel, puts the last layer on a second line instead
-            // of off the edge.
-            crate::chrome::wrapping_row(
-                p,
-                Some(crate::chrome::Gap::Group),
-                crate::chrome::margin_top(crate::chrome::STEP_ROW),
-                AlignItems::FlexStart,
-            )
-            // What the cell cursor walks and what solid/edge/clear paints — all eleven of those chords belong here rather
-            // than against the pane's edge.
-            .insert(crate::chrome::Control(crate::keys::ControlId::CellGrid))
-            .with_children(|layers| {
-                for y in 0..dy {
-                    layers
-                        .spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-                        .with_children(|col| {
-                            col.spawn((
-                                Text::new(layer_label(y, dy)),
-                                TextColor(quiet_ink),
-                                crate::chrome::typed(crate::chrome::text::HINT),
-                            ));
-
-                            // The column headers, with the layer header in the corner above the row
-                            // ones — the spreadsheet arrangement, because that is where a hand
-                            // already looks for them.
-                            col.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Tight.class()))
-                            .with_children(|row| {
-                                header_button(
-                                    row,
-                                    FillHeader {
-                                        layer: y,
-                                        span: Span::Layer,
-                                    },
-                                    '*',
-                                );
-                                for x in 0..dx {
-                                    header_button(
-                                        row,
-                                        FillHeader {
-                                            layer: y,
-                                            span: Span::Column(x),
-                                        },
-                                        crate::marks::FILL_COLUMN,
-                                    );
-                                }
-                            });
-
-                            for z in 0..dz {
-                                col.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Tight.class()))
-                                .with_children(|row| {
-                                    header_button(
-                                        row,
-                                        FillHeader {
-                                            layer: y,
-                                            span: Span::Row(z),
-                                        },
-                                        crate::marks::FILL_ROW,
-                                    );
-                                    for x in 0..dx {
-                                        let at = (x, y, z);
-                                        let cell = grid.at(at);
-                                        let selected = cell_edit.at == Some(at);
-                                        // **A gooey `glyph_button`** (UI-59, #245): the cell is a hit target of the skin's size, and the
-                                        // cell the author picked is lit as gooey lights a primary button (an accent fill and the
-                                        // inverted glyph), by `PrimaryButton` here and in [`refresh_cells`].
-                                        let mut button = row.spawn((
-                                            bevy_gooey::glyph_button(
-                                                cell_glyph(cell).to_owned(),
-                                                format!("Cell {x}, {z} of layer {y}"),
-                                            ),
-                                            CellButton(x, z),
-                                            CellLayer(y),
-                                        ));
-                                        if selected {
-                                            button.insert(bevy_gooey::PrimaryButton);
-                                        }
-                                        tag_the_words(&mut button, (CellGlyph(x, z), CellLayer(y)));
-                                    }
-                                });
-                            }
-                        });
-                }
-            });
-
-            // What the selected cell is, and the verbs that change it. Each chip states its own
-            // job — `docs/ui/vision.md` P11's rule that a verb is clickable and named.
-            let detail = match cell_edit.at {
-                Some(at) => match &cell_edit.active {
-                    Some(raw) => format!("{},{},{}  edge `{raw}_`", at.0, at.1, at.2),
-                    None => format!(
-                        "{},{},{}  {}",
-                        at.0,
-                        at.1,
-                        at.2,
-                        grid.at(at)
-                            .map(describe_cell)
-                            .unwrap_or_else(|| "open".to_owned())
-                    ),
-                },
-                None => "no cell picked".to_owned(),
-            };
-            p.spawn((
-                Text::new(detail),
-                TextColor(if cell_edit.active.is_some() {
-                    crate::chrome::ink().accent
-                } else {
-                    crate::chrome::ink().dim
-                }),
-                crate::chrome::typed(crate::chrome::text::HINT),
-                SelectedCellLine,
-                crate::chrome::spaced(crate::chrome::margin_top(crate::chrome::STEP_ROW)),
-            ));
-            crate::chrome::wrapping_row(
-                p,
-                Some(crate::chrome::Gap::Tight),
-                crate::chrome::margin_top(crate::chrome::STEP_TIGHT),
-                AlignItems::Center,
-            )
-            .insert(
-                // Where turning and rescanning the mesh live, so `B N O P` land on the chips a
-                // pointer would click rather than against the pane's edge.
-                crate::chrome::Control(crate::keys::ControlId::Mesh),
-            )
-            .with_children(|chips| {
-                for verb in [CellVerb::Solid, CellVerb::Edge, CellVerb::Clear] {
-                    // **A command, so a button.** These three, the tag chips above and `rescan
-                    // mesh` below were one grey box in one panel until 2026-09-03, told apart only
-                    // by an ink that also meant three other things. Shape carries kind now — a
-                    // toggle is a `chip`, a command is a `button` — and only `clear` is red,
-                    // because red is destructive and nothing else.
-                    //
-                    // **The lit fill that marked "this cell is already solid" goes with the
-                    // chip.** A command has no on-state, and `SelectedCellLine` directly above
-                    // this row already says what the picked cell holds.
-                    let mut button = chips.spawn((bevy_gooey::button(verb.label()), verb));
-                    if verb == CellVerb::Clear {
-                        button.insert(bevy_gooey::ButtonVariant::Danger);
-                    }
-                }
-
-                // **Turning the mesh sits beside the lattice, because it reshapes it.** A quarter
-                // turn about X or Z swaps the piece's height with a floor axis, so the grid above
-                // changes shape — putting these anywhere else would hide the cause of that.
-                //
-                // **A group gap before the first, none between them**, where every one of the
-                // three used to carry the same hand-written left margin: the three turns are one
-                // block, and `STEP_GROUP` is the name for the space that says so.
-                for (i, axis) in [RotateAxis::X, RotateAxis::Y, RotateAxis::Z]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let mut turn = chips.spawn((bevy_gooey::button(axis.label()), axis));
-                    if i == 0 {
-                        turn.insert(bevy_gooey::StyleClass::of("chrome-button-apart"));
-                    }
-                }
-
-                // **Occupancy from the mesh, on its own button.** Nobody hand-marks a lattice this
-                // size, so the cells have to come off the geometry — but this is a command and
-                // never runs on import, because it overwrites hand-authored cells and an author
-                // who tuned a lattice must not lose it to re-importing.
-                //
-                // A plain button, where the chip drew its word in `ACCENT`. It is **expensive,
-                // not destructive**: amber means a live edit and nothing else now, and a verb that
-                // read the same as `clear this cell` is how an author learns to ignore a colour.
-                chips.spawn((bevy_gooey::button("rescan mesh"), ScanMeshButton, bevy_gooey::StyleClass::of("chrome-button-apart")));
-
-                // **The triangle count, beside the mesh it counts.**
-                //
-                // It used to head a `MEASURED` block above the size row, and it was the only member
-                // of that block that was not about size — so it was what kept a second heading
-                // alive over a question the size row already answers. It is a fact about the mesh
-                // as imported, and this row is what acts on the mesh as imported: rescan, and the
-                // three turns. Candidates only, because a library entry carries no measurement.
-                if let Some(c) = cand {
-                    chips.spawn((
-                        Text::new(format!("{} tris", c.triangles)),
-                        TextColor(crate::chrome::ink().dim),
-                        crate::chrome::typed(crate::chrome::text::HINT),
-                        crate::chrome::spaced(crate::chrome::margin_left(crate::chrome::STEP_GROUP)),
-                    ));
-                }
-            });
+            p.spawn((bevy_gooey::ViewRoot { view: wanted.to_owned() }, crate::view_widgets::tiles::detail_mount()));
         });
     }
 }

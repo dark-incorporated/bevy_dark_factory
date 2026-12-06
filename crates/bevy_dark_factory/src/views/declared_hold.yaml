@@ -1,0 +1,14 @@
+version: 1
+# The chip naming who holds a note (UX-32, #753; HC-25, #792): a small round chip over the compass, in the ink reserved for what a model
+# proposes. Its box (place, size, fill, level) is the mark `declared_hold_box`, and its words are the sentence the module makes from its word.
+root:
+  widget: placed
+  id: chip
+  class: chrome-chip chrome-float
+  mark: [declared_hold_box]
+  children:
+    - widget: chrome_typed
+      id: words
+      mark: [declared_hold_words]
+      props: {role: hint}
+      text: !Bind declared_hold_chip.words

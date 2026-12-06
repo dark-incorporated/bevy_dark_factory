@@ -19,13 +19,20 @@ use crate::filter::FilterTexts;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, Button as UiButton};
+use bevy::ui_widgets::Activate;
 use blueprint_model::map::Placed;
 use blueprint_model::stack::{descriptor_of, descriptor_with};
 
 use crate::keys::{self, Action};
 use crate::project::{OpenMap, Project};
 use crate::view::{MainCamera, cursor_ground};
+use crate::words::{Words, WordsAppExt as _};
+
+mod words;
+
+mod map_marks;
+pub(crate) mod map_view;
+pub(crate) use map_view::spawn_terrain_section;
 
 /// **The authoring grid, from the one place that defines it.**
 ///
@@ -42,7 +49,7 @@ const UNSORTED: &str = "unsorted";
 /// A review thumbnail's box: a fixed 4:3 picture, in logical px. **One constant**, shared by the
 /// Inspector's NOTES row and the note's card (#708), so the same review is the same size wherever it
 /// is drawn.
-pub(crate) const REVIEW_THUMBNAIL_PX: Vec2 = Vec2::new(160.0, 120.0);
+pub const REVIEW_THUMBNAIL_PX: Vec2 = Vec2::new(160.0, 120.0);
 // The bounds wireframe and the grid lines are `chrome::{BOUNDS_LINE, GRID_LINE}` — world ink two
 // tabs state, so the values live with the palette rather than drifting here and in `tiles`.
 
@@ -616,8 +623,8 @@ impl EditorState {
     /// **One line naming the operation and what it did.** The receipt row is where a person looks
     /// after an edit. A receipt left from their own last edit says nothing happened while the map
     /// says it did, so the agent's change replaces it.
-    pub(crate) fn receipt_agent_change(&mut self, operation: &str, summary: &str) {
-        self.status.note(format!("agent: {operation}: {summary}"));
+    pub(crate) fn receipt_agent_change(&mut self, operation: &str, summary: &str, words: &Words) {
+        self.status.note(words.format(words::AGENT_RECEIPT, &[("operation", operation), ("summary", summary)]));
     }
 
     /// **An agent's refusal, in the journal (B-020).** A refusal is an alarm, so it is a problem and
@@ -1700,7 +1707,7 @@ struct SizeReadout(Axis);
 
 /// **The family settings field** (#96): one line, `<crate> <field> <value>`, whose Enter dispatches
 /// `family_set` through [`set_family_field`].
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct FamilyField;
 
 /// The text of the family field, refreshed as it is typed into.
@@ -1716,7 +1723,7 @@ pub struct FamilyEdit {
 
 /// **The data field** (#86): one line, `<file> <path> <value>`, whose Enter dispatches `data_set`
 /// through [`set_data_leaf`].
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct DataField;
 
 /// The text of the data field, refreshed as it is typed into.
@@ -1725,7 +1732,7 @@ struct DataReadout;
 
 /// **The terrain field** (#99): one line, `<brush> <x> <z> <radius_m> <strength>`, whose Enter
 /// dispatches `terrain_stroke` through [`sculpt_terrain`].
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct TerrainField;
 
 /// The text of the terrain field, refreshed as it is typed into.
@@ -1734,7 +1741,7 @@ struct TerrainReadout;
 
 /// **The crowd field** (#107): one line, `<from_x> <from_z> <to_x> <to_z> <walkers>`, whose Enter
 /// dispatches `crowd_preview` through [`run_crowd_preview`].
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct CrowdField;
 
 /// The text of the crowd field, refreshed as it is typed into.
@@ -1742,8 +1749,8 @@ struct CrowdField;
 struct CrowdReadout;
 
 /// **The Data panel's list** (#86): one row per leaf of every registered file. Rebuilt by
-/// [`refresh_data_list`] when the leaves change on disk or by an edit.
-#[derive(Component, Clone, Copy)]
+/// [`map_view::map_data`] when the leaves change on disk or by an edit.
+#[derive(Component, Clone, Copy, Default)]
 struct DataList;
 
 /// **The DATA panel's table** (UI-56, #242): it exists only while a `data.yaml` lists leaves, which keeps its header cells (gooey
@@ -1751,17 +1758,14 @@ struct DataList;
 #[derive(Component, Clone, Copy)]
 struct DataTable;
 
-/// **Where the DATA panel's cell editor opens**: a sibling after [`DataList`], so the list's rebuild cannot take the field away.
-#[derive(Component, Clone, Copy)]
-struct DataCellEditor;
+/// **Where the DATA table is drawn**: a column of the view that exists only while a `data.yaml` lists leaves (`when: map_data.rows`), so the table is spawned into it
+/// by `fill_the_data_table` and goes with it.
+#[derive(Component, Clone, Copy, Default)]
+struct DataTableSlot;
 
-/// The text field open over one leaf's value: which leaf, and its value when the field opened.
-#[derive(Component, Clone, Debug)]
-struct DataCellEdit {
-    file: String,
-    path: String,
-    was: String,
-}
+/// **Where the DATA panel's cell editor opens**: a sibling after [`DataList`], so the list's rebuild cannot take the field away.
+#[derive(Component, Clone, Copy, Default)]
+struct DataCellEditor;
 
 /// Column widths of the DATA table, in body text sizes (gooey's `Column::width`): a registry id such as `tuning/mob`, a leaf
 /// path such as `mob.speed`, and the value, which takes the room that is left.
@@ -1802,11 +1806,11 @@ impl bevy_gooey::RowSource for DataRows {
 
 /// **The Plan panel's list** (E-069): the agent's plan for the open map, one numbered row per step
 /// with its status, under a count of how many are done.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct PlanList;
 
 /// **The Notes panel's list** (#90): a header of two buttons, then one row per note.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct NotesList;
 
 /// **The Reload panel's list** (#203): whether a game is connected, then a line per file with news.
@@ -1875,19 +1879,12 @@ impl NoteLeaseButton {
     }
 }
 
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct NotesFilterButton;
 
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct NotesSendAll;
 
-/// What the Notes list last drew: the filter, the rows, and **which note was selected** — the
-/// selection is in the key so a reveal that moves it redraws the rows it colours (review of #359).
-type NotesShown = (
-    Option<&'static str>,
-    Vec<(String, &'static str, String, bool, NoteReview, bool)>,
-    Option<String>,
-);
 
 /// What a done note shows for review (#93): its summary, assumptions, the before and after captures
 /// and the operations it ran. Empty for every other status.
@@ -1913,18 +1910,9 @@ pub struct NoteEditButton {
 
 /// **Where the Notes panel's text area opens**: a sibling after `NotesList`, never inside it, so the list's rebuild twice a second
 /// cannot take the field out from under a person typing in it.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct NotesEditor;
 
-/// The text area open on one note: which note, and what its text was when the area opened.
-#[derive(Component, Clone, Debug)]
-struct NoteBodyEdit {
-    id: String,
-    was: String,
-}
-
-/// How many lines high the Notes panel's text area stands before it scrolls.
-const NOTE_BODY_ROWS: usize = 5;
 
 /// The status the Notes list is filtered to; `None` shows every note.
 #[derive(Resource, Default)]
@@ -1995,7 +1983,8 @@ impl CrowdHeat {
 /// to ask "which box are these rows in", and there is no other answer — the palette and the inspector
 /// are the same shape, so finding it by size found the wrong one three times. Naming the node costs a
 /// keyword and settles it.
-#[derive(Component)]
+#[derive(Component, Default)]
+#[require(crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Palette))]
 pub struct PaletteList;
 
 /// A category header. Clicking it folds the group away.
@@ -2016,11 +2005,11 @@ pub struct PaletteRow(pub usize);
 /// **The marker is on the column rather than on the words inside it**: an unarmed row's `Text` is empty, and an empty
 /// `Text` has no width, so a column measured on the words would be zero wide on every row but the armed one — the
 /// misalignment this column exists to prevent.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct PaletteArmedMark;
 
 /// The words inside a palette row's [`PaletteArmedMark`] column: [`crate::marks::ARMED_MARK`], or nothing.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct PaletteArmedWords;
 
 /// **The piece's name's cell of a palette row** (#486): the one cell that grows, so the count beside it ends in one column
@@ -2187,29 +2176,45 @@ struct GhostOf(usize, bool);
 struct Ghosted;
 
 /// The readout block, so the whole thing can be found in one query.
-#[derive(Component)]
+#[derive(Component, Default)]
 struct StatusBlock;
+
+/// **The readout block of the INSPECTOR's view** (`map_status_block`): the node the whole readout is found by, the pane `Cmd+C` copies the Map's text from, and the
+/// Detail control's badge home. Here and not in `map_marks`, because the census of controls reads the panels' own files for what attaches `chrome::Control`.
+#[derive(Component, Default)]
+#[require(StatusBlock, crate::notice::CopyPane = crate::notice::CopyPane(&[crate::tiles::Mode::Map]), crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Detail))]
+struct MapStatusBlock;
+
+/// A row that is a badge home: `YAW` carries the turn cluster (`map_control_yaw`).
+#[derive(Component, Default)]
+#[require(crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Yaw))]
+struct MapControlYaw;
+
+/// A row that is a badge home: `UNDER CURSOR` carries the piece-verbs (`map_control_under`).
+#[derive(Component, Default)]
+#[require(crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Under))]
+struct MapControlUnder;
 
 /// **Lines the receipt row (`Field::Last`) keeps even when empty**, so a receipt arriving does not
 /// push the blocks below it down. Two covers 165 of the 174 receipt sites (B-009).
-const RECEIPT_LINES: f32 = 2.0;
+pub const RECEIPT_LINES: f32 = 2.0;
 
 /// The receipt row's label. It reads `LAST` while the receipt speaks and `HINT` while a hint does,
 /// so the words in the slot always name what they are.
-#[derive(Component)]
+#[derive(Component, Default)]
 struct ReceiptLabel;
 
 /// The live cost readout. In the chrome bar, in a reserved column — see [`cost_col`], and
 /// `the_triangle_count_does_not_shove_the_maps_name` for what happens without one. `pub` so that
 /// test can drive it.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct TriangleTotal;
 
 /// **The label column of the readout block, as the style-sheet class that sizes it** (`.editor-readout-label`):
 /// `RELATIONS`, its longest single word, is 9 glyphs of the 10 px label face (6 px each, 54 px), and the column is
 /// that and 4 px of air. Wider than the `Label` column by exactly what that word needs: a column the width of `Wide`
 /// costs the value column the room the two-line receipt and hint slots are measured against.
-pub(crate) const READOUT_LABEL: &str = "editor-readout-label";
+pub(crate) const READOUT_LABEL: &str = "chrome-readout-label";
 
 /// One labelled row of the readout. A field per line, rather than one string with separators in it,
 /// because a separator is a thing the reader has to parse and a column is not.
@@ -2261,37 +2266,6 @@ enum Field {
     /// drawn all the time is a row a person stops seeing; the words come from [`crate::autosave::band_text`], so the row and
     /// its test read one function.
     AutoSave,
-}
-
-impl Field {
-    /// The rows that are badge homes — YAW carries the turn cluster, UNDER the piece-verbs. A
-    /// mapping rather than a literal at each spawn, the `CellVerb::control()` shape, so the row
-    /// loop stays one loop.
-    fn control(self) -> Option<crate::keys::ControlId> {
-        match self {
-            Field::Yaw => Some(crate::keys::ControlId::Yaw),
-            Field::Under => Some(crate::keys::ControlId::Under),
-            _ => None,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Field::Edges => "EDGES",
-            Field::Name => "NAME",
-            Field::Rule => "RULE",
-            Field::Brush => "BRUSH",
-            Field::Yaw => "YAW",
-            Field::Map => "MAP",
-            Field::Under => "UNDER CURSOR",
-            Field::Undo => "UNDO",
-            Field::Redo => "REDO",
-            Field::Last => "LAST",
-            Field::Repeats => "REPEATS",
-            Field::Relations => "RELATIONS",
-            Field::AutoSave => "AUTO SAVE",
-        }
-    }
 }
 
 /// **What the note box holds while it is open** (#89, #705): the anchors the note points at, the note
@@ -2405,8 +2379,9 @@ pub(crate) fn note_pick_piece(
     note_box: &mut NoteBox,
     id: String,
     toggle: bool,
+    words: &Words,
 ) {
-    note_pick_subject(state, note_box, blueprint_model::notes::Subject::Placement(id), toggle);
+    note_pick_subject(state, note_box, blueprint_model::notes::Subject::Placement(id), toggle, words);
 }
 
 /// **A thing becomes (part of) a note's Change anchor** (#732), whichever kind of thing it is: the map
@@ -2419,9 +2394,10 @@ pub(crate) fn note_pick_subject(
     note_box: &mut NoteBox,
     subject: blueprint_model::notes::Subject,
     toggle: bool,
+    words: &Words,
 ) {
     if note_box.draft.as_ref().is_some_and(|d| d.editing.is_some() || d.anchors.is_empty()) {
-        state.status.note("finish or cancel the open note first (Enter saves, Esc cancels)");
+        state.status.note(words.text(words::NOTE_FINISH_FIRST));
         return;
     }
     let mut draft = note_box.draft.take().unwrap_or(NoteDraft {
@@ -2441,14 +2417,11 @@ pub(crate) fn note_pick_subject(
         (None, _) => draft.anchors.push(blueprint_model::notes::Anchor::change(subject)),
     }
     if draft.anchors.is_empty() {
-        state.status.note("note: nothing picked");
+        state.status.note(words.text(words::NOTE_NOTHING_PICKED));
         return;
     }
     let what = draft.anchors.last().map(blueprint_model::notes::Anchor::said).unwrap_or_default();
-    state.status.note(format!(
-        "note on {what}: Shift+{} another, a chip click flips Change/Like, type it, Enter saves, Esc cancels",
-        keys::ALT_NAME,
-    ));
+    state.status.note(words.format(words::NOTE_ON_SUBJECT, &[("what", what.as_str()), ("alt", keys::ALT_NAME)]));
     note_box.draft = Some(draft);
 }
 
@@ -2502,6 +2475,7 @@ fn drive_note_gesture(
     // **The Inspector's rows** (#732): the panel shows the selected thing's properties, so a pick there
     // is a pick of that thing — which is a placement, because that is what has a pose to inspect.
     pose: Query<(&ComputedNode, &UiGlobalTransform), With<crate::inspector_view::PoseWidget>>,
+    words: Res<Words>,
 ) {
     // **The note box owns the pointer until it is shut**: while it is open the modifier does nothing,
     // so a mistimed press cannot throw away what the person has written.
@@ -2554,7 +2528,7 @@ fn drive_note_gesture(
             outliners.iter().next(),
             project.as_deref(),
         ) {
-            note_pick_subject(&mut state, &mut note_box, subject, keys::shift_held(&keyboard));
+            note_pick_subject(&mut state, &mut note_box, subject, keys::shift_held(&keyboard), &words);
             return;
         }
         // **An Inspector row is the selected thing** (#732): its POSE fields are where a person reads
@@ -2573,6 +2547,7 @@ fn drive_note_gesture(
                 &mut note_box,
                 blueprint_model::notes::Subject::Placement(id.to_owned()),
                 keys::shift_held(&keyboard),
+                &words,
             );
             return;
         }
@@ -2607,7 +2582,7 @@ fn drive_note_gesture(
             blueprint_model::stack::covers(&descriptor, placed.at, placed.yaw, at).then_some(id.to_owned())
         });
         if let Some(id) = locked {
-            note_pick_piece(&mut state, &mut note_box, id, keys::shift_held(&keyboard));
+            note_pick_piece(&mut state, &mut note_box, id, keys::shift_held(&keyboard), &words);
             return;
         }
         let picked = project.as_deref().and_then(|project| {
@@ -2622,7 +2597,7 @@ fn drive_note_gesture(
             if note_box.draft.is_some() && !toggle {
                 note_box.add_anchor(blueprint_model::notes::Anchor::change(blueprint_model::notes::Subject::Placement(id.clone())));
             } else {
-                note_pick_piece(&mut state, &mut note_box, id, toggle);
+                note_pick_piece(&mut state, &mut note_box, id, toggle, &words);
             }
             return;
         }
@@ -2661,7 +2636,7 @@ fn drive_note_gesture(
                 text: n.text.clone(),
                 auto: n.auto,
             });
-            state.status.note(format!("note {}: edit, Enter saves, an emptied note is removed, Esc leaves it", n.id));
+            state.status.note(words.format(words::NOTE_EDIT, &[("id", n.id.as_str())]));
             return;
         }
     }
@@ -2679,14 +2654,9 @@ fn drive_note_gesture(
     // **The ground the box claims, in cells**, which is what the receipt names and what an agent's
     // fence measures: `NoteDraft::area` is the one reading of the Change anchors' ground.
     let cells = draft.area();
-    state.status.note(format!(
-        "note on {}x{} cells ({:.1} x {:.1} m): Shift+{} clicks add a piece, a chip click flips Change/Like, type it, Enter saves, Esc cancels",
-        cells[2] - cells[0] + 1,
-        cells[3] - cells[1] + 1,
-        rect[2] - rect[0],
-        rect[3] - rect[1],
-        keys::ALT_NAME,
-    ));
+    let (rw, rh) = (format!("{:.1}", rect[2] - rect[0]), format!("{:.1}", rect[3] - rect[1]));
+    let (cw, ch) = ((cells[2] - cells[0] + 1).to_string(), (cells[3] - cells[1] + 1).to_string());
+    state.status.note(words.format(words::NOTE_ON_CELLS, &[("w", cw.as_str()), ("h", ch.as_str()), ("rw", rw.as_str()), ("rh", rh.as_str()), ("alt", keys::ALT_NAME)]));
     note_box.draft = Some(draft);
 }
 
@@ -2699,67 +2669,14 @@ pub struct AnchorChip(pub usize);
 /// **Where the chips are spawned**: a column in the INSPECTOR's body, under the receipt. It is there
 /// whether or not a note box is open, so the row has a parent to join and the panel's layout places it;
 /// an empty slot draws nothing and takes no height.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct AnchorChipSlot;
 
-/// The chips' row, and **what it drew**: the note's id and the anchors, so a keystroke rebuilds nothing
-/// and a flipped role redraws at once. It is a child of [`AnchorChipSlot`], so it lays out under the
+/// The chips' row: the node the open box's chips stand in (`map_chips`), one while the box holds an anchor, as a child of [`AnchorChipSlot`], so it lays out under the
 /// receipt rather than as a root at the window's origin.
-#[derive(Component)]
-pub struct AnchorChipRow {
-    drawn: (Option<String>, Vec<blueprint_model::notes::Anchor>),
-}
+#[derive(Component, Default)]
+pub struct AnchorChipRow;
 
-/// **Draws the anchor chips** under the note box's receipt: one per anchor, showing its role. The row
-/// holds the anchors it drew, so a frame that changed nothing costs one comparison.
-fn draw_anchor_chips(
-    mut commands: Commands,
-    note_box: Res<NoteBox>,
-    slots: Query<Entity, With<AnchorChipSlot>>,
-    mut rows: Query<(Entity, &mut AnchorChipRow)>,
-) {
-    let shown = note_box
-        .draft
-        .as_ref()
-        .map(|d| (d.editing.clone(), d.anchors.clone()))
-        .filter(|(_, anchors)| !anchors.is_empty());
-    if let Some((entity, drawn)) = rows.iter_mut().next() {
-        if shown.as_ref() == Some(&drawn.drawn) {
-            return;
-        }
-        commands.entity(entity).despawn();
-    } else if shown.is_none() {
-        return;
-    }
-    let Some((editing, anchors)) = shown else { return };
-    // **Into the slot the panel built**, never as a root: a root row lays out at the window's origin,
-    // over the viewport, instead of under the receipt it belongs to.
-    let Ok(slot) = slots.single() else { return };
-    commands.entity(slot).with_children(|parent| {
-        parent.spawn(AnchorChipRow { drawn: (editing, anchors.clone()) }).with_children(|outer| {
-        crate::chrome::wrapping_row(outer, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center)
-            .with_children(|row| {
-                for (at, anchor) in anchors.iter().enumerate() {
-                    let word = match anchor.role {
-                        blueprint_model::notes::Role::Change => "Change",
-                        blueprint_model::notes::Role::Like => "Like",
-                    };
-                    let label = anchor.said();
-                    crate::chrome::chip(
-                        row,
-                        AnchorChip(at),
-                        &format!("{word}: {label}"),
-                        crate::chrome::text::LABEL,
-                        crate::chrome::ink().text,
-                        crate::chrome::ink().row_bg,
-                        crate::chrome::ink().edge_strong,
-                    )
-                    .observe(on_anchor_chip);
-                }
-            });
-        });
-    });
-}
 
 /// **Whether a row's own rect holds the pointer**, in the physical pixels [`crate::view::Pointer`] carries.
 ///
@@ -2813,28 +2730,6 @@ fn row_subject_under(
     })
 }
 
-/// **An anchor's chip was pressed**: flip its role, and say so. A chip whose index no longer names an
-/// anchor (the box changed under the click) does nothing rather than flipping its neighbour.
-fn on_anchor_chip(
-    activate: On<bevy::ui_widgets::Activate>,
-    chips: Query<&AnchorChip>,
-    note_box: Option<ResMut<NoteBox>>,
-    state: Option<ResMut<EditorState>>,
-) {
-    // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in the
-    // application, and in Bevy 0.20 a missing resource panics at param validation rather than
-    // skipping. The ratchet is `every_resource_says_what_a_door_does_to_it.rs`.
-    let (Some(mut note_box), Some(mut state)) = (note_box, state) else {
-        return;
-    };
-    let Ok(chip) = chips.get(activate.entity) else { return };
-    let Some(draft) = note_box.draft.as_mut() else { return };
-    if !draft.flip_role(chip.0) {
-        return;
-    }
-    let said = draft.anchors.get(chip.0).map(blueprint_model::notes::Anchor::said).unwrap_or_default();
-    state.status.note(format!("{said}: Enter saves, Esc cancels"));
-}
 
 /// **The sign over every standing note, and the rectangle being dragged for a new one** (#89).
 ///
@@ -2889,6 +2784,7 @@ fn draw_notes(
 }
 
 /// **The note box's keys.** While it is open it holds the keyboard ([`Fields::typing`]).
+#[allow(clippy::too_many_arguments)]
 fn type_note(
     mut events: MessageReader<KeyboardInput>,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -2897,6 +2793,7 @@ fn type_note(
     mut open: ResMut<OpenMap>,
     mut state: ResMut<EditorState>,
     mut note_box: ResMut<NoteBox>,
+    words: Res<Words>,
 ) {
     if note_box.draft.is_none() {
         // **With no box open the keyboard is the editor's**, so every key is drained here and no
@@ -2932,7 +2829,7 @@ fn type_note(
             }
             Key::Escape => {
                 note_box.draft = None;
-                state.status.note("note not saved");
+                state.status.note(words.text(words::NOTE_NOT_SAVED));
             }
             Key::Backspace => {
                 draft.text.pop();
@@ -2944,7 +2841,7 @@ fn type_note(
         }
         if let Some(d) = note_box.draft.as_ref() {
             let auto = if d.auto { " [auto: decides for itself]" } else { "" };
-            state.status.note(format!("note: {}\u{258f}{auto} — Tab toggles auto, Enter saves, Esc cancels", d.text));
+            state.status.note(words.format(words::NOTE_TYPING, &[("text", d.text.as_str()), ("auto", auto)]));
         }
     }
 }
@@ -2997,7 +2894,7 @@ pub fn send_notes(project: Option<&mut Project>, open: &mut OpenMap, state: &mut
     };
     let launched = AgentSettings::load(&root).map_err(LaunchError::Failed).and_then(|s| s.launch(&root, &trust));
     match launched {
-        Ok(Some(pid)) => state.status.note(format!("started the notes agent (pid {pid})")),
+        Ok(Some(pid)) => state.status.note_in_words(words::NOTES_AGENT_STARTED, &[("pid", &pid.to_string())]),
         Ok(None) => {}
         Err(LaunchError::Untrusted(spec)) => {
             // Nothing was started. The refusal is where a person looks, and the question is raised.
@@ -3172,6 +3069,8 @@ pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
+        crate::words::ensure(app);
+        app.require_words(words::REQUIRED);
         app.add_systems(OnEnter(crate::screen::Screen::Editor), crate::terrain_view::warm_volume_pipeline);
         #[cfg(feature = "bevy_elements")]
         app.add_systems(OnEnter(crate::screen::Screen::Editor), crate::environment::warm_weathered_pipeline);
@@ -3299,6 +3198,7 @@ impl Plugin for EditorPlugin {
         crate::new_project::ensure_the_view(app);
         crate::launcher::ensure_the_view(app);
         crate::update::ensure_the_view(app);
+        crate::loading::ensure_the_view(app);
         // **What the map and the project hold, as lists** (NV-11, #392-#395): cues, water, forest and lights, read from their files.
         app.add_plugins(crate::world_lists::WorldListsPlugin);
         // **The Game workspace** (NV-09, #386): the running game's panel, its log and its state, and the watching of it.
@@ -3356,6 +3256,12 @@ impl Plugin for EditorPlugin {
             .register_type::<crate::chrome::ViewportSlot>();
         // The notes view reads the project index (#501).
         crate::project_index::ensure(app);
+        map_view::register(app);
+        // The palette's list is the one mark named here: a test reads the lists a view scrolls and the type that follows each from this file.
+        {
+            use crate::view_host::ViewHostAppExt as _;
+            app.view_mark::<PaletteList>("map_palette_list");
+        }
         app.init_resource::<EditorState>()
             .init_resource::<MapFraming>()
             .init_resource::<RemovalDrag>()
@@ -3538,9 +3444,7 @@ impl Plugin for EditorPlugin {
                 (
                     arm_the_first_shown_piece,
                     crate::thumbs::setup,
-                    spawn_panel,
-                    spawn_palette_panel,
-                    spawn_cost_readout,
+                    map_view::spawn_the_map_views,
                     spawn_removal_tile,
                     spawn_marquee_tile,
                     spawn_bounds_floor,
@@ -3570,6 +3474,7 @@ impl Plugin for EditorPlugin {
                         // Before the fields, so the frame a tab changes on is the frame the prompt
                         // goes down, rather than one where it is invisible and still eating keys.
                         leaving_a_tab_puts_the_name_prompt_down.in_set(keys::Phase::Sense),
+                        say_what_is_owed.in_set(keys::Phase::Sense).after(leaving_a_tab_puts_the_name_prompt_down),
                     ),
                     (size_edit_keys, family_edit_keys, data_edit_keys, crowd_edit_keys, drop_to_board).in_set(keys::Phase::Text),
                     // No `not_typing`, no `in_map_mode`: `keys::just_pressed` now refuses on both
@@ -3596,7 +3501,7 @@ impl Plugin for EditorPlugin {
                     // exactly while the note box holds them.
                     type_note.run_if(in_map_mode),
                     // **One chip per anchor in the open note box** (#709), beside the sign it belongs to.
-                    (draw_notes, draw_anchor_chips).run_if(in_map_mode),
+                    draw_notes.run_if(in_map_mode),
                     // Nested for the same reason the pair below is: the tuple is at 20.
                     // `sense_under_cursor` is gated on the mode for `drive_target_marker`'s reason —
                     // it reads the MOUSE, which the census does not model, so context is not its
@@ -3661,34 +3566,6 @@ impl Plugin for EditorPlugin {
                     // Nested — the tuple is at its twenty-system cap, and these are one rule: what
                     // the keys move must be on screen (the palette's row, the note box's text).
                     (
-                        rebuild_palette.run_if(
-                            // **`or_eager` on the last rung, because `run_once` holds a `Local`.**
-                            // `bevy_ecs-0.20.0/src/schedule/condition.rs:648` is
-                            // `pub fn run_once(mut has_run: Local<bool>) -> bool`, and `or_else`
-                            // combines with `||` (same file, line 1576) — so on the very first
-                            // frame, where `Project` was just inserted and answers true, `run_once`
-                            // never ran and never spent its flag. It then fired on the first *later*
-                            // frame where nothing else had changed, rebuilding the palette for
-                            // nothing some frames after startup. `or_eager` (`|`, line 1598) runs it.
-                            //
-                            // The chain rungs above are stateless `resource_changed` conditions, so
-                            // they keep `or_else` and its skip is free.
-                            resource_exists_and_changed::<Project>
-                                .or_else(resource_changed::<Folded>)
-                                // **A change that only moved the keyboard does not change what the
-                                // list shows** (#278, measured 2026-11-03). `on_row_click` blurs the
-                                // filter after arming, and `blur` writes `Filters` — so with a plain
-                                // `resource_changed` the click that armed a row also rebuilt every
-                                // row, and the row it had just armed was despawned in the same frame.
-                                // Measured: the first tap after typing cost exactly **1** rebuild and
-                                // armed nothing, the second cost **0** and armed the piece.
-                                .or_else(the_filter_text_changed)
-                                // A newly created portrait handle has to be bound, and binding
-                                // happens when the row is built. See `thumbs::ThumbGeneration` for
-                                // why this is not `resource_changed::<Thumbnails>`.
-                                .or_else(resource_changed::<crate::thumbs::ThumbGeneration>)
-                                .or_eager(run_once),
-                        ),
                         keep_palette_selection_on_screen.run_if(in_map_mode),
                         keep_note_box_on_screen.run_if(in_map_mode),
                     ),
@@ -3697,13 +3574,8 @@ impl Plugin for EditorPlugin {
                         refresh_family,
                         refresh_data,
                         refresh_crowd,
-                        refresh_data_list,
-                        refresh_notes_list,
-                        refresh_scripts_list,
                         refresh_reload_list,
-                        refresh_plan_list,
                     ),
-                    refresh_triangle_total,
                     // Nested: the tuple is at 20. The wireframe edge and the slab inside it are
                     // one idea, and the slab only moves when the map's size does.
                     (
@@ -3797,56 +3669,12 @@ impl Plugin for EditorPlugin {
             .add_observer(on_notes_click)
             .add_observer(history_row_clicked)
             .add_observer(on_undo_step_pressed)
-            .init_resource::<crate::history_blockers::Asked>()
-            .init_resource::<crate::history_blockers::Picked>()
-            .add_systems(
-                Update,
-                crate::history_blockers::draw_the_step_bar.run_if(in_state(crate::screen::Screen::Editor)),
-            );
+            .add_plugins(crate::history_blockers::HistoryBlockersPlugin);
     }
 }
 
 // ── chrome ───────────────────────────────────────────────────────────────────────────────────────
 
-/// **The triangle count, in the chrome bar with everything else that belongs to the window.**
-///
-/// It was a second absolute root at `right: MARGIN, top: MARGIN` on `PANEL_Z`, and it collided
-/// twice. First it was painted over on Anim and painted over the Tiles candidate list's bottom row
-/// (captured, 2026-08-17 audit), because z-order between two roots on one layer is spawn order.
-/// Dodging left of the list collided with the 380 px controls panel the moment the window narrowed —
-/// measured, not guessed. It was then moved to a top band no panel claimed, which held until the
-/// frame gave that band a job: it landed on top of the chrome bar's `MAP · test`.
-///
-/// The frame is the answer to all three: it is a child in a row now, so nothing can overlap it and
-/// nothing has to reason about what claims which strip of window. It carries `MapRoot` so
-/// `tiles::apply_mode` hides it with the rest of the Map tab — a triangle count is a fact about the
-/// map, not about the application.
-fn spawn_cost_readout(mut commands: Commands, frame: Res<crate::chrome::Frame>) {
-    commands.entity(frame.chrome_bar).with_children(|bar| {
-        bar.spawn((
-            crate::tiles::MapRoot,
-            // **A reserved column, and the number grows leftwards into it** (see `COST_COL`): at least that wide, the digits flush right so `tris drawn` holds still, and
-            // the bar's inset either side. A literal 8 px (not a step of the scale), and a tight step above and below.
-            bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { justify: Some(JustifyContent::FlexEnd), ..default() }),
-            bevy_gooey::Sizing { min_width: Some(bevy_gooey::Extent::Px(cost_col())), ..default() },
-            bevy_gooey::Spacing {
-                padding: bevy_gooey::Sides { top: Some(crate::chrome::STEP_TIGHT), right: Some(bevy_gooey::Space::Px(COST_PAD_X)), bottom: Some(crate::chrome::STEP_TIGHT), left: Some(bevy_gooey::Space::Px(COST_PAD_X)) },
-                ..default()
-            },
-            // Nothing here is clickable, and a readout that eats clicks is a readout that steals
-            // whatever is underneath it.
-            Pickable::IGNORE,
-        ))
-        .with_children(|p| {
-            p.spawn((
-                Text::new(""),
-                TextColor(crate::chrome::ink().dim),
-                crate::chrome::typed(crate::chrome::BAR_READOUT),
-                TriangleTotal,
-            ));
-        });
-    });
-}
 
 /// **Leave for the chooser — the whole decision, in one place.**
 ///
@@ -3942,6 +3770,7 @@ pub fn save_and_leave(
     project: Option<&Project>,
     state: &mut EditorState,
     next: &mut NextState<crate::screen::Screen>,
+    words: &Words,
 ) {
     // **Both `Option`, because two of the three doors have no map** — the Kit and Rigs doors carry
     // no `OpenMap` at all (`args::Opened::insert_into` removes it). Nothing open is nothing to
@@ -3951,7 +3780,7 @@ pub fn save_and_leave(
     {
         match open.save(project) {
             // Through `Project::save`, the same door `Cmd+S` uses: validate, then an atomic write.
-            Ok(()) => state.status.note("saved".to_owned()),
+            Ok(()) => state.status.note(words.text(words::SAVED)),
             Err(e) => {
                 state
                     .status
@@ -3984,6 +3813,7 @@ fn back_to_the_menu(
     project: Option<Res<Project>>,
     mut state: ResMut<EditorState>,
     mut next: ResMut<NextState<crate::screen::Screen>>,
+    words: Res<Words>,
 ) {
     // **An `Esc` prompt still owns the keyboard while it is up.** Answering it is
     // `answer_the_leaving_prompt`'s job, and a chord that reached past it would answer a question
@@ -3998,6 +3828,7 @@ fn back_to_the_menu(
             project.as_deref(),
             &mut state,
             &mut next,
+            &words,
         );
     }
 }
@@ -4088,13 +3919,14 @@ fn answer_the_leaving_prompt(
     mut next: ResMut<NextState<crate::screen::Screen>>,
     mut confirm: ResMut<crate::confirm::Confirm>,
     mut files: Option<ResMut<crate::files::Files>>,
+    words: Res<Words>,
 ) {
     let Some(choice) = confirm.answer_choice(crate::confirm::Asked::LeaveMap) else {
         return;
     };
     state.leaving = false;
     if choice == crate::confirm::Choice::No {
-        state.status.note("staying on this map".to_owned());
+        state.status.note(words.text(words::STAYING_ON_THIS_MAP));
         return;
     }
     // **The files go the way the map goes**: saved with it, or let go with it; a file that will not save keeps the person here.
@@ -4123,6 +3955,7 @@ fn answer_the_leaving_prompt(
         project.as_deref(),
         &mut state,
         &mut next,
+        &words,
     );
 }
 
@@ -4147,10 +3980,8 @@ fn answer_the_switch_prompt(world: &mut World) {
     let map_request = world.resource_mut::<EditorState>().map_request.take();
     world.resource_mut::<EditorState>().leaving = false;
     if !agreed {
-        world
-            .resource_mut::<EditorState>()
-            .status
-            .note("staying on this map".to_owned());
+        let staying = world.resource::<Words>().text(words::STAYING_ON_THIS_MAP).to_owned();
+        world.resource_mut::<EditorState>().status.note(staying);
         return;
     }
     // **Save first, and only cross if the save worked.** A refused save must not cross — the
@@ -4349,10 +4180,8 @@ fn enter_door(world: &mut World, request: DoorRequest) {
         match crate::screen::cross(world, request.workspace) {
             Ok(()) => {
                 crossed = true;
-                world
-                    .resource_mut::<EditorState>()
-                    .status
-                    .note(format!("the {} workspace", request.workspace.title().to_lowercase()));
+                let entered = world.resource::<Words>().format(words::WORKSPACE_ENTERED, &[("name", &request.workspace.title().to_lowercase())]);
+                world.resource_mut::<EditorState>().status.note(entered);
             }
             Err(e) => {
                 world
@@ -4400,6 +4229,7 @@ fn back_button_clicked(
     project: Option<Res<Project>>,
     mut state: ResMut<EditorState>,
     mut next: ResMut<NextState<crate::screen::Screen>>,
+    words: Res<Words>,
 ) {
     // **The same door the chord uses.** A click on `‹ kits & maps` is as deliberate as `Cmd+O`, so
     // it saves and goes rather than asking — see [`save_and_leave`] for why the question went away.
@@ -4409,6 +4239,7 @@ fn back_button_clicked(
         project.as_deref(),
         &mut state,
         &mut next,
+        &words,
     );
 }
 
@@ -4417,391 +4248,8 @@ fn back_button_clicked(
 ///
 /// `pub` because a test has to name it: ten scroll areas exist in the editor, and "the leftmost one" is
 /// a guess that picks a different pane on another tab (#272).
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct MapControlsPane;
-
-/// Build the panel's fixed furniture. The palette itself is `rebuild_palette`'s, which is why neither
-/// the project nor the thumbnails are read here — they were parameters that had stopped being used.
-fn spawn_panel(mut commands: Commands, frame: Res<crate::chrome::Frame>) {
-    let _timed = crate::profile::door_span("editor::spawn_panel");
-    let root = crate::chrome::panel_root(
-        &mut commands,
-        &frame,
-        crate::chrome::Side::Left,
-        crate::style::metrics().layout.controls_w,
-        // **`true`, where the Map alone passed `false`.** It was the only content-sized panel in
-        // the editor, which is half of why it could not scroll — a `max_height` inside a panel that
-        // is not pinned to the bottom is never reached, the same failure the palette was fixed out
-        // of. One left width and every panel scrollable is the 2026-09-03 decision (F15, D8).
-        true,
-        false,
-        // What a screen reader calls this panel (UI-30, #224): the heading it draws.
-        "INSPECTOR",
-    )
-    .insert(crate::tiles::MapRoot)
-    .id();
-
-    commands.entity(root).with_children(|p| {
-        // **`INSPECTOR`, not `BLUEPRINT MAPPER`.**
-        //
-        // This slot held the application's own name while every other panel in the editor named a
-        // job — the 2026-09-03 audit's F12, answered by D9: a panel is named for what it holds,
-        // **left = the thing being inspected, right = the list**. The window says which application
-        // this is twice already (its title and the chrome bar), so the name here was the one word
-        // on screen that told the author nothing about what was under it.
-        //
-        // `title` rather than `list_heading`, which is the other half of the same rule — `title`
-        // for every left dock, `list_heading` for every right dock. The argument is written out
-        // once, at `tiles::spawn_tiles_panel`.
-        crate::chrome::title(p, "INSPECTOR");
-
-        // **The body scrolls, through the shared builder.**
-        //
-        // Nothing in this panel could scroll, so the readout, the map-size fields and anything ever
-        // added below them simply ran off the bottom of the window. `chrome::scroll_list` is the
-        // only way to get one — it carries the `ScrollArea` the wheel handler reads and the bar
-        // with its own right gutter, which is what `nobody_spawns_their_own_scroll_container`
-        // exists to enforce.
-        //
-        // FOLLOW-OK: a readout and a field block, not a list. Nothing in here is walked by the
-        // arrows, so there is no selection to keep on screen — the scroll exists for HEIGHT. The
-        // Map's one walked list is `PaletteList`, in the panel across the screen, and that one has
-        // `keep_palette_selection_on_screen`. The one thing here that does move under the keys is
-        // the note box's text in LAST, and `keep_note_box_on_screen` scrolls that row back (#177).
-        crate::chrome::scroll_list(p, MapControlsPane).with_children(|p| {
-            // The readout, in the same two columns as the keys so the whole panel shares one left
-            // edge.
-            p.spawn((
-                // The rows of one block belong to each other: `STEP_TIGHT` between them, and `chrome::title` carries the gap below itself.
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                StatusBlock,
-                crate::notice::CopyPane(&[crate::tiles::Mode::Map]),
-                // The Map's own text pane — where `Cmd+C` copies from, and so where its badge goes.
-                crate::chrome::Control(crate::keys::ControlId::Detail),
-            ))
-            .with_children(|s| {
-                for field in [
-                    Field::Name,
-                    // **The rule seed (E-081) sits under the name**, because both are one value the
-                    // author types about the whole map: what it is called, and what generates it.
-                    Field::Rule,
-                    Field::Brush,
-                    Field::Yaw,
-                    Field::Map,
-                    Field::Under,
-                    // **The hint is the receipt's second line** (B-013), not a row of its own. The
-                    // receipt's row already reserves two lines, so a hint takes a line that is
-                    // there and nothing below it moves while no hint shows.
-                    Field::Last,
-                    // **After the receipt, not above it.** The receipt carries its own LAST label now,
-                    // so it no longer needs the row above to lend it one. The pair still reads as what
-                    // happened (the receipt) and then what Cmd+Z / Cmd+Shift+Z would do about it.
-                    Field::Undo,
-                    Field::Redo,
-                    Field::Edges,
-                    // **Under EDGES**: both are standing readouts of the map as a whole.
-                    Field::Repeats,
-                    Field::Relations,
-                    // **Under RELATIONS**: what the timer is about to do, when it is about to do it.
-                    Field::AutoSave,
-                ] {
-                    // **The history list sits under REDO and above EDGES (E-018).** Its rows are
-                    // fixed in number, so the block keeps one height whatever the history holds.
-                    if field == Field::Edges {
-                        history_block(s);
-                    }
-                    // A row of a gooey `sized` box (it keeps its automatic least width). **The receipt starts under the row above it**, not floating mid-box when it is one line inside
-                    // its two-line room (`FlexStart`). **The receipt row keeps its room when it is empty** (B-009): it was zero tall until a note arrived and then grew to the note, so every
-                    // receipt moved MAP SIZE, the size fields and the composition list down two lines and back, often under the pointer that had just typed into a field. Two lines,
-                    // because 165 of the editor's 174 receipt sites are 80 characters or fewer and the value column holds about 42 per line. A longer receipt still grows rather than
-                    // being cut short. `LinesCeil` is rounded up to a whole pixel (an exact reserve laid out one pixel short of a two-line receipt) and follows the text size.
-                    let mut spawned = s.spawn((
-                        bevy_gooey::sized(bevy_gooey::Sizing {
-                            min_height: (field == Field::Last).then_some(bevy_gooey::Extent::LinesCeil(RECEIPT_LINES)),
-                            ..default()
-                        }),
-                        bevy_gooey::RowLayout {
-                            direction: Some(FlexDirection::Row),
-                            align: Some(if field == Field::Last { AlignItems::FlexStart } else { AlignItems::Center }),
-                            ..default()
-                        },
-                    ));
-                    if let Some(id) = field.control() {
-                        spawned.insert(crate::chrome::Control(id));
-                    }
-                    spawned.with_children(|row| {
-                        if field == Field::Last {
-                            // **The hint takes the receipt's slot while it speaks** (B-013). The label
-                            // is the one that changes with it: `LAST` for a receipt, `HINT` for a hint.
-                            crate::chrome::row_label_with(
-                                row,
-                                READOUT_LABEL,
-                                field.label(),
-                                ReceiptLabel,
-                            );
-                            row.spawn(bevy_gooey::fill_column(0.0))
-                            .with_children(|col| {
-                                crate::chrome::row_value(col, "", crate::chrome::ink().text, Field::Last);
-                            });
-                        } else {
-                            // `READOUT_LABEL`'s column holds the longest single word here (`RELATIONS`), and
-                            // `UNDER CURSOR` stands on two lines inside it, so every value starts at
-                            // the same place and none touches its label (#302).
-                            if field == Field::Under {
-                                crate::chrome::row_label_wrapping(row, READOUT_LABEL, field.label());
-                            } else {
-                                crate::chrome::row_label(row, READOUT_LABEL, field.label());
-                            }
-                            crate::chrome::row_value(row, "", crate::chrome::ink().text, field);
-                        }
-                    });
-                }
-            });
-
-            // **The open note's anchor chips** (#709): one chip per anchor, under the receipt that says
-            // what the box holds and inside the same body, so the chips scroll with it and the panel's
-            // own layout places them. `draw_anchor_chips` fills this slot and empties it when the box
-            // closes; an empty slot draws nothing and takes no height.
-            p.spawn((bevy_gooey::column(0.0), AnchorChipSlot));
-
-            // **Map size.** Stated, adjustable, and drawn in the world — an edge nothing shows is an
-            // edge nobody believes. It is also what gives the flood fill somewhere to stop.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                // A real `section`, not a hand-rolled 10 px twin — the block's separation now comes
-                // from the heading's own margins (the 2026-08-17 type-role decision).
-                crate::chrome::section(s, "MAP SIZE  (m)");
-                for axis in [Axis::X, Axis::Y, Axis::Z] {
-                    crate::chrome::gapped_row(s, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center)
-                    .with_children(|row| {
-                        // `Col::Tight`'s column (`chrome-col-tight`): the label is a single axis
-                        // letter, which is exactly what that column is for. It was a bare 14.
-                        crate::chrome::row_label(row, crate::chrome::Col::Tight.name(), axis.label());
-                        // **A field, not a pair of nudges.** Stepping to 48 m from 32 was four
-                        // clicks and no way to say the number; the author knows the size they want,
-                        // so the control should let them state it. Click to focus, type digits,
-                        // Enter to keep.
-                        //
-                        // `chrome::NUM_FIELD_W`, where this was a bare 56 against the Tiles tab's
-                        // bare 62 — one idea, two numbers, one per file.
-                        crate::chrome::text_field(
-                            row,
-                            crate::chrome::FieldWidth::Number,
-                            SizeField(axis),
-                            crate::chrome::text::BODY,
-                            (String::new(), crate::chrome::ink().text),
-                            SizeReadout(axis),
-                        );
-                    });
-                }
-            });
-
-            // **Family settings (#96).** One line: `<crate> <field> <value>`, e.g.
-            // `bevy_elements sun.hour 6.5`. Enter writes it through `family_set`.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "FAMILY SETTINGS")
-                    .insert(crate::reveal::Section(crate::reveal::InspectorSection::Family));
-                crate::chrome::text_field(
-                    s,
-                    crate::chrome::FieldWidth::Fill,
-                    FamilyField,
-                    crate::chrome::text::BODY,
-                    ("crate field value".to_owned(), crate::chrome::ink().text),
-                    FamilyReadout,
-                );
-            });
-
-            // **Play and Build have moved to the Game workspace** (NV-09, #386): the same two sections, the same
-            // buttons and observers, spawned in `game_view::spawn_game_panel` — there is no second launcher.
-
-            // **Crowd (#107).** One line: `<from_x> <from_z> <to_x> <to_z> <walkers>`, e.g. `-8 -8 8 8 40`.
-            // Enter walks that many people between two 2 m squares round the open map's solid pieces.
-            #[cfg(all(feature = "bevy_orca", feature = "bevy_stigmergy"))]
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "CROWD");
-                crate::chrome::text_field(
-                    s,
-                    crate::chrome::FieldWidth::Fill,
-                    CrowdField,
-                    crate::chrome::text::BODY,
-                    ("from_x from_z to_x to_z walkers".to_owned(), crate::chrome::ink().text),
-                    CrowdReadout,
-                );
-            });
-
-            // **Data files (#86).** One line: `<file> <path> <value>`, e.g. `tuning/mob speed 2.5`.
-            // Enter writes it through `data_set`.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "DATA")
-                    .insert(crate::reveal::Section(crate::reveal::InspectorSection::Data));
-                crate::chrome::text_field(
-                    s,
-                    crate::chrome::FieldWidth::Fill,
-                    DataField,
-                    crate::chrome::text::BODY,
-                    ("file path value".to_owned(), crate::chrome::ink().text),
-                    DataReadout,
-                );
-                s.spawn((
-                    DataList,
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                ));
-                s.spawn((DataCellEditor, bevy_gooey::column(0.0)));
-            });
-
-            // **Scripts (#105).** Every trigger of the open map; a row opens the terrain line to edit it.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "SCRIPTS");
-                s.spawn((
-                    ScriptsList,
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                ));
-            });
-
-            // **Notes (#90).** Every note of the open map, newest first; a row flies to it.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "NOTES")
-                    .insert(crate::reveal::Section(crate::reveal::InspectorSection::Notes));
-                s.spawn((
-                    NotesList,
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                ));
-                s.spawn((NotesEditor, bevy_gooey::column(0.0)));
-            });
-
-            // **Reload (#203) has moved to the bottom dock** (UI-61, #247): the panel is
-            // `ui::register_the_shell_panels`' `reload` entry now, a `bevy_gooey` dock panel across the
-            // foot of the workbench. Its heading is the dock tab's and its column is the panel's own, so
-            // nothing of it is left here — a second copy would be two panels for one question.
-
-            // **Plan (E-069).** What the agent means to do on this map and how far it has got: the
-            // `.plan.yaml` that `plan_set` writes, read like the notes are.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "PLAN");
-                s.spawn((
-                    PlanList,
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                ));
-            });
-
-            // **Problems (UI-54).** Each relation the open map breaks, from `<map>.relations.yaml`, with a Go to that selects the
-            // pieces it names.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                // **Named for the reveal** (NV-11, #397): the show-problems chord scrolls this heading on screen, where it was six wheel notches down.
-                crate::chrome::section(s, "PROBLEMS").insert(crate::reveal::Section(crate::reveal::InspectorSection::Problems));
-                s.spawn((
-                    crate::problems_view::ProblemsList,
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                ));
-            });
-
-            // **The composition picker** — the Map door's own way to arm a composition.
-            //
-            // It is here, in the INSPECTOR panel, because the INSPECTOR is the panel that says
-            // *what is in hand* — the brush, the yaw, the thing under the cursor — and the arm is
-            // exactly that: what the next click will put down. Before this, the arm was reachable
-            // only from the COMPOSE tab, which is on the Kit door, while the click that stamps is
-            // on the Map door; the two never met. See `compose::picker` for the measurement.
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-            .with_children(|s| {
-                crate::chrome::section(s, "COMPOSITIONS");
-                // **No scroll list of its own.** The panel's own body is already a scroll area, and
-                // a scroll inside a scroll is two wheels fighting over one gesture — the author
-                // scrolls the picker and the panel does not move, which reads as a stuck panel.
-                // The picker's rows are part of the panel's flow, and the panel scrolls them.
-                //
-                // **No `ControlId` of its own, and that is the ratchet's doing.** The panel's
-                // status block already claims `ControlId::Detail`, and
-                // `every_control_the_census_homes_a_verb_at_is_on_screen` fails on *two* visible
-                // nodes claiming one id — so a second `Detail` here would take the badge away from
-                // the block that has it. The picker's verbs are the panel's verbs; one control, one
-                // badge, one answer to "what can I do here".
-                s.spawn((
-                    (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()),
-                    crate::compose::picker::PickerBody,
-                ));
-            });
-        });
-    });
-}
-
-/// **The TERRAIN section** (#99, NV-08 #385): one line, `<brush> <x> <z> <radius_m> <strength>`, e.g.
-/// `raise 12 8 6 2`; Enter sculpts the open map's ground through `terrain_stroke`.
-///
-/// **In the World workspace now, not in the Map's INSPECTOR.** Terrain is the ground under the level, and the
-/// world's panels are one job (`docs/ui/vision.md` §4); the field is the same node with the same observers, so
-/// only where it is spawned moved. Its function is here because [`TerrainField`] and [`TerrainReadout`] are
-/// this module's.
-pub(crate) fn spawn_terrain_section(p: &mut ChildSpawnerCommands) {
-    p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-    .with_children(|s| {
-        crate::chrome::section(s, "TERRAIN");
-        crate::chrome::text_field(
-            s,
-            crate::chrome::FieldWidth::Fill,
-            TerrainField,
-            crate::chrome::text::BODY,
-            ("brush x z radius strength".to_owned(), crate::chrome::ink().text),
-            TerrainReadout,
-        );
-    });
-}
-
-/// **The palette, in its own panel against the right edge.**
-///
-/// It used to be the last child of the panel above, which meant it was handed whatever vertical space
-/// the keys, the status block and the map-size rows had not already taken. At `UiScale(1.2)` on a
-/// 1280×802 logical screen that is 668 UI px of budget against ~447 px of everything else — so the
-/// list rendered *two* rows and the rest ran off the bottom of the screen. The `max_height` it carried
-/// was never reached and never did anything.
-///
-/// A panel pinned to BOTH insets cannot have that failure: `top` and `bottom` together give the node a
-/// height taken from the viewport rather than from its content, so the list has a bottom to stop at
-/// and the scroll area is bounded by construction. Nothing above it can push it off-screen, because
-/// there is no longer anything above it.
-///
-/// Right edge rather than a second column beside the keys: the left panel keeps its width, and the map
-/// stays visible in the band between them, which is the thing being authored.
-fn spawn_palette_panel(
-    mut commands: Commands,
-    frame: Res<crate::chrome::Frame>,
-    // **A list heading's ink, from the editor's skin** (UI-02, #210).
-    skin: Option<Res<bevy_gooey::GooeySkin>>,
-) {
-    let _timed = crate::profile::door_span("editor::spawn_palette_panel");
-    let heading = crate::chrome::ListHeadingInk::of(skin.as_deref());
-    crate::chrome::panel_root(
-        &mut commands,
-        &frame,
-        crate::chrome::Side::Right,
-        crate::style::metrics().layout.list_w,
-        // Pinned top AND bottom — the whole point of this panel.
-        true,
-        false,
-        // What a screen reader calls this panel (UI-30, #224): the heading it draws.
-        "PLACE",
-    )
-    // Tagged like the panel above so `tiles::apply_mode` hides it with the rest of the map tab — it
-    // iterates every `MapRoot`, so a second one needs no change there. Without this the palette would
-    // sit over the tiles tab offering pieces that tab cannot place.
-    .insert(crate::tiles::MapRoot)
-    .with_children(|p| {
-        crate::chrome::list_heading_in(p, "PLACE", heading);
-        // **What arms a row, before the list it is about** (#486). The panel marked the armed row with an accent rail and
-        // a tint and said nowhere what either meant; in a project whose library is empty every row is in the same state,
-        // so "is this row chosen or is it the only one" had no answer on screen.
-        crate::chrome::palette_rule(p, &crate::chrome::place_rule());
-        crate::filter::spawn(p, crate::filter::Pane::Palette, None);
-        crate::chrome::scroll_list(p, (PaletteList, crate::chrome::Control(crate::keys::ControlId::Palette)));
-    });
-}
 
 /// What the Map palette is built from, read as one param so the palette systems stay within Bevy's
 /// parameter ceiling. `palette_indices` and `palette_categories` take these four resources.
@@ -4813,24 +4261,6 @@ struct PaletteSource<'w> {
     fold: Res<'w, Folded>,
 }
 
-/// **Did the filter's *text* change, or only which box has the keyboard?** (#278)
-///
-/// `on_row_click` blurs the box after arming, and `blur` writes `Filters`. With a plain
-/// `resource_changed` that write rebuilt every row — so the click that armed a row also despawned it.
-/// Measured: the first tap after typing cost exactly **1** rebuild and armed nothing; the second cost
-/// **0** and armed the piece. Comparing the texts instead means a click that only moves the keyboard
-/// leaves the rows standing, which is what `arm_palette_rows` was built to do.
-fn the_filter_text_changed(filters: Res<crate::filter::Filters>, mut last: Local<Option<FilterTexts>>) -> bool {
-    if !filters.is_changed() {
-        return false;
-    }
-    let now = crate::filter::filter_texts(&filters);
-    if last.as_ref() == Some(&now) {
-        return false;
-    }
-    *last = Some(now);
-    true
-}
 
 
 /// **A map opens with the palette's first row armed** (#289).
@@ -4849,218 +4279,7 @@ fn arm_the_first_shown_piece(palette: PaletteSource, mut state: ResMut<EditorSta
     state.brush = palette_indices(&project, &open, &fold, &filters).first().copied();
 }
 
-/// **The palette, grouped.**
-///
-/// Forty-one rows is a list you scroll past; grouped by what a thing IS it becomes a handful of
-/// headings you can skip. The grouping is the `kind` axis of the project's own vocabulary rather than
-/// a second taxonomy invented for the panel — over-informing is the failure
-/// mode, and two competing category systems is the version of that which also makes people wrong.
-///
-/// Categories appear in VOCABULARY order and never in frequency or recency order. Samp 2011:
-/// a menu's cost is paid at first sight, so fix positions permanently — a palette that
-/// reshuffles as a map fills is one nobody builds a memory of.
-fn rebuild_palette(
-    mut commands: Commands,
-    palette: PaletteSource,
-    thumbs: Option<Res<crate::thumbs::Thumbnails>>,
-    // Read for one fact only — which row is armed — so the row spawns already selected rather than
-    // waiting a frame for [`arm_palette_rows`]. It is deliberately NOT in the run condition above:
-    // arming a brush must not respawn a hundred and eighty rows.
-    state: Res<EditorState>,
-    lists: Query<Entity, With<PaletteList>>,
-    order: Option<ResMut<crate::thumbs::ThumbOrder>>,
-) {
-    let PaletteSource {
-        project,
-        open,
-        filters,
-        fold,
-    } = palette;
-    // **The booth bakes what the palette shows, in the order it shows it**, so the rows an author is
-    // looking at fill in before the ones under a folded heading. Written here and only here: this
-    // runs when the palette is rebuilt, which is exactly when that order can have changed.
-    if let Some(mut order) = order {
-        order.0 = palette_indices(&project, &open, &fold, &filters)
-            .into_iter()
-            .filter_map(|ix| project.library.descriptors.get(ix).map(|d| d.id.clone()))
-            .collect();
-    }
-    for list in &lists {
-        commands.entity(list).despawn_related::<Children>();
-        commands.entity(list).with_children(|p| {
-            // **A library with no pieces says so, and where to get some** (#301): the one **Add meshes…** on the map's door, here in the right dock, so the map stays clear (`feedback-1794230462401`).
-            if project.library.descriptors.is_empty() {
-                p.spawn(bevy_gooey::label(crate::add_meshes::NO_PIECES));
-                p.spawn((bevy_gooey::button(crate::add_meshes::ACTION), crate::add_meshes::AddMeshesButton));
-            }
-            for (category, members) in palette_categories(&project, &open, &filters) {
-                let folded = fold.0.contains(&category);
-                p.spawn((
-                    // It keeps `HEADER_BG` because it is a signpost over rows rather than one of
-                    // them, and carries `RowRest` so the five states still come from
-                    // `chrome::style_list_rows`.
-                    // CHROME-OK: a group band, not a list row.
-                    UiButton,
-                    Hovered::default(),
-                    CategoryHeader(category.clone()),
-                    // The band's rest fill, carried so `chrome::style_list_rows` gives it the same
-                    // five states every row and chip has. It sensed `Hovered` and nothing repainted
-                    // it.
-                    crate::chrome::RowRest(crate::chrome::ink().header_bg),
-                    // Its gap, its margin above and its chip-like inset are the sheet's `.editor-category-header`.
-                    bevy_gooey::row(0.0),
-                    bevy_gooey::StyleClass::of("editor-category-header"),
-                    bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Percent(100.0)), ..default() },
-                    BackgroundColor(crate::chrome::ink().header_bg),
-                ))
-                .with_children(|row| {
-                    // **A chevron, not the letters `v` and `>`** (#493, `docs/design/icon-vocabulary.md`): a mark in
-                    // a text run is a character from the shipped face, and the two the face maps are U+25BC `\u{25bc}`
-                    // and U+25BA `\u{25ba}` — its `cmap` was read to choose them, and the half-quadrants `\u{25be}`/
-                    // `\u{25b8}` an editor usually uses are absent. The mark is `Pickable::IGNORE` so the press falls to
-                    // this header, the `Button` that folds: the visible affordance is the hit target, which is the half
-                    // of #493 that gooey's code editor lacks (G-82).
-                    row.spawn((
-                        crate::chrome::text_keeps_its_width(),
-                        // The mark's lane is the sheet's `.editor-fold-mark`.
-                        bevy_gooey::StyleClass::of("editor-fold-mark"),
-                        crate::marks::fold_mark(folded),
-                        TextColor(crate::chrome::ink().label),
-                        crate::chrome::typed(crate::chrome::text::LABEL),
-                    ));
-                    // **A long word in a heading breaks at a letter** (#494), the way `chrome::fill_text` and the rows below do:
-                    // `text_narrows` narrows the box, but with Bevy's word-boundary break a word wider than the column kept its
-                    // whole width and was drawn out past the panel's border (measured: `KIND_TOKEN_WITH_A_VERY_LONG_SPELLING_0`
-                    // was 292 px past the content edge of the PLACE panel at the capture's window).
-                    crate::chrome::fill_text(row, category.to_uppercase(), crate::chrome::ink().label, crate::chrome::text::LABEL);
-                    // The count in a non-wrapping column of its own, through the one builder — F6
-                    // was this same defect on the Kit door's pack headings.
-                    crate::chrome::count_cell(row, format!("{}", members.len()));
-                });
 
-                if folded {
-                    continue;
-                }
-                for ix in members {
-                    let Some(d) = project.library.descriptors.get(ix) else {
-                        continue;
-                    };
-                    // **`chrome::list_row`, where this was a hand-rolled `UiButton` at
-                    // `axes(8, 4)`.**
-                    //
-                    // It carried no `RowRest`, so the shared repainter could not see it and a
-                    // private `style_rows` restated the whole rest/hover/selected priority one file
-                    // away from the four other lists that take it from `chrome` — the 2026-09-03
-                    // audit's F11. `style_rows` is deleted; the fill, the hover, the press and the
-                    // accent selection rail all come from the builder now, and what is left of it
-                    // is [`arm_palette_rows`], which says only *which* row is armed.
-                    //
-                    // **The cells stand at the row's top (`FlexStart`), not its middle** (#486): `Center`
-                    // centres a *box*, so a one-line triangle count beside a name that wrapped to three
-                    // lines landed on the **middle** line — measured, 14.0 px below the name's first.
-                    // `FlexStart` puts the cells' first lines on one line, which is what a reader scans.
-                    // The row says it with gooey's `RowLayout`, which a `ListRow` takes (bevy_gooey#127).
-                    let mut palette_row =
-                        crate::chrome::list_row(p, state.brush == Some(ix), PaletteRow(ix));
-                    palette_row.insert(bevy_gooey::RowLayout { align: Some(AlignItems::FlexStart), ..default() });
-                    // **The id and the count's unit, where a person can find them** (#289): the row
-                    // reads as words, and two kits may each have a `wall` that both read "Wall".
-                    let tris = project.triangles.get(ix).copied().unwrap_or(0);
-                    palette_row.insert(bevy_gooey::Tooltip::new(palette_tooltip(&d.id, tris)));
-                    // **A library piece can be carried to the map** (UI-52, #238): the row is a drag source whose
-                    // payload is the descriptor's id, and a drop on the world places it ([`drop_a_piece_on_the_map`]).
-                    // A press that does not move six pixels is still the click that arms the brush.
-                    palette_row.insert(bevy_gooey::DragPayload(PieceDrag(d.id.clone())));
-                    palette_row.with_children(|row| {
-                            let mut slot = row.spawn((
-                                // A row that never shrinks.
-                                bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }),
-                                bevy_gooey::Sizing {
-                                    width: Some(bevy_gooey::Extent::Px(crate::style::metrics().layout.thumb_slot)),
-                                    height: Some(bevy_gooey::Extent::Px(crate::style::metrics().layout.thumb_slot)),
-                                    ..default()
-                                },
-                                crate::chrome::spacing(crate::chrome::margin_right(crate::chrome::STEP_ROW)),
-                                BackgroundColor(crate::chrome::ink().slot_bg),
-                            ));
-                            // **By id, not by index.** The library grows on Accept and shrinks on
-                            // remove, and an index into a portrait list that was sized at startup
-                            // showed a blank tile in the first case and the neighbour's picture in
-                            // the second.
-                            if let Some(image) = thumbs
-                                .as_ref()
-                                .zip(project.library.descriptors.get(ix))
-                                .and_then(|(t, d)| t.image(&d.id))
-                            {
-                                slot.insert(ImageNode::new(image));
-                            }
-                            // **The armed mark, in a column of its own** (#486). The accent rail and the tint said
-                            // "this is the row" in colour alone — an encoding a person who cannot separate the two
-                            // hues does not read, and one a photograph of the screen shows only as a slightly lighter
-                            // box. A mark says it in a shape, a blank column says "not this one" in the same alphabet,
-                            // and [`paint_the_armed_mark`] keeps the two true without respawning a hundred and eighty
-                            // rows per press.
-                            //
-                            // **It is a box, not a text, and that is the whole reason the box exists**: a palette
-                            // row's own direct children carry the name and the count and nothing else —
-                            // `palette_rows_never_overlap` (#289) reads them as that pair — so a third text beside them
-                            // has to stand one level down. The box holds the column's width whether or not it draws a
-                            // mark, so the name starts at one x on every row.
-                            let mut column = row.spawn((
-                                // **A glyph column, sized in body text sizes** (`chrome::text_cell`'s
-                                // shape), so the lane grows with the person's reading size instead of
-                                // clipping the mark at 200% — a fixed px lane would cut it back over
-                                // the name it stands beside.
-                                bevy_gooey::cell(crate::chrome::MARK_LANE_PX / crate::chrome::text::BODY.px()),
-                                // **The marker is on the column, not on the words.** An unarmed row draws
-                                // nothing, and a `Text` holding nothing has no width — so a mark measured on the
-                                // text would be zero wide on every row but the armed one, which is exactly the
-                                // misalignment the column exists to prevent.
-                                PaletteArmedMark,
-                            ));
-                            column.with_child((
-                                Text::new(crate::marks::armed_mark(state.brush == Some(ix))),
-                                // **The mark reads on the row it marks, in the ink the cost beside it already takes**
-                                // ([`cost_ink`]): the mark stands *only* on the selected fill, and `Ink::accent` on
-                                // `Ink::row_selected` is 4.34:1 in Parchment — measured, and under AA. `Ink::text` is
-                                // the ink a quiet tone takes on that fill for the same reason.
-                                TextColor(crate::chrome::ink().text),
-                                PaletteArmedWords,
-                                // **The mark is the name's type size** (#486): with the row on `FlexStart` the cells
-                                // start at the same line, and what is left is the half-leading of a smaller type.
-                                crate::chrome::typed(crate::chrome::text::BODY),
-                                TextLayout::new(Justify::Left, LineBreak::NoWrap),
-                            ));
-                            row.spawn((
-                                // **The name takes the row's width and never breaks inside a word** (#693, the
-                                // owner's *"count gives way"*): `Fridge` broke as `Fridg` / `e` at 1100 px. A name
-                                // wraps only between its words, so a long one still grows its own row (#486), and
-                                // a single word wider than the column is cut with `…` ([`fit_the_place_names`]).
-                                crate::chrome::a_name_that_never_breaks_inside_a_word(),
-                                Text::new(blueprint_model::naming::display_name(&d.id)),
-                                PlaceNameFit::new(blueprint_model::naming::display_name(&d.id)),
-                                TextColor(crate::chrome::ink().text),
-                                PaletteName,
-                                crate::chrome::typed(crate::chrome::text::BODY),
-                            ));
-                            // **The triangle cost keeps its own ink** (`cost_tint`: the accent past a busy piece, the danger past the
-                            // importer's limit), which gooey's `count_text` would not: the skin writes that text's colour.
-                            // **And it is the cell that gives way** (#693): the count yields before the name it stands beside,
-                            // because the cost is in the row's tooltip and the name is not.
-                            row.spawn((
-                                crate::chrome::a_count_that_gives_way(),
-                                crate::chrome::spacing(crate::chrome::margin_left(crate::chrome::STEP_ROW)),
-                                Text::new(brief_count(tris)),
-                                TextColor(cost_ink(tris, state.brush == Some(ix))),
-                                PaletteCost(tris),
-                                crate::chrome::typed(crate::chrome::text::LABEL),
-                            ));
-                    });
-                }
-            }
-        });
-    }
-}
 
 /// The library grouped by its primary `kind`, in vocabulary order.
 ///
@@ -5473,10 +4692,7 @@ pub fn select_piece_as(import: &mut crate::tiles::ImportState, project: &Project
     match crate::ops::dispatch(&mut ctx, "piece_select", &params) {
         Ok(crate::ops::Applied::Done { outcome, .. }) => {
             apply_selected(import, outcome.after.as_ref());
-            import.status.note(format!(
-                "`{id}` selected — {} removes it",
-                keys::chord(Action::RemoveTile)
-            ));
+            import.status.note_in_words(words::PIECE_SELECTED, &[("id", id), ("remove", &keys::chord(Action::RemoveTile))]);
         }
         Ok(crate::ops::Applied::Refused(e)) | Err(e) => import.status.problem(e.0),
     }
@@ -5858,6 +5074,7 @@ fn on_size_field_click(
     fields: Query<&SizeField>,
     edit: Option<ResMut<SizeEdit>>,
     state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in
     // the application, and in Bevy 0.20 a missing resource panics at param validation rather
@@ -5877,10 +5094,7 @@ fn on_size_field_click(
     // same trap and the same answer: a field with no selection model starts blank, and the value it
     // is replacing is still on screen until Enter.
     edit.active = Some((field.0, String::new()));
-    state.status.note(format!(
-        "{} size: type a whole number of metres, Enter to keep it, Esc to leave it alone",
-        field.0.label()
-    ));
+    state.status.note(words.format(words::SIZE_TYPE_PROMPT, &[("axis", field.0.label())]));
 }
 
 /// Digits, and nothing else.
@@ -5895,6 +5109,7 @@ fn size_edit_keys(
     mut open: ResMut<OpenMap>,
     project: Option<ResMut<Project>>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
 ) {
     if edit.active.is_none() {
         return;
@@ -5909,9 +5124,7 @@ fn size_edit_keys(
                     return;
                 };
                 if raw.is_empty() {
-                    state
-                        .status
-                        .note("nothing typed; the size is unchanged".to_owned());
+                    state.status.note(words.text(words::SIZE_NOTHING_TYPED));
                     return;
                 }
                 // **Metres, not whole metres.** The old +/- nudges stepped Y by 0.5 m; the field that
@@ -5989,7 +5202,7 @@ fn size_edit_keys(
             }
             Key::Escape => {
                 edit.active = None;
-                state.status.note("size unchanged".to_owned());
+                state.status.note(words.text(words::SIZE_UNCHANGED));
             }
             Key::Backspace => {
                 if let Some((_, raw)) = edit.active.as_mut() {
@@ -6018,6 +5231,7 @@ fn on_family_field_click(
     fields: Query<&FamilyField>,
     edit: Option<ResMut<FamilyEdit>>,
     state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     // `Option`, because this is a GLOBAL observer: see [`on_size_field_click`].
     let (Some(mut edit), Some(mut state)) = (edit, state) else {
@@ -6027,9 +5241,7 @@ fn on_family_field_click(
         return;
     }
     edit.active = Some(String::new());
-    state.status.note(
-        "family setting: `<crate> <field> <value>`, Enter to write it, Esc to leave it alone".to_owned(),
-    );
+    state.status.note(words.text(words::FAMILY_SETTING_PROMPT));
 }
 
 #[cfg(feature = "bevy_elements")]
@@ -6145,6 +5357,7 @@ fn family_edit_keys(
     mut open: Option<ResMut<OpenMap>>,
     mut state: ResMut<EditorState>,
     mut balloon: ResMut<crate::balloon::BalloonPreview>,
+    words: Res<Words>,
 ) {
     if edit.active.is_none() {
         return;
@@ -6157,7 +5370,7 @@ fn family_edit_keys(
             Key::Enter => {
                 let raw = edit.active.take().unwrap_or_default();
                 if raw.trim_start().starts_with("dialogue ") {
-                    preview_dialogue(project.as_deref(), open.as_deref().map(|o| &o.map), &mut state, &mut balloon, &raw);
+                    preview_dialogue(project.as_deref(), open.as_deref().map(|o| &o.map), &mut state, &mut balloon, &raw, &words);
                 } else if raw.trim_start().starts_with('@') {
                     set_piece_family(project.as_deref(), open.as_deref_mut(), &mut state, &raw);
                 } else {
@@ -6167,7 +5380,7 @@ fn family_edit_keys(
             }
             Key::Escape => {
                 edit.active = None;
-                state.status.note("family setting unchanged".to_owned());
+                state.status.note(words.text(words::FAMILY_UNCHANGED));
                 return;
             }
             Key::Backspace => {
@@ -6223,13 +5436,14 @@ fn preview_dialogue(
     state: &mut EditorState,
     balloon: &mut crate::balloon::BalloonPreview,
     raw: &str,
+    words: &Words,
 ) {
-    let mut words = raw.split_whitespace().skip(1);
-    let Some(name) = words.next() else {
+    let mut tokens = raw.split_whitespace().skip(1);
+    let Some(name) = tokens.next() else {
         state.status.problem("`dialogue` needs a conversation name: `dialogue <conversation> [option numbers]`".to_owned());
         return;
     };
-    let Ok(choices) = words.map(str::parse::<usize>).collect::<Result<Vec<_>, _>>() else {
+    let Ok(choices) = tokens.map(str::parse::<usize>).collect::<Result<Vec<_>, _>>() else {
         state.status.problem(format!("`{}` has an option that is not a number, so nothing was walked", raw.trim()));
         return;
     };
@@ -6247,7 +5461,7 @@ fn preview_dialogue(
             let said = outcome.after.as_ref().and_then(|a| a["lines"].as_array()).map(|l| {
                 l.iter().map(|x| format!("{}: {}", x["speaker"].as_str().unwrap_or(""), x["text"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(" / ")
             });
-            state.status.note(format!("{} — {}", outcome.summary, said.unwrap_or_default()));
+            state.status.note(words.format(words::PREVIEW_SAID, &[("summary", &outcome.summary), ("said", &said.unwrap_or_default())]));
         }
         Ok(crate::ops::Applied::Refused(e)) | Err(e) => state.status.problem(e.0),
     }
@@ -6260,6 +5474,7 @@ fn preview_dialogue(
     state: &mut EditorState,
     _balloon: &mut crate::balloon::BalloonPreview,
     _raw: &str,
+    _words: &Words,
 ) {
     state.status.problem("this editor was built without bevy_speech_bubbles, so there is no dialogue to preview".to_owned());
 }
@@ -6302,13 +5517,14 @@ fn set_piece_family(project: Option<&Project>, open: Option<&mut OpenMap>, state
 
 fn refresh_family(
     edit: Res<FamilyEdit>,
+    words: Res<crate::words::Words>,
     mut readouts: Query<(&mut Text, &mut TextColor), With<FamilyReadout>>,
     mut fields: Query<(&Hovered, &mut BackgroundColor), With<FamilyField>>,
 ) {
     for (mut text, mut colour) in &mut readouts {
         let (want, want_colour) = crate::chrome::field_text(
             edit.active.as_deref(),
-            ("crate field value".to_owned(), crate::chrome::ink().text),
+            (words.text(map_view::FAMILY_IDLE).to_owned(), crate::chrome::ink().text),
         );
         if text.0 != want {
             text.0 = want;
@@ -6336,6 +5552,7 @@ fn on_terrain_field_click(
     fields: Query<&TerrainField>,
     edit: Option<ResMut<TerrainEdit>>,
     state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     // `Option`, because this is a GLOBAL observer: see [`on_size_field_click`].
     let (Some(mut edit), Some(mut state)) = (edit, state) else {
@@ -6345,9 +5562,7 @@ fn on_terrain_field_click(
         return;
     }
     edit.active = Some(String::new());
-    state.status.note(
-        "terrain stroke: `<raise|lower|smooth|flatten:H|noise:SEED:SCALE> <x> <z> <radius_m> <strength>`, Enter to sculpt, Esc to leave it".to_owned(),
-    );
+    state.status.note(words.text(words::TERRAIN_STROKE_PROMPT));
 }
 
 fn terrain_edit_keys(
@@ -6357,6 +5572,7 @@ fn terrain_edit_keys(
     mut open: Option<ResMut<OpenMap>>,
     mut state: ResMut<EditorState>,
     due: Option<ResMut<crate::watch::Due>>,
+    words: Res<Words>,
 ) {
     if edit.active.is_none() {
         return;
@@ -6400,7 +5616,7 @@ fn terrain_edit_keys(
                 } else if raw.trim_start().starts_with("trigger ") {
                     set_trigger(project.as_deref(), open.as_deref(), &mut state, &raw);
                 } else if raw.trim_start().starts_with("ref ") {
-                    set_board(project.as_deref(), open.as_deref(), &mut state, &raw);
+                    set_board(project.as_deref(), open.as_deref(), &mut state, &raw, &words);
                 } else if raw.trim_start().starts_with("area ") {
                     set_area(project.as_deref(), open.as_deref(), &mut state, &raw);
                 } else if raw.trim_start().starts_with("person ") {
@@ -6412,7 +5628,7 @@ fn terrain_edit_keys(
             }
             Key::Escape => {
                 edit.active = None;
-                state.status.note("terrain unchanged".to_owned());
+                state.status.note(words.text(words::TERRAIN_UNCHANGED));
                 return;
             }
             Key::Backspace => {
@@ -6471,25 +5687,25 @@ fn sculpt_terrain(project: Option<&Project>, open: Option<&OpenMap>, state: &mut
 /// **Add a picture to the level's board, say again what to take from one, or remove one**, through the registry as `board_set`,
 /// from the terrain line `ref <path> <caption>` or `ref <path> remove` (SG-03, #402). A path the board already has is
 /// re-captioned; any other is added, and the caption is required.
-fn set_board(project: Option<&Project>, open: Option<&OpenMap>, state: &mut EditorState, raw: &str) {
-    let words: Vec<&str> = raw.split_whitespace().collect();
-    let (Some(project), Some(open), Some(path)) = (project, open, words.get(1)) else {
+fn set_board(project: Option<&Project>, open: Option<&OpenMap>, state: &mut EditorState, raw: &str, words: &Words) {
+    let parts: Vec<&str> = raw.split_whitespace().collect();
+    let (Some(project), Some(open), Some(path)) = (project, open, parts.get(1)) else {
         state.status.problem(format!("`{}` is not `ref <path> <caption>` or `ref <path> remove`, so nothing was changed", raw.trim()));
         return;
     };
-    let params = if words.get(2) == Some(&"remove") && words.len() == 3 {
+    let params = if parts.get(2) == Some(&"remove") && parts.len() == 3 {
         serde_json::json!({"action": "remove", "path": path})
     } else {
         let level = blueprint_model::board::level_place(&project.root, &open.map.name);
         let on_board = blueprint_model::board::Board::of_place(&project.root, &level).is_ok_and(|b| b.get(path).is_some());
         let action = if on_board { "caption" } else { "add" };
-        serde_json::json!({"action": action, "path": path, "caption": words[2..].join(" ")})
+        serde_json::json!({"action": action, "path": path, "caption": parts[2..].join(" ")})
     };
-    dispatch_board(Some(project), open, state, &params, None);
+    dispatch_board(Some(project), open, state, &params, None, words);
 }
 
 /// One `board_set` as a person made it: a log line and an undo step, and what it said in the status line.
-fn dispatch_board(project: Option<&Project>, open: &OpenMap, state: &mut EditorState, params: &serde_json::Value, then: Option<&str>) {
+fn dispatch_board(project: Option<&Project>, open: &OpenMap, state: &mut EditorState, params: &serde_json::Value, then: Option<&str>, words: &Words) {
     let mut ctx = crate::ops::Ctx {
         project: project.cloned(),
         open: Some(open.clone()),
@@ -6500,7 +5716,7 @@ fn dispatch_board(project: Option<&Project>, open: &OpenMap, state: &mut EditorS
     match crate::ops::dispatch(&mut ctx, "board_set", params) {
         Ok(crate::ops::Applied::Done { outcome, operation_id, .. }) => {
             match then {
-                Some(then) => state.status.note(format!("{}: {then}", outcome.summary)),
+                Some(then) => state.status.note(words.format(words::SUMMARY_THEN, &[("summary", &outcome.summary), ("then", then)])),
                 None => state.status.note(outcome.summary.clone()),
             }
             state.record(Undo::Logged { line: operation_id, phrase: outcome.summary, agent: false });
@@ -6523,6 +5739,7 @@ fn drop_to_board(
     open: Option<Res<OpenMap>>,
     mut state: ResMut<EditorState>,
     workspace: Option<Res<crate::workspace::Workspace>>,
+    words: Res<Words>,
 ) {
     // **The Design workspace's drop goes on the selected place's board** (SG-05, #404), which is `design_view`'s; this one is the open map's level.
     if workspace.is_some_and(|w| *w == crate::workspace::Workspace::Design) {
@@ -6545,7 +5762,7 @@ fn drop_to_board(
             continue;
         };
         let params = serde_json::json!({"action": "add", "path": path, "caption": blueprint_model::board::PENDING_CAPTION});
-        dispatch_board(Some(project), open, &mut state, &params, Some("say what to take from it with `ref <path> <caption>`"));
+        dispatch_board(Some(project), open, &mut state, &params, Some("say what to take from it with `ref <path> <caption>`"), &words);
     }
 }
 
@@ -7172,6 +6389,7 @@ fn on_crowd_field_click(
     fields: Query<&CrowdField>,
     edit: Option<ResMut<CrowdEdit>>,
     state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     // `Option`, because this is a GLOBAL observer: see [`on_size_field_click`].
     let (Some(mut edit), Some(mut state)) = (edit, state) else {
@@ -7181,7 +6399,7 @@ fn on_crowd_field_click(
         return;
     }
     edit.active = Some(String::new());
-    state.status.note("crowd: `<from_x> <from_z> <to_x> <to_z> <walkers>`, Enter to run, Esc to leave it".to_owned());
+    state.status.note(words.text(words::CROWD_PROMPT));
 }
 
 fn crowd_edit_keys(
@@ -7190,6 +6408,7 @@ fn crowd_edit_keys(
     project: Option<Res<Project>>,
     open: Option<Res<OpenMap>>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
 ) {
     if edit.active.is_none() {
         return;
@@ -7208,7 +6427,7 @@ fn crowd_edit_keys(
             }
             Key::Escape => {
                 edit.active = None;
-                state.status.note("crowd preview left".to_owned());
+                state.status.note(words.text(words::CROWD_LEFT));
                 return;
             }
             Key::Backspace => {
@@ -7292,12 +6511,13 @@ fn draw_crowd_heat(edit: Res<CrowdEdit>, open: Res<OpenMap>, project: Res<Projec
 
 fn refresh_crowd(
     edit: Res<CrowdEdit>,
+    words: Res<crate::words::Words>,
     mut readouts: Query<(&mut Text, &mut TextColor), With<CrowdReadout>>,
     mut fields: Query<(&Hovered, &mut BackgroundColor), With<CrowdField>>,
 ) {
     for (mut text, mut colour) in &mut readouts {
         let (want, want_colour) =
-            crate::chrome::field_text(edit.active.as_deref(), ("from_x from_z to_x to_z walkers".to_owned(), crate::chrome::ink().text));
+            crate::chrome::field_text(edit.active.as_deref(), (words.text(map_view::CROWD_IDLE).to_owned(), crate::chrome::ink().text));
         if text.0 != want {
             text.0 = want;
         }
@@ -7321,12 +6541,13 @@ fn refresh_crowd(
 
 fn refresh_terrain(
     edit: Res<TerrainEdit>,
+    words: Res<crate::words::Words>,
     mut readouts: Query<(&mut Text, &mut TextColor), With<TerrainReadout>>,
     mut fields: Query<(&Hovered, &mut BackgroundColor), With<TerrainField>>,
 ) {
     for (mut text, mut colour) in &mut readouts {
         let (want, want_colour) =
-            crate::chrome::field_text(edit.active.as_deref(), ("brush x z radius strength".to_owned(), crate::chrome::ink().text));
+            crate::chrome::field_text(edit.active.as_deref(), (words.text(map_view::TERRAIN_IDLE).to_owned(), crate::chrome::ink().text));
         if text.0 != want {
             text.0 = want;
         }
@@ -7353,6 +6574,7 @@ fn on_data_field_click(
     fields: Query<&DataField>,
     edit: Option<ResMut<DataEdit>>,
     state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     // `Option`, because this is a GLOBAL observer: see [`on_size_field_click`].
     let (Some(mut edit), Some(mut state)) = (edit, state) else {
@@ -7362,9 +6584,7 @@ fn on_data_field_click(
         return;
     }
     edit.active = Some(String::new());
-    state.status.note(
-        "data setting: `<file> <path> <value>`, Enter to write it, Esc to leave it alone".to_owned(),
-    );
+    state.status.note(words.text(words::DATA_PROMPT));
 }
 
 /// A row of [`ScriptsList`]: one trigger of the open map, carrying the terrain line that rewrites it.
@@ -7374,7 +6594,7 @@ struct ScriptRow {
 }
 
 /// **The Scripts panel's list** (#105): one row per trigger in `scripts/<map>.yaml`.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 struct ScriptsList;
 
 /// A row opens the terrain line with that trigger already typed, so a person edits it and presses Enter
@@ -7384,6 +6604,7 @@ fn on_script_row_click(
     rows: Query<&ScriptRow>,
     edit: Option<ResMut<TerrainEdit>>,
     state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     let (Some(mut edit), Some(mut state)) = (edit, state) else {
         return;
@@ -7392,182 +6613,18 @@ fn on_script_row_click(
         return;
     };
     edit.active = Some(row.line.clone());
-    state.status.note("Enter writes the trigger (`trigger <id> remove` deletes it), Esc leaves it alone".to_owned());
+    state.status.note(words.text(words::TRIGGER_PROMPT));
 }
 
-/// Keep [`ScriptsList`] equal to the open map's saved triggers: read twice a second, rows respawned only when they change.
-fn refresh_scripts_list(
-    mut commands: Commands,
-    time: Res<Time>,
-    project: Option<Res<Project>>,
-    open: Option<Res<OpenMap>>,
-    lists: Query<Entity, With<ScriptsList>>,
-    mut shown: Local<Option<Vec<crate::ops_scripts::Trigger>>>,
-    mut since: Local<f32>,
-) {
-    *since += time.delta_secs();
-    if shown.is_some() && *since < 0.5 {
-        return;
-    }
-    *since = 0.0;
-    let rows = match (project, open) {
-        (Some(p), Some(o)) => crate::ops_scripts::scripts_of(&p, &o.map.name).triggers,
-        _ => Vec::new(),
-    };
-    if shown.as_ref() == Some(&rows) {
-        return;
-    }
-    for list in &lists {
-        commands.entity(list).despawn_related::<Children>();
-        commands.entity(list).with_children(|p| {
-            if rows.is_empty() {
-                p.spawn((
-                    Text::new("no triggers on this map"),
-                    TextColor(crate::chrome::ink().dim),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                ));
-            }
-            for t in &rows {
-                crate::chrome::list_row(p, false, ScriptRow { line: crate::ops_scripts::trigger_line(t) })
-                    .with_children(|row| {
-                        let who = if !t.bind.people.is_empty() {
-                            format!(" · {}", t.bind.people.join(", "))
-                        } else if let Some(f) = &t.bind.faction {
-                            format!(" · {f}")
-                        } else if t.bind.area.is_some() {
-                            " · area".to_owned()
-                        } else {
-                            String::new()
-                        };
-                        row.spawn((
-                            Text::new(format!("{} · {}{}", t.id, t.on, who)),
-                            TextColor(crate::chrome::ink().text),
-                            crate::chrome::typed(crate::chrome::text::BODY),
-                        ));
-                    });
-            }
-        });
-    }
-    *shown = Some(rows);
-}
-
-/// **Keep the DATA panel equal to the registered files' leaves** (UI-56): a gooey table of file, path and value, or the line that
-/// says no file is registered. The files are read twice a second, not every frame; a changed list is handed to the table that is
-/// there (it keeps its scroll and its sort), and the table is spawned only while there are rows.
-#[allow(clippy::too_many_arguments)]
-fn refresh_data_list(
-    mut commands: Commands,
-    time: Res<Time>,
-    project: Option<Res<Project>>,
-    skin: Option<Res<bevy_gooey::GooeySkin>>,
-    lists: Query<(Entity, Has<Children>), With<DataList>>,
-    mut tables: Query<&mut bevy_gooey::Table, With<DataTable>>,
-    // **The refusal is part of what was last drawn**, not only the rows (#631): a registry that was
-    // refused and is then fixed draws the same *empty* list, so comparing rows alone would leave the
-    // refusal's sentence on screen after the fault was gone — the panel would keep telling a person
-    // about a file they had just repaired.
-    mut shown: Local<Option<(Vec<crate::ops_data::LeafRow>, Option<String>)>>,
-    mut since: Local<f32>,
-) {
-    *since += time.delta_secs();
-    if shown.is_some() && *since < 0.5 {
-        return;
-    }
-    *since = 0.0;
-    let (rows, refusal) = project
-        .map(|p| crate::ops_data::listing(&p.blueprint_dir))
-        .unwrap_or_default();
-    // A list with no children is one a door change just respawned: it is filled again even when the files did not change.
-    let drawing = (rows, refusal);
-    if shown.as_ref() == Some(&drawing) && lists.iter().all(|(_, filled)| filled) {
-        return;
-    }
-    let ink = crate::compose::PanelInk::of(skin.as_deref());
-    for (list, _) in &lists {
-        if drawing.0.is_empty() {
-            commands.entity(list).despawn_related::<Children>();
-            commands.entity(list).with_children(|p| {
-                // **A registry the loader refused says so** (#631). The empty state alone could not
-                // tell "no data.yaml" from "a data.yaml this build will not read", and a review
-                // measured a valid registry drawing the same words as an absent one.
-                let words = drawing.1.clone().unwrap_or_else(|| "no data files registered (data.yaml)".to_owned());
-                p.spawn((
-                    Text::new(words),
-                    TextColor(if drawing.1.is_some() { ink.danger } else { ink.quiet }),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                ));
-            });
-        } else if let Ok(mut table) = tables.single_mut() {
-            table.set_source(DataRows(drawing.0.clone()));
-        } else {
-            commands.entity(list).despawn_related::<Children>();
-            commands.entity(list).with_children(|p| {
-                p.spawn((
-                    bevy_gooey::table(
-                        [
-                            // **Every column wraps at its edge** (`bevy_gooey::Column::wrap`, #536): a long path or value
-                            // breaks onto a second line inside its column instead of being drawn past the pane.
-                            bevy_gooey::Column::new("File").width(DATA_COLUMN_FILE_W).wrap(),
-                            bevy_gooey::Column::new("Path").width(DATA_COLUMN_PATH_W).wrap(),
-                            bevy_gooey::Column::new("Value").width(DATA_COLUMN_VALUE_W).wrap(),
-                        ],
-                        DataRows(drawing.0.clone()),
-                    ),
-                    DataTable,
-                    bevy_gooey::TableRows(DATA_TABLE_ROWS),
-                    bevy_gooey::observe(open_the_cell),
-                ));
-            });
-        }
-    }
-    *shown = Some(drawing);
-}
 
 /// **A row opened (Enter, or a double click) puts a text field over its value** (UI-56): the field holds the leaf's value as the file
-/// has it, and its final change writes it through `data_set` ([`write_the_cell`]).
-fn open_the_cell(
-    activated: On<bevy_gooey::RowActivated>,
-    tables: Query<&bevy_gooey::Table, With<DataTable>>,
-    editors: Query<Entity, With<DataCellEditor>>,
-    mut commands: Commands,
-) {
+/// has it, and its final change writes it through `data_set` (`map_view::cell_changed`).
+fn open_the_cell(activated: On<bevy_gooey::RowActivated>, tables: Query<&bevy_gooey::Table, With<DataTable>>, mut editing: ResMut<map_view::CellBeingEdited>) {
     use bevy_gooey::RowSource;
     let Ok(table) = tables.get(activated.entity) else { return };
     let Some(rows) = table.source::<DataRows>() else { return };
     let Some(leaf) = (0..rows.len()).find(|row| rows.key(*row) == activated.key).map(|row| rows.0[row].clone()) else { return };
-    for editor in &editors {
-        commands.entity(editor).despawn_related::<Children>();
-        commands.entity(editor).with_children(|slot| {
-            slot.spawn((
-                bevy_gooey::text_input(format!("{} {}", leaf.file, leaf.path), leaf.value.clone()),
-                DataCellEdit { file: leaf.file.clone(), path: leaf.path.clone(), was: leaf.value.clone() },
-                bevy::input_focus::AutoFocus,
-                bevy_gooey::observe(write_the_cell),
-            ));
-        });
-    }
-}
-
-/// **The cell's field ends its edit**: the final change (Enter, or the field losing the keys) writes the value through `data_set`,
-/// the same operation, parse and refusals the DATA field's Enter uses ([`write_data_leaf`]). Text left as it was writes nothing. The
-/// field goes either way.
-fn write_the_cell(
-    change: On<bevy_gooey::ValueChange<String>>,
-    edits: Query<&DataCellEdit>,
-    project: Option<Res<Project>>,
-    state: Option<ResMut<EditorState>>,
-    mut commands: Commands,
-) {
-    if !change.is_final {
-        return;
-    }
-    let Ok(edit) = edits.get(change.source) else { return };
-    commands.entity(change.source).despawn();
-    let Some(mut state) = state else { return };
-    if change.value.trim() == edit.was {
-        return;
-    }
-    write_data_leaf(project.as_deref(), &mut state, &edit.file, &edit.path, change.value.trim());
+    editing.0 = Some(map_view::CellValue { file: leaf.file, path: leaf.path, was: leaf.value.clone(), text: leaf.value });
 }
 
 /// **The Notes panel's actions** (#90): a row flies the camera to its note, the filter button
@@ -7581,8 +6638,7 @@ fn on_notes_click(
     leases: Query<&NoteLeaseButton>,
     op_buttons: Query<&NoteOpButton>,
     edit_buttons: Query<&NoteEditButton>,
-    editors: Query<Entity, With<NotesEditor>>,
-    mut commands: Commands,
+    editing: Option<ResMut<map_view::NoteBeingEdited>>,
     filter: Option<ResMut<NotesFilter>>,
     project: Option<ResMut<Project>>,
     open: Option<ResMut<OpenMap>>,
@@ -7592,9 +6648,9 @@ fn on_notes_click(
     // **The note's card, which a row's press opens at the anchor** (#708): the Inspector's list is the
     // index of the map's notes, so a press on a row goes where the note is and shows it there.
     // The cards, and the room the Floating docks leave (UX-43, #765): one parameter, because an observer holds sixteen.
-    cards_and_cover: (Option<ResMut<crate::note_card::NoteCards>>, Option<Res<crate::dock_float::RoomCover>>),
+    cards_and_cover: (Option<ResMut<crate::note_card::NoteCards>>, Option<Res<crate::dock_float::RoomCover>>, Res<crate::words::Words>),
 ) {
-    let (cards, cover) = cards_and_cover;
+    let (cards, cover, words) = cards_and_cover;
     let cover = cover.as_deref().copied().unwrap_or_default();
     let (Some(mut filter), Some(mut open), Some(mut state)) = (filter, open, state) else {
         return;
@@ -7615,18 +6671,10 @@ fn on_notes_click(
             state.status.problem(format!("note {} is no longer on the map", button.id));
             return;
         };
-        for editor in &editors {
-            commands.entity(editor).despawn_related::<Children>();
-            commands.entity(editor).with_children(|slot| {
-                slot.spawn((
-                    bevy_gooey::text_area(format!("Note {}", note.id), note.text.clone(), NOTE_BODY_ROWS),
-                    NoteBodyEdit { id: note.id.clone(), was: note.text.clone() },
-                    bevy::input_focus::AutoFocus,
-                    bevy_gooey::observe(save_the_note_body),
-                ));
-            });
+        if let Some(mut editing) = editing {
+            editing.0 = Some(map_view::NoteBody { id: note.id.clone(), was: note.text.clone(), text: note.text.clone() });
         }
-        state.status.note(format!("editing note {}: Enter adds a line, Ctrl+Enter saves", note.id));
+        state.status.note(words.format(map_view::NOTE_EDITING, &[("id", &note.id)]));
     } else if let Ok(button) = op_buttons.get(e) {
         let (Some(project), Some(mut rig)) = (project, rig) else {
             return;
@@ -7651,7 +6699,7 @@ fn on_notes_click(
         match resolve_frame(&FrameTarget::Placements(ids.clone()), &project, &open, None) {
             Ok(frame) => {
                 apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
-                state.status.note(format!("framed the {} piece(s) operation {} changed", ids.len(), button.op));
+                state.status.note(words.format(map_view::NOTE_FRAMED_OPS, &[("count", &ids.len().to_string()), ("op", &button.op)]));
             }
             Err(why) => state.status.problem(why),
         }
@@ -7688,7 +6736,7 @@ fn on_notes_click(
         match resolve_frame(&target, &project, &open, None) {
             Ok(frame) => {
                 apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
-                state.status.note(format!("framed note {} ({})", note.id, note.status()));
+                state.status.note(words.format(map_view::NOTE_FRAMED, &[("id", &note.id), ("status", note.status())]));
             }
             Err(why) => state.status.problem(why),
         }
@@ -7701,33 +6749,6 @@ fn on_notes_click(
     }
 }
 
-/// **The Notes panel's text area ends its edit** (UI-55, #241): on the final change (Ctrl+Enter or Cmd+Enter, or the field losing the
-/// keys) the text goes through `note_edit`, as the ground note box's Enter does, or `note_remove` when it was emptied. Text the
-/// same as when the area opened writes nothing. The area goes either way; the list shows the saved note on its next read.
-fn save_the_note_body(
-    change: On<bevy_gooey::ValueChange<String>>,
-    edits: Query<&NoteBodyEdit>,
-    project: Option<ResMut<Project>>,
-    open: Option<ResMut<OpenMap>>,
-    state: Option<ResMut<EditorState>>,
-    mut commands: Commands,
-) {
-    if !change.is_final {
-        return;
-    }
-    let Ok(edit) = edits.get(change.source) else { return };
-    commands.entity(change.source).despawn();
-    let (Some(mut open), Some(mut state)) = (open, state) else { return };
-    let mut project = project;
-    if change.value == edit.was {
-        return;
-    }
-    if change.value.trim().is_empty() {
-        remove_note(project.as_deref_mut(), &mut open, &mut state, &edit.id);
-    } else {
-        edit_note(project.as_deref_mut(), &mut open, &mut state, &edit.id, &change.value);
-    }
-}
 
 /// What [`refresh_reload_list`] last drew, and how long ago it looked.
 #[derive(Default)]
@@ -7862,236 +6883,13 @@ fn refresh_reload_list(
     *drawn = true;
 }
 
-/// Keep [`PlanList`] equal to the open map's plan: a count, then `<n> [<status>] <text>` per step in
-/// the agent's order, or "no plan". Read twice a second, like the notes, so a `plan_set`, its undo
-/// and a hand edit of the file all show; rebuilt only when what it says changed.
-fn refresh_plan_list(
-    mut commands: Commands,
-    time: Res<Time>,
-    open: Option<Res<OpenMap>>,
-    lists: Query<Entity, With<PlanList>>,
-    mut local: Local<(Option<blueprint_model::plan::Plan>, f32)>,
-) {
-    use blueprint_model::plan::{self, Plan, Status};
-    let (shown, since) = &mut *local;
-    *since += time.delta_secs();
-    if shown.is_some() && *since < 0.5 {
-        return;
-    }
-    *since = 0.0;
-    let now = open.and_then(|o| Plan::load(&plan::path_for_map(&o.map_path)).ok()).unwrap_or_default();
-    if shown.as_ref() == Some(&now) {
-        return;
-    }
-    for list in &lists {
-        commands.entity(list).despawn_related::<Children>();
-        commands.entity(list).with_children(|p| {
-            let lines = crate::ops_plan::plan_text(&now);
-            if now.items.is_empty() {
-                p.spawn((Text::new(lines.join("\n")), TextColor(crate::chrome::ink().dim), crate::chrome::typed(crate::chrome::text::LABEL)));
-                return;
-            }
-            let mut lines = lines.into_iter();
-            p.spawn((
-                Text::new(lines.next().unwrap_or_default()),
-                TextColor(crate::chrome::ink().dim),
-                crate::chrome::typed(crate::chrome::text::LABEL),
-            ));
-            for (item, line) in now.items.iter().zip(lines) {
-                let colour = match item.status {
-                    Status::Pending => crate::chrome::ink().text,
-                    Status::Doing => crate::chrome::ink().accent,
-                    Status::Done | Status::Skipped => crate::chrome::ink().dim,
-                };
-                p.spawn((Text::new(line), TextColor(colour), crate::chrome::typed(crate::chrome::text::BODY)));
-            }
-        });
-    }
-    *shown = Some(now);
-}
-
-/// **What the Notes list is built from besides its rows**: the open map's notes and the note a reveal
-/// selected. One bundle because the system is at clippy's argument cap, and these two are the same
-/// subject — what the list draws, and which of it is the person's cursor.
-#[derive(bevy::ecs::system::SystemParam)]
-struct NoteSelection<'w, 's> {
-    view: Res<'w, crate::notes_view::NotesView>,
-    selected: Option<Res<'w, SelectedNote>>,
-    /// Read so the bundle's lifetime parameters are used; nothing walks it.
-    _marker: std::marker::PhantomData<&'s ()>,
-}
-
-/// Keep [`NotesList`] equal to the open map's notes under the current filter: newest first, every
-/// status, resolved notes included. Read twice a second; rebuilt only when what it says changed.
-fn refresh_notes_list(
-    mut commands: Commands,
-    time: Res<Time>,
-    filter: Res<NotesFilter>,
-    inputs: NoteSelection<'_, '_>,
-    lists: Query<Entity, With<NotesList>>,
-    mut local: Local<(Option<NotesShown>, f32)>,
-    mut images: ResMut<Assets<Image>>,
-) {
-    let (shown, since) = &mut *local;
-    *since += time.delta_secs();
-    if shown.is_some() && *since < 0.5 && !filter.is_changed() {
-        return;
-    }
-    *since = 0.0;
-    let all = inputs.view.notes();
-    let rows: Vec<(String, &'static str, String, bool, NoteReview, bool)> = all
-        .listing(filter.0)
-        .iter()
-        .map(|n| {
-            let waiting = n.pending_question();
-            let text = match (n.holder(), waiting) {
-                (Some(by), Some(q)) => format!("{} (held by {by}; waiting for you: {q})", n.text),
-                (Some(by), None) => format!("{} (held by {by})", n.text),
-                (None, _) => n.text.clone(),
-            };
-            let review = match &n.state {
-                blueprint_model::notes::State::Resolved { ops, summary, assumptions, captures } => {
-                    let mut lines = vec![format!("summary: {summary}")];
-                    lines.extend(assumptions.iter().map(|a| format!("assumed: {a}")));
-                    if let [before, after] = captures.as_slice() {
-                        lines.push(format!("before: {before}"));
-                        lines.push(format!("after: {after}"));
-                    }
-                    let pictures = if captures.len() == 2 { captures.clone() } else { Vec::new() };
-                    NoteReview { lines, ops: ops.clone(), pictures }
-                }
-                _ => NoteReview::default(),
-            };
-            (n.id.clone(), n.status(), text, waiting.is_some(), review, n.auto)
-        })
-        .collect();
-    let revealed = inputs.selected.as_deref().and_then(|s| s.0.clone());
-    let key = (filter.0, rows, revealed.clone());
-    if shown.as_ref() == Some(&key) {
-        return;
-    }
-    let (_, rows, _) = &key;
-    for list in &lists {
-        commands.entity(list).despawn_related::<Children>();
-        commands.entity(list).with_children(|p| {
-            // **The row wraps rather than pushing its second button out of the pane** (#482): a
-            // command that split across two lines would be hard to read, so the second button moves
-            // down whole. When the row could not wrap, the divider's leftmost position drew
-            // `Send all drafts` 32 px past the pane's edge.
-            p.spawn((bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { wrap: Some(FlexWrap::Wrap), ..default() }), crate::chrome::Gap::Tight.class()))
-            .with_children(|h| {
-                h.spawn((bevy_gooey::button(format!("Show: {}", filter.0.unwrap_or("all"))), NotesFilterButton));
-                h.spawn((crate::ui::submit_button("Send all drafts"), NotesSendAll));
-            });
-            if rows.is_empty() {
-                p.spawn((
-                    Text::new("no notes"),
-                    TextColor(crate::chrome::ink().dim),
-                    crate::chrome::typed(crate::chrome::text::LABEL),
-                ));
-            }
-            for (id, status, text, waiting, review, auto) in rows {
-                // **The revealed note is drawn selected** (review of #359, M3/M2): `SelectedNote` is
-                // what a reveal writes, and the row it names is the row a person's eye lands on. The
-                // selection is part of the list's own rebuild key, so a reveal that moves it rebuilds
-                // the rows it colours — the list is rebuilt twice a second anyway, and a selection
-                // arriving alone is one more reason to.
-                let chosen = revealed.as_deref() == Some(id.as_str());
-                crate::chrome::list_row(p, chosen, NoteRow { id: id.clone() }).with_children(|row| {
-                    row.spawn((
-                        Text::new(format!("{id} [{status}] {text}")),
-                        TextColor(crate::chrome::ink().text),
-                        crate::chrome::typed(crate::chrome::text::BODY),
-                    ));
-                    // **An auto note says so on its row** (E-070): the agent decides its minor
-                    // choices itself instead of asking. A label, not a button: Tab in the note box
-                    // and `note_add`'s `auto` are where it is set.
-                    if *auto {
-                        row.spawn((
-                            // A chip's box (a label here, not a button): its inset, a 1 px edge and a row radius.
-                            crate::chrome::small_box("chrome-chip", bevy_gooey::Sides::all(crate::style::metrics().layout.edge_w), crate::chrome::ink().suggest, Some(0.0)),
-                            BorderColor::all(crate::chrome::ink().suggest),
-                        ))
-                        .with_children(|chip| {
-                            chip.spawn((
-                                Text::new("auto"),
-                                TextColor(crate::chrome::ink().suggest),
-                                crate::chrome::typed(crate::chrome::text::LABEL),
-                            ));
-                        });
-                    }
-                });
-                for line in &review.lines {
-                    p.spawn((Text::new(line.clone()), TextColor(crate::chrome::ink().dim), crate::chrome::typed(crate::chrome::text::LABEL)));
-                }
-                let loaded: Vec<Handle<Image>> = review
-                    .pictures
-                    .iter()
-                    .filter_map(|path| {
-                        let bytes = std::fs::read(path).ok()?;
-                        let image = Image::from_buffer(
-                            &bytes,
-                            bevy::image::ImageType::Extension("png"),
-                            bevy::image::CompressedImageFormats::NONE,
-                            true,
-                            bevy::image::ImageSampler::default(),
-                            bevy::asset::RenderAssetUsages::default(),
-                        )
-                        .ok()?;
-                        Some(images.add(image))
-                    })
-                    .collect();
-                if !loaded.is_empty() {
-                    p.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Tight.class())).with_children(|h| {
-                        for handle in loaded {
-                            // A fixed 4:3 review thumbnail: a `sized` box that keeps `ImageNode`'s own mode (gooey's `image_box` would also force no-shrink, a clip and a stretch).
-                            h.spawn((
-                                bevy_gooey::sized(bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(REVIEW_THUMBNAIL_PX.x)), height: Some(bevy_gooey::Extent::Px(REVIEW_THUMBNAIL_PX.y)), ..default() }),
-                                ImageNode::new(handle),
-                            ));
-                        }
-                    });
-                }
-                if !review.ops.is_empty() {
-                    crate::chrome::wrapping_row(p, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Stretch).with_children(|h| {
-                        for op in &review.ops {
-                            h.spawn((bevy_gooey::button(op), NoteOpButton { op: op.clone() }));
-                        }
-                    });
-                }
-                let ops: &[(&'static str, &str, &'static str)] = match (*status, *waiting) {
-                    ("sent", _) => &[("note_claim", "Claim", "")],
-                    ("claimed", true) => &[("note_answer", "Yes", "yes"), ("note_answer", "No", "no"), ("note_stop", "Stop", "")],
-                    ("claimed", false) => &[
-                        ("note_renew", "Renew", ""),
-                        // **Stop, not Release** (#707): a release hands the note back and lifts the
-                        // fence, so an agent that keeps going writes unfenced; a stop ends its work
-                        // where it stands and keeps what was done for review.
-                        ("note_stop", "Stop", ""),
-                        ("note_ask", "Ask", "Is this what you meant me to do?"),
-                        ("note_resolve", "Done", "finished by hand"),
-                    ],
-                    ("done", _) => &[("note_keep", "Keep", ""), ("note_undo_work", "Undo this note", "")],
-                    _ => &[],
-                };
-                // **Edit is on every note**, whatever its status: the text is the person's to correct.
-                p.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Tight.class())).with_children(|h| {
-                    h.spawn((bevy_gooey::button("Edit"), NoteEditButton { id: id.clone() }));
-                    for (op, label, text) in ops {
-                        h.spawn((bevy_gooey::button(*label), NoteLeaseButton::of(id, op, text)));
-                    }
-                });
-            }
-        });
-    }
-    *shown = Some(key);
-}
 
 fn data_edit_keys(
     mut events: MessageReader<KeyboardInput>,
     mut edit: ResMut<DataEdit>,
     project: Option<ResMut<Project>>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
 ) {
     if edit.active.is_none() {
         return;
@@ -8108,7 +6906,7 @@ fn data_edit_keys(
             }
             Key::Escape => {
                 edit.active = None;
-                state.status.note("data setting unchanged".to_owned());
+                state.status.note(words.text(words::DATA_UNCHANGED));
                 return;
             }
             Key::Backspace => {
@@ -8169,13 +6967,14 @@ fn write_data_leaf(project: Option<&Project>, state: &mut EditorState, file: &st
 
 fn refresh_data(
     edit: Res<DataEdit>,
+    words: Res<crate::words::Words>,
     mut readouts: Query<(&mut Text, &mut TextColor), With<DataReadout>>,
     mut fields: Query<(&Hovered, &mut BackgroundColor), With<DataField>>,
 ) {
     for (mut text, mut colour) in &mut readouts {
         let (want, want_colour) = crate::chrome::field_text(
             edit.active.as_deref(),
-            ("file path value".to_owned(), crate::chrome::ink().text),
+            (words.text(map_view::DATA_IDLE).to_owned(), crate::chrome::ink().text),
         );
         if text.0 != want {
             text.0 = want;
@@ -8475,6 +7274,7 @@ fn cycle_grid(
     project: Res<Project>,
     mut rung: ResMut<Rung>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
 ) {
     if !keys::just_pressed(&keyboard, *live, Action::CycleGrid) {
         return;
@@ -8496,10 +7296,9 @@ fn cycle_grid(
     let divisor = project.lattice.snap_divisor;
     match outcome {
         Ok(crate::ops::Applied::Done { outcome, .. }) => {
-            state.status.note(format!(
-                "{} — Shift nudges at {:.3} m",
-                outcome.summary,
-                rung.0.finer().pitch(divisor),
+            state.status.note(words.format(
+                words::CYCLE_GRID,
+                &[("summary", &outcome.summary), ("step", &format!("{:.3}", rung.0.finer().pitch(divisor)))],
             ));
         }
         Ok(crate::ops::Applied::Refused(e)) | Err(e) => state.status.problem(e.0),
@@ -8986,6 +7785,7 @@ fn frame_on_home(
     cameras: Query<&Camera, With<MainCamera>>,
     mut state: ResMut<EditorState>,
     cover: Option<Res<crate::dock_float::RoomCover>>,
+    words: Res<Words>,
 ) {
     if !keys::just_pressed(&keyboard, *live, keys::Action::FrameView) {
         return;
@@ -9016,10 +7816,7 @@ fn frame_on_home(
         return;
     };
     apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover);
-    state.status.note(format!(
-        "framed {} ({:.0} x {:.0} m)",
-        frame.what, frame.size.x, frame.size.z,
-    ));
+    state.status.note(words.format(words::FRAMED, &[("what", &frame.what), ("w", &format!("{:.0}", frame.size.x)), ("d", &format!("{:.0}", frame.size.z))]));
 }
 
 fn draw_bounds(
@@ -9089,12 +7886,12 @@ fn stack_row(next: Option<String>, depth: usize) -> (String, Color) {
 /// person who is not reading the history sees its header and MAP SIZE's Z, FAMILY SETTINGS and everything
 /// below them take the room the list used to hold empty. Opened, the rows are still fixed in number, so the
 /// no-move rule E-018 states is kept exactly as it was.
-const HISTORY_LIST_ROWS: f32 = 6.5;
+pub(crate) const HISTORY_LIST_ROWS: f32 = 6.5;
 
 /// **The history is closed when the inspector is built** (#691, owner's *"collapsible"*): the empty band the
 /// capture measured was this list holding a screenful for rows it did not have, above every row a person was
 /// looking for. A person reading the history opens it; the default is the panel that fits.
-const HISTORY_OPEN_AT_START: bool = false;
+pub(crate) const HISTORY_OPEN_AT_START: bool = false;
 
 /// **One line of the history, as gooey's virtualized `tree` draws it** (E-018, UI-53).
 ///
@@ -9109,47 +7906,13 @@ pub struct HistoryTree;
 /// of a line also moves one of these — every recorded, forgotten, grouped, undone, redone or jumped entry pushes
 /// or pops a stack — so two numbers are the fingerprint, and a settled frame costs two comparisons.
 #[derive(Component, Default)]
-struct HistoryBuilt {
+pub(crate) struct HistoryBuilt {
     seen: Option<(usize, usize)>,
 }
 
-/// **The history list under REDO (E-018, UI-53): gooey's virtualized `tree` over the session's lines.**
-///
-/// Rows run oldest-first, from *before the first change* at the top to the line the editor stands on, and on to
-/// anything undone. `refresh_history` sets the nodes and the selection; `keep_now_in_view` scrolls the list so
-/// the line the person stands on is the one they see.
-fn history_block(s: &mut ChildSpawnerCommands) {
-    // **gooey's own collapsible section** (#691), not a hand-built fold: its header is the same
-    // `Button` + chevron every section in the framework draws, Enter/Space/South and a click toggle
-    // it, and a closed section is laid out and focused not at all — the rows below it move up by
-    // exactly the height the open ones held.
-    //
-    // **The tree is the section's body, so it is spawned into the section's own `SectionBody`** —
-    // `section` lays a `Node` and a `Role` on its body already, and nesting another `Node`+`Role`
-    // pair through `with_children` is a duplicate-component panic. `children![..]` is gooey's own way
-    // to hand a bundle in, and the body's `Node`/`Role` are the section's.
-    s.spawn((
-        bevy_gooey::section(
-            HISTORY_SECTION,
-            HISTORY_OPEN_AT_START,
-            children![(
-                bevy_gooey::tree(Vec::<bevy_gooey::TreeNode>::new()),
-                HistoryTree,
-                HistoryBuilt::default(),
-                bevy_gooey::TableRows(HISTORY_LIST_ROWS),
-                // **The selection stays on the line the editor stands on**, whoever moved it: a click
-                // jumps (`history_row_clicked`), and everything else gooey sends from the table is a look.
-                bevy_gooey::observe(history_selection_moved),
-            ), crate::history_blockers::step_bar()],
-        ),
-        // **The section is named, so a respawn keeps its state** (`SectionStates`): the inspector is
-        // rebuilt on a door change and a person's open history is theirs to keep.
-        bevy_gooey::SectionId::new(HISTORY_SECTION),
-    ));
-}
 
 /// **The history section's id and its header's words.**
-const HISTORY_SECTION: &str = "history";
+pub(crate) const HISTORY_SECTION: &str = "history";
 
 /// **The history header's words are a control's, not a button's** — the retag `menu_bar::read_the_titles_as_controls`
 /// and `empty_state::read_as_a_control` make, for the same reason: gooey's `section` writes `Role::ButtonText` on its
@@ -9400,6 +8163,7 @@ fn history_row_clicked(
     rows: Query<&bevy_gooey::TableRow>,
     trees: Query<(), With<HistoryTree>>,
     mut jump_to: HistoryJump,
+    words: Res<Words>,
 ) {
     if click.button != bevy::picking::pointer::PointerButton::Primary {
         return;
@@ -9440,10 +8204,10 @@ fn history_row_clicked(
         picked.0 = None;
     }
     let Some(asked) = asked.as_mut() else {
-        jump(commands, assets, project, open, state, placed, transforms, position);
+        jump(commands, assets, project, open, state, placed, transforms, position, &words);
         return;
     };
-    jump_showing_its_price(commands, assets, project, open, state, asked, placed, transforms, position);
+    jump_showing_its_price(commands, assets, project, open, state, asked, placed, transforms, position, &words);
 }
 
 /// **"Undo step" pressed: the picked step's changes are taken back, or the press says what stands in the way**
@@ -9457,6 +8221,7 @@ fn on_undo_step_pressed(
     activate: On<bevy::ui_widgets::Activate>,
     buttons: Query<(), With<crate::history_blockers::UndoStepButton>>,
     mut jump_to: HistoryJump,
+    words: Res<Words>,
 ) {
     if !buttons.contains(activate.entity) {
         return;
@@ -9476,7 +8241,7 @@ fn on_undo_step_pressed(
         return;
     }
     let Some(pick) = picked.0.clone() else { return };
-    answer_the_picked_step(commands, assets, project, open, state, asked, picked, placed, transforms, &pick);
+    answer_the_picked_step(commands, assets, project, open, state, asked, picked, placed, transforms, &pick, &words);
 }
 
 /// **Take the picked step back and say what came of it** — the body of the button, so a test presses the same path.
@@ -9492,8 +8257,9 @@ fn answer_the_picked_step(
     placed: &Query<(Entity, &Placement)>,
     transforms: &Query<&Transform>,
     pick: &crate::history_blockers::PickedStep,
+    words: &Words,
 ) {
-    match undo_step(commands, assets, project, open, state, placed, transforms, pick.position, pick.step) {
+    match undo_step(commands, assets, project, open, state, placed, transforms, pick.position, pick.step, words) {
         StepOutcome::Taken => {
             asked.clear();
             picked.0 = None;
@@ -9517,7 +8283,7 @@ fn answer_the_picked_step(
 /// jumped has just made that row the current line, so there is nothing to undo; any other change — a key walk, or a
 /// click the jump refused — would leave a row lit that the map is not at, which says the click happened and the
 /// history did not. The answer is read when the command runs, after a jump has moved the stacks.
-fn history_selection_moved(picked: On<bevy_gooey::ValueChange<bevy_gooey::TableSelection>>, mut commands: Commands) {
+pub(crate) fn history_selection_moved(picked: On<bevy_gooey::ValueChange<bevy_gooey::TableSelection>>, mut commands: Commands) {
     let tree = picked.source;
     commands.queue(move |world: &mut World| {
         let Some(depth) = world.get_resource::<EditorState>().map(|state| state.undo_depth() as u64) else { return };
@@ -9812,6 +8578,7 @@ struct StatusReads<'w> {
 
 fn refresh_status(
     StatusReads { project, faults, skin, open, state, under }: StatusReads<'_>,
+    words: Res<crate::words::Words>,
     timer: Option<Res<crate::autosave::AutoSave>>,
     // **When the relations file was last read**, on the wall clock: a file on disk changes on it, and
     // virtual time clamps a long frame to 250 ms and can be paused.
@@ -9829,7 +8596,7 @@ fn refresh_status(
         .map_or_else(|| "none".to_owned(), |d| blueprint_model::naming::display_name(&d.id));
 
     // **The label follows the words in the slot** (B-013): `HINT` while a hint speaks, `LAST` otherwise.
-    let label = if state.hint.is_empty() { "LAST" } else { "HINT" };
+    let label = words.text(if state.hint.is_empty() { map_view::FIELD_LAST } else { map_view::FIELD_HINT });
     for mut text in &mut labels {
         if text.0 != label {
             text.0 = label.to_owned();
@@ -10561,6 +9328,7 @@ fn rule_seed_keys(
     mut project: Option<ResMut<Project>>,
     mut open: ResMut<OpenMap>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
 ) {
     if state.rule_seed.is_none() {
         if keys::just_pressed(&keyboard, *live, Action::SetRule) {
@@ -10577,10 +9345,7 @@ fn rule_seed_keys(
                 ));
             } else {
                 state.rule_seed = Some(String::new());
-                state.status.note(format!(
-                    "type a seed for the rule on `{}` — Enter to set it, Esc to leave it alone",
-                    open.map.name
-                ));
+                state.status.note(words.format(words::RULE_SEED_PROMPT, &[("map", &open.map.name)]));
             }
         }
         events.clear();
@@ -10593,11 +9358,11 @@ fn rule_seed_keys(
         match &event.logical_key {
             Key::Enter => {
                 let raw = state.rule_seed.take().unwrap_or_default();
-                set_rule_seed(project.as_deref_mut(), &mut open, &mut state, &raw);
+                set_rule_seed(project.as_deref_mut(), &mut open, &mut state, &raw, &words);
             }
             Key::Escape => {
                 state.rule_seed = None;
-                state.status.note("seed unchanged".to_owned());
+                state.status.note(words.text(words::SEED_UNCHANGED));
             }
             Key::Backspace => {
                 if let Some(raw) = state.rule_seed.as_mut() {
@@ -10622,6 +9387,7 @@ fn set_rule_seed(
     open: &mut OpenMap,
     state: &mut EditorState,
     raw: &str,
+    words: &Words,
 ) {
     let Ok(seed) = raw.parse::<u64>() else {
         state
@@ -10658,7 +9424,7 @@ fn set_rule_seed(
             operation_id,
             ..
         }) => {
-            state.status.note(format!("{}; seed {seed}", outcome.summary));
+            state.status.note(words.format(words::SUMMARY_SEED, &[("summary", &outcome.summary), ("seed", &seed.to_string())]));
             // **On the undo stack**, so Cmd+Z puts the old seed back and writes it.
             state.record(Undo::Logged {
                 line: operation_id,
@@ -10680,6 +9446,7 @@ fn rename_keys(
 
     mut open: ResMut<OpenMap>,
     mut state: ResMut<EditorState>,
+    words: Res<Words>,
 ) {
     if state.renaming.is_none() {
         // `N` starts a rename. The comment here used to claim reading from the buffered events was
@@ -10694,10 +9461,7 @@ fn rename_keys(
             // typing replaces it; there is no selection model here, so the honest equivalent is to
             // start blank. The old name is still on screen the moment you press Esc.
             state.renaming = Some(String::new());
-            state.status.note(format!(
-                "type a new name for `{}` — Enter to keep it, Esc to leave it alone",
-                open.map.name
-            ));
+            state.status.note(words.format(words::RENAME_PROMPT, &[("map", &open.map.name)]));
         }
         // Drain before leaving, so the `N` that opened the field is not read as its first character
         // next frame. Same invariant as `tiles::cell_keys`.
@@ -10712,11 +9476,11 @@ fn rename_keys(
         match &event.logical_key {
             Key::Enter => {
                 let raw = state.renaming.take().unwrap_or_default();
-                rename_map(project.as_deref_mut(), &mut open, &mut state, &raw);
+                rename_map(project.as_deref_mut(), &mut open, &mut state, &raw, &words);
             }
             Key::Escape => {
                 state.renaming = None;
-                state.status.note("name unchanged".to_owned());
+                state.status.note(words.text(words::NAME_UNCHANGED));
             }
             Key::Backspace => {
                 if let Some(raw) = state.renaming.as_mut() {
@@ -10738,61 +9502,6 @@ fn rename_keys(
     }
 }
 
-/// **Triangles actually drawn this frame**, bottom right.
-///
-/// Visible entities, not resident ones — the same distinction `perf_probe` draws in the game, and for
-/// the same reason: a culled mesh costs memory, not frame time, and mixing them is how you end up
-/// optimising the wrong thing. It is here because a flood fill can lay down 1,400 pieces in one
-/// keystroke, and the moment to notice that costs 40 million triangles is while it is happening.
-///
-/// **A mesh the render world took is not counted** (#193): `bevy_elements`' stars, moon and lightning are
-/// `RENDER_WORLD`-only, so after their first frame the main world holds no indices for them and
-/// `Mesh::indices()` panics. Asking with `try_indices_option` skips them instead of aborting the editor.
-fn refresh_triangle_total(
-    drawn: Query<(&ViewVisibility, &Mesh3d)>,
-    meshes: Res<Assets<Mesh>>,
-    settings: Option<Res<crate::settings::EditorSettings>>,
-    mut readout: Query<(&mut Text, &mut TextColor), With<TriangleTotal>>,
-) {
-    // **Behind View → Show statistics** (#302). A count the author did not ask for is the first thing
-    // a newcomer reads at the top of the window, and it says nothing they can act on; so while it is
-    // off the readout says nothing and the sum over every visible mesh is not taken.
-    if !settings.is_some_and(|s| s.show_statistics) {
-        for (mut text, _) in &mut readout {
-            if !text.0.is_empty() {
-                text.0.clear();
-            }
-        }
-        return;
-    }
-    let total: usize = drawn
-        .iter()
-        .filter(|(v, _)| v.get())
-        .filter_map(|(_, m)| meshes.get(&m.0))
-        .filter_map(|m| match m.try_indices_option() {
-            Ok(Some(i)) => Some(i.len() / 3),
-            Ok(None) => Some(m.count_vertices() / 3),
-            Err(_) => None,
-        })
-        .sum();
-
-    let want = format!("{} tris drawn", with_thousands(total));
-    for (mut text, mut colour) in &mut readout {
-        if text.0 != want {
-            text.0 = want.clone();
-        }
-        let tint = if total > HEAVY_SCENE {
-            crate::chrome::ink().danger
-        } else if total > BUSY_SCENE {
-            crate::chrome::ink().accent
-        } else {
-            crate::chrome::ink().dim
-        };
-        if colour.0 != tint {
-            colour.0 = tint;
-        }
-    }
-}
 
 /// A triangle count at a glance: `1.5k`, `70k`, `4.2M`. Exact numbers belong in the total at the
 /// bottom; a palette row needs an order of magnitude.
@@ -11297,6 +10006,7 @@ fn box_fill_between(
     pitch: f32,
     // **What a click may not replace** (UI-51, #237): asked of the blockers the fill would take out of the way.
     guard: &ReplaceGuard<'_>,
+    words: &Words,
 ) {
     let MapEdit { project, open, state } = edit;
     let mut n = state.next_id;
@@ -11394,7 +10104,7 @@ fn box_fill_between(
             crate::fill::CAP_ROUTE
         ));
     } else {
-        state.status.note(format!("filled {count}{over}"));
+        state.status.note(words.format(words::FILLED, &[("count", &count.to_string()), ("over", &over)]));
     }
 }
 
@@ -11543,7 +10253,8 @@ pub fn run_for_test(world: &mut World, descriptor: &str, from: (f32, f32), to: (
                   assets: Res<AssetServer>,
                   mut project: ResMut<Project>,
                   mut open: ResMut<OpenMap>,
-                  mut state: ResMut<EditorState>| {
+                  mut state: ResMut<EditorState>,
+                  words: Res<Words>| {
                 let Some(d) = project.library.get(&descriptor).cloned() else {
                     panic!("run_for_test: no descriptor `{descriptor}` in the library");
                 };
@@ -11556,6 +10267,7 @@ pub fn run_for_test(world: &mut World, descriptor: &str, from: (f32, f32), to: (
                     &d,
                     from,
                     to,
+                    &words,
                 );
             },
         )
@@ -11614,6 +10326,7 @@ fn drive_run(
     placed: Query<(Entity, &Placement)>,
     sight: crate::outliner::Sight,
     mut due: ResMut<crate::watch::Due>,
+    words: Res<Words>,
 ) {
     if state.tool != Tool::Run {
         // Read, never write, unless something happened — `rebuild_palette` watches `EditorState`
@@ -11655,9 +10368,7 @@ fn drive_run(
             drag.from = None;
         }
         if mouse.just_released(MouseButton::Left) {
-            state
-                .status
-                .note("nothing armed to run with — pick a piece from the palette".to_owned());
+            state.status.note(words.text(words::NOTHING_ARMED_TO_RUN));
         }
         return;
     };
@@ -11736,6 +10447,7 @@ fn drive_run(
             &d,
             at,
             free,
+            &words,
         );
         return;
     }
@@ -11759,6 +10471,7 @@ fn drive_run(
         &d,
         from,
         at,
+        &words,
     );
 }
 
@@ -11779,6 +10492,7 @@ fn run_between(
     brush: &blueprint_model::descriptor::Descriptor,
     from: (f32, f32),
     to: (f32, f32),
+    words: &Words,
 ) {
     let MapEdit { project, open, state } = edit;
     let run = blueprint_model::run::Run {
@@ -11822,7 +10536,7 @@ fn run_between(
     // **One entry for the whole run**, the rule `RemovedMany` states: one act the author performed
     // is one act to take back.
     state.record(record_added(posts.len(), Vec::new()));
-    state.status.note(format!("ran {} piece(s) along the line", posts.len()));
+    state.status.note(words.format(words::RAN, &[("n", &posts.len().to_string())]));
 }
 
 /// **Lay the dragged line as a run the map holds** (`run_add`): a row for the whole line, not for
@@ -11966,8 +10680,7 @@ fn drive_clone(
     rung: Res<Rung>,
     over_ui: Res<crate::view::OverUi>,
     pointer: Res<crate::view::Pointer>,
-    snip: Res<crate::snip::SnipEdit>,
-    report: Res<crate::report::ReportEdit>,
+    snip_and_report: (Res<crate::snip::SnipEdit>, Res<crate::report::ReportEdit>),
     camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
     mut marker: Query<(&mut Transform, &mut Visibility), With<CloneTile>>,
     mut drag: ResMut<CloneDrag>,
@@ -11975,7 +10688,9 @@ fn drive_clone(
     mut open: ResMut<OpenMap>,
     mut state: ResMut<EditorState>,
     picture: Res<StampPicture>,
+    words: Res<Words>,
 ) {
+    let (snip, report) = &snip_and_report;
     // Read, never write, unless something happened — `rebuild_palette` watches `state`.
     if state.tool != Tool::Clone {
         if drag.from.is_some() || drag.held.is_some() {
@@ -12071,6 +10786,7 @@ fn drive_clone(
             &mut state,
             &set,
             anchor_at,
+            &words,
         );
         // Back in hand whatever happened: a refusal's fix is usually "two cells to the left".
         drag.held = Some(set);
@@ -12081,9 +10797,7 @@ fn drive_clone(
         return;
     };
     if (from.0 - at.0).abs() <= CLICK_EPS && (from.1 - at.1).abs() <= CLICK_EPS {
-        state
-            .status
-            .note("drag a box to take a copy of what is inside it".to_owned());
+        state.status.note(words.text(words::DRAG_BOX_TO_CLONE));
         return;
     }
 
@@ -12115,7 +10829,7 @@ fn drive_clone(
         v
     };
     if caught.is_empty() && caught_stamps.is_empty() {
-        state.status.note("nothing in that box to clone".to_owned());
+        state.status.note(words.text(words::NOTHING_IN_BOX_TO_CLONE));
         return;
     }
 
@@ -12183,12 +10897,12 @@ fn drive_clone(
     // Shift+B, M` collapsed onto one row to stay under the Map context's twelve-row ceiling — but
     // that row lives behind `K`, and "how do I keep this as a composition" was asked twice by an
     // author holding a set. A just-in-time line costs nothing and is read where the census is not.
-    state.status.note(format!(
-        "{count} piece(s) in hand — click stamps the set, {}/{} turn it, {} keeps it as a \
-         composition, Esc puts it away",
-        keys::binding(Action::TurnPieceLeft).chord,
-        keys::binding(Action::TurnPieceRight).chord,
-        keys::chord_text(keys::binding(Action::GroupFromSet)),
+    let turn_left = keys::binding(Action::TurnPieceLeft).chord.to_string();
+    let turn_right = keys::binding(Action::TurnPieceRight).chord.to_string();
+    let keep = keys::chord_text(keys::binding(Action::GroupFromSet));
+    state.status.note(words.format(
+        words::IN_HAND_COUNT,
+        &[("count", &count.to_string()), ("turn_left", &turn_left), ("turn_right", &turn_right), ("keep", &keep)],
     ));
 }
 
@@ -12198,6 +10912,7 @@ fn drive_clone(
 /// each new position. Every piece answers the overlap rule against the standing map, and the
 /// finished trial re-resolves before anything is committed — one refusal anywhere and the map has
 /// not changed.
+#[allow(clippy::too_many_arguments)]
 fn stamp_set(
     commands: &mut Commands,
     assets: &AssetServer,
@@ -12206,6 +10921,7 @@ fn stamp_set(
     state: &mut EditorState,
     set: &CloneSet,
     target: (f32, f32),
+    words: &Words,
 ) {
     let ys = match heights(project, &*open) {
         Ok(ys) => ys,
@@ -12353,13 +11069,11 @@ fn stamp_set(
     };
     state.record(op);
     let what = match (count, stamped) {
-        (c, 0) => format!("{c} piece(s)"),
-        (0, t) => format!("{t} stamp(s)"),
-        (c, t) => format!("{c} piece(s) and {t} stamp(s)"),
+        (c, 0) => words.format(words::PIECES, &[("n", &c.to_string())]),
+        (0, t) => words.format(words::STAMPS, &[("n", &t.to_string())]),
+        (c, t) => words.format(words::PIECES_AND_STAMPS, &[("c", &c.to_string()), ("t", &t.to_string())]),
     };
-    state
-        .status
-        .note(format!("stamped {what} — click again stamps another"));
+    state.status.note(words.format(words::STAMPED_WHAT, &[("what", &what)]));
 }
 
 /// **The cell fine placement is confined to** — captured when the platform modifier goes down.
@@ -12574,6 +11288,7 @@ fn drive_removal(
     // The removal box had no idea a grid existed; `J` is what sets which one.
     keyboard: Res<ButtonInput<KeyCode>>,
     rung: Res<Rung>,
+    words: Res<Words>,
 ) {
     let Claim { over_ui, pointer, snip, report } = claim;
     // Read, never write, unless something actually happened: `state` is watched by
@@ -12686,7 +11401,7 @@ fn drive_removal(
                     state.status.problem(format!("{} is locked, so a click will not remove it — unlock it in the outliner", locked.id));
                     return;
                 }
-                delete_index(&mut commands, &project, i, &mut open, &mut state, &placed)
+                delete_index(&mut commands, &project, i, &mut open, &mut state, &placed, &words)
             }
             // **The instance, whole.** A click landed on one member of it; removing that member is
             // reaching *through* the stamp, which is the thing `composition.rs`'s encapsulation rule
@@ -12696,7 +11411,7 @@ fn drive_removal(
                 // **The run, whole**: a click on one post is reaching through the run, which is the
                 // rule a stamp follows, so the run and every row it lays go together.
                 Some(id) => remove_run(Some(&mut project), &mut open, &mut state, &id),
-                None => state.status.note("nothing here to remove"),
+                None => state.status.note(words.text(words::NOTHING_HERE_TO_REMOVE)),
             },
         }
         return;
@@ -12745,9 +11460,9 @@ fn drive_removal(
 
     if doomed.is_empty() && stamps.is_empty() {
         if skipped_locked > 0 {
-            state.status.note(format!("{skipped_locked} locked piece(s) in that box stayed — unlock them in the outliner to remove them by click"));
+            state.status.note(words.format(words::LOCKED_STAYED, &[("n", &skipped_locked.to_string())]));
         } else {
-            state.status.note("nothing inside that box");
+            state.status.note(words.text(words::NOTHING_INSIDE_BOX));
         }
         return;
     }
@@ -12819,14 +11534,12 @@ fn drive_removal(
     // The whole chord, rendered by the census — naming just the modifier told the author to press
     // `Cmd`, which is not a thing anyone can do.
     let what = match (n, m) {
-        (n, 0) => format!("{n} placement(s)"),
-        (0, m) => format!("{m} stamp(s)"),
-        (n, m) => format!("{n} placement(s) and {m} stamp(s)"),
+        (n, 0) => words.format(words::PLACEMENTS, &[("n", &n.to_string())]),
+        (0, m) => words.format(words::STAMPS, &[("n", &m.to_string())]),
+        (n, m) => words.format(words::PLACEMENTS_AND_STAMPS, &[("n", &n.to_string()), ("m", &m.to_string())]),
     };
-    state.status.note(format!(
-        "removed {what} — {} puts them back",
-        keys::chord_text(keys::binding(Action::Undo))
-    ));
+    let undo = keys::chord_text(keys::binding(Action::Undo));
+    state.status.note(words.format(words::REMOVED, &[("what", &what), ("undo", &undo)]));
 }
 
 /// **Take a stamp off the map, whole, through the operation registry** (`stamp_remove`), so it is
@@ -12841,10 +11554,7 @@ fn delete_stamp(id: &str, project: &Project, open: &mut OpenMap, state: &mut Edi
     let Some((line, summary, _)) = remove_stamp(project, open, state, id) else {
         return;
     };
-    state.status.note(format!(
-        "{summary} — the whole stamp, not a piece of it. {} puts it back",
-        keys::chord_text(keys::binding(Action::Undo))
-    ));
+    state.status.note_in_words(words::STAMP_REMOVED, &[("summary", &summary), ("undo", &keys::chord_text(keys::binding(Action::Undo)))]);
     state.record_logged(line, summary, false);
 }
 
@@ -12920,6 +11630,7 @@ fn drop_a_piece_on_the_map(
     state: Option<ResMut<EditorState>>,
     placed: Query<(Entity, &Placement)>,
     sight: crate::outliner::Sight,
+    words: Res<Words>,
 ) {
     let (Some(camera), Some(project), Some(mut open), Some(mut state)) = (camera, project, open, state) else { return };
     let Some(d) = project.library.get(&dropped.payload.0).cloned() else {
@@ -12933,7 +11644,7 @@ fn drop_a_piece_on_the_map(
         state.status.problem(e);
         return;
     }
-    place_one(&mut commands, &assets, &placed, &project, &mut open, &mut state, &d, at, keys::alt_held(&keyboard));
+    place_one(&mut commands, &assets, &placed, &project, &mut open, &mut state, &d, at, keys::alt_held(&keyboard), &words);
 }
 
 /// **A click may not replace what is locked, or what it cannot see** (UI-51, #237): the placement the click would make is
@@ -12977,7 +11688,7 @@ fn drive_place(
     mut project: ResMut<Project>,
     mut open: ResMut<OpenMap>,
     mut state: ResMut<EditorState>,
-    anchor: Res<FineAnchor>,
+    anchor_and_words: (Res<FineAnchor>, Res<Words>),
     mut drag: ResMut<PlaceDrag>,
     mut gizmos: Gizmos,
     // **The arm is its own resource** — see `compose::Armed`. It is the author's intent and it
@@ -12989,6 +11700,7 @@ fn drive_place(
     placed: Query<(Entity, &Placement)>,
     sight: crate::outliner::Sight,
 ) {
+    let (anchor, words) = &anchor_and_words;
     // Placing is one tool among three, and a click belongs to whichever is armed. While removal is
     // armed a click removes and must not also place, or a box dragged over a crowded corner would
     // delete what was there and leave a new piece behind it; while move is armed a click picks a
@@ -13065,7 +11777,7 @@ fn drive_place(
             let at = map_at(&project, &open,
                 hit,
                 keys::alt_held(&keyboard),
-                &anchor,
+                anchor,
                 level,
                 span,
             );
@@ -13088,7 +11800,7 @@ fn drive_place(
     let at = brush_at(&project, &open,
         &keyboard,
         rung.0,
-        &anchor,
+        anchor,
         hit,
         Pose { d: &d, yaw: state.brush_yaw, tip: state.brush_tip },
     );
@@ -13166,6 +11878,7 @@ fn drive_place(
             (from, at),
             pitch,
             &|library, map, blockers| sight.refuse_replacing(library, map, blockers),
+            words,
         );
         return;
     }
@@ -13173,7 +11886,7 @@ fn drive_place(
         state.status.problem(e);
         return;
     }
-    place_one(&mut commands, &assets, &placed, &project, &mut open, &mut state, &d, at, free);
+    place_one(&mut commands, &assets, &placed, &project, &mut open, &mut state, &d, at, free, words);
 }
 
 /// **One click: put `d` down at `at`**, replacing what is in its way. Split out of [`drive_place`]
@@ -13190,6 +11903,7 @@ fn place_one(
     d: &blueprint_model::descriptor::Descriptor,
     at: (f32, f32),
     free: bool,
+    words: &Words,
 ) {
     // **The click is the operation's own reasoning, called with the click's own numbers.** Everything
     // up to the write is `plan_placement`; what follows is the entity work an operation does not own.
@@ -13243,12 +11957,13 @@ fn place_one(
     // row to it would be the second census this crate keeps deleting. Naming it at the moment it
     // happens is the honest alternative: an author who did it by accident finds out immediately, and
     // one who wanted it sees that it worked.
-    let how = if free { " free" } else { "" };
-    state.status.note(match (on, replaced.is_empty()) {
-        (_, false) => format!("replaced {} with {id}{how}", ticked(&replaced)),
-        (Some(host), true) => format!("placed {id} on {host}{how}"),
-        (None, true) => format!("placed {id} at ({:.2}, {:.2}){how}", at.0, at.1),
-    });
+    let how = if free { words.text(words::FREE_SUFFIX) } else { "" };
+    let note = match (on, replaced.is_empty()) {
+        (_, false) => words.format(words::REPLACED_WITH, &[("ticked", &ticked(&replaced)), ("id", &id), ("how", how)]),
+        (Some(host), true) => words.format(words::PLACED_ON, &[("id", &id), ("host", &host), ("how", how)]),
+        (None, true) => words.format(words::PLACED_AT, &[("id", &id), ("x", &format!("{:.2}", at.0)), ("y", &format!("{:.2}", at.1)), ("how", how)]),
+    };
+    state.status.note(note);
 }
 
 /// **What a placement would be, before anything is written** — the click's own reasoning, split out
@@ -13441,7 +12156,7 @@ fn stamp_here(project: &mut Project,
     let id = stamped.id.clone();
     open.map.stamps.push(stamped);
     state.record(Undo::Stamped { count: 1 });
-    state.status.note(format!("stamped `{of}` as {id}"));
+    state.status.note_in_words(words::STAMPED_AS, &[("of", &of), ("id", &id)]);
 }
 
 /// **The heights stamped rows sit at** — answered parallel to `expanded.placements`.
@@ -13834,8 +12549,9 @@ pub fn undo_for_test(world: &mut World) {
              mut open: ResMut<OpenMap>,
              mut state: ResMut<EditorState>,
              placed: Query<(Entity, &Placement)>,
-             transforms: Query<&Transform>| {
-                undo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, &transforms);
+             transforms: Query<&Transform>,
+             words: Res<Words>| {
+                undo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, &transforms, &words);
             },
         )
         .unwrap_or_else(|e| panic!("undo_for_test: {e}"));
@@ -13851,8 +12567,9 @@ pub fn redo_for_test(world: &mut World) {
              mut open: ResMut<OpenMap>,
              mut state: ResMut<EditorState>,
              placed: Query<(Entity, &Placement)>,
-             transforms: Query<&Transform>| {
-                redo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, &transforms);
+             transforms: Query<&Transform>,
+             words: Res<Words>| {
+                redo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, &transforms, &words);
             },
         )
         .unwrap_or_else(|e| panic!("redo_for_test: {e}"));
@@ -13869,7 +12586,8 @@ pub fn jump_for_test(world: &mut World, position: usize) {
                   mut open: ResMut<OpenMap>,
                   mut state: ResMut<EditorState>,
                   placed: Query<(Entity, &Placement)>,
-                  transforms: Query<&Transform>| {
+                  transforms: Query<&Transform>,
+                  words: Res<Words>| {
                 jump(
                     &mut commands,
                     &assets,
@@ -13879,6 +12597,7 @@ pub fn jump_for_test(world: &mut World, position: usize) {
                     &placed,
                     &transforms,
                     position,
+                    &words,
                 );
             },
         )
@@ -14042,13 +12761,14 @@ pub fn place_for_test(world: &mut World, descriptor: &str, at: (f32, f32)) {
                   project: Res<Project>,
                   mut open: ResMut<OpenMap>,
                   mut state: ResMut<EditorState>,
-                  placed: Query<(Entity, &Placement)>| {
+                  placed: Query<(Entity, &Placement)>,
+                  words: Res<Words>| {
                 let Some(d) = project.library.get(&descriptor).cloned() else {
                     panic!("place_for_test: no descriptor `{descriptor}` in the library");
                 };
                 state.brush_yaw = 0.0;
                 state.brush_tip = (0, 0);
-                place_one(&mut commands, &assets, &placed, &project, &mut open, &mut state, &d, at, false);
+                place_one(&mut commands, &assets, &placed, &project, &mut open, &mut state, &d, at, false, &words);
             },
         )
         .unwrap_or_else(|e| panic!("place_for_test: {e}"));
@@ -14066,13 +12786,14 @@ pub fn fill_for_test(world: &mut World, descriptor: &str, corners: ((f32, f32), 
                   mut project: ResMut<Project>,
                   mut open: ResMut<OpenMap>,
                   mut state: ResMut<EditorState>,
-                  placed: Query<(Entity, &Placement)>| {
+                  placed: Query<(Entity, &Placement)>,
+                  words: Res<Words>| {
                 let Some(d) = project.library.get(&descriptor).cloned() else {
                     panic!("fill_for_test: no descriptor `{descriptor}` in the library");
                 };
                 state.brush_yaw = 0.0;
                 state.brush_tip = (0, 0);
-                box_fill_between(&mut commands, &assets, &placed, MapEdit { project: &mut project, open: &mut open, state: &mut state }, &d, corners, pitch, &|_, _, _| Ok(()));
+                box_fill_between(&mut commands, &assets, &placed, MapEdit { project: &mut project, open: &mut open, state: &mut state }, &d, corners, pitch, &|_, _, _| Ok(()), &words);
             },
         )
         .unwrap_or_else(|e| panic!("fill_for_test: {e}"));
@@ -14091,12 +12812,13 @@ pub fn drop_for_test(world: &mut World, id: &str, at: (f32, f32)) {
                   mut open: ResMut<OpenMap>,
                   mut state: ResMut<EditorState>,
                   mut drag: ResMut<MoveDrag>,
-                  placed: Query<(Entity, &Placement)>| {
+                  placed: Query<(Entity, &Placement)>,
+                  words: Res<Words>| {
                 let Some(index) = open.map.placements.iter().position(|p| p.id == id) else {
                     panic!("drop_for_test: no placement `{id}` in the map");
                 };
                 drag.held = Some(Held::Piece(id.clone()));
-                drop_piece(&mut commands, &assets, &placed, &mut project, &mut open, &mut state, &mut drag, index, at, false);
+                drop_piece(&mut commands, &assets, &placed, &mut project, &mut open, &mut state, &mut drag, index, at, false, &words);
             },
         )
         .unwrap_or_else(|e| panic!("drop_for_test: {e}"));
@@ -14209,6 +12931,8 @@ type ToolsParam<'w> = (
     // **The map's picture rides here too**, and for the same reason: `save_map` runs inside this system
     // and cannot reach the world, so what it writes the capture to has to be a parameter already in hand.
     ResMut<'w, crate::map_thumbs::PaintAfterSave>,
+    // **The status line's words**, which ride in this tuple: the parameter list is full.
+    Res<'w, Words>,
 );
 
 /// The Tiles tab's state as one `keys` param.
@@ -14283,7 +13007,7 @@ fn keys(
         return;
     }
     let (mode, import, confirm, transforms) = &mut tiles;
-    let (move_drag, clone_drag, target, proposal, compose, clock, paint_after_save) = &mut tools;
+    let (move_drag, clone_drag, target, proposal, compose, clock, paint_after_save, words) = &mut tools;
     // `proposal` is a `&mut ResMut<Proposal>` here; the two layout helpers take a plain
     // `&mut Proposal`, so the deref happens at the call rather than at the binding.
     let proposal: &mut Proposal = &mut *proposal;
@@ -14303,12 +13027,12 @@ fn keys(
     );
 
     if keys::just_pressed(&keyboard, *live, Action::Undo) {
-        undo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, transforms);
+        undo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, transforms, words);
         return;
     }
 
     if keys::just_pressed(&keyboard, *live, Action::Redo) {
-        redo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, transforms);
+        redo(&mut commands, &assets, &mut project, &mut open, &mut state, &placed, transforms, words);
         return;
     }
 
@@ -14413,32 +13137,30 @@ fn keys(
         }
         if move_drag.held.is_some() {
             move_drag.held = None;
-            state.status.note("put back".to_owned());
+            state.status.note(words.text(words::PUT_BACK));
             return;
         }
         if clone_drag.holding() {
             clone_drag.held = None;
-            state
-                .status
-                .note("set put away — the originals never moved".to_owned());
+            state.status.note(words.text(words::SET_PUT_AWAY));
             return;
         }
         if target.0.is_some() {
             target.0 = None;
-            state.status.note("target released".to_owned());
+            state.status.note(words.text(words::TARGET_RELEASED));
             return;
         }
         if state.tool != Tool::Place {
             let leaving = state.tool.label();
             state.tool = Tool::Place;
-            state.status.note(format!("{leaving} off"));
+            state.status.note(words.format(words::OFF, &[("what", leaving)]));
             return;
         }
         // **Clearing the selection is a real state**, not a no-op: with nothing armed the ghost goes,
         // a click places nothing, and the palette shows no highlighted row — so the cursor can be over
         // the map without a piece following it.
         if state.brush.take().is_some() {
-            state.status.note("selection cleared".to_owned());
+            state.status.note(words.text(words::SELECTION_CLEARED));
             return;
         }
         // **And the map itself is the last layer.**
@@ -14469,14 +13191,9 @@ fn keys(
     if keys::just_pressed(&keyboard, *live, Action::GroupFromSet) {
         if clone_drag.holding() {
             state.grouping = Some(String::new());
-            state
-                .status
-                .note("name the composition — Enter to keep it, Esc to leave it alone");
+            state.status.note(words.text(words::NAME_COMPOSITION));
         } else {
-            state.status.note(format!(
-                "nothing in hand to keep. {} drags a box round what should go in the composition first.",
-                keys::chord_text(keys::binding(Action::CloneMode))
-            ));
+            state.status.note(words.format(words::NOTHING_IN_HAND_TO_KEEP, &[("chord", &keys::chord_text(keys::binding(Action::CloneMode)))]));
         }
         return;
     }
@@ -14517,7 +13234,8 @@ fn keys(
         // would be aiming something that is not going anywhere — the rule `drive_ghost` follows to
         // decide what to preview, kept here rather than split into a second binding.
         if let Some(now) = turn_held_set(step, clone_drag) {
-            state.status.note(format!("set turned to {now:.0} deg"));
+            let now = format!("{now:.0}");
+            state.status.note(words.format(words::SET_TURNED_TO, &[("now", &now)]));
             return;
         }
         // **Then the ghost, if one is armed** — the thing being steered, and the thing on screen
@@ -14536,6 +13254,7 @@ fn keys(
                 &placed,
                 target.as_mut(),
                 step,
+                words,
             );
         }
         return;
@@ -14543,7 +13262,7 @@ fn keys(
 
     // **`H` targets the stack** — see `cycle_target`; the verbs below act on its pick.
     if keys::just_pressed(&keyboard, *live, Action::CycleTarget) && !on_ui {
-        cycle_target(*pointer, camera, &project, &open, &mut state, target.as_mut());
+        cycle_target(*pointer, camera, &project, &open, &mut state, target.as_mut(), words);
         return;
     }
 
@@ -14564,9 +13283,8 @@ fn keys(
                 tip.1 = (tip.1 + 1) % 4;
             }
             let (x, z) = *tip;
-            state
-                .status
-                .note(format!("brush tipped — x {x}, z {z} quarter(s)"));
+            let (x, z) = (x.to_string(), z.to_string());
+            state.status.note(words.format(words::BRUSH_TIPPED, &[("x", x.as_str()), ("z", z.as_str())]));
             return;
         }
         if !on_ui {
@@ -14580,6 +13298,7 @@ fn keys(
                 &placed,
                 target.as_mut(),
                 about_x,
+                words,
             );
         }
         return;
@@ -14602,6 +13321,7 @@ fn keys(
                 // The rung the author is holding, so a lift and a nudge across move by the same
                 // distance — one ladder, asked at the moment of the act.
                 snap_level(&keyboard, rung.0),
+                words,
             );
             return;
         }
@@ -14609,7 +13329,7 @@ fn keys(
 
     // **O pins or unpins the piece under the cursor.** A pin is what the solver routes around.
     if keys::just_pressed(&keyboard, *live, Action::OwnToggle) && !on_ui {
-        toggle_pin(*pointer, camera, &mut project, &mut open, &mut state, target.as_mut());
+        toggle_pin(*pointer, camera, &mut project, &mut open, &mut state, target.as_mut(), words);
         return;
     }
 
@@ -14641,6 +13361,7 @@ fn keys(
             camera,
             MapEdit { project: &mut project, open: &mut open, state: &mut state },
             pitch,
+            words,
         );
         return;
     }
@@ -14653,7 +13374,7 @@ fn keys(
         if ghost_is_armed(state.tool, state.brush, compose.0.is_some()) {
             state.brush_yaw = 0.0;
             state.brush_tip = (0, 0);
-            state.status.note("brush straight again".to_owned());
+            state.status.note(words.text(words::BRUSH_STRAIGHT_AGAIN));
         } else if !on_ui {
             straighten_under_cursor(
                 &mut commands,
@@ -14664,6 +13385,7 @@ fn keys(
                 &mut state,
                 &placed,
                 target.as_mut(),
+                words,
             );
         }
     }
@@ -14758,9 +13480,10 @@ fn delete_index(
     open: &mut OpenMap,
     state: &mut EditorState,
     placed: &Query<(Entity, &Placement)>,
+    words: &Words,
 ) {
     if index >= open.map.placements.len() {
-        state.status.note("nothing here to remove".to_owned());
+        state.status.note(words.text(words::NOTHING_HERE_TO_REMOVE));
         return;
     }
     let id = open.map.placements[index].id.clone();
@@ -14789,16 +13512,17 @@ fn undo(
     state: &mut EditorState,
     placed: &Query<(Entity, &Placement)>,
     transforms: &Query<&Transform>,
+    words: &Words,
 ) {
     let Some(op) = state.undo.pop() else {
-        state.status.note("nothing to undo".to_owned());
+        state.status.note(words.text(words::NOTHING_TO_UNDO));
         return;
     };
     // **Kept until it is known to have applied.** A refusal puts the entry back where it was: a
     // refused undo is a refusal, not a spent one, so the author sees why and the stack is as it was
     // (B-026). Only a stranded entry is dropped, because the map moved and there is nothing to put back.
     let kept = op.clone();
-    match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::CMD_Z) {
+    match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::CMD_Z, words) {
         Reversal::Done(inverse) => {
             state.settle();
             state.redo.push(inverse);
@@ -14818,9 +13542,10 @@ fn redo(
     state: &mut EditorState,
     placed: &Query<(Entity, &Placement)>,
     transforms: &Query<&Transform>,
+    words: &Words,
 ) {
     let Some(op) = state.redo.pop() else {
-        state.status.note("nothing to redo".to_owned());
+        state.status.note(words.text(words::NOTHING_TO_REDO));
         return;
     };
     // **`undo.push`, not `record`.** `record` clears the redo stack, which is right for a *new* edit
@@ -14828,7 +13553,7 @@ fn redo(
     // so a redo could never be repeated. Redo moves an entry between the stacks; it does not author
     // anything.
     let kept = op.clone();
-    match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::CMD_SHIFT_Z) {
+    match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::CMD_SHIFT_Z, words) {
         Reversal::Done(inverse) => {
             state.settle();
             state.undo.push(inverse);
@@ -14867,6 +13592,7 @@ fn jump(
     placed: &Query<(Entity, &Placement)>,
     transforms: &Query<&Transform>,
     position: usize,
+    words: &Words,
 ) {
     let depth = state.undo.len();
     let redo_side = position > depth;
@@ -14880,7 +13606,7 @@ fn jump(
         };
         let Some(op) = op else { break };
         let kept = op.clone();
-        match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::HISTORY_STRIP) {
+        match apply(commands, assets, project, &mut *open, state, placed, transforms, op, crate::ops::route::HISTORY_STRIP, words) {
             Reversal::Done(inverse) => {
                 state.settle();
                 applied.push(inverse);
@@ -14958,6 +13684,7 @@ fn jump_showing_its_price(
     placed: &Query<(Entity, &Placement)>,
     transforms: &Query<&Transform>,
     position: usize,
+    words: &Words,
 ) {
     let depth = (state.undo_depth(), state.redo_depth());
     let target = state.undo_depth();
@@ -14965,12 +13692,12 @@ fn jump_showing_its_price(
     // took anything away silently, so it runs at once — the rule the list had before this.
     if position >= target {
         asked.clear();
-        jump(commands, assets, project, open, state, placed, transforms, position);
+        jump(commands, assets, project, open, state, placed, transforms, position, words);
         return;
     }
     if asked.jump_asked(position, depth) {
         asked.clear();
-        jump(commands, assets, project, open, state, placed, transforms, position);
+        jump(commands, assets, project, open, state, placed, transforms, position, words);
         return;
     }
     let rows = jump_price(state, position);
@@ -15032,6 +13759,7 @@ fn undo_step(
     transforms: &Query<&Transform>,
     position: usize,
     step: Option<usize>,
+    words: &Words,
 ) -> StepOutcome {
     let Some(turn) = state.turn_at(position) else {
         return StepOutcome::nothing("that line of the history is not a turn, so it has no steps");
@@ -15110,7 +13838,7 @@ fn undo_step(
     redo_lines.reverse();
     let undone: Vec<&str> = walked.iter().map(String::as_str).collect();
     state.record_step_undone(&undone, redo_lines);
-    state.status.note(format!("took back the step `{what_the_step_was}`"));
+    state.status.note(words.format(words::TOOK_BACK_STEP, &[("step", &what_the_step_was)]));
     if let Err(e) = draw_every_placement(commands, assets, project, open, placed, transforms) {
         state.status.problem(format!("the step was taken back, but the map cannot be drawn: {e}"));
     }
@@ -15135,7 +13863,8 @@ pub(crate) fn undo_the_blocker_in(world: &mut World, line: &str) {
               mut open: ResMut<OpenMap>,
               mut state: ResMut<EditorState>,
               placed: Query<(Entity, &Placement)>,
-              transforms: Query<&Transform>| {
+              transforms: Query<&Transform>,
+              words: Res<Words>| {
             let mut ctx = step_ctx(&project, &mut open);
             let undone = crate::ops::undo_under_its_own_guard_by(&mut ctx, &line, crate::ops::route::REFUSAL_TOAST);
             put_the_map_back(&mut open, &mut project, &mut ctx);
@@ -15143,7 +13872,7 @@ pub(crate) fn undo_the_blocker_in(world: &mut World, line: &str) {
                 Ok((taken, crate::ops::Applied::Done { operation_id, .. })) => {
                     let phrase = taken.line.result.clone().unwrap_or_else(|| taken.line.op.clone());
                     state.record_step_undone(&[line.as_str()], vec![(operation_id, phrase)]);
-                    state.status.note(format!("took back `{line}`, which stood in the way"));
+                    state.status.note(words.format(words::TOOK_BACK_BLOCKER, &[("line", line.as_str())]));
                     if let Err(e) = draw_every_placement(&mut commands, &assets, &project, &open, &placed, &transforms) {
                         state.status.problem(format!("`{line}` was taken back, but the map cannot be drawn: {e}"));
                     }
@@ -15202,6 +13931,7 @@ fn apply(
     transforms: &Query<&Transform>,
     op: Undo,
     undo_route: &str,
+    words: &Words,
 ) -> Reversal {
     let inverse = match op {
         Undo::Added { count } => {
@@ -15220,9 +13950,8 @@ fn apply(
                 }
             }
             persist(open, project, state);
-            state
-                .status
-                .note(format!("undid {} placement(s)", gone.len()));
+            let n = gone.len().to_string();
+            state.status.note(words.format(words::UNDID_PLACEMENTS, &[("n", n.as_str())]));
             Undo::RemovedMany { items: taken }
         }
         Undo::RemovedMany { items } => {
@@ -15261,7 +13990,8 @@ fn apply(
                             commands.entity(e).insert(Placement(id));
                         }
                     }
-                    state.status.note(format!("restored {n} placement(s)"));
+                    let n_text = n.to_string();
+                    state.status.note(words.format(words::RESTORED_PLACEMENTS, &[("n", n_text.as_str())]));
                 }
                 Err(e) => {
                     state
@@ -15293,9 +14023,8 @@ fn apply(
                 items.push((*i, Box::new(removed)));
             }
             items.reverse();
-            state
-                .status
-                .note(format!("removed {} placement(s) again", items.len()));
+            let n = items.len().to_string();
+            state.status.note(words.format(words::REMOVED_AGAIN, &[("n", n.as_str())]));
             Undo::RemovedMany { items }
         }
         Undo::Group { ops, .. } => {
@@ -15306,7 +14035,7 @@ fn apply(
             let mut inverses = Vec::with_capacity(ops.len());
             let mut stranded = false;
             for op in ops {
-                match apply(commands, assets, project, &mut *open, state, placed, transforms, op, undo_route) {
+                match apply(commands, assets, project, &mut *open, state, placed, transforms, op, undo_route, words) {
                     Reversal::Done(inv) => inverses.push(inv),
                     Reversal::Refused => {}
                     // A sub-op that moved the map and could not draw it still moved it.
@@ -15343,9 +14072,8 @@ fn apply(
                     .problem("cannot take back those stamps: none are on the map");
                 return Reversal::Refused;
             }
-            state
-                .status
-                .note(format!("took back {} stamp(s)", items.len()));
+            let n = items.len().to_string();
+            state.status.note(words.format(words::TOOK_BACK_STAMPS, &[("n", n.as_str())]));
             Undo::UnstampedMany { items }
         }
         Undo::UnstampedMany { items } => {
@@ -15357,7 +14085,8 @@ fn apply(
                 open.map.stamps.insert(at, *st);
                 at_indices.push(at);
             }
-            state.status.note(format!("put {count} stamp(s) back"));
+            let count_text = count.to_string();
+            state.status.note(words.format(words::PUT_STAMPS_BACK, &[("count", count_text.as_str())]));
             // Where they actually landed, not where they were asked to — the clamp above can move
             // one, and an inverse naming the unclamped index would take a different stamp off.
             Undo::UnstampAt {
@@ -15386,9 +14115,8 @@ fn apply(
                 return Reversal::Refused;
             }
             items.reverse();
-            state
-                .status
-                .note(format!("took back {} stamp(s)", items.len()));
+            let n = items.len().to_string();
+            state.status.note(words.format(words::TOOK_BACK_STAMPS, &[("n", n.as_str())]));
             Undo::UnstampedMany { items }
         }
         Undo::MovedStamp { id, from } => {
@@ -15400,9 +14128,8 @@ fn apply(
             };
             let now = st.at;
             st.at = from;
-            state
-                .status
-                .note(format!("`{id}` back at ({:.1}, {:.1})", from.0, from.1));
+            let (x, y) = (format!("{:.1}", from.0), format!("{:.1}", from.1));
+            state.status.note(words.format(words::STAMP_BACK_AT, &[("id", id.as_str()), ("x", x.as_str()), ("y", y.as_str())]));
             // The entities are not touched: `redraw_stamps` rebuilds the whole stamped set from the
             // list, so there is one place that turns stamps into pictures — the same argument every
             // other stamp arm here makes.
@@ -15500,7 +14227,7 @@ fn apply(
                         ..
                     },
                 )) => {
-                    state.status.note(format!("size back: {}", outcome.summary));
+                    state.status.note(words.format(words::SIZE_BACK, &[("summary", outcome.summary.as_str())]));
                     Undo::Settings {
                         line: operation_id,
                         bounds: was_bounds,
@@ -15611,15 +14338,16 @@ fn toggle_pin(
     open: &mut OpenMap,
     state: &mut EditorState,
     lock: &mut TargetLock,
+    words: &Words,
 ) {
     let Some(index) = under_cursor_target(lock, pointer, camera, project, &*open) else {
-        state.status.note("nothing here to pin".to_owned());
+        state.status.note(words.text(words::NOTHING_HERE_TO_PIN));
         return;
     };
     let Some(p) = open.map.placements.get(index) else {
         return;
     };
-    pin_or_unpin(project, open, state, &p.id.clone());
+    pin_or_unpin(project, open, state, &p.id.clone(), words);
 }
 
 /// **Pin the piece `id`, or unpin it**, for every entry that offers the toggle: the `O` key on the piece under
@@ -15629,7 +14357,13 @@ fn toggle_pin(
 /// putting the id in `EditorState::pinning` — the field the reason is typed into and the only reader of that
 /// field — because `Placed::owned_because` is *a reason, never a bool*: a canned reason supplied by the editor
 /// would be that bool wearing a sentence (`editor.rs`, `EditorState::pinning`).
-pub(crate) fn pin_or_unpin(project: &Project, open: &mut OpenMap, state: &mut EditorState, id: &str) {
+pub(crate) fn pin_or_unpin(
+    project: &Project,
+    open: &mut OpenMap,
+    state: &mut EditorState,
+    id: &str,
+    words: &Words,
+) {
     let Some(p) = open.map.placements.iter().find(|p| p.id == id) else {
         state.status.problem(format!("{id} is no longer on the map, so it cannot be pinned."));
         return;
@@ -15638,7 +14372,7 @@ pub(crate) fn pin_or_unpin(project: &Project, open: &mut OpenMap, state: &mut Ed
         set_pin(project, open, state, id, false, None);
     } else {
         state.pinning = Some((id.to_owned(), String::new()));
-        state.status.note(format!("why is {id} pinned? Enter to keep it, Esc to cancel"));
+        state.status.note(words.format(words::WHY_PINNED, &[("id", id)]));
     }
 }
 
@@ -15730,11 +14464,12 @@ fn rename_map(
     open: &mut OpenMap,
     state: &mut EditorState,
     raw: &str,
+    words: &Words,
 ) {
     // **The same name is nothing to do.** The operation would refuse it as a problem, but the author
     // asked for no change, so the answer is the Escape answer.
     if blueprint_model::naming::to_snake_case(raw) == open.map.name {
-        state.status.note("name unchanged".to_owned());
+        state.status.note(words.text(words::NAME_UNCHANGED));
         return;
     }
     let mut ctx = crate::ops::Ctx {
@@ -15766,10 +14501,7 @@ fn rename_map(
             ..
         }) => {
             // **The game reads this map by name**, so the receipt says the new file is the one it needs.
-            state.status.note(format!(
-                "{} — the game reads this map by name, so it needs the new one.",
-                outcome.summary
-            ));
+            state.status.note(words.format(words::RENAME_RECEIPT, &[("summary", outcome.summary.as_str())]));
             // **On the undo stack**, so Cmd+Z puts the old name back and the file with it.
             state.record(Undo::Logged {
                 line: operation_id,
@@ -15991,9 +14723,10 @@ fn straighten_under_cursor(
     state: &mut EditorState,
     placed: &Query<(Entity, &Placement)>,
     lock: &mut TargetLock,
+    words: &Words,
 ) {
     let Some(index) = under_cursor_target(lock, pointer, camera, project, &*open) else {
-        state.status.note("nothing here to straighten".to_owned());
+        state.status.note(words.text(words::NOTHING_HERE_TO_STRAIGHTEN));
         return;
     };
     let Some(p) = open.map.placements.get(index) else {
@@ -16001,7 +14734,7 @@ fn straighten_under_cursor(
     };
     if p.yaw == 0.0 && p.tip == (0, 0) {
         // Already straight: a note rather than an undo entry that would take nothing back.
-        state.status.note("already straight".to_owned());
+        state.status.note(words.text(words::ALREADY_STRAIGHT));
         return;
     }
     let id = p.id.clone();
@@ -16012,7 +14745,7 @@ fn straighten_under_cursor(
     // The shared redraw, so a piece standing on this one keeps the height it had — the same call
     // `tip_under_cursor` makes, rather than a second copy of it.
     match redraw_placements(commands, assets, project, &*open, placed, &[index]) {
-        Ok(()) => state.status.note(format!("{id} straight again")),
+        Ok(()) => state.status.note(words.format(words::STRAIGHT_AGAIN, &[("id", id.as_str())])),
         Err(e) => {
             state
                 .status
@@ -16028,6 +14761,7 @@ type CameraAim<'w, 's, 'c, 'g> = (
     Option<Single<'w, 's, (&'c Camera, &'g GlobalTransform), With<MainCamera>>>,
 );
 
+#[allow(clippy::too_many_arguments)]
 fn turn_under_cursor(
     commands: &mut Commands,
     assets: &AssetServer,
@@ -16036,14 +14770,15 @@ fn turn_under_cursor(
     placed: &Query<(Entity, &Placement)>,
     lock: &mut TargetLock,
     step: f32,
+    words: &Words,
 ) {
     let (pointer, camera) = aim;
     let MapEdit { project, open, state } = edit;
     let Some(index) = under_cursor_target(lock, pointer, camera, project, &*open) else {
-        state.status.note("nothing here to turn".to_owned());
+        state.status.note(words.text(words::NOTHING_HERE_TO_TURN));
         return;
     };
-    turn_at(commands, assets, project, open, state, placed, index, step);
+    turn_at(commands, assets, project, open, state, placed, index, step, words);
 }
 
 /// **Turn the placement at `index` by `step` degrees**, through the registry. The half of a turn that
@@ -16059,6 +14794,7 @@ fn turn_at(
     placed: &Query<(Entity, &Placement)>,
     index: usize,
     step: f32,
+    words: &Words,
 ) {
     let Some(p) = open.map.placements.get(index) else {
         return;
@@ -16105,7 +14841,8 @@ fn turn_at(
             return;
         }
     }
-    state.status.note(format!("{id} now at {yaw:.0} deg"));
+    let yaw = format!("{yaw:.0}");
+    state.status.note(words.format(words::TURNED_TO, &[("id", id.as_str()), ("yaw", yaw.as_str())]));
 }
 
 /// Despawn and redraw the placements at `indices` from the finished map — the shared tail of the
@@ -17163,9 +15900,10 @@ fn lift_under_cursor(
     lock: &mut TargetLock,
     sign: f32,
     level: SnapLevel,
+    words: &Words,
 ) {
     let Some(index) = under_cursor_target(lock, pointer, camera, project, &*open) else {
-        state.status.note("nothing here to lift".to_owned());
+        state.status.note(words.text(words::NOTHING_HERE_TO_LIFT));
         return;
     };
     let delta = sign * lift_step(project, level);
@@ -17224,9 +15962,10 @@ fn tip_under_cursor(
     placed: &Query<(Entity, &Placement)>,
     lock: &mut TargetLock,
     about_x: bool,
+    words: &Words,
 ) {
     let Some(index) = under_cursor_target(lock, pointer, camera, project, &*open) else {
-        state.status.note("nothing here to tip".to_owned());
+        state.status.note(words.text(words::NOTHING_HERE_TO_TIP));
         return;
     };
     tip_at(commands, assets, project, open, state, placed, index, about_x);
@@ -17296,15 +16035,16 @@ pub(crate) fn piece_verb(
     id: &str,
     verb: PieceVerb,
     level: SnapLevel,
+    words: &Words,
 ) {
     let Some(index) = open.map.placements.iter().position(|p| p.id == id) else {
-        state.status.note(format!("{id} is no longer on the map"));
+        state.status.note(words.format(words::NO_LONGER_ON_MAP, &[("id", id)]));
         return;
     };
     let yaw_step = crate::view::tunables().yaw_step_deg;
     match verb {
-        PieceVerb::TurnLeft => turn_at(commands, assets, project, open, state, placed, index, -yaw_step),
-        PieceVerb::TurnRight => turn_at(commands, assets, project, open, state, placed, index, yaw_step),
+        PieceVerb::TurnLeft => turn_at(commands, assets, project, open, state, placed, index, -yaw_step, words),
+        PieceVerb::TurnRight => turn_at(commands, assets, project, open, state, placed, index, yaw_step, words),
         PieceVerb::TipX => tip_at(commands, assets, project, open, state, placed, index, true),
         PieceVerb::TipZ => tip_at(commands, assets, project, open, state, placed, index, false),
         PieceVerb::Lift => {
@@ -17313,7 +16053,7 @@ pub(crate) fn piece_verb(
         PieceVerb::Lower => {
             lift_at(commands, assets, project, open, state, placed, index, -lift_step(project, level))
         }
-        PieceVerb::Remove => delete_index(commands, project, index, open, state, placed),
+        PieceVerb::Remove => delete_index(commands, project, index, open, state, placed, words),
     }
 }
 
@@ -17327,15 +16067,16 @@ pub(crate) fn carry_piece(
     move_drag: &mut MoveDrag,
     clone_drag: &mut CloneDrag,
     id: &str,
+    words: &Words,
 ) {
     if !open.map.placements.iter().any(|p| p.id == id) {
-        state.status.note(format!("{id} is no longer on the map"));
+        state.status.note(words.format(words::NO_LONGER_ON_MAP, &[("id", id)]));
         return;
     }
     state.tool = Tool::Move;
     clone_drag.held = None;
     move_drag.held = Some(Held::Piece(id.to_owned()));
-    state.status.note(format!("{id} in hand — click to put it down, Esc to put it back"));
+    state.status.note(words.format(words::CARRY_IN_HAND, &[("id", id)]));
 }
 
 /// **Take a copy of the placement `id` into hand**, as the clone tool's box would have, for a pie that
@@ -17350,6 +16091,7 @@ pub(crate) fn copy_piece(
     move_drag: &mut MoveDrag,
     clone_drag: &mut CloneDrag,
     id: &str,
+    words: &Words,
 ) {
     match set_of_placements(project, &open.map, &[id.to_owned()]) {
         Ok(set) => {
@@ -17357,7 +16099,7 @@ pub(crate) fn copy_piece(
             state.brush = None;
             move_drag.held = None;
             clone_drag.held = Some(set);
-            state.status.note(format!("a copy of {id} in hand — click to stamp it, Esc to put it away"));
+            state.status.note(words.format(words::COPY_IN_HAND, &[("id", id)]));
         }
         Err(why) => state.status.problem(why),
     }
@@ -17556,7 +16298,7 @@ pub(crate) fn take_edit(
     import.selected_library_id = Some(id.to_owned());
     // "from the map" was true of the only subject there used to be, and is a lie about the other one. The tab an author lands on
     // says what they are editing; where it came from is the thing they just did.
-    import.status.note(format!("editing `{id}`"));
+    import.status.note_in_words(words::EDITING_PIECE, &[("id", id)]);
     *mode = crate::tiles::Mode::Meshes;
     state.status.note(said.to_owned());
 }
@@ -17783,6 +16525,7 @@ struct GhostInput<'w> {
     pointer: Res<'w, crate::view::Pointer>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn drive_move(
     mut commands: Commands,
     camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
@@ -17791,6 +16534,7 @@ fn drive_move(
     input: MoveInput,
     aim: Aim,
     map: MapWrite,
+    words: Res<Words>,
 ) {
     let MoveInput {
         mouse,
@@ -17880,7 +16624,7 @@ fn drive_move(
                 }
                 Some(Subject::Stamp(id)) => Held::Stamp(id),
                 None => {
-                    state.status.note("nothing here to move".to_owned());
+                    state.status.note(words.text(words::NOTHING_HERE_TO_MOVE));
                     return;
                 }
             };
@@ -17888,9 +16632,7 @@ fn drive_move(
                 Held::Piece(id) => id.clone(),
                 Held::Stamp(id) => format!("`{id}`, whole"),
             };
-            state.status.note(format!(
-                "{what} in hand — click to put it down, Esc to put it back"
-            ));
+            state.status.note(words.format(words::IN_HAND, &[("what", what.as_str())]));
             drag.held = Some(held);
         }
         // **Drop.** Snapped like a placement, and free with the modifier held, so a move lands on the
@@ -17919,7 +16661,7 @@ fn drive_move(
                 // Put down where it was picked up: not an edit, and recording one would put an
                 // undo step on the stack that does nothing when taken.
                 drag.held = None;
-                state.status.note(format!("`{id}` put back where it was"));
+                state.status.note(words.format(words::PUT_BACK_WHERE_IT_WAS, &[("id", id.as_str())]));
                 return;
             }
             st.at = at;
@@ -17928,10 +16670,12 @@ fn drive_move(
                 id: id.clone(),
                 from,
             });
-            let how = if free { " free" } else { "" };
-            state
-                .status
-                .note(format!("moved `{id}` to ({:.1}, {:.1}){how}", at.0, at.1));
+            let how = if free { words.text(words::FREE_SUFFIX) } else { "" };
+            let (x, y) = (format!("{:.1}", at.0), format!("{:.1}", at.1));
+            state.status.note(words.format(
+                words::MOVED_TO,
+                &[("id", id.as_str()), ("x", x.as_str()), ("y", y.as_str()), ("how", how)],
+            ));
         }
         Some(Held::Piece(id)) => {
             // Resolved now, not at grab: an undo or a fill between the two clicks may have moved this
@@ -17962,6 +16706,7 @@ fn drive_move(
                 index,
                 at,
                 free,
+                &words,
             );
         }
     }
@@ -17982,6 +16727,7 @@ fn drop_piece(
     index: usize,
     at: (f32, f32),
     free: bool,
+    words: &Words,
 ) {
     let Some(row) = open.map.placements.get(index) else {
         drag.held = None;
@@ -17992,7 +16738,7 @@ fn drop_piece(
     if row.at == at {
         let id = row.id.clone();
         drag.held = None;
-        state.status.note(format!("`{id}` put back where it was"));
+        state.status.note(words.format(words::PUT_BACK_WHERE_IT_WAS, &[("id", id.as_str())]));
         return;
     }
     let id = row.id.clone();
@@ -18024,12 +16770,14 @@ fn drop_piece(
         }
     }
 
-    let how = if free { " free" } else { "" };
-    state.status.note(if carried > 1 {
-        format!("moved {id} and {} riding on it{how}", carried - 1)
+    let how = if free { words.text(words::FREE_SUFFIX) } else { "" };
+    let text = if carried > 1 {
+        let riding = (carried - 1).to_string();
+        words.format(words::MOVED_RIDING, &[("id", id.as_str()), ("count", riding.as_str()), ("how", how)])
     } else {
-        format!("moved {id}{how}")
-    });
+        words.format(words::MOVED, &[("id", id.as_str()), ("how", how)])
+    };
+    state.status.note(text);
 }
 
 /// **Move a placement through the operation registry** (#500), so a drag, a nudge and an agent's call
@@ -18440,6 +17188,7 @@ fn drive_marquee(
     mut state: ResMut<EditorState>,
     mut lock: ResMut<TargetLock>,
     mut selection: ResMut<crate::selection::Selection>,
+    words: Res<Words>,
 ) {
     let Claim { over_ui, pointer, snip, report } = claim;
     // **Shift outranks the brush.** A brush armed with a piece still leaves Shift meaning "select":
@@ -18526,7 +17275,7 @@ fn drive_marquee(
     if !travelled {
         let Some(index) = pick_at_seen(&project, &open, at, &|p| sight.unseen(&project.library, p))
         else {
-            state.status.note("nothing here to select".to_owned());
+            state.status.note(words.text(words::NOTHING_HERE_TO_SELECT));
             return;
         };
         let Some(p) = open.map.placements.get(index) else {
@@ -18535,9 +17284,12 @@ fn drive_marquee(
         let (id, place) = (p.id.clone(), p.at);
         let changed = selection.shift_click(&mut lock, &id, place);
         state.status.note(match (changed, selection.len()) {
-            (false, _) => format!("`{id}` is the primary of the selection already"),
-            (true, 1) => format!("`{id}` selected — Shift-click more to add beside it, Esc releases"),
-            (true, n) => format!("{n} pieces selected — Shift-click one again to leave, Esc releases"),
+            (false, _) => words.format(words::ALREADY_PRIMARY, &[("id", id.as_str())]),
+            (true, 1) => words.format(words::SELECTED_SHIFT_CLICK, &[("id", id.as_str())]),
+            (true, n) => {
+                let n = n.to_string();
+                words.format(words::PIECES_SELECTED_SHIFT_CLICK, &[("n", n.as_str())])
+            }
         });
         return;
     }
@@ -18548,9 +17300,12 @@ fn drive_marquee(
     let places: Vec<(f32, f32)> = caught.iter().map(|(_, at)| *at).collect();
     selection.marquee(&mut lock, ids, &places);
     state.status.note(match selection.len() {
-        0 => "nothing inside that box".to_owned(),
-        1 => "1 piece selected — Shift-drag more to add beside it, Esc releases".to_owned(),
-        n => format!("{n} pieces selected — Shift-drag more to add beside it, Esc releases"),
+        0 => words.text(words::NOTHING_INSIDE_BOX).to_owned(),
+        1 => words.text(words::ONE_PIECE_SELECTED_SHIFT_DRAG).to_owned(),
+        n => {
+            let n = n.to_string();
+            words.format(words::PIECES_SELECTED_SHIFT_DRAG, &[("n", n.as_str())])
+        }
     });
 }
 
@@ -18786,15 +17541,14 @@ fn cycle_target(
     open: &OpenMap,
     state: &mut EditorState,
     lock: &mut TargetLock,
+    words: &Words,
 ) {
     let Some(camera) = camera else {
         return;
     };
     let (cam, cam_tf) = *camera;
     let Some(hit) = cursor_ground(pointer.0, cam, cam_tf) else {
-        state
-            .status
-            .note("nothing under the cursor to target".to_owned());
+        state.status.note(words.text(words::TARGET_NOTHING_UNDER));
         return;
     };
     let at = open.map.to_map_space((hit.x, hit.z));
@@ -18805,7 +17559,7 @@ fn cycle_target(
     let stack = stack_under(project, open, at);
     if stack.is_empty() {
         lock.0 = None;
-        state.status.note("nothing here to target".to_owned());
+        state.status.note(words.text(words::TARGET_NOTHING_HERE));
         return;
     }
     // A press over the held cell steps up the stack; a press anywhere fresh starts at the bottom.
@@ -18819,11 +17573,16 @@ fn cycle_target(
     };
     let index = stack[next];
     let id = open.map.placements[index].id.clone();
-    state.status.note(format!(
-        "targeting `{id}` ({} of {} here) — turn / tip / lift act on it, {} steps up, Esc releases",
-        next + 1,
-        stack.len(),
-        keys::binding(Action::CycleTarget).chord,
+    let step = (next + 1).to_string();
+    let total = stack.len().to_string();
+    state.status.note(words.format(
+        words::TARGETING,
+        &[
+            ("id", id.as_str()),
+            ("step", step.as_str()),
+            ("total", total.as_str()),
+            ("chord", keys::binding(Action::CycleTarget).chord),
+        ],
     ));
     lock.0 = Some((id, cell));
     lock.1 = false;
@@ -18943,19 +17702,24 @@ fn leaving_a_tab_puts_the_name_prompt_down(
     if state.grouping.take().is_some() {
         // An unconfirmed replace is a question about a name that is no longer being asked.
         state.replacing = None;
-        state
-            .status
-            .note("not named — the set is still in hand".to_owned());
+        state.status.note_in_words(words::GROUP_NOT_NAMED, &[]);
     }
     if state.pinning.take().is_some() {
-        state.status.note("nothing pinned".to_owned());
+        state.status.note_in_words(words::NOTHING_PINNED, &[]);
     }
     if state.renaming.take().is_some() {
-        state.status.note("name unchanged".to_owned());
+        state.status.note_in_words(words::NAME_UNCHANGED, &[]);
     }
     if size.active.take().is_some() {
-        state.status.note("size unchanged".to_owned());
+        state.status.note_in_words(words::SIZE_UNCHANGED, &[]);
     }
+}
+
+/// **Says the notes the functions without the words table owed** (HC-19, #787): the Map-leaving guard, the notes agent's start,
+/// the stamp and the selection, on either tab's status.
+fn say_what_is_owed(mut state: ResMut<EditorState>, mut import: ResMut<crate::tiles::ImportState>, words: Res<Words>) {
+    state.status.say_what_is_owed(&words);
+    import.status.say_what_is_owed(&words);
 }
 
 fn group_name_keys(
@@ -18967,6 +17731,7 @@ fn group_name_keys(
     // **The arm is its own resource** — see `compose::Armed`. Capturing a set arms it, and the arm
     // outlives a door change.
     mut armed: ResMut<crate::compose::Armed>,
+    words: Res<Words>,
 ) {
     if state.grouping.is_none() {
         // Drain before leaving, or the keystroke that OPENED this field is read as its first
@@ -19019,12 +17784,13 @@ fn group_name_keys(
                         state.replacing = None;
                         state.status.note(match kept {
                             Kept::Replaced { stamps: 0, .. } => {
-                                format!("`{id}` redefined — armed, so the next click stamps it")
+                                words.format(words::REDEFINED_ARMED, &[("id", id.as_str())])
                             }
-                            Kept::Replaced { stamps, .. } => format!(
-                                "`{id}` redefined — {stamps} stamp(s) here now expand to it, and read as STALE until re-recorded"
-                            ),
-                            _ => format!("`{id}` kept — armed, so the next click stamps it"),
+                            Kept::Replaced { stamps, .. } => {
+                                let stamps = stamps.to_string();
+                                words.format(words::REDEFINED_STALE, &[("id", id.as_str()), ("stamps", stamps.as_str())])
+                            }
+                            _ => words.format(words::KEPT_ARMED, &[("id", id.as_str())]),
                         });
                     }
                     Err(e) => {
@@ -19039,7 +17805,7 @@ fn group_name_keys(
                 state.grouping = None;
                 // Abandoning the name abandons the confirmation with it.
                 state.replacing = None;
-                state.status.note("not kept — the set is still in hand");
+                state.status.note(words.text(words::GROUP_NOT_KEPT));
                 return;
             }
             Key::Backspace => {
@@ -19204,6 +17970,7 @@ fn pin_reason_keys(
     mut open: ResMut<OpenMap>,
     mut state: ResMut<EditorState>,
     project: Option<Res<Project>>,
+    words: Res<Words>,
 ) {
     if state.pinning.is_none() {
         // **Drain before leaving.** The reader's cursor only advances when `read()` is called, so
@@ -19238,7 +18005,7 @@ fn pin_reason_keys(
             }
             Key::Escape => {
                 state.pinning = None;
-                state.status.note("nothing pinned".to_owned());
+                state.status.note(words.text(words::NOTHING_PINNED));
             }
             Key::Backspace => {
                 if let Some((_, r)) = state.pinning.as_mut() {
@@ -20294,6 +19061,7 @@ fn flood_from_cursor(
     camera: Option<Single<(&Camera, &GlobalTransform), With<MainCamera>>>,
     edit: MapEdit,
     pitch: f32,
+    words: &Words,
 ) {
     let MapEdit { project, open, state } = edit;
     let Some(camera) = camera else {
@@ -20306,9 +19074,7 @@ fn flood_from_cursor(
     // or a button that does nothing: the same defect `build.rs` records as *"an arrow that answers
     // nothing at all"*, and the note names the gesture that does work.
     let Some(hit) = cursor_ground(pointer.0, cam, cam_tf) else {
-        state.status.note(
-            "a fill starts from the map: put the pointer over the ground, then press F".to_owned(),
-        );
+        state.status.note(words.text(words::FILL_NEEDS_GROUND));
         return;
     };
     // Said rather than silent: `F` with nothing armed used to be indistinguishable from `F` not being
@@ -20318,9 +19084,7 @@ fn flood_from_cursor(
         .and_then(|ix| project.library.descriptors.get(ix))
         .cloned()
     else {
-        state
-            .status
-            .note("nothing armed to fill with — pick a piece from the palette".to_owned());
+        state.status.note(words.text(words::FILL_NOTHING_ARMED));
         return;
     };
     // **The brush, the facing and the tip are the key's; the flood is the operation's.** One

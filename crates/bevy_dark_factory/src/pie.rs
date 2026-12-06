@@ -483,6 +483,7 @@ fn on_a_piece_verb(
     open: Option<ResMut<OpenMap>>,
     state: Option<ResMut<EditorState>>,
     mut commands: Commands,
+    words: Res<crate::words::Words>,
 ) {
     let PieTarget::Piece { id, .. } = &chosen.target else {
         return;
@@ -492,14 +493,14 @@ fn on_a_piece_verb(
     };
     let level = snap_level(&keyboard, rung.0);
     match chosen.verb {
-        PieVerb::Move => carry_piece(&open, &mut state, &mut move_drag, &mut clone_drag, id),
+        PieVerb::Move => carry_piece(&open, &mut state, &mut move_drag, &mut clone_drag, id, &words),
         PieVerb::Turn => {
-            piece_verb(&mut commands, &assets, &project, &mut open, &mut state, &placed, id, PieceVerb::TurnRight, level)
+            piece_verb(&mut commands, &assets, &project, &mut open, &mut state, &placed, id, PieceVerb::TurnRight, level, &words)
         }
-        PieVerb::Note => note_pick_piece(&mut state, &mut note_box, id.clone(), false),
-        PieVerb::Copy => copy_piece(&project, &open, &mut state, &mut move_drag, &mut clone_drag, id),
+        PieVerb::Note => note_pick_piece(&mut state, &mut note_box, id.clone(), false, &words),
+        PieVerb::Copy => copy_piece(&project, &open, &mut state, &mut move_drag, &mut clone_drag, id, &words),
         PieVerb::Delete => {
-            piece_verb(&mut commands, &assets, &project, &mut open, &mut state, &placed, id, PieceVerb::Remove, level)
+            piece_verb(&mut commands, &assets, &project, &mut open, &mut state, &placed, id, PieceVerb::Remove, level, &words)
         }
         PieVerb::Scale | PieVerb::Frame | PieVerb::More => {}
     }
@@ -592,7 +593,7 @@ fn on_a_note_or_library_verb(
     import: Option<ResMut<crate::tiles::ImportState>>,
     suggestions: Option<ResMut<crate::labels::Suggestions>>,
     generation: Option<ResMut<crate::labels::LabelGeneration>>,
-    words: Option<Res<crate::words::Words>>,
+    words: Res<crate::words::Words>,
 ) {
     let Some(mut state) = state else {
         return;
@@ -611,11 +612,11 @@ fn on_a_note_or_library_verb(
             remove_note(project.map(|p| p.into_inner()), &mut open, &mut state, id);
         }
         (PieTarget::Library { id, .. }, PieVerb::Note) => {
-            note_pick_subject(&mut state, &mut note_box, Subject::LibraryPiece(id.clone()), false);
+            note_pick_subject(&mut state, &mut note_box, Subject::LibraryPiece(id.clone()), false, &words);
         }
         (PieTarget::Library { id, .. }, PieVerb::Delete) => {
-            let (Some(mut project), Some(mut import), Some(mut suggestions), Some(mut generation), Some(words)) =
-                (project, import, suggestions, generation, words)
+            let (Some(mut project), Some(mut import), Some(mut suggestions), Some(mut generation)) =
+                (project, import, suggestions, generation)
             else {
                 return;
             };

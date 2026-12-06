@@ -1,0 +1,556 @@
+# The mesh in hand (HC-21, #788): what the Meshes tab shows in the left panel's detail pane where the Tiles tab shows a tile.
+# The pane follows the focus: a library entry or a candidate. Its words are `src/words/tiles.yaml`; its state is the source `tiles_mesh_detail_state`,
+# which `tiles::mesh_detail` writes when the piece, its measurement, the proposals or the tag filter change. Three things are drawn by Rust that
+# keep their own state between frames: the three typed fields (`tiles_readout_field`), whose readouts `refresh_cells` repaints while they are typed
+# into; the cell grid's buttons (`tiles_glyph_button`), whose names and glyph marks `name_the_glyph_buttons` puts on; and the filter box.
+# Every path this view names is present in every state, so a state a piece is not in draws nothing.
+version: 1
+root:
+  widget: column
+  id: detail
+  class: chrome-scroll
+  props: {gap: 0.0}
+  children:
+    # The empty state: the heading and what would fill the pane.
+    - widget: chrome_section
+      id: empty_heading
+      when: tiles_mesh_detail_state.empty
+      text: !Word tiles.mesh_heading
+    - widget: chrome_typed
+      id: empty_say
+      when: tiles_mesh_detail_state.empty
+      props: {ink: dim, role: body}
+      text: !Word tiles.mesh_none
+    # The headline: the thing being named, the only 13 px line in the block. It is the line `I` types into, so that is where its badge goes.
+    # Typing shows the id with a caret in the accent; at rest it is the id and the maps that place it, in one text node.
+    - widget: chrome_spaced
+      id: id_plain
+      when: tiles_mesh_detail_state.id.plain
+      mark: [tiles_control_id_field]
+      props: {ink: text, role: tab, margin: {bottom: {Step: 1}}}
+      text: !Bind tiles_mesh_detail_state.id.text
+    - widget: chrome_spaced
+      id: id_typing
+      when: tiles_mesh_detail_state.id.accent
+      mark: [tiles_control_id_field]
+      props: {ink: accent, role: tab, margin: {bottom: {Step: 1}}}
+      text: !Bind tiles_mesh_detail_state.id.text
+    # The description, one box: a proposal stands in it in the suggestion ink, what is being typed wins over both.
+    - widget: tiles_readout_field
+      id: note_field
+      when: tiles_mesh_detail_state.some
+      class: chrome-field tiles-mesh-detail-note-field
+      props: {kind: note, width: hug, role: control}
+    # The proposal: machine-proposed and human-unconfirmed, and it says so. Everything in the suggestion ink is part of this question.
+    - widget: chrome_typed
+      id: proposed
+      when: tiles_mesh_detail_state.proposal
+      props: {ink: suggest, role: label}
+      text: !Bind tiles_mesh_detail_state.proposal_text
+    - widget: chrome_typed
+      id: proposed_turn
+      when: tiles_mesh_detail_state.turn
+      props: {ink: suggest, role: hint}
+      text: !Bind tiles_mesh_detail_state.turn_text
+    - widget: column
+      id: proposed_tokens
+      when: tiles_mesh_detail_state.has_wants
+      class: chrome-scroll
+      props: {gap: 0.0}
+      for: tiles_mesh_detail_state.wants
+      key: item.key
+      children:
+        - widget: chrome_typed
+          id: want
+          props: {ink: suggest, role: hint}
+          text: !Bind item.text
+    # How big it is, on one line: the width is typed, and the sentence beside it says the depth, the height and the cells it fills.
+    - widget: chrome_spaced_row
+      id: size_row
+      when: tiles_mesh_detail_state.some
+      props: {margin: {top: {Step: 3}}, align: center}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: size_label
+          class: chrome-row-label chrome-col-label
+          props: {ink: label, role: label, wrap: no_wrap}
+          text: !Word tiles.row_size
+        - widget: tiles_readout_field
+          id: size_field
+          props: {kind: scale, width: number, role: body}
+        - widget: chrome_typed
+          id: size_note
+          props: {ink: label, role: label}
+          text: !Bind tiles_mesh_detail_state.size_note
+    # The project standards this piece breaks, one line per breach; nothing to report, no row.
+    - widget: chrome_spaced_row
+      id: standards_row
+      when: tiles_mesh_detail_state.has_standards
+      props: {margin: {top: {Step: 1}}, align: start}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: standards_label
+          class: chrome-row-label chrome-col-label
+          props: {ink: label, role: label, wrap: no_wrap}
+          text: !Word tiles.row_standards
+        - widget: column
+          id: standards
+          props: {gap: 0.0}
+          for: tiles_mesh_detail_state.standards
+          key: item.key
+          children:
+            - widget: chrome_typed
+              id: standards_line
+              props: {ink: danger, role: label}
+              text: !Bind item.text
+    # The faces of this piece nothing in the kit meets, one line per side.
+    - widget: chrome_spaced_row
+      id: dead_row
+      when: tiles_mesh_detail_state.has_dead
+      props: {margin: {top: {Step: 1}}, align: start}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: dead_label
+          class: chrome-row-label chrome-col-label
+          props: {ink: label, role: label, wrap: no_wrap}
+          text: !Word tiles.row_dead_ends
+        - widget: column
+          id: dead
+          props: {gap: 0.0}
+          for: tiles_mesh_detail_state.dead
+          key: item.key
+          children:
+            - widget: chrome_typed
+              id: dead_line
+              props: {ink: danger, role: label}
+              text: !Bind item.text
+    # How this piece sits, on one line: `mount` and its chip, then `front` and its value, in a row that wraps because two label/value pairs are not one line at a
+    # narrow panel (#520). The row carries the control `M`'s badge belongs on. A pending proposal is what the chip and the value say, in the suggestion ink.
+    - widget: chrome_wrapping_row
+      id: mount_row
+      when: tiles_mesh_detail_state.some
+      mark: [tiles_control_mount]
+      props: {margin: {top: {Step: 3}}, align: center}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: mount_label
+          class: chrome-row-label chrome-col-label
+          props: {ink: label, role: label, wrap: no_wrap}
+          text: !Word tiles.row_mount
+        - widget: chrome_chip
+          id: mount_suggest
+          when: tiles_mesh_detail_state.mount.suggest
+          mark: [tiles_mount_chip]
+          props: {role: control, ink: suggest, fill: row_bg, border: clear}
+          text: !Bind tiles_mesh_detail_state.mount.text
+        - widget: chrome_chip
+          id: mount_plain
+          when: tiles_mesh_detail_state.mount.plain
+          mark: [tiles_mount_chip]
+          props: {role: control, ink: text, fill: row_bg, border: clear}
+          text: !Bind tiles_mesh_detail_state.mount.text
+        - widget: chrome_chip
+          id: mount_accent
+          when: tiles_mesh_detail_state.mount.accent
+          mark: [tiles_mount_chip]
+          props: {role: control, ink: accent, fill: row_bg, border: clear}
+          text: !Bind tiles_mesh_detail_state.mount.text
+        - widget: chrome_gap_cell
+          id: mount_gap
+          props: {width: {Step: 3}}
+        - widget: chrome_text_keeps_its_width
+          id: front_label
+          class: chrome-row-label chrome-col-label
+          props: {ink: label, role: label, wrap: no_wrap}
+          text: !Word tiles.row_front
+        - widget: chrome_typed
+          id: front_suggest
+          when: tiles_mesh_detail_state.front.suggest
+          props: {ink: suggest, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.front.text
+        - widget: chrome_typed
+          id: front_plain
+          when: tiles_mesh_detail_state.front.plain
+          props: {ink: text, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.front.text
+        - widget: chrome_typed
+          id: front_is_label
+          when: tiles_mesh_detail_state.front.label
+          props: {ink: label, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.front.text
+    # The mesh behind this piece and where its labels came from: both are read-only facts, and both wrap, as a long path needs.
+    - widget: chrome_spaced_row
+      id: mesh_row
+      when: tiles_mesh_detail_state.some
+      props: {margin: {top: {Step: 0}}, align: center}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: mesh_label
+          class: chrome-row-label chrome-col-label
+          props: {ink: label, role: label, wrap: no_wrap}
+          text: !Word tiles.row_mesh
+        - widget: chrome_typed
+          id: mesh_plain
+          when: tiles_mesh_detail_state.mesh.plain
+          props: {ink: text, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.mesh.text
+        - widget: chrome_typed
+          id: mesh_is_label
+          when: tiles_mesh_detail_state.mesh.label
+          props: {ink: label, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.mesh.text
+    - widget: chrome_spaced_row
+      id: labels_row
+      when: tiles_mesh_detail_state.some
+      props: {margin: {top: {Step: 0}}, align: center}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: labels_label
+          class: chrome-row-label chrome-col-label
+          props: {ink: label, role: label, wrap: no_wrap}
+          text: !Word tiles.row_labels
+        - widget: chrome_typed
+          id: labels_plain
+          when: tiles_mesh_detail_state.labels.plain
+          props: {ink: text, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.labels.text
+        - widget: chrome_typed
+          id: labels_is_label
+          when: tiles_mesh_detail_state.labels.label
+          props: {ink: label, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.labels.text
+        - widget: chrome_typed
+          id: labels_unchecked
+          when: tiles_mesh_detail_state.labels.unchecked
+          props: {ink: unchecked, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.labels.text
+    # How far up, for the two mounts that have an up.
+    - widget: chrome_spaced_row
+      id: height_row
+      when: tiles_mesh_detail_state.has_height
+      props: {margin: {top: {Step: 0}}, align: center}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: height_label
+          class: chrome-row-label chrome-col-label
+          props: {ink: label, role: label, wrap: no_wrap}
+          text: !Word tiles.row_height
+        - widget: tiles_readout_field
+          id: height_field
+          props: {kind: height, width: number, role: body}
+        - widget: chrome_typed
+          id: height_note
+          props: {ink: label, role: label}
+          text: !Bind tiles_mesh_detail_state.height_note
+    # The tag block: the box, what survives it, then each axis as a heading over a row of chips. One column, so the label verbs have somewhere to be.
+    - widget: column
+      id: tags
+      when: tiles_mesh_detail_state.some
+      mark: [tiles_control_tags]
+      props: {gap: 0.0}
+      for: tiles_mesh_detail_state.tag_rows
+      key: item.key
+      children:
+        - widget: tiles_filter_box
+          id: tag_filter
+          when: item.filter
+          props: {pane: tags}
+        - widget: chrome_spaced
+          id: tag_count
+          when: item.count
+          props: {ink: dim, role: hint, margin: {top: {Step: 0}}}
+          text: !Bind item.label
+        - widget: chrome_section
+          id: tag_heading
+          when: item.heading
+          text: !Bind item.label
+        - widget: chrome_wrapping_row
+          id: tag_chips
+          when: item.chips_row
+          props: {gap: tight, align: center}
+          for: item.chips
+          key: item.key
+          children:
+            - widget: chrome_typed
+              id: tag_dash
+              when: item.dash
+              props: {ink: label, role: label}
+              text: !Glyph "-"
+            - widget: chrome_chip
+              id: tag_held_unchecked
+              when: item.held_unchecked
+              mark_bind: {tiles_tag_chip: item.chip}
+              props: {role: control, ink: unchecked, fill: row_selected, border: accent}
+              text: !Bind item.name
+            - widget: chrome_chip
+              id: tag_held
+              when: item.held
+              mark_bind: {tiles_tag_chip: item.chip}
+              props: {role: control, ink: text, fill: row_selected, border: accent}
+              text: !Bind item.name
+            - widget: chrome_chip
+              id: tag_ghost
+              when: item.ghost
+              mark_bind: {tiles_tag_chip: item.chip}
+              props: {role: control, ink: suggest, fill: row_bg, border: suggest}
+              text: !Bind item.name
+            - widget: chrome_chip
+              id: tag_rest
+              when: item.rest
+              mark_bind: {tiles_tag_chip: item.chip}
+              props: {role: control, ink: label, fill: row_bg, border: clear}
+              text: !Bind item.name
+            - widget: chrome_chip
+              id: tag_new
+              when: item.plus
+              mark_bind: {tiles_new_token_chip: item.chip}
+              props: {role: control, ink: label, fill: row_bg, border: clear}
+              text: !Glyph "+"
+    # Rooms and group: read-only, apply writes them. A pending proposal is what the row says, in the suggestion ink.
+    - widget: chrome_section
+      id: placement_heading
+      when: tiles_mesh_detail_state.has_placement
+      text: !Word tiles.placement_heading
+    - widget: row
+      id: rooms_row
+      when: tiles_mesh_detail_state.has_rooms
+      props: {gap: 0.0}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: rooms_label
+          class: chrome-row-label tiles-mesh-detail-placement-label
+          props: {ink: label, role: label, wrap: no_wrap}
+          text: !Word tiles.row_rooms
+        - widget: chrome_typed
+          id: rooms_suggest
+          when: tiles_mesh_detail_state.rooms.suggest
+          props: {ink: suggest, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.rooms.text
+        - widget: chrome_typed
+          id: rooms_plain
+          when: tiles_mesh_detail_state.rooms.plain
+          props: {ink: text, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.rooms.text
+        - widget: chrome_typed
+          id: rooms_is_label
+          when: tiles_mesh_detail_state.rooms.label
+          props: {ink: label, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.rooms.text
+    - widget: row
+      id: group_row
+      when: tiles_mesh_detail_state.has_group
+      props: {gap: 0.0}
+      children:
+        - widget: chrome_text_keeps_its_width
+          id: group_label
+          class: chrome-row-label tiles-mesh-detail-placement-label
+          props: {ink: label, role: label, wrap: no_wrap}
+          text: !Word tiles.row_group
+        - widget: chrome_typed
+          id: group_suggest
+          when: tiles_mesh_detail_state.group.suggest
+          props: {ink: suggest, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.group.text
+        - widget: chrome_typed
+          id: group_plain
+          when: tiles_mesh_detail_state.group.plain
+          props: {ink: text, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.group.text
+        - widget: chrome_typed
+          id: group_is_label
+          when: tiles_mesh_detail_state.group.label
+          props: {ink: label, role: body, wrap: word_or_character}
+          text: !Bind tiles_mesh_detail_state.group.text
+    # What the importer noticed, one block per finding: a coloured rail groups a message with its remedy, and the severity is a word as well as a hue.
+    - widget: chrome_section
+      id: findings_heading
+      when: tiles_mesh_detail_state.has_findings
+      text: !Word tiles.findings_heading
+    - widget: chrome_spaced
+      id: findings_hint
+      when: tiles_mesh_detail_state.has_findings
+      props: {ink: dim, role: hint, margin: {bottom: {Step: 1}}}
+      text: !Word tiles.findings_hint
+    - widget: column
+      id: findings
+      when: tiles_mesh_detail_state.has_findings
+      class: chrome-scroll
+      props: {gap: 0.0}
+      for: tiles_mesh_detail_state.findings
+      key: item.key
+      children:
+        - widget: chrome_severity_rail
+          id: finding_blocking
+          when: item.blocking
+          props: {tint: danger}
+          children:
+            - widget: chrome_typed
+              id: word_blocking
+              props: {ink: danger, role: hint}
+              text: !Bind item.word
+            - widget: chrome_typed
+              id: message_blocking
+              props: {ink: text, role: label, line_height: 1.35}
+              text: !Bind item.message
+            - widget: chrome_spaced
+              id: fix_blocking
+              when: item.has_fix
+              props: {ink: label, role: label, line_height: 1.35, margin: {top: {Step: 0}}}
+              text: !Bind item.fix
+        - widget: chrome_severity_rail
+          id: finding_warn
+          when: item.warn
+          props: {tint: accent}
+          children:
+            - widget: chrome_typed
+              id: word_warn
+              props: {ink: accent, role: hint}
+              text: !Bind item.word
+            - widget: chrome_typed
+              id: message_warn
+              props: {ink: text, role: label, line_height: 1.35}
+              text: !Bind item.message
+            - widget: chrome_spaced
+              id: fix_warn
+              when: item.has_fix
+              props: {ink: label, role: label, line_height: 1.35, margin: {top: {Step: 0}}}
+              text: !Bind item.fix
+        - widget: chrome_severity_rail
+          id: finding_note
+          when: item.note
+          props: {tint: dim}
+          children:
+            - widget: chrome_typed
+              id: word_note
+              props: {ink: dim, role: hint}
+              text: !Bind item.word
+            - widget: chrome_typed
+              id: message_note
+              props: {ink: text, role: label, line_height: 1.35}
+              text: !Bind item.message
+            - widget: chrome_spaced
+              id: fix_note
+              when: item.has_fix
+              props: {ink: label, role: label, line_height: 1.35, margin: {top: {Step: 0}}}
+              text: !Bind item.fix
+    # The lattice, last: derived and rarely touched, so it sits at the foot of the pane.
+    - widget: chrome_section
+      id: subgrid_heading
+      when: tiles_mesh_detail_state.some
+      text: !Word tiles.subgrid_heading
+    - widget: chrome_typed
+      id: subgrid_why
+      when: tiles_mesh_detail_state.subgrid_why
+      props: {ink: accent, role: hint}
+      text: !Bind tiles_mesh_detail_state.subgrid_why_text
+    - widget: chrome_typed
+      id: div
+      when: tiles_mesh_detail_state.grid
+      mark: [tiles_div_readout]
+      props: {ink: text, role: body}
+      text: !Bind tiles_mesh_detail_state.div_text
+    - widget: chrome_spaced
+      id: marked
+      when: tiles_mesh_detail_state.grid
+      props: {ink: dim, role: hint, margin: {top: {Step: 0}}}
+      text: !Bind tiles_mesh_detail_state.marked_text
+    # Every layer at once, side by side, bottom on the left, and wrapping: a finer lattice puts the last layer on a second line instead of off the edge.
+    - widget: chrome_wrapping_row
+      id: layers
+      when: tiles_mesh_detail_state.grid
+      mark: [tiles_control_cell_grid]
+      props: {gap: group, margin: {top: {Step: 1}}, align: start}
+      for: tiles_mesh_detail_state.layers
+      key: item.key
+      children:
+        - widget: column
+          id: layer
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          for: item.lines
+          key: item.key
+          children:
+            - widget: chrome_typed
+              id: layer_label
+              when: item.label_line
+              props: {ink: label, role: hint}
+              text: !Bind item.label
+            # The column headers, with the layer header in the corner above the row ones: the spreadsheet arrangement.
+            - widget: row
+              id: header_line
+              when: item.head_line
+              class: chrome-gap-tight
+              props: {gap: 0.0}
+              for: item.buttons
+              key: item.key
+              children:
+                - widget: tiles_glyph_button
+                  id: header
+                  mark_bind: {tiles_fill_header: item.fill}
+                  text: !Bind item.glyph
+            - widget: row
+              id: cell_line
+              when: item.cells_line
+              class: chrome-gap-tight
+              props: {gap: 0.0}
+              for: item.buttons
+              key: item.key
+              children:
+                - widget: tiles_glyph_button
+                  id: cell
+                  when: item.cell
+                  mark_bind: {tiles_cell_button: item.at, tiles_cell_layer: item.layer}
+                  text: !Bind item.glyph
+                - widget: tiles_glyph_button
+                  id: row_header
+                  when: item.header
+                  mark_bind: {tiles_fill_header: item.fill}
+                  text: !Bind item.glyph
+    - widget: chrome_spaced
+      id: selected_cell
+      when: tiles_mesh_detail_state.grid
+      mark: [tiles_selected_cell_line]
+      props: {ink: dim, role: hint, margin: {top: {Step: 1}}}
+      text: !Bind tiles_mesh_detail_state.cell_line
+    # The verbs of the selected cell, the turns and the rescan: each states its own job, and a command is a button where a toggle is a chip. Only `clear` is red.
+    - widget: chrome_wrapping_row
+      id: actions
+      when: tiles_mesh_detail_state.grid
+      mark: [tiles_control_mesh]
+      props: {gap: tight, margin: {top: {Step: 0}}, align: center}
+      for: tiles_mesh_detail_state.actions
+      key: item.key
+      children:
+        - widget: button
+          id: verb
+          when: item.verb_plain
+          mark_bind: {tiles_cell_verb: item.verb}
+          text: !Bind item.label
+        - widget: button
+          id: verb_danger
+          when: item.verb_danger
+          mark: [tiles_danger]
+          mark_bind: {tiles_cell_verb: item.verb}
+          text: !Bind item.label
+        - widget: button
+          id: turn_first
+          when: item.turn_first
+          class: chrome-button-apart
+          mark_bind: {tiles_rotate_axis: item.axis}
+          text: !Bind item.label
+        - widget: button
+          id: turn
+          when: item.turn
+          mark_bind: {tiles_rotate_axis: item.axis}
+          text: !Bind item.label
+        - widget: button
+          id: rescan
+          when: item.rescan
+          class: chrome-button-apart
+          mark: [tiles_scan_mesh]
+          text: !Word tiles.rescan_mesh
+        - widget: chrome_spaced
+          id: tris
+          when: item.tris
+          props: {ink: dim, role: hint, margin: {left: {Step: 3}}}
+          text: !Bind item.label

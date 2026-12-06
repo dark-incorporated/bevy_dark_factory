@@ -301,7 +301,7 @@ scratch directory on big with the gate's binary in `bin/` and a copy of a projec
   and voided the test that followed; the window's size is remembered between runs, so a "1600×1000" session
   opened at 1100×700. Read the window's size every run and restart before a measurement that matters.
 - **Find the blank bands with the text rects.** List every text's `y` down a panel: a gap with no text beside rows
-  cut off below it is a layout defect you can state in pixels (#691). `blueprint/ui_style_inspect` names the node.
+  cut off below it is a layout defect you can state in pixels (#691). `editor_inspect` (an `editor_dev` build) names the node.
 - **Check upstream before filing a wait.** `gh release list` on the family crate past the pin: three releases
   had shipped what three open issues were blocked on (#681).
 - **Diff the feature sets.** What the gate builds against what the release builds: `default` against

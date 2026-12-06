@@ -105,7 +105,8 @@ fn spawn_menu(mut commands: Commands) {
                                    project: Option<Res<Project>>,
                                    open: Option<ResMut<OpenMap>>,
                                    state: Option<ResMut<EditorState>>,
-                                   mut commands: Commands| {
+                                   mut commands: Commands,
+                                   words: Res<crate::words::Words>| {
                         let (Some(project), Some(mut open), Some(mut state)) = (project, open, state)
                         else {
                             return;
@@ -128,9 +129,10 @@ fn spawn_menu(mut commands: Commands) {
                                 id,
                                 verb,
                                 snap_level(&keyboard, rung.0),
+                                &words,
                             ),
-                            Act::Move => carry_piece(&open, &mut state, &mut move_drag, &mut clone_drag, id),
-                            Act::Note => note_pick_piece(&mut state, &mut note_box, id.clone(), false),
+                            Act::Move => carry_piece(&open, &mut state, &mut move_drag, &mut clone_drag, id, &words),
+                            Act::Note => note_pick_piece(&mut state, &mut note_box, id.clone(), false, &words),
                         }
                     });
             }

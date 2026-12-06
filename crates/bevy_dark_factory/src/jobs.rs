@@ -32,9 +32,16 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
-use bevy_gooey::Placement;
+use bevy_gooey::{Placement, ViewApp as _, ViewRoot, ViewSet};
+use serde::{Deserialize, Deserializer};
+use serde_json::{Value, json};
+
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, WordsAppExt as _};
 
 /// **One job, as the editor reports it.**
 ///
@@ -194,64 +201,104 @@ fn said(job: &Job) -> String {
 // ── what a person sees ───────────────────────────────────────────────────────────────────────────
 
 /// The band's job item: hidden while nothing runs, so it neither takes room nor answers a click.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct JobsItem;
 
 /// The popover listing every running job. Present only while it is open.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct JobsPopover;
 
-/// What the open popover's rows were built from, so they are rebuilt when the answer moves and not
-/// when nothing did. On the popover itself rather than in a `Local`, so a second popover (there is
-/// one, but the shape should not depend on that) cannot read the first one's memory.
-#[derive(Component, Clone, PartialEq)]
-struct JobsShown(String);
+/// **The view of the band's item** (`src/views/jobs.yaml`) and the one of the popover's list (`src/views/jobs_list.yaml`).
+const BAND_VIEW: &str = "jobs";
+const LIST_VIEW: &str = "jobs_list";
+
+/// **The words the list's view draws through `!Format`**, which the ratchet that every word is drawn somewhere cannot read: named here, so a file
+/// that lost the Stop row's words or its `{job}` is refused on load.
+const STOP_WORD: Word = Word("jobs_list.stop(job)");
+const REQUIRED_WORDS: &[Word] = &[STOP_WORD];
 
 /// Adds the job record and the two surfaces that show it.
 ///
-/// **The band's item is spawned here, not in `chrome::spawn_status_band`**, because everything a job
+/// **The band's item is mounted here, not in `chrome::spawn_status_band`**, because everything a job
 /// is — its words, its bar, its popover, its stop button — is one module's, and a band that grew a row
 /// per feature would put the second such feature in a second place.
 pub struct JobsPlugin;
 
 impl Plugin for JobsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Jobs>()
-            .add_systems(
-                OnEnter(crate::screen::Screen::Editor),
-                spawn_band_item.after(crate::chrome::FrameSystems),
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(REQUIRED_WORDS);
+        app.view_mark::<BandItem>("jobs_item").view_data_mark::<CancelJob>("jobs_list_cancel");
+        app.add_view_source("jobs_list_state", list_state);
+        app.init_resource::<Jobs>().add_systems(
+            Update,
+            (
+                // **After the wish chip's mount, so the band's two mounts stand in the same order whatever else is scheduled** (a development build adds systems,
+                // and two systems with no order between them are run in whichever order the schedule settles on).
+                mount_the_band_item.after(crate::view_host::sync_views).after(crate::wish_view::mount_the_chip).before(ViewSet::Bind),
+                refresh_band.before(bevy_gooey::GooeySystems::Style),
+                close_the_empty_popover,
             )
-            .add_systems(
-                Update,
-                (refresh_band.before(bevy_gooey::GooeySystems::Style), refresh_popover).run_if(in_state(crate::screen::Screen::Editor)),
-            );
+                .run_if(in_state(crate::screen::Screen::Editor)),
+        );
     }
 }
 
-/// The band's item, appended to the status band the frame just built.
-fn spawn_band_item(mut commands: Commands, frame: Res<crate::chrome::Frame>) {
-    let item = commands
-        .spawn((
-            // **Not a `bevy::ui_widgets::Button`**, deliberately: this editor has many global `Activate` observers and a `Button` fires `Activate` for every one of them.
-            // `quiet_row` documents the day that took the application down; gooey's `status_item_quiet` is a status item that stays off the bus, hidden through `Shown` until
-            // a job runs. A job in progress is plain state (an `Info` kind), so the mark is not drawn.
-            bevy_gooey::status_item_quiet(String::new()),
-            bevy_gooey::Shown(false),
-            bevy::picking::Pickable::default(),
-            JobsItem,
-        ))
-        .observe(open_on_click)
-        .id();
+/// **The band item's box**, the pieces of it that are components and not widgets: the `JobsItem` mark the band's words follow, hidden until
+/// a job runs, and answering a click by opening the list.
+///
+/// **Not a `bevy::ui_widgets::Button`**, deliberately: this editor has many global `Activate` observers and a `Button` fires `Activate` for every one of them.
+/// `quiet_row` documents the day that took the application down; gooey's `status_item_quiet` is a status item that stays off the bus, hidden through `Shown` until
+/// a job runs. A job in progress is plain state (an `Info` kind), so the mark is not drawn.
+#[derive(Component, Default)]
+#[component(on_add = make_the_band_item)]
+struct BandItem;
+
+fn make_the_band_item(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    let mut commands = world.commands();
+    commands.entity(entity).insert((JobsItem, bevy_gooey::Shown(false), bevy::picking::Pickable::default())).observe(open_on_click);
     // **`ControlText`, not `ButtonText`**: the item is deliberately not on the `Activate` bus, so its words must not claim to be a button's.
-    crate::chrome::the_words_of_a_quiet_item_are_a_control(&mut commands, item, ());
-    commands.entity(frame.status).add_child(item);
+    crate::chrome::the_words_of_a_quiet_item_are_a_control(&mut commands, entity, ());
+}
+
+/// Where the band's item is mounted: a node that is in the band exactly while the item is shown.
+#[derive(Component)]
+struct BandMount;
+
+/// **Mount the band's item in the status band the frame just built**, once per frame the editor builds (the frame is rebuilt on every switch,
+/// and its old band takes the old mount with it). From `Update` after the views are read: a root spawned before any view is read is never built.
+fn mount_the_band_item(mut commands: Commands, frame: Option<Res<crate::chrome::Frame>>, mounts: Query<&ChildOf, With<BandMount>>) {
+    let Some(frame) = frame else { return };
+    if mounts.iter().any(|parent| parent.parent() == frame.status) {
+        return;
+    }
+    commands.spawn((
+        BandMount,
+        ViewRoot { view: BAND_VIEW.to_owned() },
+        crate::view_widgets::mount_node(),
+        bevy_gooey::Shown::closed(),
+        ChildOf(frame.status),
+    ));
 }
 
 /// One line in the band: the words, and whether the item is there at all. Both compared before being
 /// written, so a band with nothing running writes nothing on any frame.
-fn refresh_band(jobs: Option<Res<Jobs>>, mut items: Query<(&mut bevy_gooey::Shown, &Children), With<JobsItem>>, mut texts: Query<&mut Text>) {
+fn refresh_band(
+    jobs: Option<Res<Jobs>>,
+    mut items: Query<(&mut bevy_gooey::Shown, &Children), With<JobsItem>>,
+    mut texts: Query<&mut Text>,
+    mut mounts: Query<&mut bevy_gooey::Shown, (With<BandMount>, Without<JobsItem>)>,
+) {
     let Some(jobs) = jobs else { return };
     let said = jobs.line();
+    // **The mount stands in the band as the item does**: a node that is there and empty would still take the band's gap, which the hidden item never did.
+    let standing = !said.is_empty();
+    for mut mount in &mut mounts {
+        if mount.0 != standing {
+            mount.0 = standing;
+        }
+    }
     for (mut shown, children) in &mut items {
         let on = !said.is_empty();
         if shown.0 != on {
@@ -286,39 +333,42 @@ pub(crate) fn open_on_click(
         }
     }
     let Some(jobs) = jobs else { return };
-    let snapshot = jobs.snapshot();
-    if snapshot.is_empty() {
+    if jobs.is_empty() {
         return;
     }
-    let anchor = click.entity;
-    commands
-        .spawn((
-            bevy_gooey::popover(anchor, Placement::Above),
-            JobsPopover,
-            JobsShown(signature(&snapshot)),
-        ))
-        .with_children(|panel| {
-            panel.spawn(bevy_gooey::heading("Jobs"));
-            rows(panel, &snapshot);
-        });
+    // The panel is gooey's popover and its content is the view `jobs_list`, which is the heading and one Stop row per job.
+    commands.spawn((bevy_gooey::popover(click.entity, Placement::Above), JobsPopover, ViewRoot { view: LIST_VIEW.to_owned() }));
 }
 
-/// The popover's body: one row per job, and the one verb a person has on it.
-fn rows(panel: &mut ChildSpawnerCommands, snapshot: &[(&'static str, Job)]) {
-    for (key, job) in snapshot {
-        panel
-            .spawn((
-                bevy_gooey::plain_button(format!("Stop: {}", said(job))),
-                bevy::picking::Pickable::default(),
-                CancelJob(key),
-            ))
-            .observe(stop_this_job);
+/// **The job one popover row stops**, set from the row's key. A key is a producer's own `&'static str`, so a key read from a view is
+/// matched to the one the record holds: it is the key itself and not a copy, and one never seen is not a job.
+#[derive(Component, Clone, Copy)]
+#[component(on_add = stop_when_pressed)]
+pub struct CancelJob(pub &'static str);
+
+fn stop_when_pressed(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(bevy::picking::Pickable::default()).observe(stop_this_job);
+}
+
+impl<'de> Deserialize<'de> for CancelJob {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let key = String::deserialize(deserializer)?;
+        Ok(CancelJob(interned(&key)))
     }
 }
 
-/// The job one popover row stops.
-#[derive(Component, Clone, Copy)]
-pub struct CancelJob(pub &'static str);
+/// **A job's key as the `&'static str` the record keys it by.** Each distinct key is leaked once: there are as many as there are
+/// producers of jobs in the editor, a handful that live as long as it does.
+fn interned(key: &str) -> &'static str {
+    static KEYS: Mutex<BTreeMap<String, &'static str>> = Mutex::new(BTreeMap::new());
+    let mut keys = KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(known) = keys.get(key) {
+        return known;
+    }
+    let leaked: &'static str = Box::leak(key.to_owned().into_boxed_str());
+    keys.insert(key.to_owned(), leaked);
+    leaked
+}
 
 /// Ask the job to stop. It stops at its own next seam, and its row leaves when it says so.
 fn stop_this_job(click: On<PointerClick>, row: Query<&CancelJob>, jobs: Option<Res<Jobs>>) {
@@ -328,51 +378,20 @@ fn stop_this_job(click: On<PointerClick>, row: Query<&CancelJob>, jobs: Option<R
     jobs.request_cancel(row.0);
 }
 
-/// **Rebuild the open popover's rows when the answer moved**, and not when it did not.
-///
-/// The signature is the whole visible content, so a bake ticking from 3 of 40 to 4 of 40 rebuilds once
-/// and a frame in which nothing changed rebuilds nothing. Rebuilding rather than editing in place is
-/// the honest choice: the list can gain or lose a row between two frames, which no fixed set of
-/// pre-spawned rows could follow.
-fn refresh_popover(
-    mut commands: Commands,
-    jobs: Option<Res<Jobs>>,
-    mut popovers: Query<(Entity, &mut JobsShown), With<JobsPopover>>,
-    stale: Query<(Entity, &ChildOf), With<CancelJob>>,
-) {
-    let Some(jobs) = jobs else { return };
-    let snapshot = jobs.snapshot();
-    let now = signature(&snapshot);
-    for (popover, mut shown) in &mut popovers {
-        if shown.0 == now {
-            continue;
-        }
-        shown.0 = now.clone();
-        if snapshot.is_empty() {
-            // The last job finished: there is nothing left to list, so the list goes.
-            commands.entity(popover).try_despawn();
-            continue;
-        }
-        // Only this popover's rows, and only the rows: its heading says the same thing at every size.
-        for (row, parent) in &stale {
-            if parent.parent() == popover {
-                commands.entity(row).try_despawn();
-            }
-        }
-        commands.entity(popover).with_children(|panel| rows(panel, &snapshot));
-    }
+/// **The list's rows**: one Stop row per running job, in key order, each with the job's words.
+fn list_state(jobs: Option<Res<Jobs>>) -> Value {
+    let rows: Vec<Value> = jobs.map(|jobs| jobs.snapshot()).unwrap_or_default().iter().map(|(key, job)| json!({ "key": key, "said": said(job) })).collect();
+    json!({ "rows": rows })
 }
 
-/// Every word the popover shows, in one string, so "did anything change" is one comparison.
-fn signature(snapshot: &[(&'static str, Job)]) -> String {
-    let mut out = String::new();
-    for (key, job) in snapshot {
-        out.push_str(key);
-        out.push('\u{1}');
-        out.push_str(&said(job));
-        out.push('\u{2}');
+/// **The last job finished: there is nothing left to list, so the list goes.** Its rows follow the jobs by themselves (a keyed `for`).
+fn close_the_empty_popover(mut commands: Commands, jobs: Option<Res<Jobs>>, popovers: Query<Entity, With<JobsPopover>>) {
+    let Some(jobs) = jobs else { return };
+    if jobs.is_empty() {
+        for popover in &popovers {
+            commands.entity(popover).try_despawn();
+        }
     }
-    out
 }
 
 #[cfg(test)]

@@ -1,0 +1,10 @@
+version: 1
+# The quiet band that says the view is being prepared (HC-24, #791): a spinner and a line over the editor's first frames. Nothing in it takes a click (#430): it stands
+# for up to `loading.settle_cap_s` over the editor's corner, and a panel that blocks the pointer would hold the person's clicks for that long.
+root:
+  widget: panel
+  id: card
+  mark: [project_page_no_pick]
+  children:
+    - {widget: spinner, id: spinner, mark: [project_page_no_pick]}
+    - {widget: label, id: words, mark: [project_page_no_pick], text: !Word loading.preparing}

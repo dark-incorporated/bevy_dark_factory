@@ -1,0 +1,8 @@
+version: 1
+# The status band's chip counting the rows that wait (#354; HC-25, #792): "2 waiting for you", shown only while a row waits and the block is not open.
+# Its words and whether it is shown are written by `wish_view::follow_the_chip`.
+root:
+  widget: status_item_quiet
+  id: chip
+  mark: [wish_chip_item]
+  text: !Glyph ""
