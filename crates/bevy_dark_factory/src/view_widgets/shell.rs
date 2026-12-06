@@ -566,7 +566,7 @@ struct LineWordProps {
 /// A chip, as the band's `Terminal` label is: one click is its gesture. **It may be squeezed, and its own word may not wrap** (NS-25, #727): at 1024 x 640 a shrinking chip wrapped
 /// `Art NN%` onto two lines and hung 3.7 px below the window, so the chip gives way (`TextFlow { shrink: 1.0 }`) **and** its word stays on one line, clipping at the chip's own width.
 /// The band is itself hand-built (`chrome.rs`), so the chip is made here, as one host widget's worth, until the band is a view.
-pub fn spawn_the_art_share_chip(band: &mut ChildSpawnerCommands, marker: impl Bundle, words: &str, tip: String) {
+pub fn spawn_the_art_share_chip(band: &mut ChildSpawnerCommands, marker: impl Bundle, words: &str, tip: String) -> Entity {
     let ink = chrome::ink();
     let mut chip = chrome::chip(band, marker, words, chrome::text::CONTROL, ink.text, ink.bar_bg, ink.panel_edge);
     // Queued after `chrome::chip`'s own command, so the word it rewrote exists by the time this runs.
@@ -580,6 +580,7 @@ pub fn spawn_the_art_share_chip(band: &mut ChildSpawnerCommands, marker: impl Bu
         }
     });
     chip.insert((Name::new("art share"), bevy_gooey::TextFlow { shrink: Some(1.0), ..default() }, bevy_gooey::Tooltip::new(tip)));
+    id
 }
 
 /// **The workspace mark's box**: placed in the viewport's bottom-left corner, a pad in and one pad above the compass's square (`compass_px`), drawn over the art and counted against it

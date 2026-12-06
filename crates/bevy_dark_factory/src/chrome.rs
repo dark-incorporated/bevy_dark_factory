@@ -4987,9 +4987,8 @@ pub fn spawn_status_band(mut commands: Commands, frame: Res<Frame>, project: Opt
         ));
         band.spawn(bevy_gooey::spacer());
         shortcut_hint(band, &back);
-        // **The art's share of the window, and the press that gives the art the window** (#669): after the hint, so the
-        // hint's key badge, which settles to the hint's left, covers nothing of it.
-        crate::shell_view::spawn_the_art_share(band);
+        // **The Art control is not spawned here**: `shell_view::keep_the_art_share` stands it after the hint (#669), in every frame that has none, so a
+        // live edit that draws the one line again (and takes the control with the row) has it back in the frame it is drawn.
     });
 }
 

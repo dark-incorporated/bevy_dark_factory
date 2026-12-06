@@ -277,6 +277,7 @@ impl Plugin for ShellViewPlugin {
                     crate::dock_float::float_the_docks,
                     crate::dock_float::show_the_dock_pins,
                     crate::dock_float::measure_the_cover,
+                    keep_the_art_share.after(FrameSystems).after(bevy_gooey::ViewSet::Bind),
                     float_the_art_share,
                     crate::one_line::drop_the_line,
                     name_the_workspace_in_look,
@@ -1083,8 +1084,41 @@ fn next_press_words(view: ShellView) -> &'static str {
 /// width. `chrome::chip` leaves every other chip's word wrapping as it was (#494): a chip narrows by breaking there,
 /// which is what the terminal tabs and the console pills are laid out for. Only this chip, whose words are two and
 /// whose row is a fixed-height band, needs the break off.
-pub fn spawn_the_art_share(band: &mut ChildSpawnerCommands) {
-    crate::view_widgets::shell::spawn_the_art_share_chip(band, ArtShare, &art_share_words(None), next_press_words(ShellView::default()).to_owned());
+pub fn spawn_the_art_share(band: &mut ChildSpawnerCommands) -> Entity {
+    crate::view_widgets::shell::spawn_the_art_share_chip(band, ArtShare, &art_share_words(None), next_press_words(ShellView::default()).to_owned())
+}
+
+/// **The Art control stands in every frame, and this is the one place it is made** (#669). It stands in the status band right after the hint, as it did when the band
+/// spawned it; [`float_the_art_share`] then takes it up to the one line, or out to the window's corner, as the view says.
+///
+/// **A live edit of `src/views/one_line.yaml` draws the line's row again**, and the control, which stands on the row while the bands are folded, goes with it, because a view
+/// despawns the whole node it draws (`bevy_gooey::view`'s `respawn`; it keeps no child it did not draw). Standing the control from here, in whichever frame has none, is
+/// how the line keeps it: the control has no state of its own, its label and tooltip are written from the view and the layout ([`paint_the_art_share`]).
+///
+/// A control under another frame's root is not this frame's: a switch lifts its frame's nodes out in the frame it builds the next, and the old one's despawn may not have landed.
+pub(crate) fn keep_the_art_share(
+    frame: Option<Res<Frame>>,
+    controls: Query<Entity, With<ArtShare>>,
+    parents: Query<&ChildOf>,
+    nodes: Query<&Children>,
+    controls_of_the_band: Query<&crate::chrome::Control>,
+    mut commands: Commands,
+) {
+    let Some(frame) = frame else { return };
+    let stands_in_this_frame = |control: Entity| std::iter::successors(Some(control), |at| parents.get(*at).ok().map(ChildOf::parent)).any(|at| at == frame.root);
+    if controls.iter().any(stands_in_this_frame) {
+        return;
+    }
+    // **After the hint**, where the band spawned it: items the band gets later (the terminal's label, the jobs, the wish) stand after the control, as they did.
+    let Some(band) = nodes.get(frame.status).ok() else { return };
+    let Some(after_the_hint) = band.iter().position(|kid| controls_of_the_band.get(kid).is_ok_and(|control| control.0 == crate::keys::ControlId::Hint)).map(|at| at + 1) else {
+        return;
+    };
+    let mut made = None;
+    commands.entity(frame.status).with_children(|band| made = Some(spawn_the_art_share(band)));
+    if let Some(control) = made {
+        commands.entity(frame.status).insert_children(after_the_hint, &[control]);
+    }
 }
 
 /// **The label follows the measurement, and the hover and the accessible name follow the view.** Measured only
