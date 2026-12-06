@@ -144,7 +144,28 @@ fn toggle(
     if ask == Source::Everything {
         finder.opened(*live);
     }
-    commands.spawn(ViewRoot { view: "command_palette".to_owned() });
+    commands.spawn((ViewRoot { view: "command_palette".to_owned() }, PaletteMount::default()));
+}
+
+/// **The mount of one opening of the palette.** The palette is gooey's `command_palette`, which leaves over a fade and is despawned; the mount it was built in is not
+/// the palette's to take down, and a mount left standing is rebuilt (an open palette nobody asked for) whenever its view or the words are read again, so
+/// [`clear_the_spent_mounts`] takes it away once its palette is gone, as the palette itself was spawned and despawned when it was hand-built.
+#[derive(Component, Default)]
+struct PaletteMount {
+    /// Whether the palette has been seen standing, so that a mount whose palette is not built yet is not taken for a spent one.
+    seen: bool,
+}
+
+/// **Take down a mount whose palette has gone.**
+fn clear_the_spent_mounts(mut mounts: Query<(Entity, &mut PaletteMount)>, palettes: Query<(), With<CommandPalette>>, mut commands: Commands) {
+    let standing = !palettes.is_empty();
+    for (mount, mut state) in &mut mounts {
+        if standing {
+            state.seen = true;
+        } else if state.seen {
+            commands.entity(mount).try_despawn();
+        }
+    }
 }
 
 /// **A chosen command runs through its chord**, the way an agent's `run_command` does. The palette is
@@ -207,6 +228,7 @@ impl Plugin for CommandPalettePlugin {
                 .chain()
                 .run_if(in_state(crate::screen::Screen::Editor)),
         )
-        .add_observer(run);
+        .add_observer(run)
+        .add_systems(Update, clear_the_spent_mounts.after(toggle).run_if(in_state(crate::screen::Screen::Editor)));
     }
 }
