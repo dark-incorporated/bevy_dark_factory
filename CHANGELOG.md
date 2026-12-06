@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-05
 
+- **hc36-dialogs-views** `9bb6eee2a0` The editor's dialogs, reports and overlays are drawn from views: the About, question and issue-composer dialogs, the report's pick overlay and note box, the snip rectangle, the tour pointer, the style inspector, the AGENT question, the empty-state prompt, the Build, Pool and Show/hide buttons, the decision-model chip and the help buttons are src/views/*.yaml with their words, and every status note of 35 modules is a word, so a saved word or class redraws them while what a person typed, held and scrolled stays *No clip: visible, not yet recorded: fleet worker*
 - **hc-28-badges** `7aab0a25c5` The key badges are a view: saving views/badges.yaml redraws every box and row while the shortcut key is held *No clip: visible, not yet recorded: fleet worker*
 - **hc-28-notes** `f861d42e0d` The note pills and cards, the balloon, the compass, the Night Shift cue and the Used by block are views, so a saved word or class redraws them *No clip: visible, not yet recorded: fleet worker*
 - **hc34-game-views** `55cbee2a0d` The Game workspace's panel is drawn from a view and a words file: Play and Stop, Show window, the status, the build section's slot, the log and the state, with the entity buttons and the Open file rows a keyed for over their sources, so a saved word or class redraws it and its writers fill it again (HC-34, #801) *No clip: visible, not yet recorded: fleet worker*
