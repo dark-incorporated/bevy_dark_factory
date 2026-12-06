@@ -1,0 +1,14 @@
+version: 1
+# The menu a palette row names (UI-36, #230; HC-32, #799): place the piece, mount it, or send it back out of the kit. One context menu for every row;
+# each item runs the verb of its name on the piece the menu was opened for (gooey's `ContextTarget`).
+root:
+  widget: context_menu
+  id: menu
+  mark: [palette_menu]
+  children:
+    - {widget: menu_item, id: place, text: !Word place, on_press: {verb: palette_menu_place}}
+    - {widget: separator, id: rule}
+    - {widget: menu_item, id: mount_floor, text: !Word mount_floor, on_press: {verb: palette_menu_mount_floor}}
+    - {widget: menu_item, id: mount_wall, text: !Word mount_wall, on_press: {verb: palette_menu_mount_wall}}
+    - {widget: menu_item, id: mount_ceiling, text: !Word mount_ceiling, on_press: {verb: palette_menu_mount_ceiling}}
+    - {widget: menu_item, id: send_back, text: !Word send_back, on_press: {verb: palette_menu_send_back}}

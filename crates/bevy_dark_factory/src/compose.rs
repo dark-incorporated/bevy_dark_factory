@@ -34,6 +34,84 @@ use blueprint_model::composition::{self, Band, Composition, Envelope};
 use crate::keys::{self, Action};
 use crate::project::Project;
 use crate::tiles::{ComposeRoot, Mode};
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
+use bevy_gooey::{ViewApp as _, ViewRoot};
+use crate::view_widgets::kit::ARMED_MARK;
+
+/// **The words the panel says** (`src/words/compose.yaml`, HC-32, #799): the headings and sentences of its rows, the receipts on the status line and the label under a
+/// miniature, each with its figures filled in by the source or the system that says it, so a saved words file redraws it.
+const COMPOSITIONS: Word = Word("compose.compositions");
+const COMPOSITIONS_ARROWS: Word = Word("compose.compositions_arrows");
+const POSITION: Word = Word("compose.position(at,of,prev,next)");
+const BUDGET: Word = Word("compose.budget(used,max,tiles)");
+const BUDGET_REFUSED: Word = Word("compose.budget_refused(why)");
+const NO_GROUPS: Word = Word("compose.no_groups");
+const ENVELOPE_ANCHORED: Word = Word("compose.envelope_anchored");
+const ENVELOPE_BOUNDED: Word = Word("compose.envelope_bounded(x,y,z)");
+const GROUP: Word = Word("compose.group(id,members,envelope)");
+const MEMBERS_OF: Word = Word("compose.members_of(id)");
+const MEMBERS_OF_ARROWS: Word = Word("compose.members_of_arrows(id)");
+const NOTHING_IN_BOUNDED: Word = Word("compose.nothing_in_bounded(id,tiles)");
+const NOTHING_IN_ANCHORED: Word = Word("compose.nothing_in_anchored(id,chord)");
+const MEMBER: Word = Word("compose.member(id,what,at,rest)");
+const MEMBER_WITH: Word = Word("compose.member_with(id,what,at,rest,extra)");
+const MEMBER_TIP: Word = Word("compose.member_tip(tip)");
+const MEMBER_ON: Word = Word("compose.member_on(host)");
+const MEMBER_PATCHED: Word = Word("compose.member_patched");
+const MEMBER_NESTED: Word = Word("compose.member_nested");
+const MEMBER_OPEN: Word = Word("compose.member_open");
+const MEMBER_YAW: Word = Word("compose.member_yaw(degrees)");
+const MEMBER_PAINT: Word = Word("compose.member_paint(paint)");
+const NOTES_JOIN: Word = Word("compose.notes_join");
+const OFFERS: Word = Word("compose.offers");
+const LOCATION: Word = Word("compose.location(id,props)");
+const PROPS_JOIN: Word = Word("compose.props_join");
+const INTERACTION: Word = Word("compose.interaction(verb,roles)");
+const ROLE: Word = Word("compose.role(name,kind,min,max,seat,needs)");
+const ROLE_SEAT: Word = Word("compose.role_seat(socket)");
+const ROLE_ANYBODY: Word = Word("compose.role_anybody");
+const ROLE_REQUIRES_JOIN: Word = Word("compose.role_requires_join");
+const ROLES_JOIN: Word = Word("compose.roles_join");
+const UP_TO_DATE: Word = Word("compose.up_to_date");
+const STALE: Word = Word("compose.stale(count)");
+const STALE_MEMBER: Word = Word("compose.stale_member(member,was,now)");
+const UNRECORDED: Word = Word("compose.unrecorded(count)");
+const CANNOT_CHECK: Word = Word("compose.cannot_check(why)");
+const ANCHORED_NO_BOUNDARY: Word = Word("compose.anchored_no_boundary");
+const INTERFACE: Word = Word("compose.interface");
+const READ_OFF: Word = Word("compose.read_off");
+const FACE_NORTH: Word = Word("compose.face_north");
+const FACE_EAST: Word = Word("compose.face_east");
+const FACE_SOUTH: Word = Word("compose.face_south");
+const FACE_WEST: Word = Word("compose.face_west");
+const CLEAN: Word = Word("compose.clean");
+const FAULTS: Word = Word("compose.faults(count)");
+const CANNOT_DERIVE: Word = Word("compose.cannot_derive(why)");
+const PICKER_NONE: Word = Word("compose.picker_none");
+const LABEL_ARMED: Word = Word("compose.label_armed(id)");
+const NO_COMP_ARM: Word = Word("compose.no_comp_arm");
+const ARMED_MAP: Word = Word("compose.armed_map(id)");
+const ARMED_CLICK: Word = Word("compose.armed_click(id)");
+const DISARMED: Word = Word("compose.disarmed(id)");
+const NO_COMP_RENAME: Word = Word("compose.no_comp_rename");
+const RENAME_PROMPT: Word = Word("compose.rename_prompt");
+const NAME_EMPTY: Word = Word("compose.name_empty");
+const NOT_RENAMED: Word = Word("compose.not_renamed(why)");
+const RENAMED: Word = Word("compose.renamed(summary)");
+const NAME_UNCHANGED: Word = Word("compose.name_unchanged");
+const NOT_CHANGED: Word = Word("compose.not_changed(why)");
+
+/// Every word the panel names from Rust, for the load that refuses a words file missing one.
+const WORDS: [Word; 61] = [
+    COMPOSITIONS, COMPOSITIONS_ARROWS, POSITION, BUDGET, BUDGET_REFUSED, NO_GROUPS, ENVELOPE_ANCHORED, ENVELOPE_BOUNDED, GROUP, MEMBERS_OF, MEMBERS_OF_ARROWS,
+    NOTHING_IN_BOUNDED, NOTHING_IN_ANCHORED, MEMBER, MEMBER_WITH, MEMBER_TIP, MEMBER_ON, MEMBER_PATCHED, MEMBER_NESTED, MEMBER_OPEN, MEMBER_YAW, MEMBER_PAINT, NOTES_JOIN,
+    OFFERS, LOCATION, PROPS_JOIN, INTERACTION, ROLE, ROLE_SEAT, ROLE_ANYBODY, ROLE_REQUIRES_JOIN, ROLES_JOIN, UP_TO_DATE, STALE, STALE_MEMBER, UNRECORDED, CANNOT_CHECK,
+    ANCHORED_NO_BOUNDARY, INTERFACE, READ_OFF, FACE_NORTH, FACE_EAST, FACE_SOUTH, FACE_WEST, CLEAN, FAULTS, CANNOT_DERIVE, PICKER_NONE, ARMED_MARK, LABEL_ARMED, NO_COMP_ARM,
+    ARMED_MAP, ARMED_CLICK, DISARMED, NO_COMP_RENAME, RENAME_PROMPT, NAME_EMPTY, NOT_RENAMED, RENAMED, NAME_UNCHANGED, NOT_CHANGED,
+];
 
 /// **Which composition the next click stamps** — and the one thing in the editor that outlives a
 /// door change.
@@ -188,14 +266,23 @@ impl Default for ComposeState {
     }
 }
 
+/// **The ink a line is written in** (HC-32, #799): what is read, what is only looked at when wanted, and a refusal. The view says each as the ink of its
+/// variant of the row, and the leading spaces a line is written with as a cell the width of that many of them (`split_indent`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tone {
+    Read,
+    Quiet,
+    Danger,
+}
+
 /// One row of the panel, typed — the rule that a panel is rows rather than strings, applied to the last tab that rendered
-/// strings: the builders say WHAT a row is and the renderer owns how each kind looks, so a heading,
+/// strings: the builders say WHAT a row is and the view owns how each kind looks, so a heading,
 /// a selectable row, prose and a railed refusal can never again differ only by wording and indent.
 enum Line {
     /// A block heading — `chrome::section`, margins and all.
     Section(String),
-    /// Prose; leading spaces become layout in [`spawn_line`].
-    Prose(String, Color),
+    /// Prose; leading spaces become layout, a cell the width of that many of them (see `split_indent`).
+    Prose(String, Tone),
     /// A composition row: filled when selected, starred when armed, clickable.
     Comp { ix: usize, text: String, selected: bool, armed: bool },
     /// A member row: filled when the seating cursor is on it, clickable.
@@ -204,38 +291,65 @@ enum Line {
     /// uses for a `LABEL  value` pair. It was `format!("{name:>5}: ")` padded with `" ".repeat(7)`
     /// inside a prose line until 2026-09-03; see [`detail`] for why that had to go. An empty `name`
     /// is a continuation band under the face above it.
-    Face { name: &'static str, band: String },
-    /// A severity-railed block — the first line reads first, in the tint.
-    Rail { tint: Color, lines: Vec<(String, Color)> },
+    Face { name: String, band: String },
+    /// A severity-railed block — the first line reads first, in the refusal's tint, and every line of it is a refusal's.
+    Rail(Vec<String>),
 }
 
 /// A clickable composition row, carrying its index. The panel's rows are rebuilt wholesale, so the
-/// index is re-derived every rebuild and cannot go stale between clicks.
-#[derive(Component, Clone, Copy)]
+/// index is re-derived every rebuild and cannot go stale between clicks. The data mark `compose_group_row`.
+#[derive(Component, Clone, Copy, serde::Deserialize)]
+#[serde(transparent)]
 struct CompRow(usize);
 
-/// A clickable member row, carrying its index into the selected composition's members.
-#[derive(Component, Clone, Copy)]
+/// A clickable member row, carrying its index into the selected composition's members. The data mark `compose_member_row`.
+#[derive(Component, Clone, Copy, serde::Deserialize)]
+#[serde(transparent)]
 struct MemberRow(usize);
 
-/// The despawn marker every rebuilt row carries. Rebuilt wholesale when anything it reads changes.
-#[derive(Component)]
-struct ComposeLine;
-
-/// The block the list and the detail are written into.
-#[derive(Component)]
+/// The block the list and the detail are written into: the view's scroll list, the mark `compose_body`. It is copied out with the tab (`notice::CopyPane`) and is
+/// the home of the detail control's badge.
+#[derive(Component, Default)]
+#[require(crate::notice::CopyPane = crate::notice::CopyPane(&[Mode::Compose]), crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::Detail))]
 struct ComposeBody;
 
-/// **The receipt line at the foot of the panel** — [`crate::chrome::Status`]'s note, in a fixed slot
-/// no scroll can hide. `tiles::ActionLine` is the same node in the same place on the other tab, so a
-/// confirmation is read in one screen position rather than two.
-#[derive(Component)]
-struct ComposeReceipt;
+/// **The zero-width cell a group row's name badge stands on**: the COMPOSE tab's `I` badge is its own control id, because the Meshes tab's `IdField` is already claimed
+/// and two visible nodes claiming one id is a bug the census fails on. The mark `compose_names_control`.
+#[derive(Component, Default)]
+#[require(crate::chrome::Control = crate::chrome::Control(crate::keys::ControlId::ComposeNames))]
+struct ComposeNamesControl;
+
+/// **A row a click reaches**: the Map door's frame answers no clicks (`Pickable::IGNORE`, and `Pickable` is inherited), so a row inside it is unpickable too, and
+/// `bevy_ui_widgets::Button` never sees a press and never triggers `Activate`. This is the one node of the Map door that is a button, as the back button in the chrome
+/// bar is one. The mark `compose_pickable`.
+#[derive(Component, Default)]
+#[component(on_add = make_the_row_pickable)]
+struct PickableRow;
+
+fn make_the_row_pickable(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(bevy::picking::Pickable::default());
+}
 
 pub struct ComposePlugin;
 
 impl Plugin for ComposePlugin {
     fn build(&self, app: &mut App) {
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(&WORDS);
+        // **The panel, the Map door's picker and the stage's labels are views** (HC-32, #799): what each says by name is registered here, and what a row says is a
+        // source's, formatted through `Words` so a saved words file redraws it.
+        app.view_mark::<ComposeBody>("compose_body")
+            .view_mark::<ComposeRoot>("compose_root")
+            .view_mark::<ComposeNamesControl>("compose_names_control")
+            .view_mark::<PickableRow>("compose_pickable")
+            .view_data_mark::<CompRow>("compose_group_row")
+            .view_data_mark::<MemberRow>("compose_member_row")
+            .view_data_mark::<picker::PickerRow>("compose_picker_row")
+            .view_data_mark::<SlotLabel>("compose_slot_label")
+            .add_view_source("compose_rows", compose_rows)
+            .add_view_source("compose_picker_rows", compose_picker)
+            .add_view_source("compose_stage_labels", compose_stage);
         app.init_resource::<ComposeState>()
             // **The arm is a `Session` resource, not a `Door` one** — see [`Armed`]. It is the
             // author's intent, and it crosses a door change.
@@ -246,12 +360,15 @@ impl Plugin for ComposePlugin {
             .init_resource::<StagedCarousel>()
             .init_resource::<Budget>()
             .add_systems(Update,
-                (measure_budget.before(rebuild))
+                (measure_budget)
                     .run_if(in_state(crate::screen::Screen::Editor)),
             )
+            // **Mounted once the editor's views are read**, from `Update` after `sync_views`: a stepped editor runs its first state transition before any view is read.
             .add_systems(
-                OnEnter(crate::screen::Screen::Editor),
-                spawn_compose_panel.after(crate::chrome::FrameSystems),
+                Update,
+                (mount_the_panel, mount_the_stage, mount_the_picker)
+                    .after(crate::view_host::sync_views)
+                    .run_if(in_state(crate::screen::Screen::Editor)),
             )
             // **Before anything reads `selected`, and not gated on the mode.** The list can shrink
             // while another tab is live — capturing on the Map rewrites the whole set — and a reader
@@ -291,22 +408,14 @@ impl Plugin for ComposePlugin {
             // off-tab, which a system that has stopped running cannot do.
             .add_systems(
                 Update,
-                ((rebuild_labels, place_labels).chain().after(restage_group).before(bevy_gooey::GooeySystems::Style),)
+                (place_labels.after(restage_group).before(bevy_gooey::GooeySystems::Style),)
                     .run_if(in_state(crate::screen::Screen::Editor)),
             )
-            // Not gated on the mode: the armed group is shown on the Map tab too, and a panel that
-            // stops updating when you leave it is a panel that lies the moment you come back.
-            .add_systems(
-                Update,
-                (rebuild.after(keys::Phase::Act))
-                    .run_if(in_state(crate::screen::Screen::Editor)),
-            )
-            // **After the rebuild**, so the geometry it reads describes the rows that are actually
-            // on screen. Ungated by mode for the same reason `rebuild` is — the panel keeps itself
+            // **After the view patches the rows**, so the geometry it reads describes the rows that are actually on screen. Ungated by mode — the panel keeps itself
             // true off-tab, and a follower that stopped would hand it back scrolled to a stale row.
             .add_systems(
                 Update,
-                (keep_compose_selection_on_screen.after(rebuild))
+                (keep_compose_selection_on_screen.after(bevy_gooey::ViewSet::Bind))
                     .run_if(in_state(crate::screen::Screen::Editor)),
             )
             // The pointer as a second way into both lists — same selection the arrows drive.
@@ -318,11 +427,6 @@ impl Plugin for ComposePlugin {
             // reason the two above are: a click on a `Button` anywhere must not panic the
             // application, and a missing `Res<Project>` on the menu screen would.
             .add_observer(picker::on_row_click)
-            .add_systems(
-                Update,
-                (rebuild_picker.after(keys::Phase::Act))
-                    .run_if(in_state(crate::screen::Screen::Editor)),
-            )
             // **The picker's keyboard route**, on the Map door only — the picker is a block in the
             // Map door's INSPECTOR panel and nothing else spawns it.
             .add_systems(
@@ -338,90 +442,87 @@ impl Plugin for ComposePlugin {
     }
 }
 
-/// **The Map door's picker, drawn.** The project's compositions, the armed one starred.
+/// **The Map door's picker, as the view reads it**: one row for each of the project's compositions, in the project's order, the armed one starred (`armed`) and the cursor's
+/// row the selected one (`cursor`), so the picker says where the arrows are even when it does not have the keyboard — the armed mark is a *different* mark, and the two are told
+/// apart by their ink and not by their background. A project with none says so, in the same words the COMPOSE tab uses, so the author learns one sentence and meets it twice.
 ///
-/// **Not gated on the door** — the Map door is the only one that spawns the block, so the query is
-/// empty elsewhere and the system does nothing. A system that stops running cannot despawn what it
-/// drew, and the block belongs to the Map door's panel, which the door's own teardown removes.
-fn rebuild_picker(
-    mut commands: Commands,
-    project: Res<Project>,
-    armed: Res<Armed>,
-    picker: Res<picker::Picker>,
-    body: Query<Entity, With<picker::PickerBody>>,
-    children: Query<&Children>,
-    // **The picker's ink, from the editor's skin** (UI-02, #210).
-    skin: Option<Res<bevy_gooey::GooeySkin>>,
-) {
-    let ink = PanelInk::of(skin.as_deref());
-    if !(project.is_changed() || armed.is_changed() || picker.is_changed()) {
+/// **Not gated on the door** — the Map door is the only one that spawns the body, so the view is mounted nowhere else.
+fn compose_picker(project: Res<Project>, armed: Res<Armed>, picker: Res<picker::Picker>) -> serde_json::Value {
+    let comps = &project.compositions.compositions;
+    if comps.is_empty() {
+        return serde_json::json!({ "rows": [{ "key": "none", "is_none": true, "is_group": false, "ix": 0, "cursor": false, "armed": false, "text": "" }] });
+    }
+    let rows: Vec<serde_json::Value> = comps
+        .iter()
+        .enumerate()
+        .map(|(ix, c)| serde_json::json!({ "key": c.id, "is_none": false, "is_group": true, "ix": ix, "cursor": picker.selected == ix, "armed": armed.is(&c.id), "text": c.id }))
+        .collect();
+    serde_json::json!({ "rows": rows })
+}
+
+/// The view the Map door's picker is drawn from: `src/views/compose_picker.yaml`, mounted on the body the Map's view leaves for it.
+const PICKER_VIEW: &str = "compose_picker";
+
+/// **Mount the picker's view on the body the Map door's view marks for it**, the frame the body is built (a saved Map view builds it again, and mounts again).
+fn mount_the_picker(mut commands: Commands, bodies: Query<Entity, Added<picker::PickerBody>>) {
+    for body in &bodies {
+        commands.entity(body).insert(ViewRoot { view: PICKER_VIEW.to_owned() });
+    }
+}
+
+/// The view the COMPOSE tab's panel is drawn from: `src/views/compose.yaml`.
+const PANEL_VIEW: &str = "compose";
+
+/// The view the stage's labels are drawn from: `src/views/compose_stage.yaml`.
+const STAGE_VIEW: &str = "compose_stage";
+
+/// **The panel's mount**, so it is mounted once for a frame and goes with it.
+#[derive(Component)]
+struct PanelMount;
+
+/// **The stage's mount**, so it is mounted once and the editor's exit takes it away with its labels.
+#[derive(Component)]
+struct StageMount;
+
+/// **Mount the panel's view in the left dock** the first time the COMPOSE tab is open for a frame, and again whenever the frame is built again (a workspace change respawns it
+/// and takes the panel with it) and the tab is open. The panel is not there before it is asked for: a hidden panel and its rows are nodes the switch to every other tab would
+/// spawn for nothing (`a_switch_frame_names_its_systems_and_keeps_its_budget`), and they are drawn from the project, which is the same project when the tab opens. The
+/// mount is the dock's child and carries what `panel_root` left to the tabs: [`ComposeRoot`], so `apply_mode` shows it with the tab and hides it with the others, and a start
+/// closed, which `apply_mode` opens the frame the mount stands. It grows into what the dock leaves, as the panel inside it does.
+fn mount_the_panel(mut commands: Commands, frame: Option<Res<crate::chrome::Frame>>, mode: Option<Res<Mode>>, mounted: Query<(), With<PanelMount>>) {
+    let Some(frame) = frame else { return };
+    if !mounted.is_empty() || !in_compose_mode(mode) {
         return;
     }
-    let Ok(root) = body.single() else {
-        return;
-    };
-    // **The whole block is emptied, not just the rows.** A despawn is deferred, so for one frame
-    // the old rows are still in the world — and they are still on top, still holding the pointer's
-    // hover, and still carrying the `PickerRow` index the click will read. That is what a click on
-    // the *second* row did: it read the *first* row's index and toggled the first row off, because
-    // the old row was the one under the pointer.
-    //
-    // Emptying the block's **children** is the same shape the COMPOSE tab's `rebuild` uses, and it
-    // closes the window: the rows and their parent go together, and nothing is left to answer a
-    // click meant for a row that has moved. The block itself stays — it carries the marker the
-    // query finds.
-    if let Ok(kids) = children.get(root) {
-        for e in kids.iter() {
-            commands.entity(e).despawn();
+    let _timed = crate::profile::door_span("compose::mount_the_panel");
+    // The mount is the panel's dock entry, so it is a ground of its own kind (`headless::every_panel_and_band_is_ground` reads a dock's direct children): transparent,
+    // because the panel inside it is the one that is drawn.
+    commands.spawn((
+        ViewRoot { view: PANEL_VIEW.to_owned() },
+        crate::view_widgets::project_page::dock_mount(),
+        crate::chrome::Ground(Color::NONE),
+        ComposeRoot,
+        PanelMount,
+        bevy_gooey::ShownFollow::closed(),
+        ChildOf(frame.left),
+    ));
+}
+
+/// **Keep the stage's labels mounted while the COMPOSE tab is open, and only then**: the labels name the miniatures on the stage, and the stage is stood up only on that tab
+/// (`restage_group` takes it down when the tab is left), so a mount that stayed would hold a node over the window on every other tab. The mount is as wide as the window and
+/// no tall (`view_widgets::overlays::mount`), and the labels are placed in it from the window's own corner.
+fn mount_the_stage(mut commands: Commands, mode: Option<Res<Mode>>, mounted: Query<Entity, With<StageMount>>) {
+    match (in_compose_mode(mode), mounted.is_empty()) {
+        (true, true) => {
+            commands.spawn((ViewRoot { view: STAGE_VIEW.to_owned() }, crate::view_widgets::overlays::mount(), StageMount, DespawnOnExit(crate::screen::Screen::Editor)));
         }
+        (false, false) => {
+            for mount in &mounted {
+                commands.entity(mount).despawn();
+            }
+        }
+        _ => {}
     }
-    commands.entity(root).with_children(|p| {
-        if project.compositions.compositions.is_empty() {
-            // **A project with no compositions says so, and says it in the panel.** A project with
-            // none stamps nothing, which is not a broken one — the same words the COMPOSE tab uses,
-            // so the author learns one sentence and meets it twice.
-            crate::chrome::row_value(
-                p,
-                "none — this project stamps nothing",
-                ink.quiet,
-                (),
-            );
-            return;
-        }
-        for (ix, c) in project.compositions.compositions.iter().enumerate() {
-            let is_armed = armed.is(&c.id);
-            // **The cursor's row is the selected one**, so the picker says where the arrows are
-            // even when the picker does not have the keyboard. The armed row is a *different* mark
-            // — the `*` — and the two are told apart by their ink, not by their background.
-            let is_cursor = picker.selected == ix;
-            crate::chrome::list_row(p, is_cursor, (picker::PickerRow(ix),))
-                .with_children(|row| {
-                    // **The id wraps inside the row and breaks a long word at a letter** (#535): a bare `Text` kept the whole width of a
-                    // 50-character id, laid out 325 px past the INSPECTOR's content box at the capture's scale, where a clip hid it.
-                    let mut name = crate::chrome::fill_text(row, c.id.clone(), ink.read, crate::chrome::text::BODY);
-                    if is_armed {
-                        // **The armed mark in its own ink** — the same `*` the COMPOSE tab's rows
-                        // carry for "this is the one a stamp places", so the two lists say the same
-                        // thing the same way. **A span of the id's own text**, as there: the id now fills the row, so a sibling would
-                        // stand at the row's far right.
-                        name.with_child((TextSpan::new("  *"), TextColor(ink.accent), crate::chrome::typed(crate::chrome::text::BODY)));
-                    }
-                })
-                // **Pickable, and that is what makes the row a button.**
-                //
-                // The whole frame is `Pickable::IGNORE` — the editor's chrome answers no clicks, so
-                // a click meant for the map falls through to the map. `Pickable` is *inherited*, so
-                // a row inside the frame is unpickable too, and `bevy_ui_widgets::Button` never
-                // sees a `PointerPress` — so it never gets `Pressed`, and it never triggers
-                // `Activate`. The row looks like a row and does nothing.
-                //
-                // The back button in the chrome bar makes the same move, and says why: *"the bar
-                // is `Pickable::IGNORE` so the frame answers no clicks; this narrows that for the
-                // one node on it that is a button."* This is the Map door's one node that is a
-                // button.
-                .insert(bevy::picking::Pickable::default());
-        }
-    });
 }
 
 /// **Put the group cursor on `ix`, and the member cursor back at the top.**
@@ -611,72 +712,6 @@ fn in_compose_mode(mode: Option<Res<Mode>>) -> bool {
     mode.is_some_and(|m| *m == Mode::Compose)
 }
 
-fn spawn_compose_panel(mut commands: Commands, frame: Res<crate::chrome::Frame>) {
-    crate::chrome::panel_root(
-        &mut commands,
-        &frame,
-        crate::chrome::Side::Left,
-        // The wider of the two panel widths. Measured, not guessed: at the sheet's `layout.controls_w` a member line
-        // (`chair_north: dining_chair (0.0, -1.0) yaw 180`) wrapped, and a wrapped continuation
-        // starts at column zero, which breaks the indentation the list reads by.
-        crate::style::metrics().layout.controls_w,
-        true,
-        // Starts hidden: the editor opens in map mode.
-        true,
-        // What a screen reader calls this panel (UI-30, #224).
-        "COMPOSE",
-    )
-    .insert(ComposeRoot)
-    .with_children(|p| {
-        crate::chrome::title(p, "COMPOSE");
-        // Directly under the title, above everything a working author reads — a problem that has to
-        // be scrolled to is a problem that gets missed.
-        // **No inline key census here, and its absence is the fix.**
-        //
-        // This tab was the only one still drawing a key list in its own panel. The other three
-        // dropped it when the hold-`K` overlay arrived: `badges::rebuild_badges` builds the
-        // clusters, one per `chrome::Control` home, from `keys::pressed(…, Action::Shortcuts)`, and
-        // `badges::place_badges` lays them against the controls they name. Compose kept the old
-        // list, so it drew twenty rows of keys permanently AND the same twenty again on `K`: two
-        // paths to one answer, and the panel paying for both.
-        //
-        // Harmless while this context had three rows; step 3 took it to eight, and with Global's
-        // twelve the group list was pushed off the bottom of the screen. Found by an author trying to
-        // read it, which is the only way a layout bug is ever found.
-        // No static heading here: `rebuild` writes the COMPOSITIONS section itself, with the focus
-        // affordance riding it — a fixed twin above it was the audit's double-heading finding.
-        //
-        // The one builder, not a hand copy of it. The copy this replaced had every field of
-        // `scroll_list` except `ScrollArea` — and `bevy_ui_widgets` only scrolls `With<ScrollArea>`,
-        // so the longest generated pane in the editor clipped its overflow and the wheel did
-        // nothing. `tests/headless.rs::every_pane_that_clips_can_scroll` pins the class.
-        crate::chrome::scroll_list(
-            p,
-            (
-                ComposeBody,
-                crate::notice::CopyPane(&[Mode::Compose]),
-                crate::chrome::Control(crate::keys::ControlId::Detail),
-            ),
-        );
-        // **The receipt, at the foot of the panel and outside the scroll.** `scroll_list` grows, so
-        // this is pinned to the bottom of the dock; `tiles`'s `ActionLine` is the same node in the
-        // same place, so a confirmation is read in one screen position on both tabs.
-        //
-        // It used to be the LAST line `rebuild` pushed into the scrolling body — after MEMBERS,
-        // OFFERS, STALE and DERIVED INTERFACE — so `Enter` armed a composition and put
-        // "`x` armed — the map tab stamps it" off the bottom of a pane that is taller than the
-        // window on any real group. The one verb this tab exists for confirmed itself where the
-        // author could not be looking. `rebuild` makes this argument itself about the position
-        // readout: a message that has to be scrolled to has both the wrong lifetime and the wrong
-        // place.
-        p.spawn((
-            ComposeReceipt,
-            Text::new(""),
-            TextColor(crate::chrome::ink().accent),
-            crate::chrome::typed(crate::chrome::text::LABEL),
-        ));
-    });
-}
 
 /// **What the tile set costs the solver**, as a line the panel can draw.
 ///
@@ -706,8 +741,8 @@ pub struct Budget {
 }
 
 /// Recompute [`Budget`], and only when the tiles could have changed.
-fn measure_budget(project: Res<Project>, mut budget: ResMut<Budget>) {
-    if !project.is_changed() {
+fn measure_budget(project: Res<Project>, words: Res<Words>, mut budget: ResMut<Budget>) {
+    if !project.is_changed() && !words.is_changed() {
         return;
     }
     let comps = &project.compositions.compositions;
@@ -733,10 +768,9 @@ fn measure_budget(project: Res<Project>, mut budget: ResMut<Budget>) {
     ) {
         Ok(c) => {
             *budget = Budget {
-                line: format!(
-                    "  {} of {} solver prototypes, from {tiles} bounded tile(s)",
-                    c.grammar.len(),
-                    blueprint_model::grammar::MAX_PROTOTYPES,
+                line: words.format(
+                    BUDGET,
+                    &[("used", &c.grammar.len().to_string()), ("max", &blueprint_model::grammar::MAX_PROTOTYPES.to_string()), ("tiles", &tiles.to_string())],
                 ),
                 over: false,
             };
@@ -745,7 +779,7 @@ fn measure_budget(project: Res<Project>, mut budget: ResMut<Budget>) {
         // rather than summarised into something shorter and less useful.
         Err(e) => {
             *budget = Budget {
-                line: format!("  {e}"),
+                line: words.format(BUDGET_REFUSED, &[("why", &e.to_string())]),
                 over: true,
             };
         }
@@ -775,18 +809,14 @@ fn member_count(project: &Project, selected: usize) -> usize {
 /// file or from a fresh capture. Pointing an anchored group at the Tiles page would be sending an
 /// author to a refusal.
 pub(crate) fn nothing_to_walk(c: &Composition) -> String {
+    nothing_to_walk_in(c, Words::compiled())
+}
+
+/// **[`nothing_to_walk`] in the words a caller holds**: the panel's own say theirs, so a saved words file redraws the sentence; a caller with no world (an operation) says the compiled ones.
+fn nothing_to_walk_in(c: &Composition, words: &Words) -> String {
     match c.envelope {
-        Envelope::Bounded { .. } => format!(
-            "`{}` has nothing in it yet — open it on {} and drop a piece in",
-            c.id,
-            Mode::Tiles.label()
-        ),
-        Envelope::Anchored => format!(
-            "`{}` has nothing in it yet, and claims no tile — an anchored group's members come from \
-             `compositions.yaml`, or from a fresh capture on the Map with {}",
-            c.id,
-            keys::chord(Action::GroupFromSet)
-        ),
+        Envelope::Bounded { .. } => words.format(NOTHING_IN_BOUNDED, &[("id", &c.id), ("tiles", Mode::Tiles.label())]),
+        Envelope::Anchored => words.format(NOTHING_IN_ANCHORED, &[("id", &c.id), ("chord", &keys::chord(Action::GroupFromSet))]),
     }
 }
 
@@ -895,6 +925,7 @@ fn arm(
     project: Res<Project>,
     keys: Res<keys::Live>,
     input: Res<ButtonInput<KeyCode>>,
+    words: Res<Words>,
 ) {
     // **`Enter` is not the arm's while the name field is open**, and that is the guard's job, not
     // this function's: `editor::Fields::typing` counts the COMPOSE tab's rename prompt, so
@@ -906,7 +937,7 @@ fn arm(
     if !keys::just_pressed(&input, *keys, Action::ComposeArm) {
         return;
     }
-    toggle_arm(&mut state, &mut armed, &project);
+    toggle_arm_in(&mut state, &mut armed, &project, &words);
 }
 
 /// **Arm the selected group, or disarm it if it was already armed.**
@@ -921,15 +952,19 @@ fn arm(
 /// the author reads. **The arm is the `composition_arm` operation** (E-002), through
 /// [`crate::editor::arm_composition`], the same one an agent calls.
 pub fn toggle_arm(state: &mut ComposeState, armed: &mut Armed, project: &Project) {
+    toggle_arm_in(state, armed, project, Words::compiled());
+}
+
+/// **[`toggle_arm`] in the words a caller holds**: the `arm` system says the editor's own, so a saved words file changes the receipt; the sentinel driver and the tests that
+/// hold no `App` say the compiled ones.
+fn toggle_arm_in(state: &mut ComposeState, armed: &mut Armed, project: &Project, words: &Words) {
     let Some(c) = project.compositions.compositions.get(state.selected) else {
-        state.status.note("no composition to arm");
+        state.status.note(words.text(NO_COMP_ARM).to_owned());
         return;
     };
     match crate::editor::arm_composition(project, armed, &c.id) {
-        Ok(()) if armed.is(&c.id) => state
-            .status
-            .note(format!("`{}` armed — the map stamps it", c.id)),
-        Ok(()) => state.status.note(format!("`{}` disarmed", c.id)),
+        Ok(()) if armed.is(&c.id) => state.status.note(words.format(ARMED_MAP, &[("id", &c.id)])),
+        Ok(()) => state.status.note(words.format(DISARMED, &[("id", &c.id)])),
         Err(why) => state.status.problem(why),
     }
 }
@@ -954,11 +989,12 @@ fn rename(
     // door, and it hands back the project the file now says.
     mut project: ResMut<Project>,
     mut open: Option<ResMut<crate::project::OpenMap>>,
+    words: Res<Words>,
 ) {
     if state.renaming.is_none() {
         if keys::just_pressed(&keyboard, *live, Action::RenameComposition) {
             let Some(c) = project.compositions.compositions.get(state.selected) else {
-                state.status.note("no composition to rename");
+                state.status.note(words.text(NO_COMP_RENAME).to_owned());
                 return;
             };
             state.renaming = Some(ComposeRename {
@@ -967,9 +1003,7 @@ fn rename(
                 raw: String::new(),
                 of: c.id.clone(),
             });
-            state
-                .status
-                .note("type a new name — Enter keeps it, Esc leaves it alone".to_owned());
+            state.status.note(words.text(RENAME_PROMPT).to_owned());
         }
         // **Drain before leaving**, or the `I` that opened the field is read as its first character
         // next frame. The same invariant every field in this crate guards.
@@ -989,9 +1023,7 @@ fn rename(
                 // **An empty name is refused at the field**, before the operation, the way the
                 // operation would refuse it: the field names the slip where the author typed it.
                 if blueprint_model::naming::to_id(&rename.raw).is_empty() {
-                    state
-                        .status
-                        .problem("a name cannot be empty; nothing was changed".to_owned());
+                    state.status.problem(words.text(NAME_EMPTY).to_owned());
                     return;
                 }
                 // **The operation forces the name**, with `to_id`, not `to_snake_case`: a
@@ -1008,17 +1040,15 @@ fn rename(
                     // **The refusal reaches the toast and the journal.** The crate's own rule is that
                     // *"a problem outlives every note"*, so a refusal is a problem, not a note a later
                     // action erases.
-                    Err(e) => state.status.problem(format!("NOT RENAMED: {e}")),
+                    Err(e) => state.status.problem(words.format(NOT_RENAMED, &[("why", &e.to_string())])),
                     // **The receipt says how to get back.** The rename is symmetric by construction,
                     // and a reader who wants to back out should not have to work that out.
-                    Ok(summary) => state
-                        .status
-                        .note(format!("{summary}. Rename it back to undo.")),
+                    Ok(summary) => state.status.note(words.format(RENAMED, &[("summary", &summary)])),
                 }
             }
             Key::Escape => {
                 state.renaming = None;
-                state.status.note("the name is unchanged".to_owned());
+                state.status.note(words.text(NAME_UNCHANGED).to_owned());
             }
             Key::Backspace => {
                 if let Some(rename) = state.renaming.as_mut() {
@@ -1562,8 +1592,9 @@ fn envelope_idle() -> Color {
 /// so a reader sees one kind of thing at two weights rather than a second colour to learn.
 const ENVELOPE_IDLE_SHARE: f32 = 0.5;
 
-/// One group's id, floating over its slot. Carries the slot's index into the carousel.
-#[derive(Component)]
+/// One group's id, floating over its slot. Carries the slot's index into the carousel. The data mark `compose_slot_label` of the stage's view.
+#[derive(Component, serde::Deserialize)]
+#[serde(transparent)]
 struct SlotLabel(usize);
 
 /// How far below the slot's projected centre the label sits, in logical pixels.
@@ -1883,60 +1914,31 @@ fn draw_stage(
     }
 }
 
-/// **Which group is which, said in the viewport rather than only in the panel.**
+/// **Which group is which, said in the viewport rather than only in the panel**, as the stage's view reads it: one label for each group on the strip, keyed by its place on it.
 ///
-/// Rebuilt whenever the strip or the selection changes; positioned every frame by [`place_labels`].
+/// Positioned every frame by [`place_labels`].
 ///
 /// The label carries the group's **state**, not just its id, and that is a lesson someone else paid
 /// for. `pcgbook_chapter11` on Tanagra: *"Later versions of Tanagra altered the UI to make it clearer
 /// what geometry was 'pinned' and what was not."* This tab has the same latent gap — `armed` and the
 /// focal group are distinguished in the panel by a `>*` marker and nowhere on the stage — so the tint
-/// says focal and the trailing `*` says armed, matching the marks the list already uses.
-fn rebuild_labels(
-    mut commands: Commands,
-    carousel: Res<StagedCarousel>,
-    state: Res<ComposeState>,
-    armed: Res<Armed>,
-    project: Res<Project>,
-    existing: Query<Entity, With<SlotLabel>>,
-    // **The labels' ink, from the editor's skin** (UI-02, #210).
-    skin: Option<Res<bevy_gooey::GooeySkin>>,
-) {
-    // A skin edit is a reason to rebuild: the strip's ink is the skin's, so a project that
-    // restyles itself while the stage is up must see the labels follow.
-    let reskinned = skin.as_ref().is_some_and(|s| s.is_changed());
-    if !(carousel.is_changed()
-        || state.is_changed()
-        || armed.is_changed()
-        || project.is_changed()
-        || reskinned)
-    {
-        return;
-    }
-    let ink = PanelInk::of(skin.as_deref());
-    for e in &existing {
-        commands.entity(e).despawn();
-    }
-    for (k, slot) in carousel.0.slots.iter().enumerate() {
-        let Some(c) = project.compositions.compositions.get(slot.index) else {
-            continue;
-        };
-        let armed = armed.is(&c.id);
-        commands.spawn((
-            SlotLabel(k),
-            Text::new(if armed { format!("{} *", c.id) } else { c.id.clone() }),
-            // The miniatures name themselves in smaller type, so the strip reads as one focal group
-            // among neighbours rather than as five equal things.
-            crate::chrome::typed(if slot.offset == 0 { LABEL_PX.0 } else { LABEL_PX.1 }),
-            TextColor(if slot.offset == 0 { ink.accent } else { ink.quiet }),
-            // A world-space slot label, put where `place_labels` projects it (it writes the `PlacedAt`): flow has no opinion about where a
-            // point in the scene lands on screen. **Never steals the wheel**: `view::drive` gives scroll to whatever is under the cursor by
-            // testing `Hovered`, so a pickable node floating over the stage would silently kill zoom, and `placed` is `Pickable::IGNORE`.
-            bevy_gooey::placed(UiRect::all(Val::Auto)),
-            // Hidden until `place_labels` has a projection to put it at — a label at (0,0) for one frame is a label in the wrong place.
-            bevy_gooey::Shown(false),
-        ));
-    }
+/// says focal and the trailing `*` says armed, matching the marks the list already uses. The miniatures name themselves in smaller
+/// type, so the strip reads as one focal group among neighbours rather than as five equal things.
+///
+/// **Hidden until `place_labels` has a projection to put it at** — a label at (0,0) for one frame is a label in the wrong place — which is the `shown: false` the view starts each at.
+fn compose_stage(carousel: Res<StagedCarousel>, armed: Res<Armed>, project: Res<Project>, words: Res<Words>) -> serde_json::Value {
+    let labels: Vec<serde_json::Value> = carousel
+        .0
+        .slots
+        .iter()
+        .enumerate()
+        .filter_map(|(k, slot)| {
+            let c = project.compositions.compositions.get(slot.index)?;
+            let text = if armed.is(&c.id) { words.format(LABEL_ARMED, &[("id", &c.id)]) } else { c.id.clone() };
+            Some(serde_json::json!({ "key": format!("slot_{k}"), "slot": k, "is_focal": slot.offset == 0, "is_neighbour": slot.offset != 0, "text": text, "shown": false }))
+        })
+        .collect();
+    serde_json::json!({ "labels": labels })
 }
 
 /// **The label's own box, in the one space the drawing and the collision test both use.**
@@ -2375,20 +2377,6 @@ pub fn pick_along(
     true
 }
 
-/// What `rebuild` reads and writes, bundled so the system stays within the argument budget.
-#[derive(bevy::ecs::system::SystemParam)]
-struct ComposeInput<'w, 's> {
-    commands: Commands<'w, 's>,
-    state: Res<'w, ComposeState>,
-    armed: Res<'w, Armed>,
-    project: Res<'w, Project>,
-    budget: Res<'w, Budget>,
-    body: Query<'w, 's, Entity, With<ComposeBody>>,
-    lines: Query<'w, 's, Entity, With<ComposeLine>>,
-    receipt: Query<'w, 's, (&'static mut Text, &'static mut TextColor), With<ComposeReceipt>>,
-    /// **The panel's ink, from the editor's skin** (UI-02, #210).
-    skin: Option<Res<'w, bevy_gooey::GooeySkin>>,
-}
 
 /// **The composition panel's ink, from the editor's skin** (UI-02, #210).
 ///
@@ -2423,43 +2411,21 @@ impl PanelInk {
 /// No count and no badge is stored: staleness and the interface are recomputed from the library and
 /// the composition set each time this runs, so a panel cannot disagree with the files it is about.
 /// That is the same discipline `blueprint_model::census` applies to counts, for the same reason.
-fn rebuild(input: ComposeInput<'_, '_>) {
-    let ComposeInput {
-        mut commands,
-        state,
-        armed,
-        project,
-        budget,
-        body,
-        lines,
-        mut receipt,
-        skin,
-    } = input;
-    let ink = PanelInk::of(skin.as_deref());
-    if !(state.is_changed() || armed.is_changed() || project.is_changed()) {
-        return;
+fn compose_rows(
+    state: Res<ComposeState>,
+    armed: Res<Armed>,
+    project: Res<Project>,
+    budget: Res<Budget>,
+    words: Res<Words>,
+    mut held: Local<Option<serde_json::Value>>,
+) -> serde_json::Value {
+    // **Derived when something it reads moved, and held otherwise**: the staleness and the interface are recomputed from the library and the composition set, which
+    // is work a settled frame must not repeat, and the engine compares a source's answer with its last every frame.
+    if let Some(rows) = held.as_ref()
+        && !(state.is_changed() || armed.is_changed() || project.is_changed() || budget.is_changed() || words.is_changed())
+    {
+        return rows.clone();
     }
-    // **The receipt, into its fixed slot at the foot of the panel** — see [`ComposeReceipt`] for why
-    // it is no longer the last line of the scrolling body. Compared before writing: `Text` is
-    // change-detected and `Mut::deref_mut` marks it whether or not the value moved.
-    for (mut text, mut colour) in &mut receipt {
-        if text.0 != state.status.note_text() {
-            text.0 = state.status.note_text().to_owned();
-        }
-        // **The receipt's ink is the panel's accent**, read here rather than written once at
-        // spawn: the panel is spawned before any skin can be known (`panel_root` takes no
-        // `Res<GooeySkin>`), so a colour set there is a colour a theme edit can never reach.
-        if colour.0 != ink.accent {
-            colour.0 = ink.accent;
-        }
-    }
-    let Ok(root) = body.single() else {
-        return;
-    };
-    for e in &lines {
-        commands.entity(e).despawn();
-    }
-
     let comps = &project.compositions.compositions;
     let mut lines: Vec<Line> = Vec::new();
 
@@ -2467,49 +2433,39 @@ fn rebuild(input: ComposeInput<'_, '_>) {
     // static section AND a second ACCENT twin of it when the list had focus, the audit's
     // double-heading finding. The name field is not drawn here at all — it is `chrome::NameBox`,
     // centred over the viewport, shared with the Map's own capture verb.
-    lines.push(Line::Section(format!(
-        "COMPOSITIONS{}",
-        if state.focus == Pane::Groups { "  <- arrows" } else { "" }
-    )));
+    lines.push(Line::Section(words.text(if state.focus == Pane::Groups { COMPOSITIONS_ARROWS } else { COMPOSITIONS }).to_owned()));
     // **Where you are in the list, and how to move.** The stage shows the focal group among its
     // neighbours, but not how many there are or how far in you have got — and `status.note` says it
     // on the keypress and is then replaced by the next message, which is the wrong lifetime for it.
     if !comps.is_empty() {
         lines.push(Line::Prose(
-            format!(
-                "{} of {}   {} / {}",
-                state.selected.min(comps.len() - 1) + 1,
-                comps.len(),
-                keys::chord(Action::CarouselPrev),
-                keys::chord(Action::CarouselNext),
+            words.format(
+                POSITION,
+                &[
+                    ("at", &(state.selected.min(comps.len() - 1) + 1).to_string()),
+                    ("of", &comps.len().to_string()),
+                    ("prev", &keys::chord(Action::CarouselPrev)),
+                    ("next", &keys::chord(Action::CarouselNext)),
+                ],
             ),
-            ink.quiet,
+            Tone::Quiet,
         ));
     }
     if !budget.line.is_empty() {
-        lines.push(Line::Prose(
-            budget.line.clone(),
-            if budget.over { ink.danger } else { ink.quiet },
-        ));
+        lines.push(Line::Prose(budget.line.clone(), if budget.over { Tone::Danger } else { Tone::Quiet }));
     }
     if comps.is_empty() {
-        lines.push(Line::Prose(
-            "No groups. The project's `compositions.yaml` defines them — one collection, so a tile \
-             may seat any bound kit's pieces. A project with none stamps nothing, which is not a \
-             broken one."
-                .to_owned(),
-            ink.quiet,
-        ));
+        lines.push(Line::Prose(words.text(NO_GROUPS).to_owned(), Tone::Quiet));
     }
 
     for (i, c) in comps.iter().enumerate() {
         let envelope = match c.envelope {
-            Envelope::Anchored => "anchored".to_owned(),
-            Envelope::Bounded { size } => format!("bounded {:.1}x{:.1}x{:.1}", size.0, size.1, size.2),
+            Envelope::Anchored => words.text(ENVELOPE_ANCHORED).to_owned(),
+            Envelope::Bounded { size } => words.format(ENVELOPE_BOUNDED, &[("x", &format!("{:.1}", size.0)), ("y", &format!("{:.1}", size.1)), ("z", &format!("{:.1}", size.2))]),
         };
         lines.push(Line::Comp {
             ix: i,
-            text: format!("{}  —  {} member(s), {envelope}", c.id, c.members.len()),
+            text: words.format(GROUP, &[("id", &c.id), ("members", &c.members.len().to_string()), ("envelope", &envelope)]),
             selected: i == state.selected,
             armed: armed.is(&c.id),
         });
@@ -2522,85 +2478,90 @@ fn rebuild(input: ComposeInput<'_, '_>) {
         // `build.rs` gives an empty tile, and it is prose rather than a note because a fact about the
         // file outlives the keypress that ran into it.
         let walkable = !c.members.is_empty();
-        lines.push(Line::Section(format!(
-            "MEMBERS OF `{}`{}",
-            c.id,
-            if state.focus == Pane::Members && walkable { "  <- arrows" } else { "" }
-        )));
+        lines.push(Line::Section(words.format(if state.focus == Pane::Members && walkable { MEMBERS_OF_ARROWS } else { MEMBERS_OF }, &[("id", &c.id)])));
         if !walkable {
-            lines.push(Line::Prose(nothing_to_walk(c), ink.quiet));
+            lines.push(Line::Prose(nothing_to_walk_in(c, &words), Tone::Quiet));
         }
         for (i, m) in c.members.iter().enumerate() {
             // The cursor **as given** — see `clamp_selection`, which is now the only thing that
             // clamps it. This line's own `.min()` was what hid a stale member cursor from everything
             // except the scroll follower, which searched for the unclamped row and gave up.
-            lines.push(Line::Member { ix: i, text: describe_member(m), at: i == state.member });
+            lines.push(Line::Member { ix: i, text: describe_member(m, &words), at: i == state.member });
         }
-        affordances(&mut lines, c, ink);
-        detail(&mut lines, c, comps, &project, ink);
+        affordances(&mut lines, c, &words);
+        detail(&mut lines, c, comps, &project, &words);
     }
 
-    commands.entity(root).with_children(|p| {
-        for line in lines {
-            match line {
-                Line::Section(text) => {
-                    crate::chrome::section(p, &text).insert(ComposeLine);
-                }
-                Line::Prose(text, colour) => spawn_line(p, &text, colour),
-                Line::Comp { ix, text, selected, armed } => {
-                    crate::chrome::list_row(p, selected, (CompRow(ix), ComposeLine)).with_children(
-                        |row| {
-                            // **The name, and the badge that renames it.** The row's own text is
-                            // the name, so the badge belongs on it — and the COMPOSE tab's `I` badge
-                            // is its own control id, because the Meshes tab's `IdField` is already
-                            // claimed and two visible nodes claiming one id is a bug the census fails
-                            // on.
-                            // A zero-width gooey `cell`, which is the box the badge for the name's control stands on.
-                            row.spawn((
-                                bevy_gooey::cell(0.0),
-                                crate::chrome::Control(crate::keys::ControlId::ComposeNames),
-                            ));
-                            // **The row's words take the room the row leaves and break inside it** (#494): a bare `Text` kept
-                            // its longest word's width, so at the smallest interface size a group's `id  —  n member(s)` line
-                            // was drawn 30 px past the COMPOSE panel's content edge, over its border and into the gutter.
-                            let mut name = crate::chrome::fill_text(row, text, ink.read, ROW_PX);
-                            if armed {
-                                // **The armed mark is a span of the name's own text**, in its own ink — the same `*` the stage
-                                // labels carry for "this is the one a stamp places". The name now fills the row, so a mark spawned
-                                // as a sibling after it would stand at the row's far right; a span stands right after the last word.
-                                // (The span is spawned through `typed`, which gives it a `TypeRole` and a `TextFont`: the two components
-                                // `chrome::resize_the_labels` queries, so it is rewritten with the name when the text size changes.)
-                                name.with_child((TextSpan::new("  *"), TextColor(ink.accent), crate::chrome::typed(ROW_PX)));
-                            }
-                        },
-                    );
-                }
-                Line::Member { ix, text, at } => {
-                    crate::chrome::list_row(p, at, (MemberRow(ix), ComposeLine)).with_children(
-                        |row| {
-                            crate::chrome::fill_text(row, text, ink.read, ROW_PX);
-                        },
-                    );
-                }
-                Line::Face { name, band } => {
-                    // **A gooey row** (UI-59, #245): the label column and its value, with the skin's
-                    // own spacing step between them.
-                    p.spawn(((bevy_gooey::row(0.0), crate::chrome::Gap::Row.class()), ComposeLine))
-                    .with_children(|row| {
-                        crate::chrome::row_label(row, crate::chrome::Col::Label.name(), name);
-                        crate::chrome::row_value(row, band, ink.read, ());
-                    });
-                }
-                Line::Rail { tint, lines } => {
-                    crate::chrome::severity_rail(p, tint, ComposeLine).with_children(|block| {
-                        for (text, colour) in &lines {
-                            spawn_line(block, text, *colour);
-                        }
-                    });
-                }
-            }
+    let rows: Vec<serde_json::Value> = lines.iter().enumerate().map(|(n, line)| item_of(n, line)).collect();
+    let answer = serde_json::json!({ "rows": rows, "receipt": state.status.note_text() });
+    *held = Some(answer.clone());
+    answer
+}
+
+/// What a tone is called in the name of a prose variant of the view.
+fn tone_name(tone: Tone) -> &'static str {
+    match tone {
+        Tone::Read => "read",
+        Tone::Quiet => "quiet",
+        Tone::Danger => "danger",
+    }
+}
+
+/// **The variants of a row the view draws**, by the flag that chooses each: a heading, a sentence in each of three inks at each of the four indents the panel writes
+/// (none, two, four and eight spaces), a group, a member, a face and a rail. A row is exactly one of them.
+const VARIANTS: [&str; 18] = [
+    "is_section",
+    "is_prose_read_0",
+    "is_prose_read_2",
+    "is_prose_read_4",
+    "is_prose_read_8",
+    "is_prose_quiet_0",
+    "is_prose_quiet_2",
+    "is_prose_quiet_4",
+    "is_prose_quiet_8",
+    "is_prose_danger_0",
+    "is_prose_danger_2",
+    "is_prose_danger_4",
+    "is_prose_danger_8",
+    "is_group",
+    "is_member",
+    "is_face",
+    "is_rail",
+    "is_none",
+];
+
+/// **One line as the view reads it**: the flag of its variant and the fields that variant binds. A line is keyed by its place and its variant, so a line that changes
+/// variant is unmounted and mounted again and one that only changes its words is patched in place (Rijnders et al. 2020, 10.4230/lipics.ecoop.2020.12: a node of another
+/// identity is unmounted and mounted, one of the same identity patched).
+fn item_of(n: usize, line: &Line) -> serde_json::Value {
+    let (flag, fields) = match line {
+        Line::Section(text) => ("is_section".to_owned(), serde_json::json!({ "text": text })),
+        Line::Prose(text, tone) => {
+            let (indent, content) = split_indent(text);
+            (format!("is_prose_{}_{indent}", tone_name(*tone)), serde_json::json!({ "text": content }))
         }
-    });
+        Line::Comp { ix, text, selected, armed } => ("is_group".to_owned(), serde_json::json!({ "ix": ix, "text": text, "selected": selected, "armed": armed })),
+        Line::Member { ix, text, at } => ("is_member".to_owned(), serde_json::json!({ "ix": ix, "text": text, "selected": at })),
+        Line::Face { name, band } => ("is_face".to_owned(), serde_json::json!({ "name": name, "text": band })),
+        Line::Rail(lines) => {
+            let lines: Vec<serde_json::Value> = lines.iter().enumerate().map(|(i, text)| serde_json::json!({ "n": i, "text": text })).collect();
+            ("is_rail".to_owned(), serde_json::json!({ "lines": lines }))
+        }
+    };
+    if !VARIANTS.contains(&flag.as_str()) {
+        error_once!("the COMPOSE panel has no variant `{flag}`: a sentence is written at an indent the view does not draw");
+    }
+    let mut item = serde_json::json!({ "key": format!("{flag}_{n}"), "text": "", "name": "", "ix": 0, "selected": false, "armed": false, "lines": [] });
+    for variant in VARIANTS {
+        item[variant] = serde_json::Value::Bool(false);
+    }
+    item[flag.as_str()] = serde_json::Value::Bool(true);
+    if let (Some(item), Some(fields)) = (item.as_object_mut(), fields.as_object()) {
+        for (name, value) in fields {
+            item.insert(name.clone(), value.clone());
+        }
+    }
+    item
 }
 
 /// A click selects the composition, the way a click selects a row in every other list — the arrows
@@ -2616,12 +2577,13 @@ fn on_comp_row_click(
     rows: Query<&CompRow>,
     state: Option<ResMut<ComposeState>>,
     project: Option<ResMut<Project>>,
+    words: Option<Res<Words>>,
 ) {
     // **`Option`, because this is a GLOBAL observer** — it fires for any `Activate` anywhere in
     // the application, and in Bevy 0.20 a missing resource panics at param validation rather
     // than skipping. See [`on_cell_verb`] for the whole argument; the ratchet is
     // `every_resource_says_what_a_door_does_to_it.rs`.
-    let Some(mut state) = state else {
+    let (Some(mut state), Some(words)) = (state, words) else {
         return;
     };
     let Ok(row) = rows.get(activate.entity) else {
@@ -2635,7 +2597,7 @@ fn on_comp_row_click(
             let (id, to_bounded) = (c.id.clone(), matches!(c.envelope, Envelope::Anchored));
             match crate::editor::set_envelope(&mut project, &id, to_bounded) {
                 Ok(receipt) => state.status.note(receipt),
-                Err(e) => state.status.problem(format!("NOT CHANGED: {e}")),
+                Err(e) => state.status.problem(words.format(NOT_CHANGED, &[("why", &e.to_string())])),
             }
         }
         return;
@@ -2684,9 +2646,6 @@ fn on_member_row_click(
     }
 }
 
-/// The body's one font size. Named because [`spawn_line`] derives an advance from it.
-const ROW_PX: crate::chrome::text::Role = crate::chrome::text::BODY;
-
 /// A row's leading indent, in spaces, and what is left. The pane still states some of its structure
 /// as leading spaces — [`affordances`] writes a `Location` at four and each of its interactions at
 /// eight — and this is where that convention is read back so the layout can honour it.
@@ -2698,44 +2657,6 @@ const ROW_PX: crate::chrome::text::Role = crate::chrome::text::BODY;
 fn split_indent(text: &str) -> (usize, &str) {
     let rest = text.trim_start_matches(' ');
     (text.len() - rest.len(), rest)
-}
-
-/// **One row: the indent as width, the text beside it, wrapping under itself.**
-///
-/// A bare `Text` per row wraps its continuation to column zero, which throws away the leading-space
-/// indent — a long fault message or hex STALE line restarted at the left margin, mid-scheme
-/// (captured, 2026-08-17 audit). The journal's old line row was the precedent and stated both halves:
-/// the gutter must not be in the wrapping column, and `min_width: 0` is load-bearing because a flex
-/// item will not shrink below its min-content width by default.
-///
-/// The indent becomes a **width-only spacer node**, not a `Text` of spaces: `notice::harvest`
-/// harvests every non-blank `Text` under the pane for `Cmd+C`, and a text gutter would split each
-/// row into two copied lines. The advance is the same monospace fact [`label_char_w`] states for
-/// the world labels, scaled from [`LABEL_PX`] to [`ROW_PX`].
-fn spawn_line(p: &mut ChildSpawnerCommands, text: &str, colour: Color) {
-    let (indent, content) = split_indent(text);
-    // No stated width: the body is a column whose default `align_items: Stretch` already hands
-    // every row the pane's full width. `Val::Percent` here is worse than redundant — inside the
-    // scroll pane's measure pass a percent can resolve against nothing and collapse the row.
-    p.spawn((bevy_gooey::row(0.0), ComposeLine))
-    .with_children(|row| {
-        if indent > 0 {
-            // **The indent is a `cell`** (UI-59, #245), whose width is in body text sizes: the px it
-            // stood for is divided by the row's own type size, so the gutter keeps its share of the
-            // row and grows with the person's text size rather than falling short of it.
-            // **The indent, as a cell** (review of #245): the character advance over the row's own
-            // type size is the ratio the old expression reduced to (0.6), written as what it is.
-            row.spawn(bevy_gooey::cell(indent as f32 * label_char_w() / ROW_PX.px()));
-        }
-        // **The line itself, through the one helper that gives a text its flex measure** (UI-59, #245). `flex_grow` hands the text
-        // the row's remaining width as a DEFINITE size and a zero minimum lets it shrink below its longest line — the pair that was
-        // measured in the live window on 2026-08-17 (without them the text's flex base resolved to zero width and every row laid out
-        // one glyph per line, clipped, over 38 healthy rows). `chrome::fill_text` carries it, in the line's own ink: gooey's
-        // `fill_text` would carry it too, but the skin writes that role's colour, and a prose line's ink says whether it is a fault.
-        crate::chrome::fill_text(row, content.to_owned(), colour, ROW_PX)
-            // The default, stated: this is the column that wraps, against the spacer that never does.
-            .insert(TextLayout::new(Justify::Left, LineBreak::WordOrCharacter));
-    });
 }
 
 #[cfg(test)]
@@ -2799,8 +2720,10 @@ mod line_tests {
 pub mod picker {
     use bevy::prelude::*;
 
+    use super::{ARMED_CLICK, DISARMED, NO_COMP_ARM};
     use crate::compose::Armed;
     use crate::project::Project;
+    use crate::words::Words;
 
     /// **The block the picker is written into** — the Map door's INSPECTOR panel, below the map
     /// size fields.
@@ -2808,8 +2731,9 @@ pub mod picker {
     pub struct PickerBody;
 
     /// **One row**, carrying the composition's index. The list is rebuilt wholesale, so the index
-    /// is re-derived every rebuild and cannot go stale between clicks.
-    #[derive(Component, Clone, Copy)]
+    /// is re-derived every rebuild and cannot go stale between clicks. The data mark `compose_picker_row` of the picker's view.
+    #[derive(Component, Clone, Copy, serde::Deserialize)]
+    #[serde(transparent)]
     pub struct PickerRow(pub usize);
 
     /// **The picker's own cursor**, and whether it has the keyboard.
@@ -2844,15 +2768,24 @@ pub mod picker {
         armed: &mut Armed,
         status: &mut crate::chrome::Status,
     ) {
+        arm_row_in(ix, project, armed, status, Words::compiled());
+    }
+
+    /// **[`arm_row`] in the words a caller holds**: a click says the editor's own, so a saved words file changes the receipt; a caller with no `App` says the compiled ones.
+    pub fn arm_row_in(
+        ix: usize,
+        project: &Project,
+        armed: &mut Armed,
+        status: &mut crate::chrome::Status,
+        words: &Words,
+    ) {
         let Some(c) = project.compositions.compositions.get(ix) else {
-            status.note("no composition to arm");
+            status.note(words.text(NO_COMP_ARM).to_owned());
             return;
         };
         match crate::editor::arm_composition(project, armed, &c.id) {
-            Ok(()) if armed.is(&c.id) => {
-                status.note(format!("`{}` armed — the next click stamps it", c.id))
-            }
-            Ok(()) => status.note(format!("`{}` disarmed", c.id)),
+            Ok(()) if armed.is(&c.id) => status.note(words.format(ARMED_CLICK, &[("id", &c.id)])),
+            Ok(()) => status.note(words.format(DISARMED, &[("id", &c.id)])),
             Err(why) => status.problem(why),
         }
     }
@@ -2952,14 +2885,15 @@ pub mod picker {
         project: Option<Res<Project>>,
         armed: Option<ResMut<Armed>>,
         mut state: Option<ResMut<crate::editor::EditorState>>,
+        words: Option<Res<Words>>,
     ) {
-        let (Some(project), Some(mut armed), Some(state)) = (project, armed, state.as_mut()) else {
+        let (Some(project), Some(mut armed), Some(state), Some(words)) = (project, armed, state.as_mut(), words) else {
             return;
         };
         let Ok(row) = rows.get(activate.entity) else {
             return;
         };
-        arm_row(row.0, &project, &mut armed, &mut state.status);
+        arm_row_in(row.0, &project, &mut armed, &mut state.status, &words);
     }
 }
 
@@ -3202,33 +3136,34 @@ pub fn turned(yaw: f32, step: f32, dir: f32) -> f32 {
 }
 
 /// One member as a line: what it is, where it sits, and what it rests on.
-fn describe_member(m: &composition::Member) -> String {
+fn describe_member(m: &composition::Member, words: &Words) -> String {
     let (what, extra) = match &m.body {
         composition::Body::Descriptor { id, tip, on, patch } => {
             let mut notes: Vec<String> = Vec::new();
             if *tip != (0, 0) {
-                notes.push(format!("tip {tip:?}"));
+                notes.push(words.format(MEMBER_TIP, &[("tip", &format!("{tip:?}"))]));
             }
             if let Some(host) = on {
-                notes.push(format!("on `{host}`"));
+                notes.push(words.format(MEMBER_ON, &[("host", host)]));
             }
             if patch.is_some() {
-                notes.push("patched".to_owned());
+                notes.push(words.text(MEMBER_PATCHED).to_owned());
             }
-            (id.clone(), notes.join(", "))
+            (id.clone(), notes.join(words.text(NOTES_JOIN)))
         }
-        composition::Body::Composition { id } => (format!("[{id}]"), "nested".to_owned()),
+        composition::Body::Composition { id } => (format!("[{id}]"), words.text(MEMBER_NESTED).to_owned()),
         // Angle brackets rather than square, so a hole never reads as a thing that is there — the
         // list is scanned, and the one property an author needs at a glance is which rows are real.
-        composition::Body::Slot { accepts } => (format!("<{accepts}>"), "open".to_owned()),
+        composition::Body::Slot { accepts } => (format!("<{accepts}>"), words.text(MEMBER_OPEN).to_owned()),
     };
     let where_ = format!("({:.1}, {:.1})", m.at.0, m.at.1);
-    let yaw = if m.yaw == 0.0 { String::new() } else { format!(" yaw {:.0}", m.yaw) };
-    let paint = if m.paint == 0 { String::new() } else { format!(" paint {}", m.paint) };
+    let yaw = if m.yaw == 0.0 { String::new() } else { words.format(MEMBER_YAW, &[("degrees", &format!("{:.0}", m.yaw))]) };
+    let paint = if m.paint == 0 { String::new() } else { words.format(MEMBER_PAINT, &[("paint", &m.paint.to_string())]) };
+    let rest = format!("{yaw}{paint}");
     if extra.is_empty() {
-        format!("{}: {what} {where_}{yaw}{paint}", m.id)
+        words.format(MEMBER, &[("id", &m.id), ("what", &what), ("at", &where_), ("rest", &rest)])
     } else {
-        format!("{}: {what} {where_}{yaw}{paint} — {extra}", m.id)
+        words.format(MEMBER_WITH, &[("id", &m.id), ("what", &what), ("at", &where_), ("rest", &rest), ("extra", &extra)])
     }
 }
 
@@ -3239,45 +3174,45 @@ fn describe_member(m: &composition::Member) -> String {
 /// exactly the distinction `map::Location`'s own note is about: *a table plus four chairs is one
 /// affordance with four seats, not four affordances*. Without this block an author reading a composition
 /// sees three meshes and no reason they belong together.
-fn affordances(lines: &mut Vec<Line>, c: &Composition, ink: PanelInk) {
+fn affordances(lines: &mut Vec<Line>, c: &Composition, words: &Words) {
     if c.locations.is_empty() {
         return;
     }
-    lines.push(Line::Section("OFFERS".to_owned()));
+    lines.push(Line::Section(words.text(OFFERS).to_owned()));
     for l in &c.locations {
-        lines.push(Line::Prose(format!("    {} over {}", l.id, l.props.join(", ")), ink.read));
+        lines.push(Line::Prose(words.format(LOCATION, &[("id", &l.id), ("props", &l.props.join(words.text(PROPS_JOIN)))]), Tone::Read));
         for i in &l.interactions {
             let roles: Vec<String> = i
                 .roles
                 .iter()
                 .map(|r| {
                     let seat = match &r.socket_role {
-                        Some(s) => format!(" at `{s}`"),
+                        Some(s) => words.format(ROLE_SEAT, &[("socket", s)]),
                         None => String::new(),
                     };
                     let needs = if r.requires.is_empty() {
-                        "anybody".to_owned()
+                        words.text(ROLE_ANYBODY).to_owned()
                     } else {
-                        r.requires.join("+")
+                        r.requires.join(words.text(ROLE_REQUIRES_JOIN))
                     };
-                    format!("{} {:?} {}-{}{seat} needs {needs}", r.name, r.kind, r.min, r.max)
+                    words.format(
+                        ROLE,
+                        &[("name", &r.name), ("kind", &format!("{:?}", r.kind)), ("min", &r.min.to_string()), ("max", &r.max.to_string()), ("seat", &seat), ("needs", &needs)],
+                    )
                 })
                 .collect();
-            lines.push(Line::Prose(format!("        {}: {}", i.verb, roles.join("; ")), ink.quiet));
+            lines.push(Line::Prose(words.format(INTERACTION, &[("verb", &i.verb), ("roles", &roles.join(words.text(ROLES_JOIN)))]), Tone::Quiet));
         }
     }
 }
 
 /// The three blocks that exist so the tool can explain itself: stale, interface, faults.
-fn detail(lines: &mut Vec<Line>, c: &Composition, comps: &[Composition], project: &Project, ink: PanelInk) {
+fn detail(lines: &mut Vec<Line>, c: &Composition, comps: &[Composition], project: &Project, words: &Words) {
     // **STALE, with the numbers.** Naming the member and both fingerprints is the difference between
     // a badge that sends someone to the right file and one that only says something is wrong.
     match composition::stale_members(c, comps, &project.library) {
         Ok(report) if report.is_empty() => {
-            lines.push(Line::Prose(
-                "UP TO DATE — every member matches what it was built against".to_owned(),
-                ink.quiet,
-            ));
+            lines.push(Line::Prose(words.text(UP_TO_DATE).to_owned(), Tone::Quiet));
         }
         Ok(report) => {
             // **Two different facts, said differently.** A member nobody has measured has nothing to
@@ -3294,35 +3229,20 @@ fn detail(lines: &mut Vec<Line>, c: &Composition, comps: &[Composition], project
             if !drifted.is_empty() {
                 // A railed block, like every other refusal that stays true — the rail's inset
                 // replaces the old hand-indented hex rows.
-                let mut rail = vec![(
-                    format!("STALE — {} member(s) changed underneath this composition", drifted.len()),
-                    ink.danger,
-                )];
+                let mut rail = vec![words.format(STALE, &[("count", &drifted.len().to_string())])];
                 for s in drifted {
-                    rail.push((
-                        format!(
-                            "`{}` was {:#018x}, is now {:#018x}",
-                            s.member,
-                            s.recorded.unwrap_or_default(),
-                            s.measured
-                        ),
-                        ink.danger,
+                    rail.push(words.format(
+                        STALE_MEMBER,
+                        &[("member", &s.member), ("was", &format!("{:#018x}", s.recorded.unwrap_or_default())), ("now", &format!("{:#018x}", s.measured))],
                     ));
                 }
-                lines.push(Line::Rail { tint: ink.danger, lines: rail });
+                lines.push(Line::Rail(rail));
             }
             if !unrecorded.is_empty() {
-                lines.push(Line::Prose(
-                    format!(
-                        "UNRECORDED — {} member(s) have never been measured, so nothing can be said \
-                         about drift yet",
-                        unrecorded.len()
-                    ),
-                    ink.quiet,
-                ));
+                lines.push(Line::Prose(words.format(UNRECORDED, &[("count", &unrecorded.len().to_string())]), Tone::Quiet));
             }
         }
-        Err(e) => lines.push(Line::Prose(format!("cannot check staleness: {e}"), ink.danger)),
+        Err(e) => lines.push(Line::Prose(words.format(CANNOT_CHECK, &[("why", &e.to_string())]), Tone::Danger)),
     }
 
     // The blank `Text` row that used to stand here is gone. Five of them stood in for `STEP_GROUP`
@@ -3331,21 +3251,15 @@ fn detail(lines: &mut Vec<Line>, c: &Composition, comps: &[Composition], project
     // each other than to anything else, and a pane whose only separator is one empty line has no
     // ratios at all. `Line::Section` already carries `STEP_GROUP` above it.
     match composition::interface(c, comps, &project.library, project.lattice.face_bands) {
-        Ok(None) => lines.push(Line::Prose(
-            "ANCHORED — claims no tile, so it has no boundary for anything to abut".to_owned(),
-            ink.quiet,
-        )),
+        Ok(None) => lines.push(Line::Prose(words.text(ANCHORED_NO_BOUNDARY).to_owned(), Tone::Quiet)),
         Ok(Some(iface)) => {
-            lines.push(Line::Section("DERIVED INTERFACE".to_owned()));
-            lines.push(Line::Prose(
-                "read off the members, never authored".to_owned(),
-                ink.quiet,
-            ));
+            lines.push(Line::Section(words.text(INTERFACE).to_owned()));
+            lines.push(Line::Prose(words.text(READ_OFF).to_owned(), Tone::Quiet));
             for (dir, name) in [
-                (blueprint_model::wfc::N, "north"),
-                (blueprint_model::wfc::E, "east"),
-                (blueprint_model::wfc::S, "south"),
-                (blueprint_model::wfc::W, "west"),
+                (blueprint_model::wfc::N, FACE_NORTH),
+                (blueprint_model::wfc::E, FACE_EAST),
+                (blueprint_model::wfc::S, FACE_SOUTH),
+                (blueprint_model::wfc::W, FACE_WEST),
             ] {
                 for (i, line) in face_rows(&iface.faces[dir]).into_iter().enumerate() {
                     // **A face is a label/value row now, not a monospace-padded string.**
@@ -3361,30 +3275,24 @@ fn detail(lines: &mut Vec<Line>, c: &Composition, comps: &[Composition], project
                     // side that speaks three ways rather than as three sides — which the blank
                     // label on continuation rows says in layout instead of in spaces.
                     lines.push(Line::Face {
-                        name: if i == 0 { name } else { "" },
+                        name: if i == 0 { words.text(name).to_owned() } else { String::new() },
                         band: line,
                     });
                 }
             }
             if iface.is_clean() {
                 // No leading spaces. The indent was a fifth way this pane stated structure as text;
-                // the verdict belongs to the block above it, and `spawn_line`'s own gap says so.
-                lines.push(Line::Prose(
-                    "clean — this composition can constrain a neighbour".to_owned(),
-                    ink.quiet,
-                ));
+                // the verdict belongs to the block above it, and the view's own gap says so.
+                lines.push(Line::Prose(words.text(CLEAN).to_owned(), Tone::Quiet));
             } else {
-                let mut rail = vec![(
-                    format!("{} FAULT(S) — members disagree about a face", iface.faults.len()),
-                    ink.danger,
-                )];
+                let mut rail = vec![words.format(FAULTS, &[("count", &iface.faults.len().to_string())])];
                 for f in &iface.faults {
-                    rail.push((f.message.clone(), ink.danger));
+                    rail.push(f.message.clone());
                 }
-                lines.push(Line::Rail { tint: ink.danger, lines: rail });
+                lines.push(Line::Rail(rail));
             }
         }
-        Err(e) => lines.push(Line::Prose(format!("cannot derive an interface: {e}"), ink.danger)),
+        Err(e) => lines.push(Line::Prose(words.format(CANNOT_DERIVE, &[("why", &e.to_string())]), Tone::Danger)),
     }
 }
 

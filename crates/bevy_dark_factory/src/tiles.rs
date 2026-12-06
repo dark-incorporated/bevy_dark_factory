@@ -3784,9 +3784,12 @@ pub struct MapRoot;
 #[derive(Component)]
 pub struct AnimRoot;
 
-/// Root of a compose panel.
-#[derive(Component)]
+/// Root of a compose panel (the mark `compose_root` of the panel's view, and the mount it stands on).
+#[derive(Component, Default)]
 pub struct ComposeRoot;
+
+/// **A panel a view built again**: the node of a tab's panel that has just been added, so `apply_mode` opens or shuts it by the mode the editor is in.
+type PanelBuiltAgain = Or<(Added<TilesRoot>, Added<ComposeRoot>)>;
 
 /// One tag chip: which axis, and which token.
 #[derive(Component, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -7848,7 +7851,7 @@ fn apply_mode(
     mut panels: PanelQuery<'_, '_>,
     // **A panel a view built again starts closed** (HC-21, #788): a saved view file respawns the Tiles panel, and its mount stays, so the
     // mode has not changed and the new panel would stay shut.
-    fresh: Query<(), Added<TilesRoot>>,
+    fresh: Query<(), PanelBuiltAgain>,
 ) {
     if !mode.is_changed() && fresh.is_empty() {
         return;

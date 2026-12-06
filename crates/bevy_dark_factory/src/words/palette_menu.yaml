@@ -1,0 +1,10 @@
+version: 1
+words:
+  # What a library row's menu offers, top to bottom.
+  place: "Place"
+  mount_floor: "Mount on floor"
+  mount_wall: "Mount on wall"
+  mount_ceiling: "Mount on ceiling"
+  send_back: "Remove from the kit"
+  # The status line after a mount: the mount's own name follows.
+  mount_note: "mount: {mount}"

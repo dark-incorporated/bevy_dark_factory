@@ -1,0 +1,20 @@
+version: 1
+words:
+  # The status line while a batch of labels is asked for, and what comes of each answer.
+  nothing_focused: "nothing focused — select a piece to label"
+  nothing_to_label: "nothing to label — every piece in scope already has labels"
+  readying: "readying the endpoint... {waited}s ({total} queued)"
+  warm: "model warm in {waited}s — labeling {total} piece(s)"
+  labeling: "labeling {done}/{total} - `{name}` — {hold} holds, {abandon} abandons"
+  proposed: "labels proposed for `{name}`"
+  arrived_stale: "labels for `{name}` arrived after it changed — dropped"
+  labeling_failed: "labeling `{name}` failed: {why}"
+  batch_stopped: "batch stopped at {done}/{total} ({dropped} unphotographed) — {why}. Bring the decision endpoint up (or change the Decision model in Settings) and press Shift+L again"
+  not_started: "batch not started — {why}. {total} piece(s) dropped ({dropped} unphotographed); nothing was sent to the model"
+  not_photographable: "`{name}` is not a piece the labeller can photograph"
+  sentinel_missing: "labels sentinel: no library entry named `{name}`"
+  # The question that asks whether to label what is judged already.
+  relabel_title: "Re-label already-labelled pieces?"
+  relabel_body: "{judged} of {scope} in scope are judged."
+  relabel_all: "All {count}"
+  relabel_only: "Only {count}"

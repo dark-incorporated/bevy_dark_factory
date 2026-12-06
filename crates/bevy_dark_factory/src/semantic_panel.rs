@@ -34,12 +34,13 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, ValueChange};
-use bevy_gooey::{button, column, observe, row, text_input};
+use bevy_gooey::{ViewApp as _, ViewCall};
 
 use crate::audio_panel::SemanticChoice;
 use crate::editor::EditorState;
 use crate::project::Project;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// How many tracks a description returns: *describe, see three, pick one* (bevy_siren#29's workflow, `tools::DEFAULT_K`).
 pub const RESULT_ROWS: usize = 3;
@@ -139,16 +140,16 @@ pub struct Provenance {
 
 impl Provenance {
     /// The line a row shows: the recorded fields in one line, or the sentence that says nothing was recorded.
-    pub fn line(&self) -> String {
+    pub fn line(&self, words: &Words) -> String {
         let fields: Vec<String> = [
             self.licence.clone(),
             self.source.clone(),
-            self.author.as_ref().map(|author| format!("by {author}")),
+            self.author.as_ref().map(|author| words.format(BY_AUTHOR, &[("author", author)])),
         ]
         .into_iter()
         .flatten()
         .collect();
-        if fields.is_empty() { "provenance not recorded".to_owned() } else { fields.join(" · ") }
+        if fields.is_empty() { words.text(NOT_RECORDED).to_owned() } else { fields.join(words.text(JOINER)) }
     }
 }
 
@@ -171,15 +172,15 @@ pub struct Track {
 
 impl Track {
     /// **The score's breakdown as one line**: each signal and what it added, `n/a` for one that was not measured.
-    pub fn breakdown_line(&self) -> String {
+    pub fn breakdown_line(&self, words: &Words) -> String {
         self.parts
             .iter()
             .map(|part| match part.raw {
-                Some(_) => format!("{} {:.2}", part.signal, part.contribution),
-                None => format!("{} n/a", part.signal),
+                Some(_) => words.format(SIGNAL_ADDED, &[("signal", &part.signal), ("added", &format!("{:.2}", part.contribution))]),
+                None => words.format(SIGNAL_MISSING, &[("signal", &part.signal)]),
             })
             .collect::<Vec<_>>()
-            .join(" · ")
+            .join(words.text(JOINER))
     }
 }
 
@@ -390,10 +391,10 @@ impl SemanticPanel {
     }
 
     /// **Search for the description**, or say why not. An empty description is a refusal the panel names, not a search.
-    pub fn search(&mut self) {
+    pub fn search(&mut self, words: &Words) {
         let description = self.description.trim().to_owned();
         if description.is_empty() {
-            self.results = Listing::Failed("the description is empty: say what the sound should be like".to_owned());
+            self.results = Listing::Failed(words.text(EMPTY_DESCRIPTION).to_owned());
             self.jobs.results = None;
             return;
         }
@@ -468,7 +469,7 @@ impl SemanticPanel {
     }
 
     /// **Take every answer that has arrived**. A search whose thread ended without answering is a failure the panel names.
-    pub fn poll(&mut self) {
+    pub fn poll(&mut self, words: &Words) {
         for slot in [Slot::Results, Slot::Music, Slot::Effects] {
             let (listing, job) = self.slot(slot);
             let Some(running) = job.as_ref() else { continue };
@@ -476,12 +477,50 @@ impl SemanticPanel {
                 Polled::Waiting => continue,
                 Polled::Answered(Ok(found)) => Listing::Ready(found),
                 Polled::Answered(Err(refused)) => Listing::Failed(refused.0),
-                Polled::Lost => Listing::Failed("the search ended without an answer".to_owned()),
+                Polled::Lost => Listing::Failed(words.text(NO_ANSWER).to_owned()),
             };
             *job = None;
         }
     }
 }
+
+// ── the words ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// **The words the panel draws through Rust** (`src/words/semantic_panel.yaml`, HC-32, #799): the sentences of its lists, which a source formats each
+/// frame so a saved words file redraws them. The headings, the field's words and the buttons' are the view's own.
+const EMPTY_RESULTS: Word = Word("semantic_panel.empty_results");
+const EMPTY_COMPATIBLE: Word = Word("semantic_panel.empty_compatible");
+const SEARCHING: Word = Word("semantic_panel.searching");
+const FAILED: Word = Word("semantic_panel.failed(why)");
+const NOTHING_FIT: Word = Word("semantic_panel.nothing_fit(summary)");
+const KEEP_A_TRACK: Word = Word("semantic_panel.keep_a_track");
+const KEPT_NAMED: Word = Word("semantic_panel.kept_named(name,id)");
+const KEPT_ASSET: Word = Word("semantic_panel.kept_asset(asset)");
+const ANCHOR: Word = Word("semantic_panel.anchor(asset)");
+const HEADLINE: Word = Word("semantic_panel.headline(number,name,score,id)");
+const AUDITION_REFUSED: Word = Word("semantic_panel.audition_refused(why)");
+const BUS_OF: Word = Word("semantic_panel.bus_of(line,voices)");
+const BUS_LINE: Word = Word("semantic_panel.bus_line(line)");
+const BUS_NAME: Word = Word("semantic_panel.bus_name(bus)");
+const CUE_WAITING: Word = Word("semantic_panel.cue_waiting(cue)");
+const NO_STORES: Word = Word("semantic_panel.no_stores");
+const EMPTY_DESCRIPTION: Word = Word("semantic_panel.empty_description");
+const NO_ANSWER: Word = Word("semantic_panel.no_answer");
+const BY_AUTHOR: Word = Word("semantic_panel.by_author(author)");
+const NOT_RECORDED: Word = Word("semantic_panel.not_recorded");
+const JOINER: Word = Word("semantic_panel.joiner");
+const SIGNAL_ADDED: Word = Word("semantic_panel.signal_added(signal,added)");
+const SIGNAL_MISSING: Word = Word("semantic_panel.signal_missing(signal)");
+const PICK: Word = Word("semantic_panel.pick");
+const PICKED: Word = Word("semantic_panel.picked");
+const KEEP: Word = Word("semantic_panel.keep");
+const KEPT: Word = Word("semantic_panel.kept");
+
+/// Every word the panel names from Rust, for the load that refuses a words file missing one.
+const WORDS: [Word; 27] = [
+    EMPTY_RESULTS, EMPTY_COMPATIBLE, SEARCHING, FAILED, NOTHING_FIT, KEEP_A_TRACK, KEPT_NAMED, KEPT_ASSET, ANCHOR, HEADLINE, AUDITION_REFUSED, BUS_OF, BUS_LINE, BUS_NAME,
+    CUE_WAITING, NO_STORES, EMPTY_DESCRIPTION, NO_ANSWER, BY_AUTHOR, NOT_RECORDED, JOINER, SIGNAL_ADDED, SIGNAL_MISSING, PICK, PICKED, KEEP, KEPT,
+];
 
 // ── the drawn rows ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -515,64 +554,63 @@ struct View {
     effects: ListView,
 }
 
-/// What a list says when nothing has been asked of it.
-const EMPTY_RESULTS: &str = "Describe a sound and press Search";
-const EMPTY_COMPATIBLE: &str = "Pick a track to see what fits beside it";
-const SEARCHING: &str = "Searching…";
-
 /// What the crate's stores say about an audition: the log entry and the bus, for the row's lines.
 struct Heard<'a> {
     log: Option<&'a bevy_siren::SirenLog>,
     mix: Option<&'a bevy_siren::SirenMix>,
     settings: Option<&'a bevy_siren::SirenSettings>,
+    words: &'a Words,
 }
 
 /// **What an audition shows under its row**: the bus with its voices against the budget, then the crate's newest log entry for
 /// the cue — or the refusal that came before the crate was asked.
 fn audition_lines(asked: &Asked, heard: &Heard) -> Vec<String> {
+    let words = heard.words;
     match asked {
-        Asked::Refused(why) => vec![format!("audition refused: {why}")],
+        Asked::Refused(why) => vec![words.format(AUDITION_REFUSED, &[("why", why)])],
         Asked::Started { cue, bus } => {
             let mut lines = Vec::new();
             if let Some(mix) = heard.mix {
                 let line = crate::audio_panel::bus_rows(mix, std::slice::from_ref(bus)).into_iter().next().unwrap_or_default();
                 lines.push(match heard.settings {
-                    Some(settings) => format!("bus {line} of {} voices", settings.max_voices),
-                    None => format!("bus {line}"),
+                    Some(settings) => words.format(BUS_OF, &[("line", &line), ("voices", &settings.max_voices.to_string())]),
+                    None => words.format(BUS_LINE, &[("line", &line)]),
                 });
             } else {
-                lines.push(format!("bus {bus}"));
+                lines.push(words.format(BUS_NAME, &[("bus", bus)]));
             }
             let entry = heard.log.and_then(|log| log.recent(bevy_siren::SirenLog::CAPACITY).find(|entry| entry.cue() == cue));
             lines.push(match entry {
                 Some(entry) => entry.line(),
-                None => format!("`{cue}` is waiting for the crate's answer"),
+                None => words.format(CUE_WAITING, &[("cue", cue)]),
             });
             lines
         }
     }
 }
 
-fn list_view(panel: &SemanticPanel, listing: &Listing, empty: &str, can_pick: bool, bus: &'static str, heard: &Heard) -> ListView {
+fn list_view(panel: &SemanticPanel, listing: &Listing, empty: Word, can_pick: bool, bus: &'static str, heard: &Heard) -> ListView {
+    let words = heard.words;
     match listing {
-        Listing::Empty => ListView { notes: vec![empty.to_owned()], rows: Vec::new() },
-        Listing::Loading => ListView { notes: vec![SEARCHING.to_owned()], rows: Vec::new() },
-        Listing::Failed(why) => ListView { notes: vec![format!("failed: {why}")], rows: Vec::new() },
+        Listing::Empty => ListView { notes: vec![words.text(empty).to_owned()], rows: Vec::new() },
+        Listing::Loading => ListView { notes: vec![words.text(SEARCHING).to_owned()], rows: Vec::new() },
+        Listing::Failed(why) => ListView { notes: vec![words.format(FAILED, &[("why", why)])], rows: Vec::new() },
         Listing::Ready(found) => ListView {
-            notes: if found.tracks.is_empty() { vec![format!("nothing fit: {}", found.summary)] } else { Vec::new() },
+            notes: if found.tracks.is_empty() { vec![words.format(NOTHING_FIT, &[("summary", &found.summary)])] } else { Vec::new() },
             rows: found.tracks.iter().enumerate().map(|(n, track)| row_view(panel, n + 1, track, can_pick, bus, heard)).collect(),
         },
     }
 }
 
 fn row_view(panel: &SemanticPanel, number: usize, track: &Track, can_pick: bool, bus: &'static str, heard: &Heard) -> RowView {
+    let words = heard.words;
     let id = track.asset.to_string();
     RowView {
         asset: track.asset,
         bus,
-        headline: format!("{number}. {}  score {:.2}  {}", track.name, track.score, &id[..SHORT_ID_DIGITS]),
-        breakdown: track.breakdown_line(),
-        provenance: track.provenance.line(),
+        headline: words.format(HEADLINE, &[("number", &number.to_string()), ("name", &track.name), ("score", &format!("{:.2}", track.score)), ("id", &id[..SHORT_ID_DIGITS])]),
+        breakdown: track.breakdown_line(words),
+        provenance: track.provenance.line(words),
         picked: can_pick.then(|| panel.anchor == Some(track.asset)),
         kept: panel.palette.contains(&track.asset),
         audition: panel.auditions.get(&track.asset).map(|asked| audition_lines(asked, heard)).unwrap_or_default(),
@@ -580,9 +618,9 @@ fn row_view(panel: &SemanticPanel, number: usize, track: &Track, can_pick: bool,
 }
 
 /// **What the palette lists**: each kept track by the name a list on screen gives it, or by its id when none does.
-fn palette_view(panel: &SemanticPanel) -> ListView {
+fn palette_view(panel: &SemanticPanel, words: &Words) -> ListView {
     if panel.palette.is_empty() {
-        return ListView { notes: vec!["Keep a track to put it in the palette".to_owned()], rows: Vec::new() };
+        return ListView { notes: vec![words.text(KEEP_A_TRACK).to_owned()], rows: Vec::new() };
     }
     let named = |asset: &AssetId| {
         [&panel.results, &panel.music, &panel.effects].into_iter().find_map(|listing| match listing {
@@ -595,8 +633,8 @@ fn palette_view(panel: &SemanticPanel) -> ListView {
             .palette
             .iter()
             .map(|asset| match named(asset) {
-                Some(name) => format!("kept {name}  {}", &asset.to_string()[..SHORT_ID_DIGITS]),
-                None => format!("kept {asset}"),
+                Some(name) => words.format(KEPT_NAMED, &[("name", &name), ("id", &asset.to_string()[..SHORT_ID_DIGITS])]),
+                None => words.format(KEPT_ASSET, &[("asset", &asset.to_string())]),
             })
             .collect(),
         rows: Vec::new(),
@@ -606,100 +644,108 @@ fn palette_view(panel: &SemanticPanel) -> ListView {
 fn view(panel: &SemanticPanel, heard: &Heard) -> View {
     let mut view = View {
         results: list_view(panel, &panel.results, EMPTY_RESULTS, true, MUSIC_BUS, heard),
-        palette: palette_view(panel),
+        palette: palette_view(panel, heard.words),
         music: list_view(panel, &panel.music, EMPTY_COMPATIBLE, false, MUSIC_BUS, heard),
         effects: list_view(panel, &panel.effects, EMPTY_COMPATIBLE, false, EFFECTS_BUS, heard),
     };
     if let Some(anchor) = panel.anchor {
-        view.results.notes.push(format!("anchor {anchor}"));
+        view.results.notes.push(heard.words.format(ANCHOR, &[("asset", &anchor.to_string())]));
     }
     view
 }
 
 // ── the section ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/// The view the section is drawn from: `src/views/semantic_panel.yaml` (HC-32, #799). The Sound panel's view marks the slot it stands in.
+pub const VIEW: &str = "semantic_panel";
+
 /// The description field.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct DescriptionField;
 
 /// The Search button.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct SearchButton;
 
 /// **Pick** on a result row: the row's track becomes the anchor.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, serde::Deserialize)]
 pub struct PickButton(pub AssetId);
 
 /// **Keep** on a row: the row's track goes into the palette, or out of it.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, serde::Deserialize)]
 pub struct KeepButton(pub AssetId);
 
 /// **Audition** on a row: the row's track plays through the crate's buses, on the bus the row's list names.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct RowAuditionButton(pub AssetId, pub &'static str);
 
+/// What a row's source says about its Audition: the track, and the name of the bus its list plays on.
+#[derive(serde::Deserialize)]
+struct AuditionTarget {
+    asset: AssetId,
+    bus: String,
+}
+
+/// **Read from the row's source**, by hand: the bus is one of the two names the panel plays on (`&'static str`, which a derived `Deserialize` would take only from `'static` input), and a
+/// name that is neither is refused.
+impl<'de> serde::Deserialize<'de> for RowAuditionButton {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let target = AuditionTarget::deserialize(deserializer)?;
+        let bus = [MUSIC_BUS, EFFECTS_BUS]
+            .into_iter()
+            .find(|bus| *bus == target.bus)
+            .ok_or_else(|| serde::de::Error::custom(format!("`{}` is not a bus a row plays on", target.bus)))?;
+        Ok(RowAuditionButton(target.asset, bus))
+    }
+}
+
 /// The column the description's results are drawn into.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct ResultsList;
 
 /// The column the anchor's palette is drawn into.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct PaletteList;
 
 /// The column the compatible music is drawn into.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct MusicList;
 
 /// The column the compatible effects are drawn into.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub struct EffectsList;
 
-/// A list's column: gooey's, one row tight under the next.
-fn list_column() -> impl Bundle {
-    (column(0.0), crate::chrome::Gap::Tight.class())
-}
-
-/// **The SEMANTIC section of the Sound workspace's panel**: the field and Search, then the four lists the plugin fills.
-pub fn spawn_section(s: &mut ChildSpawnerCommands) {
-    use crate::chrome::section;
-    section(s, "SEMANTIC");
-    s.spawn((text_input("Describe a sound", ""), DescriptionField, observe(on_description)));
-    s.spawn((button("Search"), SearchButton, observe(on_search)));
-    s.spawn((ResultsList, list_column()));
-    section(s, "PALETTE");
-    s.spawn((PaletteList, list_column()));
-    section(s, "FITS BESIDE THE ANCHOR: MUSIC");
-    s.spawn((MusicList, list_column()));
-    section(s, "FITS BESIDE THE ANCHOR: EFFECTS");
-    s.spawn((EffectsList, list_column()));
-}
-
-fn on_description(change: On<ValueChange<String>>, mut panel: ResMut<SemanticPanel>) {
-    panel.description.clone_from(&change.value);
-    // Enter in the field searches, as it does in a find bar.
-    if change.is_final {
-        panel.search();
+/// **The description field's words are the description**; Enter in the field searches, as it does in a find bar.
+fn on_description(call: In<ViewCall>, mut panel: ResMut<SemanticPanel>, words: Res<Words>) -> Result<(), String> {
+    let typed = call.args.get("value").and_then(serde_json::Value::as_str).ok_or("the description field carried no text")?;
+    panel.description = typed.to_owned();
+    if call.args.get("is_final").and_then(serde_json::Value::as_bool).unwrap_or(false) {
+        panel.search(&words);
     }
+    Ok(())
 }
 
-fn on_search(_activate: On<Activate>, mut panel: ResMut<SemanticPanel>) {
-    panel.search();
+fn on_search(_call: In<ViewCall>, mut panel: ResMut<SemanticPanel>, words: Res<Words>) -> Result<(), String> {
+    panel.search(&words);
+    Ok(())
 }
 
-fn on_pick(activate: On<Activate>, buttons: Query<&PickButton>, mut panel: ResMut<SemanticPanel>) {
-    if let Ok(PickButton(asset)) = buttons.get(activate.entity) {
+fn on_pick(call: In<ViewCall>, buttons: Query<&PickButton>, mut panel: ResMut<SemanticPanel>) -> Result<(), String> {
+    if let Ok(PickButton(asset)) = buttons.get(call.node) {
         panel.pick(*asset);
     }
+    Ok(())
 }
 
-fn on_keep(activate: On<Activate>, buttons: Query<&KeepButton>, mut panel: ResMut<SemanticPanel>) {
-    if let Ok(KeepButton(asset)) = buttons.get(activate.entity) {
+fn on_keep(call: In<ViewCall>, buttons: Query<&KeepButton>, mut panel: ResMut<SemanticPanel>) -> Result<(), String> {
+    if let Ok(KeepButton(asset)) = buttons.get(call.node) {
         panel.keep(*asset);
     }
+    Ok(())
 }
 
 /// **The crate's stores an audition writes to**, grouped to stay inside clippy's argument limit. Each is an `Option` for the
-/// reason `audio_panel::Sounds` is: an observer must not panic where the crate's stores are not in the world.
+/// reason `audio_panel::Sounds` is: a verb must not panic where the crate's stores are not in the world.
 #[derive(bevy::ecs::system::SystemParam)]
 struct Stores<'w> {
     sounds: Option<ResMut<'w, bevy_siren::SirenSounds>>,
@@ -710,18 +756,19 @@ struct Stores<'w> {
 /// **Audition a row** through the one path the Audition button uses: the row's cue goes into the crate's cue table, its sound
 /// is asked of the asset server, and a `Play` is written — so the crate's buses and voice budget decide, and its log answers.
 fn on_row_audition(
-    activate: On<Activate>,
+    call: In<ViewCall>,
     buttons: Query<&RowAuditionButton>,
     mut panel: ResMut<SemanticPanel>,
     mut plays: MessageWriter<bevy_siren::Play>,
     mut stores: Stores,
-    words: Res<crate::words::Words>,
+    words: Res<Words>,
     mut state: ResMut<EditorState>,
-) {
-    let Ok(RowAuditionButton(asset, bus)) = buttons.get(activate.entity) else { return };
+) -> Result<(), String> {
+    let Ok(RowAuditionButton(asset, bus)) = buttons.get(call.node) else { return Ok(()) };
     let asset = *asset;
     let asked = audition(&panel, asset, bus, &mut plays, &mut stores, &words, &mut state);
     panel.auditions.insert(asset, asked);
+    Ok(())
 }
 
 fn audition(
@@ -730,11 +777,11 @@ fn audition(
     bus: &str,
     plays: &mut MessageWriter<bevy_siren::Play>,
     stores: &mut Stores,
-    words: &crate::words::Words,
+    words: &Words,
     state: &mut EditorState,
 ) -> Asked {
     let Stores { sounds: Some(sounds), table: Some(table), server: Some(server) } = stores else {
-        return Asked::Refused("Audition needs the sound crate's stores and the asset server, and this editor has not built them".to_owned());
+        return Asked::Refused(words.text(NO_STORES).to_owned());
     };
     let library = match panel.open_library() {
         Ok(library) => library,
@@ -767,98 +814,77 @@ fn save_the_choice(mut panel: ResMut<SemanticPanel>, project: Option<Res<Project
     }
 }
 
-/// **The frame's draw**: rebuild the four lists when what they show has changed, and at no other time.
-fn draw(
+/// **One list's rows for the view**: each sentence is a note and each track a row, in the order the list draws them. A note is keyed by its place and a
+/// row by its track, so a row that stays in the list keeps its nodes.
+fn rows_of(list: &ListView, words: &Words) -> serde_json::Value {
+    let notes = list.notes.iter().enumerate().map(|(n, text)| {
+        serde_json::json!({
+            "key": format!("n{n}"), "is_note": true, "is_row": false, "text": text,
+            "headline": "", "breakdown": "", "provenance": "", "asset": "", "can_pick": false, "pick_label": "", "keep_label": "",
+            "audition_target": { "asset": "", "bus": MUSIC_BUS }, "audition": [],
+        })
+    });
+    let rows = list.rows.iter().map(|row| {
+        let pick = words.text(if row.picked == Some(true) { PICKED } else { PICK });
+        let keep = words.text(if row.kept { KEPT } else { KEEP });
+        serde_json::json!({
+            "key": format!("r{}", row.asset), "is_note": false, "is_row": true, "text": "",
+            "headline": row.headline, "breakdown": row.breakdown, "provenance": row.provenance, "asset": row.asset.to_string(),
+            "can_pick": row.picked.is_some(), "pick_label": pick, "keep_label": keep,
+            "audition_target": { "asset": row.asset.to_string(), "bus": row.bus },
+            "audition": row.audition.iter().enumerate().map(|(n, text)| serde_json::json!({ "n": n, "text": text })).collect::<Vec<_>>(),
+        })
+    });
+    serde_json::Value::Array(notes.chain(rows).collect())
+}
+
+/// **The four lists, as the view reads them**: the frame's draw. A frame that changes nothing patches nothing, because the engine compares each source's answer with its last.
+fn the_lists(
     panel: Res<SemanticPanel>,
     log: Option<Res<bevy_siren::SirenLog>>,
     mix: Option<Res<bevy_siren::SirenMix>>,
     settings: Option<Res<bevy_siren::SirenSettings>>,
-    lists: Lists,
-    mut held: Local<Option<View>>,
-    mut commands: Commands,
-) {
-    let heard = Heard { log: log.as_deref(), mix: mix.as_deref(), settings: settings.as_deref() };
+    words: Res<Words>,
+) -> serde_json::Value {
+    let heard = Heard { log: log.as_deref(), mix: mix.as_deref(), settings: settings.as_deref(), words: &words };
     let now = view(&panel, &heard);
-    let unfilled = lists.unfilled(&now);
-    if held.as_ref() == Some(&now) && !unfilled {
-        return;
-    }
-    for (column, list) in [
-        (lists.results.single(), &now.results),
-        (lists.palette.single(), &now.palette),
-        (lists.music.single(), &now.music),
-        (lists.effects.single(), &now.effects),
-    ] {
-        let Ok((column, _)) = column else { continue };
-        commands.entity(column).despawn_children();
-        commands.entity(column).with_children(|p| spawn_list(p, list));
-    }
-    *held = Some(now);
+    serde_json::json!({
+        "results": rows_of(&now.results, &words),
+        "palette": rows_of(&now.palette, &words),
+        "music": rows_of(&now.music, &words),
+        "effects": rows_of(&now.effects, &words),
+    })
 }
 
-/// The four columns, grouped to stay inside clippy's argument limit.
-#[derive(bevy::ecs::system::SystemParam)]
-struct Lists<'w, 's> {
-    results: Query<'w, 's, (Entity, Has<Children>), With<ResultsList>>,
-    palette: Query<'w, 's, (Entity, Has<Children>), With<PaletteList>>,
-    music: Query<'w, 's, (Entity, Has<Children>), With<MusicList>>,
-    effects: Query<'w, 's, (Entity, Has<Children>), With<EffectsList>>,
-}
-
-impl Lists<'_, '_> {
-    /// **Whether a column that has something to show has not been filled yet**: a panel built after the last draw (a workspace
-    /// switch spawns it empty) is drawn at once, though the view is the one held. An empty list inserts no `Children`, so it
-    /// is never "unfilled" — `world_lists::keep` documents the trap.
-    fn unfilled(&self, view: &View) -> bool {
-        let empty = |list: &ListView| list.notes.is_empty() && list.rows.is_empty();
-        [
-            (self.results.single(), &view.results),
-            (self.palette.single(), &view.palette),
-            (self.music.single(), &view.music),
-            (self.effects.single(), &view.effects),
-        ]
-        .into_iter()
-        .any(|(column, list)| column.is_ok_and(|(_, filled)| !filled) && !empty(list))
-    }
-}
-
-fn spawn_list(p: &mut ChildSpawnerCommands, list: &ListView) {
-    let ink = crate::chrome::ink();
-    for note in &list.notes {
-        crate::chrome::body(p, note.clone(), ink.dim);
-    }
-    for row_view in &list.rows {
-        let asset = row_view.asset;
-        p.spawn(column(0.0)).with_children(|r| {
-            crate::chrome::body(r, row_view.headline.clone(), ink.text);
-            crate::chrome::body(r, row_view.breakdown.clone(), ink.dim);
-            crate::chrome::body(r, row_view.provenance.clone(), ink.dim);
-            r.spawn(row(0.5)).with_children(|buttons| {
-                if let Some(picked) = row_view.picked {
-                    buttons.spawn((button(if picked { "Picked" } else { "Pick" }), PickButton(asset), observe(on_pick)));
-                }
-                buttons.spawn((button(if row_view.kept { "Kept" } else { "Keep" }), KeepButton(asset), observe(on_keep)));
-                buttons.spawn((button("Audition"), RowAuditionButton(asset, row_view.bus), observe(on_row_audition)));
-            });
-            for line in &row_view.audition {
-                crate::chrome::body(r, line.clone(), ink.dim);
-            }
-        });
-    }
-}
-
-/// **The panel's plugin**: the answers arrive, the choice is written, and the lists are drawn while the Sound workspace is
+/// **The panel's plugin**: the answers arrive, the choice is written, and the lists are the view's while the Sound workspace is
 /// open. The panel's state is registered with the audio panel's in `editor.rs`.
 pub struct SemanticPanelPlugin;
 
 impl Plugin for SemanticPanelPlugin {
     fn build(&self, app: &mut App) {
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(&WORDS);
+        app.view_mark::<DescriptionField>("semantic_panel_description")
+            .view_mark::<SearchButton>("semantic_panel_search")
+            .view_mark::<ResultsList>("semantic_panel_results")
+            .view_mark::<PaletteList>("semantic_panel_palette")
+            .view_mark::<MusicList>("semantic_panel_music")
+            .view_mark::<EffectsList>("semantic_panel_effects")
+            .view_data_mark::<PickButton>("semantic_panel_pick")
+            .view_data_mark::<KeepButton>("semantic_panel_keep")
+            .view_data_mark::<RowAuditionButton>("semantic_panel_audition")
+            .add_view_source("semantic_panel_lists", the_lists)
+            .add_view_verb("semantic_panel_describe", on_description)
+            .add_view_verb("semantic_panel_search", on_search)
+            .add_view_verb("semantic_panel_pick", on_pick)
+            .add_view_verb("semantic_panel_keep", on_keep)
+            .add_view_verb("semantic_panel_audition", on_row_audition);
         app.add_systems(
             Update,
             (
-                (|mut panel: ResMut<SemanticPanel>| panel.poll()).run_if(|panel: Res<SemanticPanel>| panel.has_pending()),
+                (|mut panel: ResMut<SemanticPanel>, words: Res<Words>| panel.poll(&words)).run_if(|panel: Res<SemanticPanel>| panel.has_pending()),
                 save_the_choice.run_if(|panel: Res<SemanticPanel>| panel.unsaved),
-                draw.run_if(crate::workspace::Workspace::sound_is_open),
             )
                 .chain(),
         );

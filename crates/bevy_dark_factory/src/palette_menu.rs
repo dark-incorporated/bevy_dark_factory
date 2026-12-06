@@ -17,17 +17,20 @@
 //! done with it, and "Place" stays in the menu for the one who opened it by the keyboard.
 
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
-use bevy_gooey::{ContextMenu, ContextTarget, context_menu, menu_item, separator};
+use bevy_gooey::{ContextMenu, ViewApp as _, ViewCall, ViewRoot};
 use blueprint_model::descriptor::{Mount, mount_height};
 
 use crate::editor::{EditorState, PaletteRow, arm_piece, set_mount};
 use crate::project::{OpenMap, Project};
+use crate::screen::Screen;
 use crate::tiles::ImportState;
+use crate::view_host::ViewHostAppExt as _;
+use crate::view_widgets::kit::OpenedFor;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// On the one menu every palette row names. A component and not a resource, for the reason
-/// [`crate::piece_menu::PieceMenu`] gives.
-#[derive(Component)]
+/// [`crate::piece_menu::PieceMenu`] gives. It is the mark `palette_menu` of `src/views/palette_menu.yaml`'s root.
+#[derive(Component, Default)]
 pub struct PaletteMenu;
 
 /// What a menu item does to the piece.
@@ -50,27 +53,45 @@ enum MountKind {
 /// The height `M` gives a piece that moves onto a wall with none of its own.
 const DEFAULT_WALL_HEIGHT: f32 = 1.8;
 
-/// What is in the menu, top to bottom; a gap is a separator. One table, so the menu and its test read
-/// the same list.
-const ITEMS: [Option<(&str, Verb)>; 6] = [
-    Some(("Place", Verb::Place)),
-    None,
-    Some(("Mount on floor", Verb::Mount(MountKind::Floor))),
-    Some(("Mount on wall", Verb::Mount(MountKind::Wall))),
-    Some(("Mount on ceiling", Verb::Mount(MountKind::Ceiling))),
-    Some(("Remove from the kit", Verb::SendBack)),
-];
+/// The view the menu is drawn from: `src/views/palette_menu.yaml` (HC-32, #799). Its items are the words `palette_menu.place` to
+/// `palette_menu.send_back`, and each runs the verb of the same name.
+const VIEW: &str = "palette_menu";
+
+/// The status line a mount's note says: `mount: <what the piece is mounted on>`.
+const MOUNT_NOTE: Word = Word("palette_menu.mount_note(mount)");
 
 /// Spawns the menu and names it on every palette row.
 pub struct PaletteMenuPlugin;
 
 impl Plugin for PaletteMenuPlugin {
     fn build(&self, app: &mut App) {
-        // On entering the editor, for the reason `PieceMenuPlugin` gives: the door change despawns what
-        // a Startup system spawned.
-        app.add_systems(OnEnter(crate::screen::Screen::Editor), spawn_menu)
-            .add_systems(Update, name_on_rows);
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        crate::view_widgets::kit::ensure_opened_for(app);
+        app.require_words(&[MOUNT_NOTE]);
+        app.view_mark::<PaletteMenu>("palette_menu")
+            .add_view_verb("palette_menu_place", place_it)
+            .add_view_verb("palette_menu_mount_floor", mount_on_the_floor)
+            .add_view_verb("palette_menu_mount_wall", mount_on_a_wall)
+            .add_view_verb("palette_menu_mount_ceiling", mount_on_the_ceiling)
+            .add_view_verb("palette_menu_send_back", send_it_back);
+        // **Mounted once the editor's views are read, in the editor and not at start-up**: leaving a door despawns everything it made
+        // (`screen::close_the_door`), the menu with it, and the next door needs its own.
+        app.add_systems(Update, (mount_the_menu.after(crate::view_host::sync_views), name_on_rows.after(mount_the_menu)).run_if(in_state(Screen::Editor)));
     }
+}
+
+/// **The menu's mount**, so it is mounted once and the editor's exit takes it away with its menu.
+#[derive(Component)]
+struct PaletteMenuMount;
+
+/// **Mount the menu once, after the views are read**: gooey's `context_menu` in a mount that takes no room.
+fn mount_the_menu(mut commands: Commands, menus: Query<(), With<PaletteMenu>>, mounted: Query<(), With<PaletteMenuMount>>) {
+    if !menus.is_empty() || !mounted.is_empty() {
+        return;
+    }
+    let _timed = crate::profile::door_span("palette_menu::mount_the_menu");
+    commands.spawn((ViewRoot { view: VIEW.to_owned() }, PaletteMenuMount, DespawnOnExit(Screen::Editor), crate::view_widgets::project_page::menu_mount()));
 }
 
 /// A row is rebuilt whenever the library or the folds change, so the menu is named on the rows that do
@@ -90,44 +111,31 @@ fn name_on_rows(
     }
 }
 
-fn spawn_menu(mut commands: Commands) {
-    let _timed = crate::profile::door_span("palette_menu::spawn_menu");
-    let menu = commands.spawn((context_menu(()), PaletteMenu)).id();
-    for entry in ITEMS {
-        let Some((label, verb)) = entry else {
-            commands.spawn((separator(), ChildOf(menu)));
-            continue;
-        };
-        commands
-            .spawn((menu_item(label), ChildOf(menu)))
-            .observe(on_item(verb));
-    }
+/// **What a menu item needs to act on the piece the menu was opened for.**
+#[derive(bevy::ecs::system::SystemParam)]
+struct Item<'w, 's> {
+    parents: Query<'w, 's, &'static ChildOf>,
+    opened: Query<'w, 's, &'static OpenedFor>,
+    rows: Query<'w, 's, &'static PaletteRow>,
+    project: Option<ResMut<'w, Project>>,
+    import: Option<ResMut<'w, ImportState>>,
+    state: Option<ResMut<'w, EditorState>>,
+    suggestions: Option<ResMut<'w, crate::labels::Suggestions>>,
+    generation: Option<ResMut<'w, crate::labels::LabelGeneration>>,
+    open: Option<Res<'w, OpenMap>>,
+    words: Res<'w, Words>,
 }
 
-#[allow(clippy::type_complexity)]
-fn on_item(
-    verb: Verb,
-) -> impl FnMut(
-    On<Activate>,
-    Query<&ChildOf>,
-    Query<&ContextTarget>,
-    Query<&PaletteRow>,
-    Option<ResMut<Project>>,
-    Option<ResMut<ImportState>>,
-    Option<ResMut<EditorState>>,
-    Option<ResMut<crate::labels::Suggestions>>,
-    Option<ResMut<crate::labels::LabelGeneration>>,
-    Option<Res<OpenMap>>,
-    Option<Res<crate::words::Words>>,
-) {
-    move |activate, parents, targets, rows, project, import, state, suggestions, generation, open, words| {
-        let (Some(mut project), Some(mut import), Some(mut state)) = (project, import, state) else {
+impl Item<'_, '_> {
+    /// What `verb` does to the piece the menu was opened for, from the item at `node`.
+    fn run(&mut self, node: Entity, verb: Verb) {
+        let (Some(project), Some(import), Some(state)) = (self.project.as_deref_mut(), self.import.as_deref_mut(), self.state.as_deref_mut()) else {
             return;
         };
-        let Some(row) = ContextTarget::of(activate.entity, &parents, &targets) else {
+        let Some(row) = OpenedFor::of(node, &self.parents, &self.opened) else {
             return;
         };
-        let Ok(PaletteRow(ix)) = rows.get(row) else {
+        let Ok(PaletteRow(ix)) = self.rows.get(row) else {
             return;
         };
         let Some(id) = project.library.descriptors.get(*ix).map(|d| d.id.clone()) else {
@@ -136,45 +144,62 @@ fn on_item(
         let raised = import.status.raised();
         let done = match verb {
             Verb::Place => {
-                arm_piece(&mut state, &project, open.as_deref(), &id);
+                arm_piece(state, project, self.open.as_deref(), &id);
                 return;
             }
             Verb::Mount(kind) => {
-                let had = project
-                    .measured
-                    .descriptors
-                    .iter()
-                    .find(|d| d.id == id)
-                    .and_then(|d| d.mount.as_ref())
-                    .and_then(mount_height);
+                let had = project.measured.descriptors.iter().find(|d| d.id == id).and_then(|d| d.mount.as_ref()).and_then(mount_height);
                 let want = match kind {
                     MountKind::Floor => Mount::OnFloor,
-                    MountKind::Wall => Mount::OnWall {
-                        height: had.unwrap_or(DEFAULT_WALL_HEIGHT),
-                    },
+                    MountKind::Wall => Mount::OnWall { height: had.unwrap_or(DEFAULT_WALL_HEIGHT) },
                     MountKind::Ceiling => Mount::OnCeiling,
                 };
                 // Taken before the write, the only moment the old value still exists (`M` does the same).
-                let before = import.snapshot(&project);
-                let landed = set_mount(&mut import, &mut project, &id, &want);
+                let before = import.snapshot(project);
+                let landed = set_mount(import, project, &id, &want);
                 if landed {
                     import.record(before);
-                    import
-                        .status
-                        .note(format!("mount: {}", blueprint_model::descriptor::mount_label(Some(&want))));
+                    let label = blueprint_model::descriptor::mount_label(Some(&want));
+                    import.status.note(self.words.format(MOUNT_NOTE, &[("mount", &label)]));
                 }
                 landed
             }
             Verb::SendBack => {
-                let (Some(mut suggestions), Some(mut generation), Some(words)) = (suggestions, generation, words) else {
+                let (Some(suggestions), Some(generation)) = (self.suggestions.as_deref_mut(), self.generation.as_deref_mut()) else {
                     return;
                 };
-                send_back_out_of_library(&mut project, &mut import, &mut state, &mut suggestions, &mut generation, &words, &id);
+                send_back_out_of_library(project, import, state, suggestions, generation, &self.words, &id);
                 return;
             }
         };
-        hand_across(&import, &mut state, raised, done);
+        hand_across(import, state, raised, done);
     }
+}
+
+/// **Place** is the row's own click: the piece is armed.
+fn place_it(call: In<ViewCall>, mut item: Item) -> Result<(), String> {
+    item.run(call.node, Verb::Place);
+    Ok(())
+}
+
+fn mount_on_the_floor(call: In<ViewCall>, mut item: Item) -> Result<(), String> {
+    item.run(call.node, Verb::Mount(MountKind::Floor));
+    Ok(())
+}
+
+fn mount_on_a_wall(call: In<ViewCall>, mut item: Item) -> Result<(), String> {
+    item.run(call.node, Verb::Mount(MountKind::Wall));
+    Ok(())
+}
+
+fn mount_on_the_ceiling(call: In<ViewCall>, mut item: Item) -> Result<(), String> {
+    item.run(call.node, Verb::Mount(MountKind::Ceiling));
+    Ok(())
+}
+
+fn send_it_back(call: In<ViewCall>, mut item: Item) -> Result<(), String> {
+    item.run(call.node, Verb::SendBack);
+    Ok(())
 }
 
 /// **The Map's status row is the editor's, not the Meshes shelf's**: hand the answer across. `raised` is

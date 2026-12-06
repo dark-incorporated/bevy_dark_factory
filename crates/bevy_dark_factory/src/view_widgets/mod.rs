@@ -44,6 +44,7 @@ pub mod badges;
 pub mod compass;
 pub mod files;
 pub mod home;
+pub mod kit;
 pub mod map;
 pub mod notes;
 pub mod overlays;
@@ -107,6 +108,8 @@ pub fn register(app: &mut App) {
         compass::register(&mut registry);
         // The shell's mounts, marks and icon button (HC-27, #794).
         shell::register(&mut registry);
+        // The Kit workspace's menu item and grid (HC-32, #799).
+        kit::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);

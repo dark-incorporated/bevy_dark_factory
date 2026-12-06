@@ -37,12 +37,13 @@
 use std::collections::BTreeSet;
 
 use bevy::prelude::*;
-use bevy_gooey::{Card, CardRef, ValueChange, observe, text_input};
+use bevy_gooey::{Card, CardRef, ValueChange, ViewApp as _, ViewCall, ViewRoot};
 
-use crate::chrome::{self, Frame, Side};
+use crate::chrome::Frame;
 use crate::editor::PieceDrag;
 use crate::project::Project;
 use crate::screen::Screen;
+use crate::view_host::ViewHostAppExt as _;
 use crate::workspace::Workspace;
 
 /// **The browser's state**, on its section: the search, what it keeps, and the cards it drew.
@@ -125,24 +126,27 @@ impl LibraryBrowser {
 pub struct LibraryGrid;
 
 /// The search box.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct LibrarySearch;
 
 /// The row of tag toggles.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct LibraryTags;
 
-/// One tag's toggle: the `kind` it narrows by.
-#[derive(Component)]
+/// One tag's toggle: the `kind` it narrows by. A data mark (`library_tag`) the view sets from the tag's name.
+#[derive(Component, serde::Deserialize)]
 pub struct LibraryTag(pub String);
 
 /// The View ▸ Show library row.
 #[derive(Component)]
 pub struct LibraryItem;
 
-/// The root of the Kit workspace's library panel, so a test and the layout can name it.
+/// The root of the Kit workspace's library panel (the mount its view stands on), so a test and the layout can name it.
 #[derive(Component)]
 pub struct LibraryRoot;
+
+/// The view the panel is drawn from: `src/views/library_browser.yaml` (HC-32, #799).
+const VIEW: &str = "library_browser";
 
 pub struct LibraryBrowserPlugin;
 
@@ -154,8 +158,18 @@ impl Plugin for LibraryBrowserPlugin {
         );
         // **A card chosen arms its piece**, through the operation a palette row's click dispatches.
         app.add_observer(choose_from_a_card);
-        // **A tag toggle narrows the grid.**
-        app.add_observer(toggle_a_tag);
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        // **The panel is a view** (HC-32, #799): its search box and its tag toggles say what they do by verb, and the tag row is a `for` over the
+        // vocabulary `draw_the_cards` read from the library.
+        app.view_mark::<LibraryBrowser>("library_browser")
+            .view_mark::<LibrarySearch>("library_search")
+            .view_mark::<LibraryTags>("library_tags")
+            .view_mark::<LibraryGridMarker>("library_grid")
+            .view_data_mark::<LibraryTag>("library_tag")
+            .add_view_source("library_browser_tags", the_tags)
+            .add_view_verb("library_browser_search", type_in_the_search)
+            .add_view_verb("library_browser_tag", toggle_a_tag);
     }
 }
 
@@ -179,36 +193,19 @@ pub fn toggle_the_library(
         return;
     }
     let Some(frame) = frame else { return };
-    let root = chrome::panel_root(&mut commands, &frame, Side::Right, crate::style::metrics().layout.list_w, true, false, "LIBRARY").insert(LibraryRoot).id();
-    commands.entity(root).with_children(|p| {
-        p.spawn((
-            LibraryBrowser::default(),
-            Name::new("library_browser"),
-            (bevy_gooey::column(0.0), chrome::Gap::Tight.class()),
-        ))
-        .with_children(|block| {
-            chrome::list_heading(block, "LIBRARY");
-            block.spawn((
-                text_input("Find a piece", ""),
-                LibrarySearch,
-                observe(|typed: On<ValueChange<String>>, mut browsers: Query<&mut LibraryBrowser>| {
-                    if let Ok(mut browser) = browsers.single_mut()
-                        && browser.query != typed.value
-                    {
-                        browser.query = typed.value.clone();
-                    }
-                }),
-            ));
-            // **The tag row is filled by `draw_the_tags`**, from the library's own vocabulary: a project
-            // with no `kind` tags has no row, and one that grows a tag gets a toggle for it.
-            chrome::wrapping_row(block, Some(chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Stretch).insert(LibraryTags);
-            block.spawn((bevy_gooey::row(0.0), LibraryGridMarker));
-        });
-    });
+    // The mount is the panel's dock entry, so it is a ground of its own kind (`headless::every_panel_and_band_is_ground` reads a dock's direct
+    // children): transparent, because the panel inside it is the one that is drawn.
+    commands.spawn((
+        ViewRoot { view: VIEW.to_owned() },
+        crate::view_widgets::project_page::dock_mount(),
+        crate::chrome::Ground(Color::NONE),
+        LibraryRoot,
+        ChildOf(frame.right),
+    ));
 }
 
-/// **Where the grid goes**, so a redraw can put one in the same place without knowing the section's shape.
-#[derive(Component)]
+/// **Where the grid goes**, so a redraw can put one in the same place without knowing the section's shape. The mark `library_grid` of the view's row.
+#[derive(Component, Default)]
 struct LibraryGridMarker;
 
 /// **The tick on the menu row says whether the panel is there**, whichever way it came or went (a workspace change respawns the frame and
@@ -300,7 +297,6 @@ fn draw_the_cards(
     mut browsers: Query<&mut LibraryBrowser>,
     grids: Query<Entity, With<LibraryGrid>>,
     markers: Query<Entity, With<LibraryGridMarker>>,
-    tags: Query<(Entity, Option<&Children>), With<LibraryTags>>,
     thumbs: Option<Res<crate::thumbs::Thumbnails>>,
     mut budget: ResMut<crate::ui_budget::UiFrame>,
     mut commands: Commands,
@@ -329,22 +325,11 @@ fn draw_the_cards(
     browser.built_from = now;
     browser.draws += 1;
 
-    // **The tags**, one gooey toggle per `kind`, on when it narrows the grid. Rebuilt only when the vocabulary
-    // itself changed, so the toggle a person pressed keeps its focus and its own state.
+    // **The tags**, the vocabulary the view's row of toggles is drawn from (`the_tags`): a toggle is kept while its `kind` is, so the one a person pressed
+    // keeps its focus and its own state when another appears.
     let kinds = kinds_of(&project);
-    for (row, children) in &tags {
-        if browser.drawn_tags != kinds {
-            for child in children.into_iter().flat_map(|kids| kids.iter()) {
-                commands.entity(child).despawn();
-            }
-            let kept = browser.kept.clone();
-            commands.entity(row).with_children(|row| {
-                for kind in &kinds {
-                    row.spawn((bevy_gooey::toggle(kind.clone(), kept.contains(kind)), LibraryTag(kind.clone())));
-                }
-            });
-            browser.drawn_tags = kinds.clone();
-        }
+    if browser.drawn_tags != kinds {
+        browser.drawn_tags = kinds;
     }
 
     // **The cards.**
@@ -368,7 +353,7 @@ fn draw_the_cards(
     }
     for marker in &markers {
         commands.entity(marker).with_children(|marker| {
-            marker.spawn((bevy_gooey::card_grid(cards.clone()), LibraryGrid));
+            marker.spawn((crate::view_widgets::kit::card_grid(cards.clone()), LibraryGrid));
         });
     }
 }
@@ -397,15 +382,35 @@ fn name_the_payloads_on_cards(
 }
 
 /// **A tag toggle narrows the grid, or stops narrowing it.**
-fn toggle_a_tag(
-    change: On<ValueChange<bool>>,
-    tags: Query<&LibraryTag>,
-    mut browsers: Query<&mut LibraryBrowser>,
-) {
-    let Ok(tag) = tags.get(change.source) else { return };
+fn toggle_a_tag(call: In<ViewCall>, tags: Query<&LibraryTag>, mut browsers: Query<&mut LibraryBrowser>) -> Result<(), String> {
+    let on = call.args.get("value").and_then(serde_json::Value::as_bool).ok_or("a tag toggle carried no state")?;
+    let Ok(tag) = tags.get(call.node) else { return Ok(()) };
     if let Ok(mut browser) = browsers.single_mut() {
-        browser.keep(&tag.0, change.value);
+        browser.keep(&tag.0, on);
     }
+    Ok(())
+}
+
+/// **The search box's words are the search**: every word typed must appear in a piece's id or one of its `kind` tags.
+fn type_in_the_search(call: In<ViewCall>, mut browsers: Query<&mut LibraryBrowser>) -> Result<(), String> {
+    let typed = call.args.get("value").and_then(serde_json::Value::as_str).ok_or("the search box carried no text")?;
+    if let Ok(mut browser) = browsers.single_mut()
+        && browser.query != typed
+    {
+        browser.query = typed.to_owned();
+    }
+    Ok(())
+}
+
+/// **The tag row's source**: one row for each `kind` the library uses, and whether it narrows the grid. Read from what `draw_the_cards` last saw,
+/// so a settled frame walks nothing that grows with the library. A toggle is keyed by its `kind`, so the one a person pressed is patched and keeps its focus
+/// while another appears or goes (Rijnders et al. 2020, 10.4230/lipics.ecoop.2020.12).
+fn the_tags(browsers: Query<&LibraryBrowser>) -> serde_json::Value {
+    let rows: Vec<serde_json::Value> = browsers
+        .iter()
+        .flat_map(|browser| browser.drawn_tags.iter().map(|kind| serde_json::json!({ "kind": kind, "on": browser.kept.contains(kind) })))
+        .collect();
+    serde_json::json!({ "rows": rows })
 }
 
 /// **A card chosen arms its piece**, through `editor::arm_piece` — the operation a palette row's click

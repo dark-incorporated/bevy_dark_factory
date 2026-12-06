@@ -1,0 +1,12 @@
+version: 1
+words:
+  # What a placed piece's menu offers, top to bottom.
+  turn_left: "Turn left"
+  turn_right: "Turn right"
+  tip_x: "Tip about x"
+  tip_z: "Tip about z"
+  lift: "Lift"
+  lower: "Lower"
+  move: "Move"
+  note: "Note"
+  remove: "Remove"

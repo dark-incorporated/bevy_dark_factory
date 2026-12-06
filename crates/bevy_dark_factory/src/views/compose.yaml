@@ -1,0 +1,141 @@
+version: 1
+# The COMPOSE tab's panel in the left dock (the Kit workspace; HC-32, #799): a title, the one scrolling body the compositions, the selected group's members,
+# what it offers, whether it is stale and the interface it derives are written into, and the receipt that stands outside the scroll. Each line of the body is a
+# `for` row of the source `compose_rows`, one variant of the template to a line (`when`): a heading, a sentence in an ink (and in the indent some sentences are
+# written at, as a cell the width of that many spaces: 0.6 of a body size each, the advance the face's `body_char_w` is of its size), a group or a member (a
+# row that is a button, the selected one lit), a face (a label and its bands) or a rail (a block railed in the refusal's tint).
+# The rows are one scroll area, so the follower `compose::keep_compose_selection_on_screen` names the row it reveals by the index the row's mark carries.
+root:
+  widget: chrome_panel_root
+  id: panel
+  mark: [compose_root]
+  props: {side: left, width_metric: controls, full_height: true, hidden: true}
+  text: !Word title
+  children:
+    - {widget: chrome_panel_heading, id: title, props: {ink: text, role: title}, text: !Word title}
+    - widget: chrome_scroll_list
+      id: body
+      mark: [compose_body]
+      for: compose_rows.rows
+      key: item.key
+      children:
+        - {widget: chrome_section, id: section, when: item.is_section, text: !Bind item.text}
+        - widget: row
+          id: prose_read_0
+          when: item.is_prose_read_0
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_fill_text, id: prose_read_0_text, props: {ink: text, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: row
+          id: prose_read_2
+          when: item.is_prose_read_2
+          props: {gap: 0.0}
+          children:
+            - {widget: cell, id: prose_read_2_indent, props: {width: 1.2}}
+            - {widget: chrome_fill_text, id: prose_read_2_text, props: {ink: text, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: row
+          id: prose_read_4
+          when: item.is_prose_read_4
+          props: {gap: 0.0}
+          children:
+            - {widget: cell, id: prose_read_4_indent, props: {width: 2.4}}
+            - {widget: chrome_fill_text, id: prose_read_4_text, props: {ink: text, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: row
+          id: prose_read_8
+          when: item.is_prose_read_8
+          props: {gap: 0.0}
+          children:
+            - {widget: cell, id: prose_read_8_indent, props: {width: 4.8}}
+            - {widget: chrome_fill_text, id: prose_read_8_text, props: {ink: text, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: row
+          id: prose_quiet_0
+          when: item.is_prose_quiet_0
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_fill_text, id: prose_quiet_0_text, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: row
+          id: prose_quiet_2
+          when: item.is_prose_quiet_2
+          props: {gap: 0.0}
+          children:
+            - {widget: cell, id: prose_quiet_2_indent, props: {width: 1.2}}
+            - {widget: chrome_fill_text, id: prose_quiet_2_text, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: row
+          id: prose_quiet_4
+          when: item.is_prose_quiet_4
+          props: {gap: 0.0}
+          children:
+            - {widget: cell, id: prose_quiet_4_indent, props: {width: 2.4}}
+            - {widget: chrome_fill_text, id: prose_quiet_4_text, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: row
+          id: prose_quiet_8
+          when: item.is_prose_quiet_8
+          props: {gap: 0.0}
+          children:
+            - {widget: cell, id: prose_quiet_8_indent, props: {width: 4.8}}
+            - {widget: chrome_fill_text, id: prose_quiet_8_text, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: row
+          id: prose_danger_0
+          when: item.is_prose_danger_0
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_fill_text, id: prose_danger_0_text, props: {ink: danger, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: row
+          id: prose_danger_2
+          when: item.is_prose_danger_2
+          props: {gap: 0.0}
+          children:
+            - {widget: cell, id: prose_danger_2_indent, props: {width: 1.2}}
+            - {widget: chrome_fill_text, id: prose_danger_2_text, props: {ink: danger, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: row
+          id: prose_danger_4
+          when: item.is_prose_danger_4
+          props: {gap: 0.0}
+          children:
+            - {widget: cell, id: prose_danger_4_indent, props: {width: 2.4}}
+            - {widget: chrome_fill_text, id: prose_danger_4_text, props: {ink: danger, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: row
+          id: prose_danger_8
+          when: item.is_prose_danger_8
+          props: {gap: 0.0}
+          children:
+            - {widget: cell, id: prose_danger_8_indent, props: {width: 4.8}}
+            - {widget: chrome_fill_text, id: prose_danger_8_text, props: {ink: danger, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: chrome_list_row
+          id: group
+          when: item.is_group
+          mark_bind: {compose_group_row: item.ix, kit_selected: item.selected}
+          children:
+            # The badge for the name's control stands on a zero-width cell; the name takes the room the row leaves and breaks inside it (#494), and an armed group's
+            # mark is a span of the name's own text, in its own ink.
+            - {widget: cell, id: group_names, mark: [compose_names_control], props: {width: 0.0}}
+            - {widget: chrome_fill_text, id: group_name, mark_bind: {kit_armed_star: item.armed}, props: {ink: text, role: body}, text: !Bind item.text}
+        - widget: chrome_list_row
+          id: member
+          when: item.is_member
+          mark_bind: {compose_member_row: item.ix, kit_selected: item.selected}
+          children:
+            - {widget: chrome_fill_text, id: member_name, props: {ink: text, role: body}, text: !Bind item.text}
+        - widget: row
+          id: face
+          when: item.is_face
+          class: chrome-gap-row
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_text_keeps_its_width, id: label, class: chrome-row-label chrome-col-label, props: {wrap: no_wrap, role: label, ink: label}, text: !Bind item.name}
+            - {widget: chrome_typed, id: band, props: {wrap: word_or_character, role: body, ink: text}, text: !Bind item.text}
+        - widget: chrome_severity_rail
+          id: rail
+          when: item.is_rail
+          props: {tint: danger}
+          for: item.lines
+          key: item.n
+          children:
+            - widget: row
+              id: rail_line
+              props: {gap: 0.0}
+              children:
+                - {widget: chrome_fill_text, id: rail_text, props: {ink: danger, role: body, wrap: word_or_character}, text: !Bind item.text}
+    # The receipt, at the foot of the panel and outside the scroll: `ComposeState`'s status note, in a fixed slot, so a confirmation is read where it is
+    # on the Tiles tab (`tiles::ActionLine`).
+    - {widget: chrome_typed, id: receipt, props: {ink: accent, role: label}, text: !Bind compose_rows.receipt}

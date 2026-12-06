@@ -40,6 +40,31 @@ use crate::tiles::EditTarget;
 use crate::label_suggestion::{LabelFailure, PromptCtx, Provenance, Suggestion};
 use crate::decide_labels::{DEFAULT_THRESHOLD, label_with_decisions};
 use crate::decision_model::{Decisions, Source};
+use crate::words::{Word, Words, WordsAppExt as _};
+
+/// **The words the labeller's status lines say** (`src/words/labels.yaml`, HC-32, #799): each is a sentence on the status band, with its figures filled in.
+const NOTHING_FOCUSED: Word = Word("labels.nothing_focused");
+const PROPOSED: Word = Word("labels.proposed(name)");
+const NOTHING_TO_LABEL: Word = Word("labels.nothing_to_label");
+const READYING: Word = Word("labels.readying(waited,total)");
+const WARM: Word = Word("labels.warm(waited,total)");
+const LABELING: Word = Word("labels.labeling(done,total,name,hold,abandon)");
+const SENTINEL_MISSING: Word = Word("labels.sentinel_missing(name)");
+const ARRIVED_STALE: Word = Word("labels.arrived_stale(name)");
+const BATCH_STOPPED: Word = Word("labels.batch_stopped(done,total,dropped,why)");
+const LABELING_FAILED: Word = Word("labels.labeling_failed(name,why)");
+const NOT_STARTED: Word = Word("labels.not_started(why,total,dropped)");
+const NOT_PHOTOGRAPHABLE: Word = Word("labels.not_photographable(name)");
+const RELABEL_TITLE: Word = Word("labels.relabel_title");
+const RELABEL_BODY: Word = Word("labels.relabel_body(judged,scope)");
+const RELABEL_ALL: Word = Word("labels.relabel_all(count)");
+const RELABEL_ONLY: Word = Word("labels.relabel_only(count)");
+
+/// Every word the labeller names from Rust, for the load that refuses a words file missing one.
+const WORDS: [Word; 16] = [
+    NOTHING_FOCUSED, PROPOSED, NOTHING_TO_LABEL, READYING, WARM, LABELING, SENTINEL_MISSING, ARRIVED_STALE, BATCH_STOPPED, LABELING_FAILED, NOT_STARTED, NOT_PHOTOGRAPHABLE,
+    RELABEL_TITLE, RELABEL_BODY, RELABEL_ALL, RELABEL_ONLY,
+];
 
 /// The suggestion key for a target — id for library entries, mesh path for candidates, NEVER an
 /// index (the thumbs lesson: indices shift under removal and the wrong item inherits the data).
@@ -313,6 +338,8 @@ fn paint_labeler(
 
 impl Plugin for LabelsPlugin {
     fn build(&self, app: &mut App) {
+        crate::words::ensure(app);
+        app.require_words(&WORDS);
         app.init_resource::<Suggestions>()
             .init_resource::<Labeler>()
             .init_resource::<LabelGeneration>()
@@ -439,9 +466,7 @@ pub(crate) fn suggest_labels(
     }
     let Some(project) = project else { return };
     let Some(target) = state.target() else {
-        state
-            .status
-            .note("nothing focused — select a piece to label".to_owned());
+        state.status.note(labeller.words.text(NOTHING_FOCUSED).to_owned());
         return;
     };
     labeller.dispatch(
@@ -463,6 +488,7 @@ pub(crate) fn suggest_labels(
 /// [`clear_all_labels`] directly, so a line in `labels.request` logs nothing, unlike `L` and `Shift+Y`, which dispatch `labels_suggest`
 /// and `labels_abandon`. A file in the working directory is a harness's handle and not a front end of the editor: it is no person's
 /// key and no agent's call, so there is no second front end for the operation to be the one path of.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn watch_sentinel(
     project: Option<Res<Project>>,
     mut state: ResMut<crate::tiles::ImportState>,
@@ -471,6 +497,7 @@ pub(crate) fn watch_sentinel(
     mut queue: ResMut<LabelQueue>,
     mut tasks: ResMut<LabelTasks>,
     mut rig: ResMut<ShotRig>,
+    words: Res<Words>,
 ) {
     const REQUEST: &str = "labels.request";
     if !std::path::Path::new(REQUEST).exists() {
@@ -494,9 +521,7 @@ pub(crate) fn watch_sentinel(
     }
     let Some(project) = project else { return };
     let Some(d) = project.library.get(&content).cloned() else {
-        state.status.problem(format!(
-            "labels sentinel: no library entry named `{content}`"
-        ));
+        state.status.problem(words.format(SENTINEL_MISSING, &[("name", &content)]));
         warn!("{}", state.status.line());
         return;
     };
@@ -579,6 +604,7 @@ pub(crate) fn poll_tasks(
     // **The only place the link is written**, because it is the only place a round trip is known to
     // have happened. See [`Labeler`].
     mut labeler: ResMut<Labeler>,
+    words: Res<Words>,
 ) {
     let Landing { mut tasks, mut suggestions, mut generation } = landing;
     let Some(project) = project else { return };
@@ -600,9 +626,7 @@ pub(crate) fn poll_tasks(
                     .placed_at_target(&inflight.target, &project)
                     .is_some_and(|d| d.mesh.as_deref() == Some(inflight.mesh.as_str()));
                 if !still {
-                    state.status.problem(format!(
-                        "labels for `{name}` arrived after it changed — dropped"
-                    ));
+                    state.status.problem(words.format(ARRIVED_STALE, &[("name", &name)]));
                     continue;
                 }
                 let entry = Entry {
@@ -619,9 +643,7 @@ pub(crate) fn poll_tasks(
                 // No key to press: a label applies on arrival (`tiles::apply_what_arrives`), and a
                 // paused batch's staged answers go with `Shift+Y` or resume with it. This line once
                 // advised `U applies, Y discards` — two keys this editor no longer binds.
-                state
-                    .status
-                    .note(format!("labels proposed for `{name}`"));
+                state.status.note(words.format(PROPOSED, &[("name", &name)]));
             }
             // The gate's rejection text (axis + legal tokens) or the transport's complaint,
             // verbatim — the author decides what to do with it.
@@ -647,13 +669,12 @@ pub(crate) fn poll_tasks(
                     queue.queue.clear();
                     queue.total = 0;
                     let dropped = rig.clear_queue();
-                    state.status.problem(format!(
-                        "batch stopped at {done}/{total} ({dropped} unphotographed) — {e}. Bring the decision endpoint up (or change the Decision model in Settings) and press Shift+L again"
+                    state.status.problem(words.format(
+                        BATCH_STOPPED,
+                        &[("done", &done.to_string()), ("total", &total.to_string()), ("dropped", &dropped.to_string()), ("why", &e.to_string())],
                     ));
                 } else {
-                    state
-                        .status
-                        .problem(format!("labeling `{name}` failed: {e}"));
+                    state.status.problem(words.format(LABELING_FAILED, &[("name", &name), ("why", &e.to_string())]));
                 }
             }
         }
@@ -998,6 +1019,8 @@ pub(crate) struct Labeller<'w> {
     time: Option<Res<'w, Time>>,
     /// Which model a batch's warm-up asks (`arm_batch`) and whether a walk may start (`cursor`).
     decisions: Decisions<'w>,
+    /// The words of the status lines `take` says.
+    words: Res<'w, Words>,
 }
 
 /// **The pieces a walk would take**, gathered by the front end beside the counts the operation reads: the set that has no
@@ -1134,7 +1157,7 @@ impl Labeller<'_> {
             LabelsAnswer::Photograph { piece, candidate } => {
                 let target = if candidate { EditTarget::Candidate(piece) } else { EditTarget::Library(piece) };
                 let Some(d) = state.placed_at_target(&target, project).cloned() else {
-                    state.status.problem(format!("`{}` is not a piece the labeller can photograph", name_of(&target)));
+                    state.status.problem(self.words.format(NOT_PHOTOGRAPHABLE, &[("name", name_of(&target))]));
                     return;
                 };
                 match request_photos(target, &d, tasks, rig) {
@@ -1159,12 +1182,12 @@ impl Labeller<'_> {
                 let judged = gathered.everything.len().saturating_sub(gathered.targets.len());
                 confirm.ask(
                     crate::confirm::Asked::RelabelJudged,
-                    "Re-label already-labelled pieces?",
+                    self.words.text(RELABEL_TITLE),
                     // **The counts go on the buttons, not in the sentence.** Each answer states its own number and the body
                     // states only the fact you are deciding about.
-                    format!("{judged} of {} in scope are judged.", gathered.everything.len()),
-                    format!("All {}", gathered.everything.len()),
-                    format!("Only {}", gathered.targets.len()),
+                    self.words.format(RELABEL_BODY, &[("judged", &judged.to_string()), ("scope", &gathered.everything.len().to_string())]),
+                    self.words.format(RELABEL_ALL, &[("count", &gathered.everything.len().to_string())]),
+                    self.words.format(RELABEL_ONLY, &[("count", &gathered.targets.len().to_string())]),
                 );
                 queue.ask = Some(Overwrite { unjudged: gathered.targets, all: gathered.everything });
             }
@@ -1247,6 +1270,7 @@ pub(crate) fn answer_overwrite(
     time: Res<Time>,
     mut confirm: ResMut<crate::confirm::Confirm>,
     decisions: Decisions,
+    words: Res<Words>,
 ) {
     let Some(project) = project else { return };
     let Some(ask) = queue.ask.clone() else { return };
@@ -1266,9 +1290,7 @@ pub(crate) fn answer_overwrite(
     queue.ask = None;
     let targets = if yes { ask.all } else { ask.unjudged };
     if targets.is_empty() {
-        state
-            .status
-            .note("nothing to label — every piece in scope already has labels".to_owned());
+        state.status.note(words.text(NOTHING_TO_LABEL).to_owned());
         return;
     }
     arm_batch(&mut queue, targets, &project.root, time.elapsed_secs_f64(), decisions.source());
@@ -1291,6 +1313,7 @@ pub(crate) fn poll_warm(
     mut state: ResMut<crate::tiles::ImportState>,
     mut rig: ResMut<ShotRig>,
     time: Res<Time>,
+    words: Res<Words>,
 ) {
     let Some(warm) = queue.warming.as_mut() else {
         return;
@@ -1300,9 +1323,7 @@ pub(crate) fn poll_warm(
         if waited > warm.said {
             warm.said = waited;
             let (_, total) = queue.progress();
-            state
-                .status
-                .note(format!("readying the endpoint... {waited}s ({total} queued)"));
+            state.status.note(words.format(READYING, &[("waited", &waited.to_string()), ("total", &total.to_string())]));
         }
         return;
     };
@@ -1310,9 +1331,7 @@ pub(crate) fn poll_warm(
     match result {
         Ok(()) => {
             let (_, total) = queue.progress();
-            state
-                .status
-                .note(format!("model warm in {waited}s — labeling {total} piece(s)"));
+            state.status.note(words.format(WARM, &[("waited", &waited.to_string()), ("total", &total.to_string())]));
         }
         Err(e) => {
             // Drop the walk rather than let `drive_batch` run it into an endpoint that just said no.
@@ -1320,10 +1339,7 @@ pub(crate) fn poll_warm(
             queue.queue.clear();
             queue.total = 0;
             let dropped = rig.clear_queue();
-            state.status.problem(format!(
-                "batch not started — {e}. {total} piece(s) dropped ({dropped} unphotographed); \
-                 nothing was sent to the model"
-            ));
+            state.status.problem(words.format(NOT_STARTED, &[("why", &e.to_string()), ("total", &total.to_string()), ("dropped", &dropped.to_string())]));
         }
     }
 }
@@ -1341,6 +1357,7 @@ pub(crate) fn drive_batch(
     mut queue: ResMut<LabelQueue>,
     tasks: Res<LabelTasks>,
     mut rig: ResMut<ShotRig>,
+    words: Res<Words>,
 ) {
     let Some(project) = project else { return };
     // A paused walk keeps its queue and its proposals; only the pump stops.
@@ -1373,10 +1390,15 @@ pub(crate) fn drive_batch(
     // in the message that armed the walk, which is the one message guaranteed to be off screen by
     // the time somebody wants them: every mesh overwrites the note. Reported at the keyboard as
     // *"we need a way to interrupt the labeling"* — of a batch that had two, both invisible.
-    state.status.note(format!(
-        "labeling {done}/{total} - `{name}` — {} holds, {} abandons",
-        crate::keys::chord(crate::keys::Action::SuggestAll),
-        crate::keys::chord(crate::keys::Action::DiscardAllSuggestions),
+    state.status.note(words.format(
+        LABELING,
+        &[
+            ("done", &done.to_string()),
+            ("total", &total.to_string()),
+            ("name", name),
+            ("hold", &crate::keys::chord(crate::keys::Action::SuggestAll).to_string()),
+            ("abandon", &crate::keys::chord(crate::keys::Action::DiscardAllSuggestions).to_string()),
+        ],
     ));
     queue.current = Some(name.to_string());
     // **The highlight goes where the walk goes** — `ImportState::focus_on` carries the reason.
