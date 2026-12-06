@@ -1,0 +1,28 @@
+version: 1
+# The words of the Design workspace's page column (SG-05, #404; HC-30, #797): what its header's buttons and toggle say, what the page says when there is none to show, and the
+# sentences the status line carries for what the header's buttons did and what a link in the page could not do.
+words:
+  accessible_label: "Design page"
+  done: "Done"
+  edit: "Edit page"
+  create_style: "Create style"
+  new_topic: "New topic"
+  agent_toggle: "As an agent reads it"
+  reload: "Reload"
+  keep_mine: "Keep mine"
+  pick_a_place: "Pick a place in the tree"
+  this_place: "this place"
+  no_style: "{name} has no style yet. Create style writes a page to start from."
+  not_opened: "NOT OPENED: {why}"
+  not_saved: "NOT SAVED: {why}"
+  saved: "saved {rel}"
+  wrote: "wrote {rel}"
+  wrote_not_allowed: "wrote {rel}, but it could not be allowed ({why}), so blueprint_style will ask before it serves it"
+  not_inside: "{path} is not inside the project"
+  link_leaves: "NOT OPENED: a link in the page leaves the project"
+  link_not_web: "NOT OPENED: a link in the page is not an http or https address, so nothing was opened"
+  open_address_title: "Open this address in your browser?"
+  open_address_yes: "Open"
+  open_address_no: "Not now"
+  drop_not_a_path: "{path} is not a path the board can name, so it is not on a board"
+  dropped: "{summary}: say what to take from it with `ref <path> <caption>` on the Map's terrain line"

@@ -47,10 +47,8 @@ root:
           for: settings_state.pages
           key: item.key
           children:
-            - widget: column
+            - widget: settings_tab_page
               id: page
-              mark: [settings_page]
-              props: {gap: 0.0}
               children:
                 - {widget: label, id: none, when: item.is_empty, text: !Format {word: no_match, args: {query: settings_state.query}}}
                 # A list, so a tab with more settings than the window is tall scrolls instead of running off it.

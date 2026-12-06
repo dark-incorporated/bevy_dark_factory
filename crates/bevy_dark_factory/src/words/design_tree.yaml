@@ -1,0 +1,7 @@
+version: 1
+# The words of the Design workspace's tree panel (SG-05, #404; HC-30, #797): the panel's name, which is also what a screen reader calls it, and how a place
+# says how many problems the tree found about it.
+words:
+  panel_label: "DESIGN"
+  one_problem: "{label}  (1 problem)"
+  n_problems: "{label}  ({count} problems)"

@@ -1,0 +1,76 @@
+version: 1
+# The Design workspace's page column (SG-05, #404; HC-30, #797): the card of the editor's panel look in the middle of the workspace, with the header above the page
+# (the page's path, Edit or Done, the agent toggle, New topic and Create style, the place's problems and the question a changed file asks) and the page itself.
+# `design_page_state` says what the header shows and which body there is: one body at a time, and `epoch` is what it was drawn from, so a page that changed, another
+# page or Edit entered draws the body again (and scrolls it to the top) and a quiet frame does not. The page is the one host widget (`design_page`: gooey's
+# `markdown_view` holds the page's text and its pictures, which a node tree cannot carry); the file editor is put into `editor_slot` by `files::keep_the_design_editor`.
+root:
+  widget: fill_column
+  id: host
+  class: chrome-panel chrome-page-host
+  mark: [design_host]
+  mark_bind: {design_host_label: design_page_state.label}
+  props: {gap: 0.0}
+  children:
+    - widget: column_with
+      id: top
+      class: chrome-gap-tight
+      mark: [design_top]
+      props: {gap: 0.0, shrink: 0.0}
+      children:
+        - {widget: label, id: path, text: !Bind design_page_state.path}
+        - widget: row
+          id: buttons
+          props: {gap: 1.0}
+          children:
+            - {widget: button, id: done, when: design_page_state.editing, text: !Word done, on_press: {verb: design_page_act, with: {action: Done}}}
+            - {widget: button, id: edit, when: design_page_state.can_edit, text: !Word edit, on_press: {verb: design_page_act, with: {action: Edit}}}
+            - {widget: button, id: create_style, when: design_page_state.can_create, text: !Word create_style, on_press: {verb: design_page_act, with: {action: CreateStyle}}}
+            - {widget: button, id: new_topic, when: design_page_state.has_offered, text: !Word new_topic, on_press: {verb: design_page_act, with: {action: NewTopicMenu}}}
+        # The toggle is a row of its own: beside the buttons it took the room and squeezed New topic to 24 px, which a click could not hit.
+        - widget: toggle
+          id: as_agent
+          mark: [design_agent_toggle]
+          text: !Word agent_toggle
+          value: design_page_state.as_agent
+          on_change: {verb: design_page_as_agent}
+        # A wrapping row: five topic buttons do not fit the middle column of the smallest window (1024 x 640), and a plain row squeezed each to about 23 px.
+        - widget: chrome_wrapping_row
+          id: topics
+          when: design_page_state.topic_menu
+          props: {gap: row, align: center}
+          for: design_page_state.offered
+          key: item.key
+          children:
+            - widget: button
+              id: topic
+              mark_bind: {design_page_action: item.action}
+              text: !Bind item.label
+              on_press: {verb: design_page_act, bind: {action: item.action}}
+        # A problem is shown above the page it belongs to, in the one problem shape (UI-05): what is wrong, because, and the fix.
+        - widget: column
+          id: problems
+          class: chrome-gap-tight
+          when: design_page_state.has_problems
+          props: {gap: 0.0}
+          for: design_page_state.problems
+          key: item.key
+          children:
+            - {widget: label, id: problem, text: !Bind item.text}
+        - widget: row
+          id: conflict
+          when: design_page_state.conflict
+          props: {gap: 1.0}
+          children:
+            - {widget: label, id: conflict_words, text: !Bind design_page_state.conflict_text}
+            - {widget: button, id: reload, text: !Word reload, on_press: {verb: design_page_act, with: {action: Reload}}}
+            - {widget: button, id: keep_mine, text: !Word keep_mine, on_press: {verb: design_page_act, with: {action: KeepMine}}}
+    - widget: fill_region
+      id: body
+      mark: [design_body]
+      for: design_page_state.bodies
+      key: item.epoch
+      children:
+        - {widget: label, id: words, when: item.is_words, text: !Bind item.words}
+        - {widget: design_page, id: page, when: item.is_page}
+        - {widget: fill_region, id: editor_slot, when: item.is_editor, mark: [design_editor_slot]}

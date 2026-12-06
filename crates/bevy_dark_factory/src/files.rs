@@ -1200,7 +1200,7 @@ pub(crate) fn keep_the_design_editor(
     mut commands: Commands,
     mut files: ResMut<Files>,
     design: Res<crate::design_view::DesignView>,
-    hosts: Query<Entity, With<crate::design_view::DesignBody>>,
+    hosts: Query<Entity, With<crate::design_view::DesignEditorSlot>>,
     mut editors: Query<(Entity, &mut FileEditor, &mut CodeEditorValue, &mut CodeEditor, Option<&InteractionDisabled>)>,
 ) {
     let Ok(host) = hosts.single() else { return };
@@ -1397,9 +1397,9 @@ fn decorate_the_editor(
         if editor.highlighted != revision {
             let schema = files.schema_for(&rel);
             // **`try_insert`, because the editor can be taken down the frame it is decorated, and that is right.** In the
-            // Design workspace it is a child of the page body (`design_view::DesignBody`), which `design_view::keep_the_body`
-            // clears whenever the page it draws changes — entering or leaving edit mode, another page — and that system is
-            // not in this chain. The decoration of an editor that is gone has no one to show it to, and the editor
+            // Design workspace it is a child of the editor's slot (`design_view::DesignEditorSlot`), which the page view
+            // draws again whenever the body it holds changes — entering or leaving edit mode, another page — and that is not
+            // this chain's doing. The decoration of an editor that is gone has no one to show it to, and the editor
             // `keep_the_design_editor` spawns next starts undecorated (`highlighted` unset), so it is decorated on its own.
             commands.entity(entity).try_insert((
                 Highlights::new(revision, files_lang::highlights(lang, value.text(), schema.as_deref())),

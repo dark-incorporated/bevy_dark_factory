@@ -1,0 +1,31 @@
+version: 1
+# The Design workspace's board panel (SG-05, #404; HC-30, #797): the place's dream board in the right dock, as gooey's card grid. The grid is the one host widget
+# (`design_cards`: it holds pictures, which a node tree cannot carry); `design_board_state` says whether there is a board to draw, why there is none, and the
+# `epoch` of what the grid was drawn from, so a changed board, a lit card or a place that moved draws the grid again and a quiet frame does not.
+root:
+  widget: chrome_panel_root
+  id: panel
+  mark: [design_board_panel]
+  props: {side: right, width_px: 380.0, full_height: true}
+  text: !Word panel_label
+  children:
+    - widget: chrome_spaced
+      id: title
+      props: {ink: text, role: title, margin: {bottom: {Step: 1}}, wrap: word_or_character}
+      text: !Word panel_label
+    # FOLLOW-OK: a column of cards, each a focusable button that gooey's own navigation scrolls into view; there is no selection of ours to follow.
+    - widget: chrome_scroll_list
+      id: scroll
+      mark: [design_board_body]
+      children:
+        - {widget: label, id: why, when: design_board_state.has_why, text: !Bind design_board_state.why}
+        - {widget: label, id: empty, when: design_board_state.is_empty, text: !Word empty}
+        - widget: column
+          id: body
+          class: chrome-gap-tight
+          when: design_board_state.has_cards
+          props: {gap: 0.0}
+          for: design_board_state.grids
+          key: item.epoch
+          children:
+            - {widget: design_cards, id: cards}

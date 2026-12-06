@@ -51,9 +51,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-36
     ("decision_model.rs", 3),
     // HC-25
-    // HC-30
-    // HC-30
-    ("design_view.rs", 30),
     // HC-27
 
     // HC-36

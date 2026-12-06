@@ -3,11 +3,11 @@
 //! The screen is a view (`src/views/settings.yaml`). What a view cannot say is the tabs: gooey's `tabs` is one widget made of a strip that turns a
 //! page and a grid cell the pages share, and the catalogue of the registry names none of its parts. `settings_tabs` is that wrapper, one node of
 //! the view whose names are the source's (`options`), whose turned page is the source's (`value`), and whose pages are the view's own `for`: each
-//! page is a column of the view that wears the `settings_page` mark (`settings_screen`), and the slot below is the cell they stand in.
+//! page is a `settings_tab_page` of the view, and the slot below is the cell they stand in.
 
 use bevy::prelude::*;
 use bevy_gooey::view::NoProps;
-use bevy_gooey::{Role, TabsValue, ViewRegistry, tabs};
+use bevy_gooey::{Role, TabsValue, ViewRegistry, tab_page, tabs};
 
 use super::HostReason;
 
@@ -24,6 +24,11 @@ pub fn register(r: &mut ViewRegistry) {
             Ok(())
         })
         .slot("settings_tabs", pages_of);
+    // **A page of the tabs**: gooey's own `tab_page`, a column in the one grid cell every page shares, hidden until its tab is the turned one. It is not in the registry, so the view's
+    // page is this wrapper, and the node is not patched after it is built.
+    r.widget("settings_tab_page", |e, _: &NoProps, _| {
+        e.insert(tab_page(()));
+    });
 }
 
 /// **The names of the tabs**: the strip is made the first time they arrive, and a name that changes later (an edited word) is written where it stands.

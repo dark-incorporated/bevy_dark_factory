@@ -47,22 +47,27 @@ use bevy::picking::Pickable;
 use bevy::picking::events::PointerClick;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, ScrollPosition, UiGlobalTransform};
-use bevy::ui_widgets::{Activate, ValueChange};
+use bevy::ui_widgets::ValueChange;
 use bevy_gooey::{
-    Card, CardSelection, MarkdownBase, MarkdownLink, MarkdownOutline, MarkdownPicture, MarkdownView, MarkdownViewport, SelectMode, Table, TableSelection,
-    TreeNode, markdown_view, observe, scroll_to_heading, tree,
+    Card, MarkdownBase, MarkdownLink, MarkdownOutline, MarkdownPicture, MarkdownView, MarkdownViewport, Table, TableSelection, TreeNode, ViewApp as _, ViewCall, ViewRoot,
+    ViewSet, scroll_to_heading,
 };
 use blueprint_model::board::{self, Board};
 use blueprint_model::design::{self, Place, PlaceKind};
 use blueprint_model::style;
 use blueprint_model::trust::Decision;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
-use crate::chrome::{self, Frame, FrameSystems, Side};
+use crate::chrome::{self, Frame, FrameSystems};
 use crate::editor::EditorState;
 use crate::files::{self, Files};
 use crate::project::{OpenMap, Project};
 use crate::project_index::{FileStamp, ProjectIndex, Snapshot as Listing};
 use crate::screen::Screen;
+use crate::view_host::ViewHostAppExt as _;
+use crate::view_widgets::design as widgets;
+use crate::words::{Word, Words, WordsAppExt as _};
 use crate::workspace::Workspace;
 
 /// **The room a page keeps clear on its right for gooey's scrollbar rail**, in logical px (#437): a picture ends this far inside the column, so the rail
@@ -84,12 +89,6 @@ fn design_fingerprint(listing: &Listing, cited: &[String]) -> Vec<(String, Optio
         .collect()
 }
 
-/// The width of the tree's panel, in logical pixels.
-pub const TREE_PANEL_W: f32 = 300.0;
-
-/// The width of the board's panel, in logical pixels: two cards of the grid at the skin's size.
-pub const BOARD_PANEL_W: f32 = 380.0;
-
 /// **The largest picture the page and the board decode**, in bytes (8 MiB): a photograph a person pinned is a few MB, and past this it is a file a
 /// page should not load whole on the UI thread.
 pub const PICTURE_MAX_BYTES: u64 = 8 * 1024 * 1024;
@@ -100,9 +99,6 @@ pub const PICTURE_MAX_PIXELS: u64 = 4096 * 4096;
 
 /// **The game's own page**, which the Design workspace opens on and **Create style** writes.
 pub const GAME_PAGE: &str = "design/style.md";
-
-/// What the status line says when a web link is chosen and the person has not answered.
-const OPEN_ADDRESS_TITLE: &str = "Open this address in your browser?";
 
 // ── What is a page ───────────────────────────────────────────────────────────
 
@@ -156,21 +152,7 @@ pub struct PlaceRow {
     pub has_style: bool,
 }
 
-/// What the middle of the workspace shows for the selected file.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub enum Page {
-    /// Nothing is selected, or no project is open.
-    #[default]
-    None,
-    /// The file is not there: its place has no such page yet.
-    Missing,
-    /// The file is there and cannot be read whole: the reason.
-    Unread(String),
-    /// The file's text.
-    Text(String),
-    /// The place's whole chain as an agent reading `blueprint_style` for it is served it.
-    Agent(String),
-}
+pub use crate::view_widgets::design::Page;
 
 /// One picture of a board, as a card is drawn from it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -355,7 +337,7 @@ impl DesignPictures {
 // ── Components ───────────────────────────────────────────────────────────────
 
 /// The tree's panel, in the left dock.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct DesignPanel;
 
 /// The tree itself: a gooey `tree`, with what each row names.
@@ -369,28 +351,40 @@ pub struct DesignTree {
     selected: Option<u64>,
 }
 
-/// The middle column: the header above the page, and the page.
-#[derive(Component)]
+/// The middle column: the header above the page, and the page. Its ground, edge and ink are put on it by [`widgets::ground_the_host`].
+#[derive(Component, Default)]
+#[component(on_add = widgets::ground_the_host)]
 pub struct DesignHost;
 
+/// **The host's name for a screen reader**, from the view's word.
+#[derive(Component, Deserialize)]
+#[serde(transparent)]
+#[component(on_insert = widgets::name_the_host)]
+pub struct DesignHostLabel(pub(crate) String);
+
 /// The part above the page: the path, the buttons, the problems and the question about a changed file.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct DesignTop;
 
-/// **The page's own place**: the rendered page, the agent's reading of the chain, a sentence saying there is none, or the file editor.
-#[derive(Component)]
+/// **The page's own place**: the rendered page, the agent's reading of the chain, a sentence saying there is none, or the file editor's slot.
+#[derive(Component, Default)]
+#[component(on_add = widgets::let_the_body_narrow)]
 pub struct DesignBody;
+
+/// **Where the file editor is put** while Edit holds the file (`files::keep_the_design_editor`): a node of the body the view draws only then.
+#[derive(Component, Default)]
+pub struct DesignEditorSlot;
 
 /// The rendered page (a gooey `markdown_view`).
 #[derive(Component)]
 pub struct DesignPage;
 
 /// The board's panel, in the right dock.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct DesignBoardPanel;
 
 /// The column the board's cards are drawn into.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct DesignBoardBody;
 
 /// The board's card grid, with the picture each card is for, in order.
@@ -398,7 +392,7 @@ pub struct DesignBoardBody;
 pub struct DesignCards(pub Vec<String>);
 
 /// **A button of the header**, and what it does.
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, PartialEq, Eq, Deserialize)]
 pub enum DesignAction {
     /// Swap the page for the file editor.
     Edit,
@@ -417,10 +411,64 @@ pub enum DesignAction {
 }
 
 /// The "As an agent reads it" toggle.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct DesignAgentToggle;
 
+// ── The words ────────────────────────────────────────────────────────────────
+
+const ONE_PROBLEM_WORD: Word = Word("design_tree.one_problem(label)");
+const N_PROBLEMS_WORD: Word = Word("design_tree.n_problems(label, count)");
+const NO_LICENCE_WORD: Word = Word("design_board.no_licence");
+const RESTRICTED_WORD: Word = Word("design_board.restricted");
+const MISSING_WORD: Word = Word("design_board.missing");
+const ACCESSIBLE_LABEL_WORD: Word = Word("design_page.accessible_label");
+const PICK_A_PLACE_WORD: Word = Word("design_page.pick_a_place");
+const THIS_PLACE_WORD: Word = Word("design_page.this_place");
+const NO_STYLE_WORD: Word = Word("design_page.no_style(name)");
+const NOT_OPENED_WORD: Word = Word("design_page.not_opened(why)");
+const NOT_SAVED_WORD: Word = Word("design_page.not_saved(why)");
+const SAVED_WORD: Word = Word("design_page.saved(rel)");
+const WROTE_WORD: Word = Word("design_page.wrote(rel)");
+const WROTE_NOT_ALLOWED_WORD: Word = Word("design_page.wrote_not_allowed(rel, why)");
+const NOT_INSIDE_WORD: Word = Word("design_page.not_inside(path)");
+const LINK_LEAVES_WORD: Word = Word("design_page.link_leaves");
+const LINK_NOT_WEB_WORD: Word = Word("design_page.link_not_web");
+const OPEN_ADDRESS_TITLE_WORD: Word = Word("design_page.open_address_title");
+const OPEN_ADDRESS_YES_WORD: Word = Word("design_page.open_address_yes");
+const OPEN_ADDRESS_NO_WORD: Word = Word("design_page.open_address_no");
+const NOT_A_PATH_WORD: Word = Word("design_page.drop_not_a_path(path)");
+const DROPPED_WORD: Word = Word("design_page.dropped(summary)");
+const REQUIRED_WORDS: &[Word] = &[
+    ONE_PROBLEM_WORD,
+    N_PROBLEMS_WORD,
+    NO_LICENCE_WORD,
+    RESTRICTED_WORD,
+    MISSING_WORD,
+    ACCESSIBLE_LABEL_WORD,
+    PICK_A_PLACE_WORD,
+    THIS_PLACE_WORD,
+    NO_STYLE_WORD,
+    NOT_OPENED_WORD,
+    NOT_SAVED_WORD,
+    SAVED_WORD,
+    WROTE_WORD,
+    WROTE_NOT_ALLOWED_WORD,
+    NOT_INSIDE_WORD,
+    LINK_LEAVES_WORD,
+    LINK_NOT_WEB_WORD,
+    OPEN_ADDRESS_TITLE_WORD,
+    OPEN_ADDRESS_YES_WORD,
+    OPEN_ADDRESS_NO_WORD,
+    NOT_A_PATH_WORD,
+    DROPPED_WORD,
+];
+
 // ── The plugin ───────────────────────────────────────────────────────────────
+
+/// The views the workspace's three panels are, by their keys.
+const TREE_VIEW: &str = "design_tree";
+const PAGE_VIEW: &str = "design_page";
+const BOARD_VIEW: &str = "design_board";
 
 /// The Design workspace's systems.
 pub struct DesignViewPlugin;
@@ -428,17 +476,33 @@ pub struct DesignViewPlugin;
 impl Plugin for DesignViewPlugin {
     fn build(&self, app: &mut App) {
         crate::project_index::ensure(app);
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(REQUIRED_WORDS);
+        app.view_mark::<DesignPanel>("design_panel")
+            .view_mark::<DesignBoardPanel>("design_board_panel")
+            .view_mark::<DesignBoardBody>("design_board_body")
+            .view_mark::<DesignHost>("design_host")
+            .view_mark::<DesignTop>("design_top")
+            .view_mark::<DesignBody>("design_body")
+            .view_mark::<DesignEditorSlot>("design_editor_slot")
+            .view_mark::<DesignAgentToggle>("design_agent_toggle")
+            .view_data_mark::<DesignAction>("design_page_action")
+            .view_data_mark::<DesignHostLabel>("design_host_label");
+        app.add_view_source("design_page_state", page_state).add_view_source("design_board_state", board_state);
+        app.add_view_verb("design_page_act", act).add_view_verb("design_page_as_agent", as_agent_changed);
         app.init_resource::<DesignView>()
             .init_resource::<DesignPictures>()
-            .add_systems(OnEnter(Screen::Editor), spawn_the_design_workspace.after(FrameSystems).run_if(Workspace::design_is_open))
+            .add_systems(OnEnter(Screen::Editor), ask_for_the_workspace.after(FrameSystems).run_if(Workspace::design_is_open))
+            .add_systems(
+                Update,
+                mount_the_workspace.after(crate::view_host::sync_views).before(ViewSet::Bind).run_if(in_state(Screen::Editor)),
+            )
+            .add_systems(Update, read_the_design.before(ViewSet::Bind).run_if(in_state(Screen::Editor)).run_if(Workspace::design_is_open))
             .add_systems(
                 Update,
                 (
-                    read_the_design,
                     keep_the_tree,
-                    keep_the_top,
-                    keep_the_body,
-                    keep_the_board,
                     make_the_pictures_clickable,
                     fit_the_pictures_to_the_page,
                     scroll_the_page,
@@ -446,6 +510,7 @@ impl Plugin for DesignViewPlugin {
                     drop_to_the_selected_board,
                 )
                     .chain()
+                    .after(ViewSet::Bind)
                     .run_if(in_state(Screen::Editor))
                     .run_if(Workspace::design_is_open),
             )
@@ -453,44 +518,27 @@ impl Plugin for DesignViewPlugin {
     }
 }
 
-/// **Spawn the tree, the page's column and the board** when the Design workspace is entered. Each part is filled by its own system.
-fn spawn_the_design_workspace(mut commands: Commands, frame: Res<Frame>) {
-    let panel = chrome::panel_root(&mut commands, &frame, Side::Left, TREE_PANEL_W, true, false, "DESIGN").insert(DesignPanel).id();
-    commands.entity(panel).with_children(|p| {
-        chrome::title(p, "DESIGN");
-        p.spawn(bevy_gooey::fill_region()).with_children(|column| {
-            column.spawn((tree(Vec::<TreeNode>::new()), DesignTree::default(), SelectMode::Single, observe(on_tree_pick)));
-        });
-    });
-    let ink = chrome::ink();
-    let host = commands
-        .spawn((
-            DesignHost,
-            files::page_host(),
-            BackgroundColor(ink.panel_bg),
-            chrome::Ground(ink.panel_bg),
-            chrome::PanelGround,
-            BorderColor::all(ink.panel_edge),
-            chrome::PanelEdge,
-            bevy::picking::hover::Hovered::default(),
-            AccessibleLabel::new("Design page"),
-        ))
-        .with_children(|host| {
-            host.spawn((DesignTop, (bevy_gooey::column_with(0.0, bevy_gooey::RowLayout { shrink: Some(0.0), ..default() }), chrome::Gap::Tight.class())));
-            host.spawn((
-                DesignBody,
-                bevy_gooey::fill_region(),
-                bevy_gooey::Sizing { min_width: Some(bevy_gooey::Extent::Px(0.0)), ..default() },
-            ));
-        })
-        .id();
-    commands.entity(frame.viewport).add_child(host);
-    let board = chrome::panel_root(&mut commands, &frame, Side::Right, BOARD_PANEL_W, true, false, "BOARD").insert(DesignBoardPanel).id();
-    commands.entity(board).with_children(|p| {
-        chrome::title(p, "BOARD");
-        // FOLLOW-OK: a column of cards, each a focusable button that gooey's own navigation scrolls into view; there is no selection of ours to follow.
-        chrome::scroll_list(p, DesignBoardBody);
-    });
+/// **The workspace is asked for**: the editor was entered with the Design workspace open. Mounted by [`mount_the_workspace`] once the views are read.
+#[derive(Resource)]
+struct MountWorkspace;
+
+fn ask_for_the_workspace(mut commands: Commands) {
+    commands.insert_resource(MountWorkspace);
+}
+
+/// **The workspace's three views**, each in its own place: the tree in the left dock, the page in the viewport and the board in the right dock. A root spawned before
+/// any view is read is never built, so this runs from `Update` after the views are read. Each mount is a transparent fill region, because the panel inside it is drawn.
+fn mount_the_workspace(mut commands: Commands, pending: Option<Res<MountWorkspace>>, frame: Option<Res<Frame>>) {
+    let (Some(_), Some(frame)) = (pending, frame) else { return };
+    for (view, parent) in [(TREE_VIEW, frame.left), (PAGE_VIEW, frame.viewport), (BOARD_VIEW, frame.right)] {
+        commands.spawn((
+            ViewRoot { view: view.to_owned() },
+            crate::view_widgets::project_page::dock_mount(),
+            chrome::Ground(Color::NONE),
+            ChildOf(parent),
+        ));
+    }
+    commands.remove_resource::<MountWorkspace>();
 }
 
 // ── Reading ──────────────────────────────────────────────────────────────────
@@ -569,7 +617,7 @@ fn read_the_design(
         }
     } else {
         match tree.text(&selected) {
-            Some(text) => Page::Text(text.to_owned()),
+            Some(text) => Page::written(text),
             None => {
                 let full = project.root.join(&selected);
                 if !full.is_file() {
@@ -637,15 +685,15 @@ fn read_the_design(
 // ── The tree ─────────────────────────────────────────────────────────────────
 
 /// **The rows of the tree**: each place with its topics and then its places below it, every node with children open.
-fn nodes_of(places: &[PlaceRow], names: &mut HashMap<u64, String>) -> Vec<TreeNode> {
-    fn build(place: &PlaceRow, places: &[PlaceRow], names: &mut HashMap<u64, String>) -> TreeNode {
+fn nodes_of(places: &[PlaceRow], names: &mut HashMap<u64, String>, words: &Words) -> Vec<TreeNode> {
+    fn build(place: &PlaceRow, places: &[PlaceRow], names: &mut HashMap<u64, String>, words: &Words) -> TreeNode {
         let page = format!("{}/{}.{}", place.path, design::STYLE_TOPIC, design::MARKDOWN_EXT);
         let key = files::key_of(&place.path);
         names.insert(key, page);
         let label = match place.problems {
             0 => place.label.clone(),
-            1 => format!("{}  (1 problem)", place.label),
-            n => format!("{}  ({n} problems)", place.label),
+            1 => words.format(ONE_PROBLEM_WORD, &[("label", &place.label)]),
+            n => words.format(N_PROBLEMS_WORD, &[("label", &place.label), ("count", &n.to_string())]),
         };
         let mut children: Vec<TreeNode> = place
             .topics
@@ -656,20 +704,20 @@ fn nodes_of(places: &[PlaceRow], names: &mut HashMap<u64, String>) -> Vec<TreeNo
                 TreeNode::new(key, name.clone())
             })
             .collect();
-        children.extend(places.iter().filter(|p| parent_of(&p.path) == Some(place.path.as_str())).map(|child| build(child, places, names)));
+        children.extend(places.iter().filter(|p| parent_of(&p.path) == Some(place.path.as_str())).map(|child| build(child, places, names, words)));
         let node = TreeNode::new(key, label);
         // **Every node is expanded, a leaf included**: a leaf that gains its first child (the game after its first New topic) must show it, and `open_keys` only holds nodes that were open.
         node.expanded().children(children)
     }
-    places.iter().filter(|p| p.kind == PlaceKind::Game).map(|game| build(game, places, names)).collect()
+    places.iter().filter(|p| p.kind == PlaceKind::Game).map(|game| build(game, places, names, words)).collect()
 }
 
 /// **Keep the tree's rows and its selection true** to the snapshot.
-fn keep_the_tree(view: Res<DesignView>, mut trees: Query<(Entity, &mut Table, &mut DesignTree)>, mut commands: Commands) {
+fn keep_the_tree(view: Res<DesignView>, words: Res<Words>, mut trees: Query<(Entity, &mut Table, &mut DesignTree)>, mut commands: Commands) {
     let Ok((entity, mut table, mut tree)) = trees.single_mut() else { return };
     if tree.drawn.as_ref() != Some(&view.snap.places) && !view.snap.places.is_empty() {
         let mut names = HashMap::new();
-        let nodes = nodes_of(&view.snap.places, &mut names);
+        let nodes = nodes_of(&view.snap.places, &mut names, &words);
         if let Some(rows) = table.source_mut::<bevy_gooey::Tree>() {
             let open = rows.open_keys();
             let known: Vec<u64> = tree.names.keys().copied().collect();
@@ -703,7 +751,7 @@ fn keep_the_tree(view: Res<DesignView>, mut trees: Query<(Entity, &mut Table, &m
 }
 
 /// **A click in the tree selects the page of the row**: a place's `style.md`, or the topic.
-fn on_tree_pick(picked: On<ValueChange<TableSelection>>, trees: Query<&DesignTree>, mut commands: Commands) {
+pub(crate) fn on_tree_pick(picked: On<ValueChange<TableSelection>>, trees: Query<&DesignTree>, mut commands: Commands) {
     let Some(key) = picked.value.iter().next() else { return };
     let Ok(tree) = trees.single() else { return };
     let Some(page) = tree.names.get(&key).cloned() else { return };
@@ -732,144 +780,32 @@ pub fn show_file(world: &mut World, rel: &str, line: Option<usize>) {
 
 // ── The header ───────────────────────────────────────────────────────────────
 
-/// What the header was last drawn from.
-#[derive(Component, Clone, PartialEq, Eq, Default)]
-struct TopDrawn(Option<TopKey>);
-
-/// **Everything the header shows**, so it is rebuilt when one of them changes and not otherwise.
-#[derive(Clone, PartialEq, Eq)]
-struct TopKey {
-    selected: Option<String>,
-    page: PageKind,
-    editing: bool,
-    dirty: bool,
-    conflict: bool,
-    as_agent: bool,
-    topic_menu: bool,
-    offered: Vec<String>,
-    problems: Vec<String>,
-    place_label: String,
+/// **The word `text` says**, with `args` put in place: the one place the status line's sentences are read from the words.
+fn say(world: &World, word: Word, args: &[(&str, &str)]) -> String {
+    world.get_resource::<Words>().map_or_else(|| word.0.to_owned(), |words| words.format(word, args))
 }
 
-/// What kind of page the header sits over.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PageKind {
-    None,
-    Missing,
-    Unread,
-    Text,
-    Agent,
+/// **A press on one of the header's buttons** (`design_page_act`): the action is the verb's `action` argument, as the variant's name or `{"NewTopic": topic}`.
+fn act(call: In<ViewCall>, mut commands: Commands) -> Result<(), String> {
+    let action = call.0.args.get("action").cloned().ok_or("design_page_act needs an `action`")?;
+    let action: DesignAction = serde_json::from_value(action).map_err(|e| format!("design_page_act: `action` is not a header action ({e})"))?;
+    commands.queue(move |world: &mut World| run_action(world, action));
+    Ok(())
 }
 
-fn kind_of(page: &Page) -> PageKind {
-    match page {
-        Page::None => PageKind::None,
-        Page::Missing => PageKind::Missing,
-        Page::Unread(_) => PageKind::Unread,
-        Page::Text(_) => PageKind::Text,
-        Page::Agent(_) => PageKind::Agent,
+/// **The toggle shows the page as an agent reads it, or the file** (`design_page_as_agent`).
+fn as_agent_changed(call: In<ViewCall>, mut view: ResMut<DesignView>) -> Result<(), String> {
+    let on = call.0.args.get("value").and_then(Value::as_bool).ok_or("design_page_as_agent needs a boolean `value`")?;
+    if view.as_agent == on {
+        return Ok(());
     }
-}
-
-/// **Draw the header**: the page's path (with a dot while it has unsaved typing), Edit or Done, the agent toggle, New topic and Create style, the
-/// problems about the place, and the question a changed file asks.
-fn keep_the_top(
-    mut commands: Commands,
-    view: Res<DesignView>,
-    files: Res<Files>,
-    tops: Query<(Entity, Option<&TopDrawn>), With<DesignTop>>,
-    children: Query<&Children>,
-) {
-    let Ok((top, drawn)) = tops.single() else { return };
-    let selected = view.selected.clone();
-    let file = selected.as_deref().and_then(|rel| files.get(rel));
-    let place_label = view
-        .snap
-        .places
-        .iter()
-        .find(|p| Some(p.path.as_str()) == view.place())
-        .map(|p| p.label.clone())
-        .unwrap_or_default();
-    let key = TopKey {
-        selected: selected.clone(),
-        page: kind_of(&view.snap.page),
-        editing: view.editing,
-        dirty: file.is_some_and(files::OpenFile::dirty),
-        conflict: file.is_some_and(|f| f.external.is_some()),
-        as_agent: view.as_agent,
-        topic_menu: view.topic_menu,
-        offered: view.snap.offered.clone(),
-        problems: view.snap.problems.clone(),
-        place_label,
-    };
-    if drawn.and_then(|d| d.0.as_ref()) == Some(&key) {
-        return;
-    }
-    if children.get(top).is_ok() {
-        commands.entity(top).despawn_related::<Children>();
-    }
-    commands.entity(top).insert(TopDrawn(Some(key.clone()))).with_children(|top| {
-        let path = key.selected.clone().unwrap_or_default();
-        let dot = if key.dirty { "  \u{25CF}" } else { "" };
-        top.spawn(bevy_gooey::label(format!("{path}{dot}")));
-        top.spawn(bevy_gooey::row(1.0)).with_children(|buttons| {
-            let exists = matches!(key.page, PageKind::Text);
-            if key.editing {
-                buttons.spawn((bevy_gooey::button("Done"), DesignAction::Done, observe(on_action)));
-            } else if exists && !key.as_agent {
-                buttons.spawn((bevy_gooey::button("Edit page"), DesignAction::Edit, observe(on_action)));
-            }
-            if matches!(key.page, PageKind::Missing) && key.selected.as_deref().is_some_and(|page| topic_of(page) == design::STYLE_TOPIC) {
-                buttons.spawn((bevy_gooey::button("Create style"), DesignAction::CreateStyle, observe(on_action)));
-            }
-            if !key.offered.is_empty() {
-                buttons.spawn((bevy_gooey::button("New topic"), DesignAction::NewTopicMenu, observe(on_action)));
-            }
-        });
-        // **The toggle is a row of its own**: beside the buttons it took the room and squeezed New topic to 24 px, which a click could not hit.
-        top.spawn((bevy_gooey::toggle("As an agent reads it", key.as_agent), DesignAgentToggle, observe(on_agent_toggle)));
-        if key.topic_menu {
-            // **A wrapping row**: five topic buttons do not fit the middle column of the smallest window (1024 x 640), and a plain row squeezed each to about 23 px.
-            crate::chrome::wrapping_row(top, Some(crate::chrome::Gap::Row), crate::chrome::NO_MARGIN, AlignItems::Center).with_children(|menu| {
-                for topic in &key.offered {
-                    // Padded with two spaces a side, so the shortest name (`ui`) is still a target at least 40 px wide; the label is compared trimmed.
-                    menu.spawn((bevy_gooey::button(format!("  {topic}  ")), DesignAction::NewTopic(topic.clone()), observe(on_action)));
-                }
-            });
-        }
-        // **A problem is shown above the page it belongs to, in the one problem shape** (UI-05): what is wrong, because, and the fix.
-        for line in &key.problems {
-            top.spawn(bevy_gooey::label(line.clone()));
-        }
-        if key.conflict
-            && let Some(rel) = key.selected.as_deref()
-        {
-            top.spawn(bevy_gooey::row(1.0)).with_children(|bar| {
-                bar.spawn(bevy_gooey::label(files::conflict_sentence(rel)));
-                bar.spawn((bevy_gooey::button("Reload"), DesignAction::Reload, observe(on_action)));
-                bar.spawn((bevy_gooey::button("Keep mine"), DesignAction::KeepMine, observe(on_action)));
-            });
-        }
-    });
-}
-
-/// **The toggle shows the page as an agent reads it, or the file.**
-fn on_agent_toggle(change: On<ValueChange<bool>>, toggles: Query<(), With<DesignAgentToggle>>, mut view: ResMut<DesignView>) {
-    if toggles.get(change.source).is_err() || view.as_agent == change.value {
-        return;
-    }
-    view.as_agent = change.value;
+    view.as_agent = on;
     // The chain is composed for the place; the file editor holds one file, so Edit is left.
-    if change.value {
+    if on {
         view.editing = false;
     }
     view.stale = true;
-}
-
-/// A press on one of the header's buttons.
-fn on_action(activate: On<Activate>, actions: Query<&DesignAction>, mut commands: Commands) {
-    let Ok(action) = actions.get(activate.entity).cloned() else { return };
-    commands.queue(move |world: &mut World| run_action(world, action));
+    Ok(())
 }
 
 /// **Carry out a header button.** A refusal is the sentence on the status line, never a silent no-op.
@@ -885,7 +821,7 @@ fn run_action(world: &mut World, action: DesignAction) {
                 }
                 None
             }
-            Err(why) => Some(Err(format!("NOT OPENED: {why}"))),
+            Err(why) => Some(Err(say(world, NOT_OPENED_WORD, &[("why", &why)]))),
         },
         DesignAction::Done => {
             let saved = world.resource_scope(|_, mut files: Mut<Files>| files::save_file(&mut files, &project.root, &selected));
@@ -895,9 +831,9 @@ fn run_action(world: &mut World, action: DesignAction) {
                         view.editing = false;
                         view.stale = true;
                     }
-                    Some(Ok(format!("saved {selected}")))
+                    Some(Ok(say(world, SAVED_WORD, &[("rel", &selected)])))
                 }
-                Err(why) => Some(Err(format!("NOT SAVED: {why}"))),
+                Err(why) => Some(Err(say(world, NOT_SAVED_WORD, &[("why", &why)]))),
             }
         }
         DesignAction::Reload | DesignAction::KeepMine => {
@@ -952,7 +888,7 @@ fn run_action(world: &mut World, action: DesignAction) {
 /// shown. `Err` is the refusal's sentence.
 fn write_and_show(world: &mut World, project: &Project, written: Result<PathBuf, String>) -> Result<String, String> {
     let file = written?;
-    let rel = file.strip_prefix(&project.root).map(|p| p.to_string_lossy().replace('\\', "/")).map_err(|_| format!("{} is not inside the project", file.display()))?;
+    let rel = file.strip_prefix(&project.root).map(|p| p.to_string_lossy().replace('\\', "/")).map_err(|_| say(world, NOT_INSIDE_WORD, &[("path", &file.display().to_string())]))?;
     let store_root = world.get_resource::<crate::trusted::StoreRoot>().cloned();
     let trust_file = world.get_resource::<EditorState>().and_then(|s| s.trust.file.clone());
     // **A grant that could not be written is said, on screen**: the page is written and shown, and blueprint_style will ask before it serves it.
@@ -961,69 +897,93 @@ fn write_and_show(world: &mut World, project: &Project, written: Result<PathBuf,
         view.select(&rel, None);
     }
     if let Err(why) = granted {
-        return Err(format!("wrote {rel}, but it could not be allowed ({why}), so blueprint_style will ask before it serves it"));
+        return Err(say(world, WROTE_NOT_ALLOWED_WORD, &[("rel", &rel), ("why", &why)]));
     }
-    Ok(format!("wrote {rel}"))
+    Ok(say(world, WROTE_WORD, &[("rel", &rel)]))
 }
 
 // ── The page ─────────────────────────────────────────────────────────────────
 
-/// What the page was last drawn from.
-#[derive(Component, Clone, PartialEq, Eq, Default)]
-struct BodyDrawn(Option<(Entity, Page, Option<String>, bool, PathBuf)>);
+/// What the page column's body was last drawn from: the page (not while Edit holds the file), the selected file, Edit and the project.
+type BodyKey = (Page, Option<String>, bool, PathBuf);
 
-/// **Draw the page**: the rendered Markdown, the agent's reading of the chain, or a sentence saying why there is none. While Edit holds the
-/// file the page is taken away and the file editor takes its place (`files::keep_the_design_editor`).
-fn keep_the_body(
-    mut commands: Commands,
-    view: Res<DesignView>,
-    pictures: Res<DesignPictures>,
-    server: Option<Res<AssetServer>>,
-    bodies: Query<(Entity, Option<&BodyDrawn>), With<DesignBody>>,
-) {
-    let Ok((body, drawn)) = bodies.single() else { return };
-    let key = (
-        body,
-        if view.editing { Page::None } else { view.snap.page.clone() },
-        view.selected.clone(),
-        view.editing,
-        view.snap.root.clone(),
-    );
-    if drawn.and_then(|d| d.0.as_ref()) == Some(&key) {
-        return;
+/// **What the body was last drawn from**, and how many times it has been drawn: the `epoch` is the key of the body in the view, so a page that changed, another page
+/// or Edit entered draws the body again (scrolled to the top) and a quiet frame does not.
+#[derive(Default)]
+struct BodyEpoch {
+    drawn: Option<BodyKey>,
+    epoch: u64,
+}
+
+/// The mark a file with unsaved typing carries after its path.
+const DIRTY_MARK: &str = "  \u{25CF}";
+
+/// **What the page column says** (`design_page_state`): its header (the path, which buttons there are, the topics on offer, the problems about the place, the question a
+/// changed file asks) and the body it shows, with the sentence it says when there is no page to draw.
+fn page_state(view: Res<DesignView>, files: Res<Files>, words: Res<Words>, mut seen: Local<BodyEpoch>) -> Value {
+    let selected = view.selected.clone();
+    let file = selected.as_deref().and_then(|rel| files.get(rel));
+    let dirty = file.is_some_and(files::OpenFile::dirty);
+    let conflict = file.is_some_and(|f| f.external.is_some());
+    let key = (if view.editing { Page::None } else { view.snap.page.clone() }, selected.clone(), view.editing, view.snap.root.clone());
+    if seen.drawn.as_ref() != Some(&key) {
+        seen.drawn = Some(key);
+        seen.epoch += 1;
     }
-    commands.entity(body).despawn_related::<Children>();
-    commands.entity(body).insert(BodyDrawn(Some(key.clone())));
-    if view.editing {
-        return;
-    }
-    let dir = view.selected.as_deref().map(place_of).unwrap_or(design::DESIGN_DIR).to_owned();
-    let say = |commands: &mut Commands, words: String| {
-        commands.entity(body).with_children(|b| {
-            b.spawn(bevy_gooey::label(words));
-        });
+    let path = format!("{}{}", selected.as_deref().unwrap_or_default(), if dirty { DIRTY_MARK } else { "" });
+    let on_style = selected.as_deref().is_some_and(|page| topic_of(page) == design::STYLE_TOPIC);
+    let sentence = if view.editing {
+        String::new()
+    } else {
+        match &view.snap.page {
+            Page::None => words.text(PICK_A_PLACE_WORD).to_owned(),
+            Page::Missing => {
+                let place = view.place().and_then(|p| view.snap.places.iter().find(|row| row.path == p));
+                let name = place.map_or_else(|| words.text(THIS_PLACE_WORD).to_owned(), |p| p.label.clone());
+                words.format(NO_STYLE_WORD, &[("name", &name)])
+            }
+            Page::Unread(why) => why.clone(),
+            _ => String::new(),
+        }
     };
-    match &view.snap.page {
-        Page::None => say(&mut commands, "Pick a place in the tree".to_owned()),
-        Page::Missing => {
-            let place = view.place().and_then(|p| view.snap.places.iter().find(|row| row.path == p));
-            let name = place.map_or_else(|| "this place".to_owned(), |p| p.label.clone());
-            say(&mut commands, format!("{name} has no style yet. Create style writes a page to start from."));
-        }
-        Page::Unread(why) => say(&mut commands, why.clone()),
-        Page::Text(text) => {
-            let base = pictures.base(server.as_deref(), &view.snap.root, &dir);
-            commands.entity(body).with_children(|b| {
-                b.spawn((markdown_view(text, base), DesignPage, observe(on_link)));
-            });
-        }
-        Page::Agent(text) => {
-            // **Rendered against the project's root, and only the chain's words**: its files sit in different folders and each cites its pictures relative to its own, so a picture drawn from here is the missing box; the pictures a served file cites are listed under it as text.
-            let base = pictures.base(server.as_deref(), &view.snap.root, "");
-            commands.entity(body).with_children(|b| {
-                b.spawn((markdown_view(text, base), DesignPage, observe(on_link)));
-            });
-        }
+    let is_page = !view.editing && view.snap.page.markdown().is_some();
+    let offered: Vec<Value> = view.snap.offered.iter().map(|topic| json!({"key": topic, "label": format!("  {topic}  "), "action": {"NewTopic": topic}})).collect();
+    let problems: Vec<Value> = view.snap.problems.iter().enumerate().map(|(n, line)| json!({"key": format!("{n}:{line}"), "text": line})).collect();
+    json!({
+        "label": words.text(ACCESSIBLE_LABEL_WORD),
+        "path": path,
+        "editing": view.editing,
+        "can_edit": !view.editing && !view.as_agent && view.snap.page.is_written(),
+        "can_create": matches!(view.snap.page, Page::Missing) && on_style,
+        "has_offered": !offered.is_empty(),
+        "as_agent": view.as_agent,
+        "topic_menu": view.topic_menu && !offered.is_empty(),
+        "offered": offered,
+        "has_problems": !problems.is_empty(),
+        "problems": problems,
+        "conflict": conflict && selected.is_some(),
+        "conflict_text": selected.as_deref().map(files::conflict_sentence).unwrap_or_default(),
+        "bodies": [{
+            "epoch": format!("b{}", seen.epoch),
+            "is_words": !view.editing && !is_page,
+            "words": sentence,
+            "is_page": is_page,
+            "is_editor": view.editing,
+        }],
+    })
+}
+
+/// **Fill the page** (the `design_page` host widget): the rendered Markdown of a file against the file's own folder, or the agent's reading of the chain against the
+/// project's root and only the chain's words, which sit in different folders, each citing its pictures relative to its own, so a picture drawn from here is the missing
+/// box; the pictures a served file cites are listed under it as text.
+pub(crate) fn fill_the_page(world: &mut World, entity: Entity) {
+    let (Some(view), Some(pictures)) = (world.get_resource::<DesignView>(), world.get_resource::<DesignPictures>()) else { return };
+    let Some((text, in_its_folder)) = view.snap.page.markdown() else { return };
+    let dir = if in_its_folder { view.selected.as_deref().map(place_of).unwrap_or(design::DESIGN_DIR) } else { "" };
+    let base = pictures.base(world.get_resource::<AssetServer>(), &view.snap.root, dir);
+    let text = text.to_owned();
+    if let Ok(mut page) = world.get_entity_mut(entity) {
+        page.insert(widgets::page_bundle(&text, base));
     }
 }
 
@@ -1065,7 +1025,7 @@ fn fit_the_pictures_to_the_page(
 }
 
 /// **A link in the page**: another design file opens here, any other project file goes through the cross-links, a web link asks first.
-fn on_link(link: On<MarkdownLink>, view: Res<DesignView>, mut commands: Commands) {
+pub(crate) fn on_link(link: On<MarkdownLink>, view: Res<DesignView>, mut commands: Commands) {
     use bevy_gooey::markdown::LinkKind;
     match link.kind {
         // gooey scrolls the page to the heading itself.
@@ -1084,8 +1044,9 @@ fn on_link(link: On<MarkdownLink>, view: Res<DesignView>, mut commands: Commands
                     Ok(rel) => crate::crosslinks::open_in_files(world, &rel, None),
                     // **A fixed sentence**: the destination is the page's text, and the status line reaches an agent through blueprint_state.
                     Err(_) => {
+                        let said = say(world, LINK_LEAVES_WORD, &[]);
                         if let Some(mut state) = world.get_resource_mut::<EditorState>() {
-                            state.status.problem("NOT OPENED: a link in the page leaves the project");
+                            state.status.problem(said);
                         }
                     }
                 }
@@ -1099,14 +1060,16 @@ fn ask_about_an_address(world: &mut World, address: String) {
     // **Only http and https are asked about**: gooey calls any `scheme:` a web link, and the opener would hand `file:`, `smb:`, `mailto:` or a
     // custom handler to the system. A fixed sentence says so; the address is the page's text and goes nowhere an agent reads.
     if !is_web_address(&address) {
+        let said = say(world, LINK_NOT_WEB_WORD, &[]);
         if let Some(mut state) = world.get_resource_mut::<EditorState>() {
-            state.status.problem("NOT OPENED: a link in the page is not an http or https address, so nothing was opened");
+            state.status.problem(said);
         }
         return;
     }
+    let (title, yes, no) = (say(world, OPEN_ADDRESS_TITLE_WORD, &[]), say(world, OPEN_ADDRESS_YES_WORD, &[]), say(world, OPEN_ADDRESS_NO_WORD, &[]));
     let asked = {
         let Some(mut confirm) = world.get_resource_mut::<crate::confirm::Confirm>() else { return };
-        confirm.ask(crate::confirm::Asked::OpenAddress, OPEN_ADDRESS_TITLE, address.clone(), "Open", "Not now");
+        confirm.ask(crate::confirm::Asked::OpenAddress, title, address.clone(), yes, no);
         confirm.asking(crate::confirm::Asked::OpenAddress)
     };
     if asked && let Some(mut view) = world.get_resource_mut::<DesignView>() {
@@ -1143,38 +1106,37 @@ fn take_the_address_answer(mut commands: Commands, view: Res<DesignView>, confir
 /// What the board was last drawn from: the project, the place, the rows, why they would not read, and the lit card.
 type BoardKey = (PathBuf, Option<String>, Vec<BoardRow>, Option<String>, Option<String>);
 
-/// What the board was last drawn from.
-#[derive(Component, Clone, PartialEq, Eq, Default)]
-struct BoardDrawn(Option<BoardKey>);
+/// **What the board's grid was last drawn from**, and how many times it has been drawn: the `epoch` is the key of the grid in the view, so a changed board, a
+/// lit card or a place that moved draws the grid again and a quiet frame does not.
+#[derive(Default)]
+struct BoardEpoch {
+    drawn: Option<BoardKey>,
+    epoch: u64,
+}
 
-/// **Draw the board of the selected place** as a grid of cards: the caption, the licence line, *Restricted* and *Missing on this machine*.
-fn keep_the_board(
-    mut commands: Commands,
-    view: Res<DesignView>,
-    pictures: Res<DesignPictures>,
-    server: Option<Res<AssetServer>>,
-    bodies: Query<(Entity, Option<&BoardDrawn>), With<DesignBoardBody>>,
-) {
-    let Ok((body, drawn)) = bodies.single() else { return };
+/// **What the board panel says** (`design_board_state`): why the board would not read, or that it is empty, or the one grid to draw.
+fn board_state(view: Res<DesignView>, mut seen: Local<BoardEpoch>) -> Value {
     let key = (view.snap.root.clone(), view.place().map(str::to_owned), view.snap.board.clone(), view.snap.board_error.clone(), view.card.clone());
-    if drawn.and_then(|d| d.0.as_ref()) == Some(&key) {
-        return;
+    if seen.drawn.as_ref() != Some(&key) {
+        seen.drawn = Some(key);
+        seen.epoch += 1;
     }
-    commands.entity(body).despawn_related::<Children>();
-    commands.entity(body).insert(BoardDrawn(Some(key)));
-    if let Some(why) = &view.snap.board_error {
-        let why = why.clone();
-        commands.entity(body).with_children(|b| {
-            b.spawn(bevy_gooey::label(why));
-        });
-        return;
-    }
-    if view.snap.board.is_empty() {
-        commands.entity(body).with_children(|b| {
-            b.spawn(bevy_gooey::label("No pictures on this board. Drop a picture here to add one."));
-        });
-        return;
-    }
+    let why = view.snap.board_error.clone();
+    let has_cards = why.is_none() && !view.snap.board.is_empty();
+    json!({
+        "has_why": why.is_some(),
+        "why": why.clone().unwrap_or_default(),
+        "is_empty": why.is_none() && view.snap.board.is_empty(),
+        "has_cards": has_cards,
+        "grids": [{"epoch": format!("e{}", seen.epoch)}],
+    })
+}
+
+/// **Fill the board's card grid** (the `design_cards` host widget): a card to each picture with its caption, its licence line, *Restricted* and *Missing on this machine*.
+pub(crate) fn fill_the_cards(world: &mut World, entity: Entity) {
+    let (Some(view), Some(words)) = (world.get_resource::<DesignView>(), world.get_resource::<Words>()) else { return };
+    let pictures = world.get_resource::<DesignPictures>().cloned().unwrap_or_default();
+    let server = world.get_resource::<AssetServer>();
     let cards: Vec<Card> = view
         .snap
         .board
@@ -1182,40 +1144,37 @@ fn keep_the_board(
         .map(|row| {
             let mut card = Card::new(row.caption.clone());
             if !row.missing
-                && let Some(server) = server.as_deref()
+                && let Some(server) = server
                 && let Some(image) = pictures.load(server, &view.snap.root, &row.path)
             {
                 card = card.image(image);
             }
-            card = card.line(row.licence.clone().unwrap_or_else(|| "No licence given".to_owned()));
+            card = card.line(row.licence.clone().unwrap_or_else(|| words.text(NO_LICENCE_WORD).to_owned()));
             if row.restricted {
-                card = card.line("Restricted: not shipped with the game");
+                card = card.line(words.text(RESTRICTED_WORD));
             }
             if row.missing {
-                card = card.line("Missing on this machine");
+                card = card.line(words.text(MISSING_WORD));
             }
             card
         })
         .collect();
     let paths: Vec<String> = view.snap.board.iter().map(|r| r.path.clone()).collect();
     let lit = view.card.as_ref().and_then(|c| paths.iter().position(|p| p == c));
-    commands.entity(body).with_children(|b| {
-        b.spawn((bevy_gooey::card_grid(cards), DesignCards(paths), CardSelection(lit), observe(on_card_chosen)));
-    });
+    if let Ok(mut grid) = world.get_entity_mut(entity) {
+        grid.insert(widgets::cards_bundle(cards, paths, lit));
+    }
 }
 
 /// **Choosing a card scrolls the page to its picture's first citation.**
-fn on_card_chosen(change: On<ValueChange<usize>>, grids: Query<&DesignCards>, mut view: ResMut<DesignView>) {
+pub(crate) fn on_card_chosen(change: On<ValueChange<usize>>, grids: Query<&DesignCards>, mut view: ResMut<DesignView>) {
     if !change.is_final {
         return;
     }
     let Ok(cards) = grids.get(change.source) else { return };
     let Some(path) = cards.0.get(change.value).cloned() else { return };
     let Some(selected) = view.selected.clone() else { return };
-    let text = match &view.snap.page {
-        Page::Text(text) => text.clone(),
-        _ => return,
-    };
+    let Some(text) = view.snap.page.written_text().map(str::to_owned) else { return };
     view.card = Some(path.clone());
     view.scroll_to_picture = design::pictures(&text, &selected).iter().position(|p| p.file.as_deref() == Some(path.as_str()));
 }
@@ -1237,7 +1196,7 @@ fn on_picture_click(click: On<PointerClick>, pictures: Query<&MarkdownPicture>, 
 /// **Light the card of the page's `index`th picture**, and leave the page where it is. A picture that is not on the board lights none.
 pub fn pick_picture(world: &mut World, index: usize) {
     let Some(mut view) = world.get_resource_mut::<DesignView>() else { return };
-    let (Some(selected), Page::Text(text)) = (view.selected.clone(), view.snap.page.clone()) else { return };
+    let (Some(selected), Some(text)) = (view.selected.clone(), view.snap.page.written_text().map(str::to_owned)) else { return };
     let cited = design::pictures(&text, &selected).get(index).and_then(|p| p.file.clone());
     view.card = cited.filter(|path| view.snap.board.iter().any(|row| &row.path == path));
 }
@@ -1289,6 +1248,7 @@ fn drop_to_the_selected_board(
     open: Option<Res<OpenMap>>,
     view: Res<DesignView>,
     mut state: Option<ResMut<EditorState>>,
+    words: Res<Words>,
 ) {
     for drop in drops.read() {
         let bevy::window::FileDragAndDrop::DroppedFile { path_buf, .. } = drop else { continue };
@@ -1297,7 +1257,7 @@ fn drop_to_the_selected_board(
         }
         let (Some(project), Some(state), Some(place)) = (project.as_deref(), state.as_deref_mut(), view.place()) else { continue };
         let Some(path) = path_buf.to_str() else {
-            state.status.problem(format!("{} is not a path the board can name, so it is not on a board", path_buf.display()));
+            state.status.problem(words.format(NOT_A_PATH_WORD, &[("path", &path_buf.display().to_string())]));
             continue;
         };
         let params = serde_json::json!({"action": "add", "place": place, "path": path, "caption": board::PENDING_CAPTION});
@@ -1310,7 +1270,7 @@ fn drop_to_the_selected_board(
         };
         match crate::ops::dispatch(&mut ctx, "board_set", &params) {
             Ok(crate::ops::Applied::Done { outcome, operation_id, .. }) => {
-                state.status.note(format!("{}: say what to take from it with `ref <path> <caption>` on the Map's terrain line", outcome.summary));
+                state.status.note(words.format(DROPPED_WORD, &[("summary", &outcome.summary)]));
                 state.record_logged(operation_id, outcome.summary, false);
             }
             Ok(crate::ops::Applied::Refused(e)) | Err(e) => state.status.problem(e.0),

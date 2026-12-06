@@ -216,7 +216,8 @@ pub fn rebind(
 struct Writer<'w, 's> {
     dialog: Query<'w, 's, &'static mut KeymapDialog>,
     files: Files<'w>,
-    words: Res<'w, Words>,
+    /// Optional, like every resource a global observer's bundle holds: a closed door has none, and the writer then does nothing.
+    words: Option<Res<'w, Words>>,
     /// How a refused chord is spelled (#553): the host's setting, as gooey's own keycaps read it. Optional
     /// because a headless harness with no `EditorUiPlugin` has no gooey plugin to insert it.
     settings: Option<Res<'w, bevy_gooey::BindingSettings>>,
@@ -225,7 +226,7 @@ struct Writer<'w, 's> {
 impl Writer<'_, '_> {
     /// **Rebinds `id`, or takes its rebinding out**; whether the file took it. A refusal is said at the top and writes nothing.
     fn set(&mut self, id: &str, chord: Option<Shortcut>) -> bool {
-        let Ok(mut dialog) = self.dialog.single_mut() else { return false };
+        let (Ok(mut dialog), Some(words)) = (self.dialog.single_mut(), self.words.as_deref()) else { return false };
         let (user, project) = (Layer::of(self.files.user().as_ref()), Layer::of(self.files.project().as_ref()));
         // What every other command answers to: both layers, with the one being edited minus this command.
         let mut others = resolved(&user, &project);
@@ -238,7 +239,7 @@ impl Writer<'_, '_> {
         let spelling = self.settings.as_deref().cloned().unwrap_or_else(crate::ui::editor_binding_settings);
         let outcome = match self.files.path(dialog.scope) {
             Some(path) => rebind(&path, id, chord, &others, below, &spelling),
-            None => Err(self.words.text(crate::settings_screen::PROBLEM_NO_FILE).to_owned()),
+            None => Err(words.text(crate::settings_screen::PROBLEM_NO_FILE).to_owned()),
         };
         let landed = outcome.is_ok();
         dialog.problem = outcome.err();
