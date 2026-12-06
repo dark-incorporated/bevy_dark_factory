@@ -17,10 +17,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_gooey::{Led, LedState, LedWord, Tooltip};
+use bevy_gooey::{Led, LedState, LedWord, Tooltip, ViewRoot};
 use bevy_oracle::{Config, DecisionModel, Endpoints, Error, Live, REMOTE_WITHOUT_KEY, Request, Resolved, Response, Transport};
 
 use crate::settings::{EditorSettings, UserSettingsFile};
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// What the last requests found out, shared by every thread that asks (a labeller's task, an after-edit check's thread).
 #[derive(Clone, Debug, Default)]
@@ -235,51 +237,78 @@ pub struct LedView {
     pub tooltip: String,
 }
 
+/// The words the LED and its hover say (`words/decision_model.yaml`).
+const TIP: Word = Word("decision_model.tip(name, chosen, said)");
+const SAID_FAILED: Word = Word("decision_model.said_failed(reason)");
+const SAID_BUSY: Word = Word("decision_model.said_busy");
+const SAID_LIVE: Word = Word("decision_model.said_live");
+const SAID_OFF: Word = Word("decision_model.said_off");
+const NO_REASON: Word = Word("decision_model.no_reason");
+/// The view the band's chip is, LED included (`views/decision_chip.yaml`).
+const CHIP_VIEW: &str = "decision_chip";
+
 /// The LED for `chosen`. **Remote chosen with no key is failed at once**, with the sentence a decision is refused with.
-pub fn led_view(chosen: DecisionModel, key_set: bool, seen: &Seen) -> LedView {
+pub fn led_view(words: &Words, chosen: DecisionModel, key_set: bool, seen: &Seen) -> LedView {
     let name = led_name(chosen, seen);
     let (state, said) = if chosen == DecisionModel::Remote && !key_set {
-        (LedState::Failed, format!("failed: {REMOTE_WITHOUT_KEY}"))
+        (LedState::Failed, words.format(SAID_FAILED, &[("reason", REMOTE_WITHOUT_KEY)]))
     } else {
         match seen.light {
-            LedState::Busy => (LedState::Busy, "is answering a request".to_owned()),
-            LedState::Live => (LedState::Live, "answered the last request".to_owned()),
-            LedState::Failed => (LedState::Failed, format!("failed: {}", seen.failure.as_deref().unwrap_or("no reason was given"))),
-            LedState::Off => (LedState::Off, "has not been asked yet".to_owned()),
+            LedState::Busy => (LedState::Busy, words.text(SAID_BUSY).to_owned()),
+            LedState::Live => (LedState::Live, words.text(SAID_LIVE).to_owned()),
+            LedState::Failed => {
+                let reason = seen.failure.as_deref().unwrap_or_else(|| words.text(NO_REASON));
+                (LedState::Failed, words.format(SAID_FAILED, &[("reason", reason)]))
+            }
+            LedState::Off => (LedState::Off, words.text(SAID_OFF).to_owned()),
         }
     };
-    let tooltip = format!("Decision model: {name} ({chosen}) {said}. Choose it in Settings, Decisions.");
+    let tooltip = words.format(TIP, &[("name", &name), ("chosen", &chosen.to_string()), ("said", &said)]);
     LedView { state, name, tooltip }
 }
 
-/// The LED's wrapper, which carries the tooltip: an LED itself takes no pointer.
-#[derive(Component)]
+/// The LED's wrapper, which carries the tooltip: an LED itself takes no pointer. It is the mark `decision_chip` on the row of `views/decision_chip.yaml`,
+/// whose hook gives the row its hover (empty until `paint_the_led` writes the chosen model's sentence, which it does on the next frame), the pointer and its name.
+#[derive(Component, Default)]
+#[component(on_add = dress_the_chip)]
 pub struct DecisionLedChip;
 
-/// **The status band's decision-model LED** (DM-03, #454; moved from the top bar by #514): [`Led`] on it, the model's name as its label.
-#[derive(Component)]
+fn dress_the_chip(mut world: bevy::ecs::world::DeferredWorld, bevy::ecs::lifecycle::HookContext { entity, .. }: bevy::ecs::lifecycle::HookContext) {
+    world.commands().entity(entity).insert((Pickable::default(), Tooltip { text: String::new(), shortcut: None }, Name::new("decision model")));
+}
+
+/// **The status band's decision-model LED** (DM-03, #454; moved from the top bar by #514): [`Led`] on it, the model's name as its label. It is the mark
+/// `decision_led` of `views/decision_chip.yaml`, and stands at the band's rung.
+#[derive(Component, Default)]
+#[component(on_add = size_the_led)]
 pub struct DecisionLed;
 
-/// The LED and its hover, off (nothing has been asked), named for the shipped default until [`paint_the_led`] reads the setting.
+fn size_the_led(mut world: bevy::ecs::world::DeferredWorld, bevy::ecs::lifecycle::HookContext { entity, .. }: bevy::ecs::lifecycle::HookContext) {
+    world.commands().entity(entity).insert(bevy_gooey::LedSize(crate::chrome::BAND_LED_STEP));
+}
+
+/// Where the LED's chip is mounted in the band, named for the shipped default until [`paint_the_led`] reads the setting. Its view is mounted by `mount_the_chip` once
+/// the editor's views are read: the band is built the frame the editor opens, which may be before they are.
 pub fn chip() -> impl Bundle {
-    (
-        (bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Center), ..default() }), crate::chrome::Gap::Tight.class()),
-        Pickable::default(),
-        DecisionLedChip,
-        Tooltip::new(String::new()),
-        Name::new("decision model"),
-        children![(
-            bevy_gooey::led(DecisionModel::default().name(), LedState::Off),
-            bevy_gooey::LedSize(crate::chrome::BAND_LED_STEP),
-            DecisionLed
-        )],
-    )
+    DecisionChipMount
+}
+
+/// The mount the chip's view stands on.
+#[derive(Component)]
+pub struct DecisionChipMount;
+
+/// **Mount the chip's view on each mount that has none**, after the views are read: gooey refuses a `ViewRoot` added while the definitions are empty.
+fn mount_the_chip(mut commands: Commands, mounts: Query<Entity, (With<DecisionChipMount>, Without<ViewRoot>)>) {
+    for mount in &mounts {
+        commands.entity(mount).try_insert(ViewRoot { view: CHIP_VIEW.to_owned() });
+    }
 }
 
 /// **Keep the LED what the setting and the link say**, each write only on a difference.
 pub fn paint_the_led(
     settings: Option<Res<EditorSettings>>,
     state: Option<Res<DecisionState>>,
+    wording: Res<Words>,
     mut chips: Query<&mut Tooltip, With<DecisionLedChip>>,
     mut leds: Query<(&mut Led, &Children), With<DecisionLed>>,
     mut words: Query<&mut Text, Without<LedWord>>,
@@ -293,7 +322,7 @@ pub fn paint_the_led(
             &fallback
         }
     };
-    let view = led_view(chosen, state.endpoints.key.is_some(), &state.link.seen(chosen));
+    let view = led_view(&wording, chosen, state.endpoints.key.is_some(), &state.link.seen(chosen));
     for mut tip in &mut chips {
         if tip.text != view.tooltip {
             tip.text.clone_from(&view.tooltip);
@@ -315,10 +344,12 @@ pub fn paint_the_led(
 
 /// **The LED draws its dot and the model's name, not its state word**: the hover says the state in a sentence, and the bar beside it
 /// has little room. The word stays in the world (hidden, not removed), so the LED keeps its accessible state name and a test reads it.
-fn quiet_the_word(leds: Query<&Children, Added<DecisionLed>>, mut words: Query<&mut Node, With<LedWord>>) {
+fn quiet_the_word(leds: Query<&Children, With<DecisionLed>>, mut words: Query<&mut Node, With<LedWord>>) {
     for children in &leds {
         for child in children.iter() {
-            if let Ok(mut word) = words.get_mut(child) {
+            if let Ok(mut word) = words.get_mut(child)
+                && word.display != Display::None
+            {
                 word.display = Display::None;
             }
         }
@@ -330,10 +361,16 @@ pub struct DecisionModelPlugin;
 
 impl Plugin for DecisionModelPlugin {
     fn build(&self, app: &mut App) {
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        crate::words::ensure(app);
+        app.view_mark::<DecisionLed>("decision_led").view_mark::<DecisionLedChip>("decision_chip");
+        app.require_words(&[TIP, SAID_FAILED, SAID_BUSY, SAID_LIVE, SAID_OFF, NO_REASON]);
         app.init_resource::<DecisionState>()
             .add_systems(
                 Update,
                 (
+                    mount_the_chip.after(crate::view_host::sync_views),
                     paint_the_led.after(crate::settings::sync_settings),
                     quiet_the_word,
                 ),

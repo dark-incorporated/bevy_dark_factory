@@ -1,0 +1,3 @@
+version: 1
+words:
+  undid_agent: "undid the agent's {count} change(s)"

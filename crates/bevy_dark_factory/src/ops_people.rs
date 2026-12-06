@@ -567,8 +567,9 @@ pub fn run_forward(
             if e.name != crate::ops_scripts::FIRED {
                 continue;
             }
+            use bevy_society::ScriptValue::Text as ScriptText;
             let trigger = e.data.iter().find_map(|(k, v)| match (k.as_str(), v) {
-                ("trigger", bevy_society::ScriptValue::Text(t)) => Some(t.clone()),
+                ("trigger", ScriptText(t)) => Some(t.clone()),
                 _ => None,
             });
             let person = e.actor.and_then(|a| w.get::<Name>(a)).map(|n| n.as_str().to_owned()).unwrap_or_default();

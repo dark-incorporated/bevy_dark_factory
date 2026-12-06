@@ -140,6 +140,7 @@ metrics:
     toast.merge_s: 2.0              # a toast identical to one that arrived within this many seconds is merged into it ("x2"); 0 turns merging off
     loading.spinner_after_s: 1.0    # a project that opens within this shows nothing: it is never flashed
     loading.progress_after_s: 10.0  # from here the loading screen shows a percent-done bar
+    pie.delay_ms: 250.0             # the right button held this long before the pie is drawn (milliseconds); a release sooner is a click
     loading.settle_cap_s: 10.0      # the most the "Preparing the view" band stays after the editor is entered, whatever the frames do
     environment.clock_walk_s: 1.0   # seconds an edit of the clock's hour alone takes to walk there (the sky's exposure adapts over 1.5 s, so a step would flash it)
     terminal.caret_period_s: 1.0    # seconds the terminal's caret takes to blink once: half of it lit and half dark, the platform convention

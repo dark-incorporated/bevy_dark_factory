@@ -1,0 +1,3 @@
+version: 1
+words:
+  no_checkout: "development mode found no source checkout; the chrome is the compiled copy"

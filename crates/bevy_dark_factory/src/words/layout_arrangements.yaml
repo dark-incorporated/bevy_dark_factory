@@ -1,0 +1,8 @@
+version: 1
+words:
+  kept_run_only: "`{name}` kept for this run only: there is no settings file to keep it in"
+  replaced: "`{name}` replaced — the tree on screen is what it holds now"
+  kept: "`{name}` kept"
+  swap_back_returns: "`{name}` — Swap back returns to the one you had"
+  swapped_back: "swapped back — Swap back trades the two again"
+  not_named: "not named — the layout is as it was"

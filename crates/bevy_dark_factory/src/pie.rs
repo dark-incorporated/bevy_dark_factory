@@ -15,7 +15,7 @@
 //!    cursor", `editor::under_cursor_target`), over a note's pill or over a palette row (a library piece;
 //!    both are UI, so picking's `PointerPress` says so) begins a `PieGesture`. A press on empty ground, or
 //!    on any other panel, begins nothing.
-//! 2. **The pie draws after [`PIE_DELAY_MS`]**, `bevy_gooey`'s own [`radial`] centred on where the button
+//! 2. **The pie draws after [`PIE_DELAY`]**, `bevy_gooey`'s own [`radial`] centred on where the button
 //!    went down, in the first frame after the delay, over every pill, card and toast (`menu_overlay`). Before
 //!    that nothing is drawn, so an expert's flick is invisible.
 //! 3. **Choosing.** Releasing the button over a slice runs that slice's verb, whether the pie is drawn or
@@ -64,11 +64,16 @@ use crate::palette_menu::PaletteMenu;
 use crate::piece_menu::{PieceMenu, open_menu_on};
 use crate::project::{OpenMap, Project};
 use crate::screen::Screen;
+use crate::style::{Timing, TimingAppExt as _, timing_duration};
 use crate::view::MainCamera;
+use crate::words::{Word, Words, WordsAppExt as _};
 
-/// **How long the right button is held before the pie is drawn**, milliseconds (the issue's number).
+/// **The status line's sentence when a frame lands** (`words/pie.yaml`).
+const FRAMED: Word = Word("pie.framed(what, x, z)");
+
+/// **How long the right button is held before the pie is drawn** (`pie.delay_ms` in `metrics.timing`, the issue's 250 ms).
 /// Counted on the editor's own clock (`Time`), like the dwell card's, so a test gives it as frames.
-pub const PIE_DELAY_MS: u64 = 250;
+pub const PIE_DELAY: Timing = Timing("pie.delay_ms");
 
 /// **How far the pointer must travel from the press to point at a slice**, surface pixels. Inside it a
 /// release chooses nothing (gooey's own dead circle is a quarter of the disc's radius; this is the same
@@ -207,6 +212,9 @@ pub struct PiePlugin;
 
 impl Plugin for PiePlugin {
     fn build(&self, app: &mut App) {
+        crate::words::ensure(app);
+        app.require_words(&[FRAMED]);
+        app.require_timings(&[PIE_DELAY]);
         app.add_systems(
             Update,
             (begin_on_the_map.run_if(crate::editor::in_map_mode), follow_the_gesture)
@@ -363,7 +371,7 @@ fn follow_the_gesture(
                     open.hot = hot;
                 }
             }
-            None if time.elapsed().saturating_sub(gesture.pressed_at) >= Duration::from_millis(PIE_DELAY_MS) => {
+            None if time.elapsed().saturating_sub(gesture.pressed_at) >= timing_duration(PIE_DELAY) => {
                 // A `Val::Px` is the surface's pixel times the interface scale (`UiScale`, the editor's
                 // text-size setting): the UI renders into an image at scale factor 1 (`view::sense_pointer`).
                 let surface_per_px = ui_scale.as_ref().map_or(1.0, |s| s.0).max(f32::EPSILON);
@@ -380,8 +388,7 @@ fn spawn_pie(commands: &mut Commands, gesture: &PieGesture, hot: Option<PieVerb>
     let holder = commands
         .spawn((
             Pie { target: gesture.target.clone(), centre: gesture.origin, hot },
-            // PLACES-ITSELF-OK: the pie is not a panel but a gesture's popup: a zero-size holder at the press, and `chrome::Frame` cannot know where the pointer was pressed.
-            bevy_gooey::placed_at(gesture.origin.x / surface_per_px, gesture.origin.y / surface_per_px),
+            crate::view_widgets::pie::holder_at(gesture.origin, surface_per_px),
             bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(0.0)), height: Some(bevy_gooey::Extent::Px(0.0)), ..default() },
             GlobalZIndex(crate::style::metrics().z.menu_overlay),
             DespawnOnExit(Screen::Editor),
@@ -518,6 +525,7 @@ fn on_frame(
     cameras: Query<&Camera, With<MainCamera>>,
     state: Option<ResMut<EditorState>>,
     cover: Option<Res<crate::dock_float::RoomCover>>,
+    words: Res<Words>,
 ) {
     if chosen.verb != PieVerb::Frame {
         return;
@@ -550,7 +558,8 @@ fn on_frame(
     };
     // **The part of the room the Floating docks leave** (UX-43, #765), as every other framing request fits to it.
     apply_frame(&mut rig, &frame, aspect, &open, crate::view::FRAME_MARGIN, cover.as_deref().copied().unwrap_or_default());
-    state.status.note(format!("framed {} ({:.0} x {:.0} m)", frame.what, frame.size.x, frame.size.z));
+    let (x, z) = (format!("{:.0}", frame.size.x), format!("{:.0}", frame.size.z));
+    state.status.note(words.format(FRAMED, &[("what", &frame.what), ("x", &x), ("z", &z)]));
 }
 
 /// **More**: the piece's (or the library row's) own context menu, opened where the pie stood.

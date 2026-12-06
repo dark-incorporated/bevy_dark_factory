@@ -1,0 +1,4 @@
+version: 1
+words:
+  filed: "capture filed: {url}"
+  stopped: "the capture was not filed (at {step}): {why}"

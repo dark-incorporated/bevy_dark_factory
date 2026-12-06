@@ -25,15 +25,16 @@
 //! modifier, which no census row without `needs_mod` can answer to.
 
 use bevy::prelude::*;
-use bevy_gooey::{
-    CommandList, CommandPalette, PaletteCommand, RunCommand, Shortcut, command_palette,
-};
+use bevy_gooey::{CommandList, CommandPalette, PaletteCommand, RunCommand, Shortcut, ViewRoot};
 
 use crate::command_run::{Chords, CommandRunPlugin};
 use crate::commands::{self, Command};
 use crate::goto::{Finder, Source};
 use crate::keys::{Context, Live};
-use crate::words::Words;
+use crate::words::{Word, Words, WordsAppExt as _};
+
+/// **The status line's sentence when a palette row is chosen** (`words/command_palette.yaml`).
+const ASKED_FOR: Word = Word("command_palette.asked_for(title)");
 
 /// The chords that open (and, while it is open, close) the palette.
 ///
@@ -143,7 +144,7 @@ fn toggle(
     if ask == Source::Everything {
         finder.opened(*live);
     }
-    commands.spawn(command_palette());
+    commands.spawn(ViewRoot { view: "command_palette".to_owned() });
 }
 
 /// **A chosen command runs through its chord**, the way an agent's `run_command` does. The palette is
@@ -164,7 +165,8 @@ fn run(
     if let Some(mut state) = state {
         // "Asked for", not "ran": the chord goes down a frame or two from now and the dispatcher
         // judges it then.
-        state.status.note(format!("asked for {} from the palette", commands::title_in(&words, &command)));
+        let title = commands::title_in(&words, &command);
+        state.status.note(words.format(ASKED_FOR, &[("title", title)]));
     }
 }
 
@@ -191,6 +193,9 @@ impl Plugin for CommandPalettePlugin {
         }
         // The rows' titles are words (HC-18, #785).
         crate::words::ensure(app);
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(&[ASKED_FOR]);
         app.add_systems(
             Update,
             // **The close is read *before* the open**, and that order is the whole of it: the palette

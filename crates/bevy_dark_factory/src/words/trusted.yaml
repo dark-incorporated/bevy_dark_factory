@@ -1,0 +1,5 @@
+version: 1
+words:
+  not_allowed_command: "Not allowed, so the {noun} was not started."
+  allowed_project_commands: "Allowed this project's commands. Press {verb} again to start it."
+  allowed_command: "Allowed that command. Press {verb} again to start it."

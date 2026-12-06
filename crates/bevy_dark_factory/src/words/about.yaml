@@ -1,0 +1,8 @@
+version: 1
+# The About dialog (`src/views/about.yaml`): its title and blurb, the version and licence lines, and its close answer.
+words:
+  title: "Dark Factory"
+  blurb: "Build levels from your own pieces, and hand your game a blueprint it can load."
+  version: "Version {version}"
+  licence: "Licence: {licence}"
+  close: "Close"

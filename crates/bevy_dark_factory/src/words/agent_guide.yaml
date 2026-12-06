@@ -1,0 +1,9 @@
+version: 1
+words:
+  guide: "guide"
+  style_file: "style file `{path}`"
+  denied: "Not allowed, so this project's {what} was not given to your agent. {again}"
+  again_project: "You can allow it on the project page."
+  again_ask: "Ask your agent again to be asked again."
+  allowed_project: "Allowed this project's guides and style. Ask your agent again and it will be given."
+  allowed: "Allowed that {what}. Ask your agent again and it will be given."

@@ -28,7 +28,9 @@
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiGlobalTransform};
 use bevy_debugger_bevy::{Guide, handle_guide, watch_guide};
-use bevy_gooey::{ToastAction, toast, toast_alert};
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
+use bevy_gooey::{ToastAction, ViewRoot, toast, toast_alert};
 use serde_json::Value;
 
 use crate::editor::EditorState;
@@ -36,10 +38,11 @@ use crate::keys::ControlId;
 use crate::launcher::TourRequested;
 use crate::project::{OpenMap, Project};
 use crate::screen::Screen;
+use crate::view_host::ViewHostAppExt as _;
 use crate::workspace::Workspace;
 
-/// The script the tour posts: the file an agent could post, compiled in so an app bundle has it.
-pub const SCRIPT: &str = include_str!("../guides/first_map.json");
+/// The script the tour posts: the file an agent could post, read from the compiled-in chrome files so an app bundle has it.
+const SCRIPT_PATH: &str = "guides/first_map.json";
 
 /// What the toast says.
 pub const OFFER: &str = "New here? Take the 2-minute tour";
@@ -101,10 +104,15 @@ pub struct TourPlugin;
 
 impl Plugin for TourPlugin {
     fn build(&self, app: &mut App) {
+        crate::view_host::ensure(app);
+        app.view_mark::<TourOutline>("tour_outline")
+            .view_mark::<TourArrow>("tour_arrow")
+            .view_mark::<TourArrowGlyph>("tour_arrow_glyph");
         app.init_resource::<PointedAt>()
             .add_observer(on_the_offer_answered)
-            .add_systems(OnEnter(Screen::Editor), (offer_the_tour, spawn_the_pointer.after(crate::chrome::FrameSystems)))
+            .add_systems(OnEnter(Screen::Editor), offer_the_tour)
             .add_systems(OnExit(Screen::Editor), end_the_tour)
+            .add_systems(Update, mount_the_pointer.run_if(in_state(Screen::Editor)))
             // **The pointer runs with the tour**, chained after the watch so it reads the step the card is painted from: a
             // step advanced in one frame's `Last` is pointed at in the next frame's `Update`, the frame the card repaints it.
             .add_systems(
@@ -139,7 +147,8 @@ pub fn start(world: &mut World) -> Result<(), String> {
     if let Some(why) = why_not(world) {
         return Err(why.to_owned());
     }
-    let script: Value = serde_json::from_str(SCRIPT).map_err(|e| format!("the tour's script does not read: {e}"))?;
+    let text = crate::chrome_files::compiled(SCRIPT_PATH).ok_or_else(|| format!("the tour's script is not compiled in: {SCRIPT_PATH}"))?;
+    let script: Value = serde_json::from_slice(text).map_err(|e| format!("the tour's script does not read: {e}"))?;
     // Nothing in hand, so step one is a thing the person does.
     world.resource_mut::<EditorState>().brush = None;
     let tour = Tour::of(world.resource::<OpenMap>(), world.resource::<EditorState>());
@@ -347,62 +356,79 @@ pub fn arrow_side(target: Rect, window: Rect, arrow: f32) -> ArrowSide {
     }
 }
 
-/// **The tour's pointer layer**: a click-through box over the step's control and an arrow beside it.
+/// **The tour's pointer layer**: a click-through box over the step's control and an arrow beside it. The view `tour` draws it
+/// (`views/tour.yaml`), and `mount_the_pointer` mounts it once the views are read.
 #[derive(Component)]
 pub struct TourPointerLayer;
 
-/// The outline node, positioned each frame from [`crate::badges::control_rect`].
-#[derive(Component)]
+/// The view the pointer layer is mounted from.
+const VIEW: &str = "tour";
+
+/// The outline node, positioned each frame from [`crate::badges::rect_of`]. Its mark brings the box's edge and its hidden start.
+#[derive(Component, Default)]
+#[component(on_add = box_the_outline)]
 struct TourOutline;
 
-/// The arrow's node and its glyph.
-#[derive(Component)]
+/// The arrow's node, positioned each frame beside the control and hidden until a step names one.
+#[derive(Component, Default)]
+#[component(on_add = place_the_arrow)]
 struct TourArrow;
 
-/// **The layer that points at the step's control**, spawned once and hidden until a step names one.
-fn spawn_the_pointer(mut commands: Commands, frame: Res<crate::chrome::Frame>) {
-    let ink = crate::chrome::ink();
-    let layer = commands
-        .spawn((
-            TourPointerLayer,
-            // Covers the window so a child may be placed anywhere in it. `cover()` is `placed(..)`, which already carries
-            // `Pickable::IGNORE` — the click-through property, so the press the step asks for reaches the control under
-            // the pointer. Adding it again would be a bundle with one component twice, which bevy panics at spawn over.
-            bevy_gooey::cover(),
-            bevy_gooey::Shown(false),
-            // Above the panels and below a modal question, the tier the badges hold: the pointer reads over the interface
-            // it points into, and a dialog that has taken the keyboard still outranks it.
-            GlobalZIndex(crate::style::metrics().z.badge),
-        ))
-        .id();
-    commands.entity(layer).with_children(|p| {
-        // **The outline.** A box laid over the control's rect, `placed(..)` (and so `Pickable::IGNORE`) so the click the
-        // step asks for falls through it: the whole reason the box is click-through, `highlight.rs`'s `PASS_THROUGH`.
-        p.spawn((
-            TourOutline,
-            bevy_gooey::placed(UiRect::all(Val::Auto)),
-            bevy_gooey::HostGeometry,
-            bevy_gooey::BorderPx(bevy_gooey::Sides::all(OUTLINE_PX)),
-            // **The tour's own accent on the edge** (#260's rule): a node with a `BorderPx` edge and
-            // neither marker would be painted in the skin's outline colour instead.
-            bevy_gooey::InkOverride { edge: Some(ink.accent), ..default() },
-            BorderColor::all(ink.accent),
-            BackgroundColor(Color::NONE),
-            Visibility::Hidden,
-        ));
-        // **The arrow**, a glyph on a placed node — the `Text` is on the node itself, so the system writes the glyph where
-        // it writes the position.
-        p.spawn((
-            TourArrow,
-            bevy_gooey::placed(UiRect::all(Val::Auto)),
-            bevy_gooey::HostGeometry,
-            Visibility::Hidden,
-            Text::new(ArrowSide::Below.glyph().to_string()),
-            TextColor(ink.accent),
-            crate::chrome::typed(crate::chrome::text::BODY),
-        ));
-    });
-    commands.entity(frame.root).add_child(layer);
+/// The arrow's glyph, the text on the arrow's child. It is click-through like the arrow it sits in.
+#[derive(Component, Default)]
+#[component(on_add = pass_the_arrow_through)]
+struct TourArrowGlyph;
+
+/// **The outline's own box**: the tour's accent on the edge (#260's rule), since a node with a `BorderPx` edge and neither marker would be
+/// painted in the skin's outline colour instead.
+fn box_the_outline(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    let accent = crate::chrome::ink().accent;
+    world.commands().entity(entity).insert((
+        bevy_gooey::HostGeometry,
+        bevy_gooey::BorderPx(bevy_gooey::Sides::all(OUTLINE_PX)),
+        bevy_gooey::InkOverride { edge: Some(accent), ..default() },
+        BorderColor::all(accent),
+        BackgroundColor(Color::NONE),
+        Visibility::Hidden,
+    ));
+}
+
+/// **The arrow's box**: positioned each frame, and hidden until then.
+fn place_the_arrow(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert((bevy_gooey::HostGeometry, Visibility::Hidden));
+}
+
+/// **The glyph is click-through**: the press the step asks for reaches the control under the arrow.
+fn pass_the_arrow_through(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(Pickable::IGNORE);
+}
+
+/// **Mount the pointer layer** once the views are read, and keep one. The layer covers the window under the frame's root, click-through and
+/// hidden until a step names a control; a root spawned before the views are read is refused, so it waits.
+fn mount_the_pointer(
+    mut commands: Commands,
+    frame: Option<Res<crate::chrome::Frame>>,
+    defs: Option<Res<bevy_gooey::ViewDefs>>,
+    layers: Query<(), With<TourPointerLayer>>,
+) {
+    let (Some(frame), Some(defs)) = (frame, defs) else {
+        return;
+    };
+    if !layers.is_empty() || !defs.0.contains_key(VIEW) {
+        return;
+    }
+    commands.spawn((
+        ViewRoot { view: VIEW.to_owned() },
+        TourPointerLayer,
+        // The window's box, from `view_widgets::tour`: a child may be placed anywhere in it, and the layer answers no pointer, so the press the
+        // step asks for reaches the control under the pointer.
+        crate::view_widgets::tour::layer(),
+        bevy_gooey::Shown(false),
+        // Above the panels and below a modal question, the tier the badges hold: the pointer reads over the interface it points into,
+        // and a dialog that has taken the keyboard still outranks it.
+        GlobalZIndex(crate::style::metrics().z.badge),
+        ChildOf(frame.root),
+    ));
 }
 
 /// How thick the outline is, in logical pixels. One hairline, the way a badge's box is edged.
@@ -425,27 +451,25 @@ struct StepReads<'w, 's> {
     _marker: std::marker::PhantomData<&'s ()>,
 }
 
-/// A node and its children, shown by the tour's pointer layer.
-type LayerQuery<'w, 's> = Query<'w, 's, (&'static mut bevy_gooey::Shown, &'static Children),
-    With<TourPointerLayer>>;
-/// A node's placement and visibility — the outline and the arrow share the shape.
+/// A layer's shown flag: the tour's pointer layer, which the view mounts once.
+type LayerQuery<'w, 's> = Query<'w, 's, &'static mut bevy_gooey::Shown, With<TourPointerLayer>>;
+/// A node's placement and visibility; the outline and the arrow share the shape.
 type PlaceQuery<'w, 's, F> = Query<'w, 's, (&'static mut Node, &'static mut Visibility), F>;
-/// The arrow also carries its own text.
-type ArrowQuery<'w, 's> = Query<'w, 's,
-    (&'static mut Node, &'static mut Visibility, &'static mut Text),
-    (With<TourArrow>, Without<TourOutline>)>;
+/// The arrow's glyph, the text the view put on the arrow's child.
+type GlyphQuery<'w, 's> = Query<'w, 's, &'static mut Text, With<TourArrowGlyph>>;
 /// Where every drawn box stands, which is what the tour aims at.
 type BoxQuery<'w, 's> = Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform)>;
 /// A control that is on screen, with the box it occupies.
 type ScreenQuery<'w, 's> = Query<'w, 's,
     (Entity, &'static crate::chrome::Control, &'static ComputedNode, &'static UiGlobalTransform)>;
 
-/// **What a step draws into** — the five queries, named rather than six complex types inline.
+/// **What a step draws into**: the layer, the outline, the arrow and its glyph, and the boxes it aims at, named rather than inline.
 #[derive(bevy::ecs::system::SystemParam)]
 struct StepQueries<'w, 's> {
     layers: LayerQuery<'w, 's>,
     outline: PlaceQuery<'w, 's, (With<TourOutline>, Without<TourArrow>)>,
-    arrow: ArrowQuery<'w, 's>,
+    arrow: PlaceQuery<'w, 's, (With<TourArrow>, Without<TourOutline>)>,
+    glyph: GlyphQuery<'w, 's>,
     boxes: BoxQuery<'w, 's>,
     controls_on_screen: ScreenQuery<'w, 's>,
 }
@@ -456,7 +480,7 @@ fn point_at_the_step(
     mut complained: ResMut<PointedAt>,
     drawn: StepQueries<'_, '_>,
 ) {
-    let StepQueries { mut layers, mut outline, mut arrow, boxes, controls_on_screen } = drawn;
+    let StepQueries { mut layers, mut outline, mut arrow, mut glyph, boxes, controls_on_screen } = drawn;
     let (Some(guide), Some(controls)) = (guide, controls) else {
         return;
     };
@@ -477,14 +501,14 @@ fn point_at_the_step(
         .and_then(|l| controls.control(l).map(|id| (l.to_owned(), id)));
     let Some((label, id)) = want else {
         complained.0 = None;
-        for (mut shown, _) in &mut layers {
+        for mut shown in &mut layers {
             shown.0 = false;
         }
         return;
     };
 
     let Some(rect) = crate::badges::rect_of(id, &controls_on_screen) else {
-        for (mut shown, _) in &mut layers {
+        for mut shown in &mut layers {
             shown.0 = false;
         }
         // **Once per step, not once a frame.** A problem repeats fold in `Status` (`xN`), and a step that is
@@ -503,57 +527,54 @@ fn point_at_the_step(
     };
 
     let side = arrow_side(rect, window, ARROW_SIZE * scale);
-    for (mut shown, children) in &mut layers {
+    for mut shown in &mut layers {
         if !shown.0 {
             shown.0 = true;
         }
-        for child in children.iter() {
-            if let Ok((mut node, mut vis)) = outline.get_mut(child) {
-                let (l, t) = (Val::Px(rect.min.x / scale), Val::Px(rect.min.y / scale));
-                let (w, h) = (Val::Px(rect.width() / scale), Val::Px(rect.height() / scale));
-                if node.left != l {
-                    node.left = l;
-                }
-                if node.top != t {
-                    node.top = t;
-                }
-                if node.width != w {
-                    node.width = w;
-                }
-                if node.height != h {
-                    node.height = h;
-                }
-                if *vis != Visibility::Inherited {
-                    *vis = Visibility::Inherited;
-                }
-            }
-            if let Ok((mut node, mut vis, mut text)) = arrow.get_mut(child) {
-                let (x, y) = match side {
-                    ArrowSide::Below => (
-                        rect.center().x - ARROW_SIZE * scale * 0.5,
-                        rect.max.y + ARROW_GAP * scale,
-                    ),
-                    ArrowSide::Above => (
-                        rect.center().x - ARROW_SIZE * scale * 0.5,
-                        rect.min.y - ARROW_GAP * scale - ARROW_SIZE * scale,
-                    ),
-                };
-                let (l, t) = (Val::Px(x / scale), Val::Px(y / scale));
-                if node.left != l {
-                    node.left = l;
-                }
-                if node.top != t {
-                    node.top = t;
-                }
-                if *vis != Visibility::Inherited {
-                    *vis = Visibility::Inherited;
-                }
-                // The glyph turns with the side: down when the arrow stands above its target, up when below.
-                let want = side.glyph().to_string();
-                if text.0 != want {
-                    text.0 = want;
-                }
-            }
+    }
+    for (mut node, mut vis) in &mut outline {
+        let (l, t) = (Val::Px(rect.min.x / scale), Val::Px(rect.min.y / scale));
+        let (w, h) = (Val::Px(rect.width() / scale), Val::Px(rect.height() / scale));
+        if node.left != l {
+            node.left = l;
+        }
+        if node.top != t {
+            node.top = t;
+        }
+        if node.width != w {
+            node.width = w;
+        }
+        if node.height != h {
+            node.height = h;
+        }
+        if *vis != Visibility::Inherited {
+            *vis = Visibility::Inherited;
+        }
+    }
+    for (mut node, mut vis) in &mut arrow {
+        let (x, y) = match side {
+            ArrowSide::Below => (rect.center().x - ARROW_SIZE * scale * 0.5, rect.max.y + ARROW_GAP * scale),
+            ArrowSide::Above => (
+                rect.center().x - ARROW_SIZE * scale * 0.5,
+                rect.min.y - ARROW_GAP * scale - ARROW_SIZE * scale,
+            ),
+        };
+        let (l, t) = (Val::Px(x / scale), Val::Px(y / scale));
+        if node.left != l {
+            node.left = l;
+        }
+        if node.top != t {
+            node.top = t;
+        }
+        if *vis != Visibility::Inherited {
+            *vis = Visibility::Inherited;
+        }
+    }
+    // The glyph turns with the side: down when the arrow stands above its target, up when below.
+    for mut text in &mut glyph {
+        let want = side.glyph().to_string();
+        if text.0 != want {
+            text.0 = want;
         }
     }
 }

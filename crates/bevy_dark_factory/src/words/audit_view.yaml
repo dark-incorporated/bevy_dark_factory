@@ -1,0 +1,13 @@
+version: 1
+# The audit's question (`src/views/audit_view.yaml`, `src/audit_view.rs`): the header, why it was asked, the pictures' names, the answers and the report's label.
+words:
+  header: "AUDIT: {done} of {target} this week, {waiting} waiting"
+  why_split: "asked because the assessor was unsure"
+  why_random: "asked at random"
+  before: "before"
+  after: "after"
+  no_picture: "{side}: no picture"
+  labels: "LABELS"
+  yes: "Yes (Y)"
+  no: "No (N)"
+  skip: "Skip (S)"

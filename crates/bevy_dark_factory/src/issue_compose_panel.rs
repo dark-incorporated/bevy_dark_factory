@@ -26,22 +26,17 @@
 //! `curl` and GitHub are seconds long and network-bound, so [`file_the_issue`] starts a thread and
 //! `land_the_filing` takes its answer, exactly as [`crate::report_issue`] does for a capture.
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy_gooey::{Shortcut, TextHint};
+use bevy_gooey::{Shortcut, ViewApp as _, ViewCall, ViewRoot};
+
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 use crate::github::Connection;
 use crate::issue_compose::{self, Attachment, Issue, Preview, Step};
-
-/// **The dialog's width**, in body text sizes: wide enough for a paragraph of the Markdown, no wider
-/// than the launcher's own dialog.
-pub const CARD_TEXT_SIZES: f32 = 48.0;
-
-/// **The rows the Markdown preview is given**, which is what a person reads before they file.
-pub const PREVIEW_ROWS: usize = 18;
-
-/// **The rows each of the six sections is given**: a paragraph, not a page — the preview below is where
-/// the whole body is read.
-pub const SECTION_ROWS: usize = 4;
 
 /// **The longest title the field keeps**, in characters, which is GitHub's own limit on an issue title.
 pub const TITLE_MAX_CHARS: usize = 256;
@@ -54,7 +49,7 @@ pub const LOG_TAIL_LINES: usize = 200;
 pub const LABELS: [&str; 5] = ["bug", "enhancement", "ui", "owner", "debug"];
 
 /// **The Markdown preview's field**, so the body can be told from the other areas in the dialog.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct PreviewField;
 
 /// **The dialog's root**, so the panel is rebuilt when what it draws changes and taken down when it
@@ -69,7 +64,7 @@ pub struct ComposerShown;
 
 /// **One line of the dialog**, so one system fills every sentence in it from the state rather than
 /// respawning a card under somebody who is typing in it.
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Line {
     /// The connection's own words: the account and the repository.
     Connection,
@@ -187,30 +182,30 @@ pub fn missing_sections(issue: &Issue) -> Vec<&'static str> {
 }
 
 /// **What one line of the dialog says**, from the composer as it stands.
-pub fn line_text(line: Line, composer: &Composer) -> String {
+pub fn line_text(line: Line, composer: &Composer, words: &Words) -> String {
     match line {
         Line::Connection => match composer.preview.as_ref() {
             Some(preview) => preview.named_above.clone(),
             None => composer.connection.describe(),
         },
         Line::Result => match (&composer.result, composer.filing) {
-            (Some(Step::Filed(url)), _) => format!("filed: {url}"),
-            (Some(Step::Stopped { step, why }), _) => format!("not filed (at {step}): {why}"),
-            (None, true) => "filing…".to_owned(),
-            (None, false) => "not filed yet".to_owned(),
+            (Some(Step::Filed(url)), _) => words.format(FILED, &[("url", url)]),
+            (Some(Step::Stopped { step, why }), _) => words.format(NOT_FILED, &[("step", step), ("why", &why.to_string())]),
+            (None, true) => words.text(FILING).to_owned(),
+            (None, false) => words.text(NOT_FILED_YET).to_owned(),
         },
-        Line::Attachment => format!("attached: {}", composer.issue.attachment.name()),
+        Line::Attachment => words.format(ATTACHED, &[("name", &composer.issue.attachment.name().to_string())]),
         Line::Missing => {
             let missing = missing_sections(&composer.issue);
             if missing.is_empty() {
-                "every section has text".to_owned()
+                words.text(EVERY_SECTION).to_owned()
             } else {
-                format!("no text for: {}", missing.join(", "))
+                words.format(NO_TEXT_FOR, &[("sections", &missing.join(", "))])
             }
         }
         Line::Preview => match composer.preview.as_ref() {
-            Some(preview) if preview.was_edited() => "preview: the person's edit, and this is what will be filed".to_owned(),
-            _ => "preview: composed from the fields, exactly as it will be filed".to_owned(),
+            Some(preview) if preview.was_edited() => words.text(PREVIEW_EDITED).to_owned(),
+            _ => words.text(PREVIEW_COMPOSED).to_owned(),
         },
     }
 }
@@ -223,36 +218,121 @@ pub fn draft_path(project: Option<&crate::project::Project>) -> Option<std::path
 
 /// **Write the draft, saying so**, and never silently: a save that failed is a draft a person thinks is
 /// safe.
-pub fn save(composer: &Composer, path: Option<&std::path::Path>, commands: &mut Commands) {
+pub fn save(composer: &Composer, path: Option<&std::path::Path>, words: &Words, commands: &mut Commands) {
     let Some(path) = path else {
-        commands.spawn(bevy_gooey::toast_alert("no project is open, so the issue draft has nowhere to wait").sticky());
+        commands.spawn(bevy_gooey::toast_alert(words.text(NO_PROJECT).to_owned()).sticky());
         return;
     };
     match issue_compose::save_draft(path, &composer.issue) {
         Ok(()) => {
-            commands.spawn(bevy_gooey::toast(format!("issue draft saved to {}", path.display())));
+            commands.spawn(bevy_gooey::toast(words.format(DRAFT_SAVED, &[("path", &path.display().to_string())])));
         }
         Err(why) => {
-            commands.spawn(bevy_gooey::toast_alert(format!("the issue draft was not saved: {why}")).sticky());
+            commands.spawn(bevy_gooey::toast_alert(words.format(DRAFT_NOT_SAVED, &[("why", &why.to_string())])).sticky());
         }
     }
+}
+
+/// **The words the composer names from Rust**: the sentences the source fills and the toasts. The fields' own words are the view's.
+const FILED: Word = Word("issue_compose_panel.filed(url)");
+const NOT_FILED: Word = Word("issue_compose_panel.not_filed(step,why)");
+const FILING: Word = Word("issue_compose_panel.filing");
+const NOT_FILED_YET: Word = Word("issue_compose_panel.not_filed_yet");
+const ATTACHED: Word = Word("issue_compose_panel.attached(name)");
+const EVERY_SECTION: Word = Word("issue_compose_panel.every_section");
+const NO_TEXT_FOR: Word = Word("issue_compose_panel.no_text_for(sections)");
+const PREVIEW_EDITED: Word = Word("issue_compose_panel.preview_edited");
+const PREVIEW_COMPOSED: Word = Word("issue_compose_panel.preview_composed");
+const NO_PROJECT: Word = Word("issue_compose_panel.no_project");
+const DRAFT_SAVED: Word = Word("issue_compose_panel.draft_saved(path)");
+const DRAFT_NOT_SAVED: Word = Word("issue_compose_panel.draft_not_saved(why)");
+const CONNECTION_UNREAD: Word = Word("issue_compose_panel.connection_unread(why)");
+const DRAFT_UNREAD: Word = Word("issue_compose_panel.draft_unread(why)");
+const ISSUE_FILED: Word = Word("issue_compose_panel.issue_filed(url)");
+const ISSUE_NOT_FILED: Word = Word("issue_compose_panel.issue_not_filed(step,why)");
+/// The words an empty field says: the view names them as props, which the census of drawn words does not read, so they are required here.
+const REPOSITORY_HINT: Word = Word("issue_compose_panel.repository_hint");
+const LABELS_HINT: Word = Word("issue_compose_panel.labels_hint");
+const PICTURE_HINT: Word = Word("issue_compose_panel.picture_hint");
+
+/// Every word the composer names from Rust, for the load that refuses a words file missing one.
+const WORDS: [Word; 19] = [
+    FILED, NOT_FILED, FILING, NOT_FILED_YET, ATTACHED, EVERY_SECTION, NO_TEXT_FOR, PREVIEW_EDITED, PREVIEW_COMPOSED, NO_PROJECT, DRAFT_SAVED, DRAFT_NOT_SAVED,
+    CONNECTION_UNREAD, DRAFT_UNREAD, ISSUE_FILED, ISSUE_NOT_FILED, REPOSITORY_HINT, LABELS_HINT, PICTURE_HINT,
+];
+
+/// The view the dialog is drawn from: `src/views/issue_compose_panel.yaml` (HC-36, #803).
+const VIEW: &str = "issue_compose_panel";
+
+/// **What the labels field shows, as the person typed it.** The issue holds the parsed list, and writing the joined list back into the field while it is typed
+/// in would take the comma a person has just typed (`bug,` reads as `["bug"]`, which joins to `bug`), so the field's own text is kept here. Seeded from the
+/// issue when the dialog is mounted.
+#[derive(Resource, Default)]
+pub struct ComposerFields {
+    labels: String,
+}
+
+/// **The scrim stands at the sheet's `z.modal`**, in front of every panel (gooey's own is 100, behind the editor's panels' overlays).
+#[derive(Component, Default)]
+#[component(on_add = stand_at_modal_height)]
+struct Scrim;
+
+fn stand_at_modal_height(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(GlobalZIndex(crate::style::metrics().z.modal));
+}
+
+/// **The card carries `Hovered`**, so "is the pointer over UI" still answers yes over an open dialog; without it, scrolling on a visible dialog zoomed the world
+/// behind it.
+#[derive(Component, Default)]
+#[component(on_add = answer_hovered)]
+struct Card;
+
+fn answer_hovered(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(Hovered::default());
+}
+
+/// **The title field keeps at most [`TITLE_MAX_CHARS`] characters**, GitHub's own limit on an issue title.
+#[derive(Component, Default)]
+#[component(on_add = limit_the_title)]
+struct TitleField;
+
+fn limit_the_title(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(bevy_gooey::TextLimit(TITLE_MAX_CHARS));
 }
 
 pub struct IssueComposePlugin;
 
 impl Plugin for IssueComposePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Composer>()
-            .init_resource::<Pending>()
-            .init_resource::<Filing>()
-            .add_systems(
-                Update,
-                // **The keys are the composer's while it is open**, and gooey's own fields do the typing:
-                // the chord that opened the dialog is drained rather than typed, the same guard
-                // `token_prompt` needs.
-                (open_composer.in_set(crate::keys::Phase::Act), composer_keys.in_set(crate::keys::Phase::Act)).chain(),
-            )
-            .add_systems(Update, (sync_composer.after(crate::keys::Phase::Text), refill_preview.after(sync_composer), land_the_filing));
+        crate::words::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(&WORDS);
+        app.init_resource::<Composer>().init_resource::<ComposerFields>().init_resource::<Pending>().init_resource::<Filing>();
+        app.view_mark::<Scrim>("issue_compose_panel_scrim")
+            .view_mark::<Card>("issue_compose_panel_card")
+            .view_mark::<TitleField>("issue_compose_panel_title_field")
+            .view_mark::<PreviewField>("issue_compose_panel_preview");
+        app.add_view_source("issue_compose_panel_state", composer_state)
+            .add_view_verb("issue_compose_panel_title", set_title)
+            .add_view_verb("issue_compose_panel_repository", set_repository)
+            .add_view_verb("issue_compose_panel_labels", set_labels)
+            .add_view_verb("issue_compose_panel_section", set_section)
+            .add_view_verb("issue_compose_panel_preview", edit_preview)
+            .add_view_verb("issue_compose_panel_picture", set_picture)
+            .add_view_verb("issue_compose_panel_attach_log", attach_log)
+            .add_view_verb("issue_compose_panel_attach_nothing", attach_nothing)
+            .add_view_verb("issue_compose_panel_save_draft", save_draft)
+            .add_view_verb("issue_compose_panel_file", file_issue)
+            .add_view_verb("issue_compose_panel_cancel", cancel);
+        app.add_systems(
+            Update,
+            // **The keys are the composer's while it is open**, and gooey's own fields do the typing:
+            // the chord that opened the dialog is drained rather than typed, the same guard
+            // `token_prompt` needs.
+            (open_composer.in_set(crate::keys::Phase::Act), composer_keys.in_set(crate::keys::Phase::Act)).chain(),
+        )
+        // **Mounted from `Update` after the views are read**: a root spawned while the definitions are empty is refused.
+        .add_systems(Update, (sync_composer.after(crate::keys::Phase::Text).after(crate::view_host::sync_views), land_the_filing));
     }
 }
 
@@ -268,6 +348,7 @@ fn open_composer(
     keys: Res<ButtonInput<KeyCode>>,
     mut composer: ResMut<Composer>,
     project: Option<Res<crate::project::Project>>,
+    words: Res<Words>,
     mut commands: Commands,
 ) {
     if composer.open || !crate::chords::chord(crate::chords::Fixed::IssueCompose).just_pressed(&keys) {
@@ -281,7 +362,7 @@ fn open_composer(
             Ok(Some(connection)) => composer.connection = connection,
             Ok(None) => {}
             Err(why) => {
-                commands.spawn(bevy_gooey::toast_alert(format!("the GitHub connection did not read: {why}")).sticky());
+                commands.spawn(bevy_gooey::toast_alert(words.format(CONNECTION_UNREAD, &[("why", &why.to_string())])).sticky());
             }
         }
     }
@@ -290,7 +371,7 @@ fn open_composer(
             Ok(Some(issue)) => composer.issue = issue,
             Ok(None) => {}
             Err(why) => {
-                commands.spawn(bevy_gooey::toast_alert(format!("the issue draft did not read: {why}")).sticky());
+                commands.spawn(bevy_gooey::toast_alert(words.format(DRAFT_UNREAD, &[("why", &why.to_string())])).sticky());
             }
         }
     }
@@ -304,10 +385,10 @@ fn open_composer(
 ///
 /// The card is gooey's `dialog` and `sized_panel`, which is what every other dialog in the editor is, so
 /// there is no second UI vocabulary here. What this system does not do is rebuild the card: the fields
-/// keep their own text, and only the [`Line`]s and the preview are refilled as the state moves — a card
+/// keep their own text, and only the sentences and the preview are refilled as the state moves, by the view's source — a card
 /// respawned under a person typing in it would take the keyboard away after one character
 /// (`project_page::fill_the_guide_buttons` records the same defect).
-fn sync_composer(mut commands: Commands, composer: Res<Composer>, standing: Query<Entity, With<ComposerRoot>>) {
+fn sync_composer(mut commands: Commands, composer: Res<Composer>, mut fields: ResMut<ComposerFields>, standing: Query<Entity, With<ComposerRoot>>) {
     if !composer.open {
         for entity in &standing {
             commands.entity(entity).try_despawn();
@@ -315,125 +396,107 @@ fn sync_composer(mut commands: Commands, composer: Res<Composer>, standing: Quer
         return;
     }
     if standing.is_empty() {
-        draw_composer(&mut commands, &composer);
+        fields.labels = composer.issue.labels.join(LABELS_JOIN);
+        commands.spawn((ViewRoot { view: VIEW.to_owned() }, ComposerRoot, ComposerShown, Name::new("compose an issue"), crate::project_page::dialog_mount()));
     }
 }
 
-/// **Build the composer's dialog**, once, from the state as it stands.
-fn draw_composer(commands: &mut Commands, composer: &Composer) {
-    let issue = composer.issue.clone();
-    let body = composer.body();
-    commands
-        .spawn((bevy_gooey::dialog(), ComposerRoot, ComposerShown, Name::new("compose an issue")))
-        .insert(GlobalZIndex(crate::style::metrics().z.modal))
-        .with_children(|scrim| {
-            scrim.spawn((bevy_gooey::sized_panel(bevy_gooey::CardWidth::Text(CARD_TEXT_SIZES)), bevy::picking::hover::Hovered::default())).with_children(|card| {
-                card.spawn(bevy_gooey::heading("COMPOSE AN ISSUE"));
-                for line in [Line::Connection, Line::Missing, Line::Attachment, Line::Result] {
-                    card.spawn((bevy_gooey::label(line_text(line, composer)), line));
-                }
+/// How the labels field writes the list it was seeded with: the way a person types one.
+const LABELS_JOIN: &str = ", ";
 
-                // **The title and the repository**, one line each.
-                card.spawn((
-                    bevy_gooey::text_input("Title", issue.title.clone()),
-                    bevy_gooey::TextLimit(TITLE_MAX_CHARS),
-                    bevy_gooey::observe(|change: On<bevy_gooey::ValueChange<String>>, mut composer: ResMut<Composer>| {
-                        composer.issue.title = change.value.clone();
-                        composer.reweave();
-                    }),
-                ));
-                card.spawn((
-                    bevy_gooey::text_input("Repository", issue.repository.clone()),
-                    TextHint("owner/name, or empty for the connection's own".to_owned()),
-                    bevy_gooey::observe(|change: On<bevy_gooey::ValueChange<String>>, mut composer: ResMut<Composer>| {
-                        composer.issue.repository = change.value.clone();
-                        composer.reweave();
-                    }),
-                ));
-                card.spawn((
-                    bevy_gooey::text_input("Labels", issue.labels.join(", ")),
-                    TextHint(LABELS.join(", ")),
-                    bevy_gooey::observe(|change: On<bevy_gooey::ValueChange<String>>, mut composer: ResMut<Composer>| {
-                        composer.issue.labels = change.value.split(',').map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect();
-                        composer.reweave();
-                    }),
-                ));
+/// **`issue_compose_panel_state`**: what each field shows, and the sentences above and below them.
+fn composer_state(composer: Res<Composer>, fields: Res<ComposerFields>, words: Res<Words>) -> serde_json::Value {
+    let sections: Vec<serde_json::Value> = section_fields(&composer.issue).into_iter().map(|(heading, text, _)| serde_json::json!({ "heading": heading, "text": text })).collect();
+    serde_json::json!({
+        "connection": line_text(Line::Connection, &composer, &words),
+        "missing": line_text(Line::Missing, &composer, &words),
+        "attachment": line_text(Line::Attachment, &composer, &words),
+        "result": line_text(Line::Result, &composer, &words),
+        "preview": line_text(Line::Preview, &composer, &words),
+        "title": composer.issue.title,
+        "repository": composer.issue.repository,
+        "labels": fields.labels,
+        "sections": sections,
+        "body": composer.body(),
+    })
+}
 
-                // **The six sections, in the order they are filed.**
-                for (heading, text, set) in section_fields(&issue) {
-                    card.spawn((
-                        bevy_gooey::text_area(heading, text, SECTION_ROWS),
-                        bevy_gooey::observe(move |change: On<bevy_gooey::ValueChange<String>>, mut composer: ResMut<Composer>| {
-                            set(&mut composer.issue, change.value.clone());
-                            composer.reweave();
-                        }),
-                    ));
-                }
+/// The new text of a field's `on_change`.
+fn typed(call: &ViewCall) -> String {
+    call.args.get("value").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned()
+}
 
-                // **The preview is editable, and the edit is the body**: the observer writes the value
-                // straight into `Preview::body`, which is the one field `file` sends. Nothing recomposes
-                // it afterwards — `Composer::reweave` leaves an edited body alone — so what a person
-                // approves here is what is filed, byte for byte.
-                card.spawn((
-                    bevy_gooey::text_area("The Markdown, exactly as it will be filed", body, PREVIEW_ROWS),
-                    PreviewField,
-                    bevy_gooey::observe(|change: On<bevy_gooey::ValueChange<String>>, mut composer: ResMut<Composer>| {
-                        composer.edit(change.value.clone());
-                    }),
-                ));
-                card.spawn((bevy_gooey::label(line_text(Line::Preview, composer)), Line::Preview));
+fn set_title(call: In<ViewCall>, mut composer: ResMut<Composer>) -> Result<(), String> {
+    composer.issue.title = typed(&call);
+    composer.reweave();
+    Ok(())
+}
 
-                card.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Group.class())).with_children(|row| {
-                    row.spawn((
-                        bevy_gooey::button("Attach the log tail"),
-                        bevy_gooey::observe(|_: On<bevy_gooey::Activate>, mut composer: ResMut<Composer>| {
-                            composer.issue.attachment = Attachment::Log { text: log_tail() };
-                            composer.weave();
-                        }),
-                    ));
-                    row.spawn((
-                        bevy_gooey::button("Attach nothing"),
-                        bevy_gooey::observe(|_: On<bevy_gooey::Activate>, mut composer: ResMut<Composer>| {
-                            composer.issue.attachment = Attachment::Nothing;
-                            composer.weave();
-                        }),
-                    ));
-                    row.spawn((
-                        bevy_gooey::text_input("Picture URL", String::new()),
-                        TextHint("a picture already published, verified 200 before filing".to_owned()),
-                        bevy_gooey::observe(|change: On<bevy_gooey::ValueChange<String>>, mut composer: ResMut<Composer>| {
-                            let url = change.value.trim().to_owned();
-                            composer.issue.attachment = if url.is_empty() { Attachment::Nothing } else { Attachment::Picture { url } };
-                            composer.weave();
-                        }),
-                    ));
-                });
+fn set_repository(call: In<ViewCall>, mut composer: ResMut<Composer>) -> Result<(), String> {
+    composer.issue.repository = typed(&call);
+    composer.reweave();
+    Ok(())
+}
 
-                card.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Group.class())).with_children(|row| {
-                    row.spawn((
-                        bevy_gooey::button("Save draft"),
-                        bevy_gooey::observe(|_: On<bevy_gooey::Activate>, composer: Res<Composer>, project: Option<Res<crate::project::Project>>, mut commands: Commands| {
-                            let path = draft_path(project.as_deref());
-                            save(&composer, path.as_deref(), &mut commands);
-                        }),
-                    ));
-                    row.spawn((
-                        bevy_gooey::button("File issue"),
-                        bevy_gooey::observe(|_: On<bevy_gooey::Activate>, mut composer: ResMut<Composer>, mut pending: ResMut<Pending>, filing: Res<Filing>| {
-                            file_the_issue(composer.as_mut(), pending.as_mut(), &filing);
-                        }),
-                    ));
-                    row.spawn((
-                        bevy_gooey::button("Cancel"),
-                        bevy_gooey::observe(|_: On<bevy_gooey::Activate>, mut composer: ResMut<Composer>, project: Option<Res<crate::project::Project>>, mut commands: Commands| {
-                            let path = draft_path(project.as_deref());
-                            save(&composer, path.as_deref(), &mut commands);
-                            composer.open = false;
-                        }),
-                    ));
-                });
-            });
-        });
+fn set_labels(call: In<ViewCall>, mut composer: ResMut<Composer>, mut fields: ResMut<ComposerFields>) -> Result<(), String> {
+    let text = typed(&call);
+    composer.issue.labels = text.split(',').map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect();
+    fields.labels = text;
+    composer.reweave();
+    Ok(())
+}
+
+/// A section's text, by its place in the order they are filed (`with: {n}`).
+fn set_section(call: In<ViewCall>, mut composer: ResMut<Composer>) -> Result<(), String> {
+    let at = call.args.get("n").and_then(serde_json::Value::as_u64).ok_or("a section's edit names its place")? as usize;
+    let setter = section_fields(&composer.issue).get(at).map(|(_, _, set)| *set).ok_or_else(|| format!("there is no section {at}"))?;
+    setter(&mut composer.issue, typed(&call));
+    composer.reweave();
+    Ok(())
+}
+
+/// **The preview is editable, and the edit is the body**: the value goes straight into `Preview::body`, which is the one field `file` sends. Nothing recomposes
+/// it afterwards — `Composer::reweave` leaves an edited body alone — so what a person approves here is what is filed, byte for byte.
+fn edit_preview(call: In<ViewCall>, mut composer: ResMut<Composer>) -> Result<(), String> {
+    composer.edit(typed(&call));
+    Ok(())
+}
+
+fn set_picture(call: In<ViewCall>, mut composer: ResMut<Composer>) -> Result<(), String> {
+    let url = typed(&call).trim().to_owned();
+    composer.issue.attachment = if url.is_empty() { Attachment::Nothing } else { Attachment::Picture { url } };
+    composer.weave();
+    Ok(())
+}
+
+fn attach_log(_: In<ViewCall>, mut composer: ResMut<Composer>) -> Result<(), String> {
+    composer.issue.attachment = Attachment::Log { text: log_tail() };
+    composer.weave();
+    Ok(())
+}
+
+fn attach_nothing(_: In<ViewCall>, mut composer: ResMut<Composer>) -> Result<(), String> {
+    composer.issue.attachment = Attachment::Nothing;
+    composer.weave();
+    Ok(())
+}
+
+fn save_draft(_: In<ViewCall>, composer: Res<Composer>, project: Option<Res<crate::project::Project>>, words: Res<Words>, mut commands: Commands) -> Result<(), String> {
+    let path = draft_path(project.as_deref());
+    save(&composer, path.as_deref(), &words, &mut commands);
+    Ok(())
+}
+
+fn file_issue(_: In<ViewCall>, mut composer: ResMut<Composer>, mut pending: ResMut<Pending>, filing: Res<Filing>) -> Result<(), String> {
+    file_the_issue(composer.as_mut(), pending.as_mut(), &filing);
+    Ok(())
+}
+
+fn cancel(_: In<ViewCall>, mut composer: ResMut<Composer>, project: Option<Res<crate::project::Project>>, words: Res<Words>, mut commands: Commands) -> Result<(), String> {
+    let path = draft_path(project.as_deref());
+    save(&composer, path.as_deref(), &words, &mut commands);
+    composer.open = false;
+    Ok(())
 }
 
 /// **The composer's own keys**: `Esc` closes and saves the draft, `Cmd+S` saves it without closing, and
@@ -445,6 +508,7 @@ fn composer_keys(
     mut pending: ResMut<Pending>,
     filing: Res<Filing>,
     project: Option<Res<crate::project::Project>>,
+    words: Res<Words>,
     mut commands: Commands,
 ) {
     if !composer.open {
@@ -452,43 +516,17 @@ fn composer_keys(
     }
     if keys.just_pressed(KeyCode::Escape) {
         let path = draft_path(project.as_deref());
-        save(&composer, path.as_deref(), &mut commands);
+        save(&composer, path.as_deref(), &words, &mut commands);
         composer.open = false;
         return;
     }
     if Shortcut::new(bevy_gooey::Modifiers::PRIMARY, KeyCode::KeyS).just_pressed(&keys) {
         let path = draft_path(project.as_deref());
-        save(&composer, path.as_deref(), &mut commands);
+        save(&composer, path.as_deref(), &words, &mut commands);
         return;
     }
     if Shortcut::new(bevy_gooey::Modifiers::PRIMARY, KeyCode::Enter).just_pressed(&keys) {
         file_the_issue(composer.as_mut(), pending.as_mut(), &filing);
-    }
-}
-
-/// **The preview refilled, and the sentences above it**, when what they say moves.
-///
-/// The area's text is written only when it differs, so a person's caret stays where it was: gooey puts a
-/// new [`bevy_gooey::TextInputValue`] into the field, and rewriting it every frame would fight the typist.
-fn refill_preview(
-    composer: Res<Composer>,
-    mut lines: Query<(&Line, &mut Text)>,
-    mut areas: Query<&mut bevy_gooey::TextInputValue, With<PreviewField>>,
-) {
-    if !composer.is_changed() {
-        return;
-    }
-    for (line, mut text) in &mut lines {
-        let want = line_text(*line, &composer);
-        if text.0 != want {
-            text.0 = want;
-        }
-    }
-    let want = composer.body();
-    for mut area in &mut areas {
-        if area.0 != want {
-            area.0.clone_from(&want);
-        }
     }
 }
 
@@ -577,17 +615,17 @@ impl crate::github::Credentials for Credentialed {
 
 /// **Take a finished filing's answer and say it**: one URL, or the step that stopped it and why — never
 /// silence, which is the defect a filed issue exists to avoid.
-fn land_the_filing(mut composer: ResMut<Composer>, mut pending: ResMut<Pending>, mut commands: Commands) {
+fn land_the_filing(mut composer: ResMut<Composer>, mut pending: ResMut<Pending>, words: Res<Words>, mut commands: Commands) {
     let Some(rx) = pending.rx.as_ref() else { return };
     let Ok(step) = rx.lock().map(|r| r.try_recv()).unwrap_or(Err(std::sync::mpsc::TryRecvError::Empty)) else { return };
     pending.rx = None;
     composer.filing = false;
     match &step {
         Step::Filed(url) => {
-            commands.spawn(bevy_gooey::toast(format!("issue filed: {url}")));
+            commands.spawn(bevy_gooey::toast(words.format(ISSUE_FILED, &[("url", url)])));
         }
         Step::Stopped { step, why } => {
-            commands.spawn(bevy_gooey::toast_alert(format!("the issue was not filed (at {step}): {why}")).sticky());
+            commands.spawn(bevy_gooey::toast_alert(words.format(ISSUE_NOT_FILED, &[("step", step), ("why", &why.to_string())])).sticky());
         }
     }
     composer.result = Some(step);

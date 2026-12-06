@@ -1,0 +1,5 @@
+version: 1
+# The BUILD section's line (`build_view.rs`): the Build button and its line of words, which the code adds beside the root.
+root:
+  widget: chrome_rigid_row
+  props: {gap: tight, align: center}

@@ -1,0 +1,4 @@
+version: 1
+words:
+  put_back: "put back what {agent} changed: {what}"
+  section_cut: "the section cut"

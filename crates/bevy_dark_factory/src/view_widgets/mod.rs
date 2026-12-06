@@ -39,6 +39,7 @@ pub fn cover_mount() -> impl Bundle {
     bevy_gooey::placed(UiRect::all(Val::Px(0.0)))
 }
 
+pub mod about;
 pub mod anim;
 pub mod badges;
 pub mod compass;
@@ -49,11 +50,15 @@ pub mod kit;
 pub mod map;
 pub mod notes;
 pub mod overlays;
+pub mod pie;
 pub mod project_page;
 pub mod settings;
 pub mod shell;
+pub mod snip;
+pub mod style_inspect;
 pub mod terminal;
 pub mod tiles;
+pub mod tour;
 pub mod world;
 
 /// **Why a widget is written in Rust and not as a view** (C5): one of these closed reasons, or it is a view.
@@ -90,6 +95,8 @@ pub fn register(app: &mut App) {
     {
         let mut registry = app.world_mut().get_resource_or_insert_with(ViewRegistry::gooey);
         furniture(&mut registry);
+        // The About dialog's picture (`views/about.yaml`).
+        about::register(&mut registry);
         // The project page's own host widgets and marks (HC-22, #789).
         project_page::register(&mut registry);
         // The Files workspace's trees (HC-33, #800).
@@ -98,6 +105,8 @@ pub fn register(app: &mut App) {
         map::register(&mut registry);
         // The Tiles and Meshes tabs' own host widget (HC-21, #788).
         tiles::register(&mut registry);
+        // The AGENT block's question pictures (`views/audit_view.yaml`).
+        crate::audit_view::register(&mut registry);
         // The Projects home's host widgets and marks (HC-23, #790).
         home::register(&mut registry);
         // The rig bench's host widget and marks (HC-26, #793).
@@ -116,6 +125,25 @@ pub fn register(app: &mut App) {
         design::register(&mut registry);
         // The terminal's grid (HC-35, #802).
         terminal::register(&mut registry);
+    }
+    // The light map section and the pool button, mounted from views (`light_overlay_section`, `ops_pool_section`).
+    #[cfg(feature = "bevy_light_grid")]
+    crate::light_overlay::register(app);
+    #[cfg(feature = "bevy_lights")]
+    crate::ops_pool::register(app);
+    // **The words of modules that have no plugin of their own, or whose plugin a release does not add**, and the style inspector's view (development mode adds
+    // the inspector, and every compiled view must find its sources).
+    {
+        use crate::words::WordsAppExt as _;
+        crate::words::ensure(app);
+        app.require_words(crate::anim_watch::REQUIRED_WORDS)
+            .require_words(crate::build::REQUIRED_WORDS)
+            .require_words(crate::chrome_files::REQUIRED_WORDS)
+            .require_words(crate::family_host::REQUIRED_WORDS)
+            .require_words(crate::notice::REQUIRED_WORDS);
+        #[cfg(feature = "debugger")]
+        app.require_words(crate::ops_brp::REQUIRED_WORDS);
+        crate::style_inspect::register_the_view(app);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);

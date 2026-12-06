@@ -42,6 +42,7 @@ use blueprint_model::trust::{self, Decision, Scope, TrustStore};
 use crate::confirm::{Asked, Choice, Confirm};
 use crate::editor::EditorState;
 use crate::project::Project;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **Where the person's guide is**, when the binary has said. A test points it at a file of its own, as
 /// `settings::UserSettingsFile` does, so no test reads or writes the real one.
@@ -207,7 +208,8 @@ pub struct AgentGuidePlugin;
 
 impl Plugin for AgentGuidePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        crate::words::ensure(app);
+        app.require_words(REQUIRED_WORDS).add_systems(
             Update,
             (ask_the_person, take_the_answer).chain().after(crate::keys::Phase::Act),
         );
@@ -251,19 +253,41 @@ pub fn fully_shown(text: &str) -> bool {
         && blueprint_model::agent_guide::visual_rows(trimmed, SHOWN_COLUMNS) <= SHOWN_LINES
 }
 
+/// The project's own guide, named in a sentence.
+const GUIDE: Word = Word("agent_guide.guide");
+/// A style file, named by its path.
+const STYLE_FILE: Word = Word("agent_guide.style_file(path)");
+/// The refusal: what the question called the text, and the way to ask again.
+const DENIED: Word = Word("agent_guide.denied(what,again)");
+/// The way to ask again, on the project page.
+const AGAIN_PROJECT: Word = Word("agent_guide.again_project");
+/// The way to ask again, for a style file.
+const AGAIN_ASK: Word = Word("agent_guide.again_ask");
+/// The grant of every guide and style file in the project.
+const ALLOWED_PROJECT: Word = Word("agent_guide.allowed_project");
+/// The grant of one guide or style file.
+const ALLOWED: Word = Word("agent_guide.allowed(what)");
+
+/// Every word Rust says here, for the plugin's `require_words`.
+const REQUIRED_WORDS: &[Word] = &[GUIDE, STYLE_FILE, DENIED, AGAIN_PROJECT, AGAIN_ASK, ALLOWED_PROJECT, ALLOWED];
+
 /// **What the question calls the text**: the project's guide, or a style file by its path.
-fn what_it_is(request: &GuideRequest) -> String {
-    if request.path == PROJECT_PATH_SHOWN { "guide".to_owned() } else { format!("style file `{}`", request.path) }
+fn what_it_is(request: &GuideRequest, words: &Words) -> String {
+    if request.path == PROJECT_PATH_SHOWN { words.text(GUIDE).to_owned() } else { words.format(STYLE_FILE, &[("path", request.path.as_str())]) }
 }
 
 /// Raises the question a withheld text left, once no other question is up.
-fn ask_the_person(state: Option<ResMut<EditorState>>, mut confirm: ResMut<Confirm>) {
+fn ask_the_person(
+    state: Option<ResMut<EditorState>>,
+    mut confirm: ResMut<Confirm>,
+    words: Option<Res<Words>>,
+) {
     let Some(mut state) = state else { return };
     if state.guide.awaiting.is_some() || confirm.is_open() || state.guide.pending.is_empty() {
         return;
     }
     let request = state.guide.pending.remove(0);
-    let what = what_it_is(&request);
+    let what = what_it_is(&request, words.as_deref().unwrap_or(Words::compiled()));
     // **The text is shown, because the text is what is being allowed.** A question that asked "allow this
     // project's guide?" over a filename would be asking a person to trust a file they have not read.
     let body = format!("{}\n\n---\n{}", request.root.join(&request.path).display(), text_preview(&request.text));
@@ -312,6 +336,7 @@ fn take_the_answer(
     state: Option<ResMut<EditorState>>,
     mut confirm: ResMut<Confirm>,
     root: Option<Res<crate::trusted::StoreRoot>>,
+    words: Res<Words>,
 ) {
     let store_root = root.as_deref();
     let Some(mut state) = state else { return };
@@ -321,9 +346,9 @@ fn take_the_answer(
     // same as Not now: there is no affirmative on a note at all, and nothing here reads one.
     if choice == Choice::No || !request.offer_allow {
         state.guide.denied.insert((request.root.clone(), digest(&request.text)));
-        let what = what_it_is(&request);
-        let again = if request.path == PROJECT_PATH_SHOWN { "You can allow it on the project page." } else { "Ask your agent again to be asked again." };
-        state.status.note(format!("Not allowed, so this project's {what} was not given to your agent. {again}"));
+        let what = what_it_is(&request, &words);
+        let again = if request.path == PROJECT_PATH_SHOWN { words.text(AGAIN_PROJECT) } else { words.text(AGAIN_ASK) };
+        state.status.note(words.format(DENIED, &[("what", what.as_str()), ("again", again)]));
         return;
     }
     // **The middle answer is Trust this project**; only a question that offered Allow can be answered with
@@ -342,8 +367,12 @@ fn take_the_answer(
         });
     match written {
         Ok(()) => {
-            let what = if scope == Scope::Project { "this project's guides and style".to_owned() } else { format!("that {}", what_it_is(&request)) };
-            state.status.note(format!("Allowed {what}. Ask your agent again and it will be given."));
+            let said = if scope == Scope::Project {
+                words.text(ALLOWED_PROJECT).to_owned()
+            } else {
+                words.format(ALLOWED, &[("what", what_it_is(&request, &words).as_str())])
+            };
+            state.status.note(said);
             // **Trusting the project answers every question about it**, so a style chain that withheld a file for
             // each place does not ask about the rest.
             if scope == Scope::Project {

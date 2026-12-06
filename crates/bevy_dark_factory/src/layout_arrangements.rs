@@ -62,6 +62,23 @@ use crate::editor::EditorState;
 use crate::keys;
 use crate::settings::{EditorSettings, UserSettingsFile};
 use crate::workspace::Workspace;
+use crate::words::{Word, Words, WordsAppExt as _};
+
+/// A layout kept for this run only: there is no settings file to keep it in.
+const KEPT_RUN_ONLY: Word = Word("layout_arrangements.kept_run_only(name)");
+/// An arrangement's name that already stood, replaced by the tree on screen.
+const REPLACED: Word = Word("layout_arrangements.replaced(name)");
+/// A new arrangement kept under its name.
+const KEPT: Word = Word("layout_arrangements.kept(name)");
+/// An arrangement put on screen; the tree it displaced is in the swap-back slot.
+const SWAP_BACK_RETURNS: Word = Word("layout_arrangements.swap_back_returns(name)");
+/// The swap-back trade, done.
+const SWAPPED_BACK: Word = Word("layout_arrangements.swapped_back");
+/// The name box closed without a name: the layout stays as it was.
+const NOT_NAMED: Word = Word("layout_arrangements.not_named");
+
+/// Every word this file's plugin requires.
+const REQUIRED_WORDS: &[Word] = &[KEPT_RUN_ONLY, REPLACED, KEPT, SWAP_BACK_RETURNS, SWAPPED_BACK, NOT_NAMED];
 
 /// **What Swap back says when there is nothing in the slot** — one sentence, the same every time, so
 /// a person who presses it twice reads the same answer rather than two different refusals.
@@ -179,10 +196,8 @@ pub fn save(world: &mut World, name: &str) {
     // person picks it again.
     keep_as_the_workspace_layout(world, workspace, &layout);
     let Some(file) = world.get_resource::<UserSettingsFile>().map(|file| file.0.clone()) else {
-        world
-            .resource_mut::<EditorState>()
-            .status
-            .note(format!("`{name}` kept for this run only: there is no settings file to keep it in"));
+        let said = world.get_resource::<Words>().unwrap_or(Words::compiled()).format(KEPT_RUN_ONLY, &[("name", name.as_str())]);
+        world.resource_mut::<EditorState>().status.note(said);
         return;
     };
     let key = workspace.id().to_owned();
@@ -195,11 +210,10 @@ pub fn save(world: &mut World, name: &str) {
         world.resource_mut::<EditorState>().status.problem(format!("`{name}` was not saved: {why}"));
         return;
     }
-    let said = if replaced {
-        format!("`{name}` replaced — the tree on screen is what it holds now")
-    } else {
-        format!("`{name}` kept")
-    };
+    let said = world.get_resource::<Words>().unwrap_or(Words::compiled()).format(
+        if replaced { REPLACED } else { KEPT },
+        &[("name", name.as_str())],
+    );
     world.resource_mut::<EditorState>().status.note(said);
 }
 
@@ -219,7 +233,8 @@ pub fn choose(world: &mut World, name: &str) {
         slot.0.insert(workspace.id().to_owned(), showing);
     }
     keep_as_the_workspace_layout(world, workspace, &wanted);
-    world.resource_mut::<EditorState>().status.note(format!("`{name}` — Swap back returns to the one you had"));
+    let said = world.get_resource::<Words>().unwrap_or(Words::compiled()).format(SWAP_BACK_RETURNS, &[("name", name)]);
+    world.resource_mut::<EditorState>().status.note(said);
 }
 
 /// **Trade the tree on screen with the slot's.** An empty slot is refused in [`NOTHING_TO_SWAP_BACK`].
@@ -235,7 +250,8 @@ pub fn swap_back(world: &mut World) {
     if let (Some(mut slot), Some(showing)) = (world.get_resource_mut::<SwapBack>(), showing) {
         slot.0.insert(workspace.id().to_owned(), showing);
     }
-    world.resource_mut::<EditorState>().status.note("swapped back — Swap back trades the two again");
+    let said = world.get_resource::<Words>().unwrap_or(Words::compiled()).text(SWAPPED_BACK).to_owned();
+    world.resource_mut::<EditorState>().status.note(said);
 }
 
 /// **The two fixed chords, read here**: `layout.save_arrangement` opens the name box and
@@ -297,7 +313,8 @@ fn name_the_arrangement_keys(
             bevy::input::keyboard::Key::Escape => {
                 naming.0 = None;
                 commands.queue(|world: &mut World| {
-                    world.resource_mut::<EditorState>().status.note("not named — the layout is as it was".to_owned());
+                    let said = world.get_resource::<Words>().unwrap_or(Words::compiled()).text(NOT_NAMED).to_owned();
+                    world.resource_mut::<EditorState>().status.note(said);
                 });
                 return;
             }
@@ -325,6 +342,8 @@ pub struct LayoutArrangementsPlugin;
 
 impl Plugin for LayoutArrangementsPlugin {
     fn build(&self, app: &mut App) {
+        crate::words::ensure(app);
+        app.require_words(REQUIRED_WORDS);
         app.init_resource::<SwapBack>().init_resource::<ArrangementName>().add_systems(
             Update,
             (arrangement_keys, name_the_arrangement_keys.after(arrangement_keys)).in_set(keys::Phase::Act),

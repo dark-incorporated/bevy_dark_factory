@@ -1,0 +1,14 @@
+version: 1
+words:
+  tiles_empty: "no tiles in the kit yet — New Tile +, or build and press Cmd+S"
+  tiles_count: "{kit} tile(s) — Enter opens one, right drills to the meshes"
+  already_on_tiles: "already on the tiles — {local}, {leave} leaves the kit"
+  chord_says: "{chord}: {text}"
+  arrows_walk: "arrows walk the library"
+  nothing_to_flush: "nothing to flush — Enter brings the picked mesh in"
+  tile_already_empty: "the tile is already empty"
+  nothing_to_move: "nothing to move yet — Enter brings the picked mesh in"
+  nothing_to_turn: "nothing to turn yet — Enter brings the picked mesh in"
+  nothing_to_remove: "nothing to remove"
+  name_dropped: "the tile name was dropped — the prompt belongs to the Tiles tab, and Esc could not reach it from here"
+  left_as_it_was: "left as it was"

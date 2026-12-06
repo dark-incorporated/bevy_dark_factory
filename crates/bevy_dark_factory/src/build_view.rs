@@ -35,17 +35,21 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use bevy::prelude::*;
-use bevy_gooey::Activate;
+use bevy_gooey::{Activate, ViewRoot};
 use blueprint_model::play::PlayConfig;
 use serde_json::{Value, json};
 
 use crate::ops::{Ctx, Operation, Outcome, Refusal, Shown, Undo};
 use crate::project::Project;
 use crate::screen::Screen;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **The producer's key in [`crate::jobs::Jobs`]**, so the band, the popover and a stop request all
 /// name the same job.
 pub const BUILD_JOB: &str = "game_build";
+
+/// **The status line's word when a person stops the build** (`words/build_view.yaml`).
+const STOPPED: Word = Word("build_view.stopped");
 
 /// **The flag cargo is given for machine-readable messages**, when `play.yaml`'s own build command does
 /// not name one. A command that names its own `--message-format` is run as written.
@@ -476,6 +480,8 @@ pub struct BuildPlugin;
 
 impl Plugin for BuildPlugin {
     fn build(&self, app: &mut App) {
+        crate::words::ensure(app);
+        app.require_words(&[STOPPED]);
         app.init_resource::<BuildState>()
             .add_systems(Update, (poll_the_build, follow_the_build_line).run_if(in_state(Screen::Editor)))
             // **A door change takes the build with it**: the job names this project's map and camera, and
@@ -495,6 +501,7 @@ fn poll_the_build(
     // **Where the person is looking**, which is the camera the relaunch keeps when the build named none.
     camera: Query<&Transform, With<crate::view::MainCamera>>,
     mut commands: Commands,
+    words: Res<Words>,
 ) {
     let Some(state) = state.as_mut() else { return };
     let Some(root) = project.as_ref().map(|p| p.root.clone()) else {
@@ -553,7 +560,7 @@ fn poll_the_build(
                     state.running = None;
                     state.said = "you stopped it".to_owned();
                     if let Some(editor) = editor.as_mut() {
-                        editor.status.note("the build was stopped".to_owned());
+                        editor.status.note(words.text(STOPPED).to_owned());
                     }
                     return;
                 }
@@ -725,10 +732,10 @@ pub struct BuildLine;
 /// otherwise show a game missing the change: a person who presses Play after a change that needs Rust
 /// finds the rebuild in the one place they are already looking.
 pub fn spawn_section(s: &mut ChildSpawnerCommands) {
-    use crate::chrome::{Gap, section};
+    use crate::chrome::section;
     section(s, "BUILD");
-    crate::chrome::rigid_row(s, Some(Gap::Tight), AlignItems::Center).with_children(|row| {
-        row.spawn((bevy_gooey::button("Build"), BuildButton)).observe(on_build_click);
+    s.spawn(ViewRoot { view: "build_row".to_owned() }).with_children(|row| {
+        row.spawn((ViewRoot { view: "build_button".to_owned() }, BuildButton)).observe(on_build_click);
         crate::chrome::row_value(row, "", crate::chrome::ink().dim, BuildLine);
     });
 }

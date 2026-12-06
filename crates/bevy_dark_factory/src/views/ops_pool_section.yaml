@@ -1,0 +1,11 @@
+version: 1
+requires: [bevy_lights]
+# The pool's button in the World panel's LIGHTS section (NV-11, #395): one button, `Pool here`. The button carries the `PoolHere` mark, so
+# `ops_pool::on_pool_click` reads its press.
+root:
+  widget: column
+  id: section
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  children:
+    - {widget: button, id: pool_here, mark: [pool_here], text: !Word ops_pool.pool_here}

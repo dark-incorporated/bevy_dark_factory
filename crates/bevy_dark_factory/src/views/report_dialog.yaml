@@ -1,0 +1,36 @@
+version: 1
+# The note box of the feedback report (#491): a dialog over the editor, holding the picks in words, the relations worked out and stated, and the field.
+# Its heading is the audience's, chosen by the source `report_dialog_state`. `Cancel` and `Save report` are the two buttons; the field reports each change.
+# The card is `DIALOG_CARD_TEXT_SIZES` text sizes wide, the number `launcher::DIALOG_CARD_TEXT_SIZES` names.
+# The words are the report's own (`src/words/report.yaml`), named by their area because this view's stem is `report_dialog`.
+root:
+  widget: dialog
+  id: dialog
+  mark: [report_dialog_scrim]
+  children:
+    - widget: sized_panel
+      id: card
+      props: {width: {Text: 36.0}}
+      children:
+        - {widget: heading, id: developers, when: report_dialog_state.developers, text: !Word report.heading_developers}
+        - {widget: heading, id: project, when: report_dialog_state.project, text: !Word report.heading_project}
+        - {widget: label, id: picks, text: !Bind report_dialog_state.picks}
+        - widget: column
+          id: relations
+          props: {gap: 0.0}
+          for: report_dialog_state.relations
+          key: item.key
+          children:
+            - {widget: label, id: relation, text: !Bind item.line}
+        - widget: text_area
+          id: note
+          mark: [report_note_field]
+          text: !Word report.what_is_wrong
+          props: {rows: 6}
+          on_change: {verb: report_dialog_text}
+        - widget: chrome_end_row
+          id: actions
+          props: {gap: group}
+          children:
+            - {widget: button, id: cancel, text: !Word report.cancel, on_press: {verb: report_dialog_cancel}}
+            - {widget: button, id: save, text: !Word report.save_report, on_press: {verb: report_dialog_save}}

@@ -1,0 +1,11 @@
+version: 1
+words:
+  # The LED's hover: the model's name, where it ran and what its state says.
+  tip: "Decision model: {name} ({chosen}) {said}. Choose it in Settings, Decisions."
+  # The state's sentence: a failure gives the reason it failed.
+  said_failed: "failed: {reason}"
+  said_busy: "is answering a request"
+  said_live: "answered the last request"
+  said_off: "has not been asked yet"
+  # The reason a failure gives when none is known.
+  no_reason: "no reason was given"

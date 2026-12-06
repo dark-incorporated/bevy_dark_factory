@@ -1,0 +1,4 @@
+version: 1
+words:
+  reloaded: "{krate} settings reloaded"
+  removed: "{krate} settings removed; its defaults apply"

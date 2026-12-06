@@ -1,0 +1,4 @@
+version: 1
+words:
+  # The status line's sentence when a person chooses a palette row. The chord runs a frame or two later.
+  asked_for: "asked for {title} from the palette"

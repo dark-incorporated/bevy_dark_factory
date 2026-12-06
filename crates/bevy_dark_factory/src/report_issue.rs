@@ -32,6 +32,7 @@ use std::process::Command;
 use bevy::prelude::*;
 
 use blueprint_model::feedback::{self, Report};
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **What one capture's filing asks of the world**, in the order the sequence runs it.
 ///
@@ -204,25 +205,33 @@ pub struct Pending {
 #[derive(Resource, Default)]
 pub struct Filed(pub Option<Step>);
 
+/// A capture's issue is filed: its URL, in the status line and the toast.
+const FILED: Word = Word("report_issue.filed(url)");
+/// A capture's filing stopped: the step and why, in the status line and the alert.
+const STOPPED: Word = Word("report_issue.stopped(step,why)");
+
+/// Every word Rust says here, for the plugin's `require_words`.
+const REQUIRED_WORDS: &[Word] = &[FILED, STOPPED];
+
 /// **Take a finished filing's answer and say it.** One issue's URL, or the step that stopped it and
 /// why — never silence, which is the defect a filed issue exists to avoid.
-pub fn land_the_filing(mut pending: ResMut<Pending>, mut filed: ResMut<Filed>, mut state: Option<ResMut<crate::editor::EditorState>>, mut commands: Commands) {
+pub fn land_the_filing(mut pending: ResMut<Pending>, mut filed: ResMut<Filed>, mut state: Option<ResMut<crate::editor::EditorState>>, words: Res<Words>, mut commands: Commands) {
     let Some(rx) = pending.rx.as_ref() else { return };
     let Ok(step) = rx.lock().map(|r| r.try_recv()).unwrap_or(Err(std::sync::mpsc::TryRecvError::Empty)) else { return };
     pending.rx = None;
     if let Some(state) = state.as_deref_mut() {
         match &step {
-            Step::Filed(url) => state.status.note(format!("capture filed: {url}")),
-            Step::Stopped { step, why } => state.status.problem(format!("the capture was not filed (at {step}): {why}")),
+            Step::Filed(url) => state.status.note(words.format(FILED, &[("url", url.as_str())])),
+            Step::Stopped { step, why } => state.status.problem(words.format(STOPPED, &[("step", *step), ("why", why.as_str())])),
             _ => {}
         }
     }
     match &step {
         Step::Filed(url) => {
-            commands.spawn(bevy_gooey::toast(format!("capture filed: {url}")));
+            commands.spawn(bevy_gooey::toast(words.format(FILED, &[("url", url.as_str())])));
         }
         Step::Stopped { step, why } => {
-            commands.spawn(bevy_gooey::toast_alert(format!("the capture was not filed (at {step}): {why}")).sticky());
+            commands.spawn(bevy_gooey::toast_alert(words.format(STOPPED, &[("step", *step), ("why", why.as_str())])).sticky());
         }
         _ => {}
     }
@@ -233,7 +242,8 @@ pub struct ReportIssuePlugin;
 
 impl Plugin for ReportIssuePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Pending>().init_resource::<Filed>().add_systems(Update, land_the_filing);
+        crate::words::ensure(app);
+        app.require_words(REQUIRED_WORDS).init_resource::<Pending>().init_resource::<Filed>().add_systems(Update, land_the_filing);
     }
 }
 

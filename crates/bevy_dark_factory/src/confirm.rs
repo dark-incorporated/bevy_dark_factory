@@ -59,9 +59,12 @@ use bevy::input_focus::AutoFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
-use bevy_gooey::{button, dialog, heading, label, menu, panel};
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
+use bevy_gooey::{ViewApp as _, ViewRoot};
 
-use crate::words::{Word, WordText, Words, WordsAppExt};
+use crate::words::{Word, WordsAppExt};
+use serde_json::Value;
 
 /// **The key line of a hand-back**: `Y` answers nothing on it, and the answer that throws a turn away says where it is.
 pub const KEYS_PRESENTATION: Word = Word("confirm.keys_presentation");
@@ -342,6 +345,58 @@ impl Confirm {
 #[derive(Component, Clone, Copy)]
 struct ConfirmButton(Choice);
 
+/// **The answer a view button gives**: its mark puts the `ConfirmButton` on it, so [`answer_by_activate`] reads a view's button as it read the
+/// hand-built one.
+#[derive(Component, Default)]
+#[require(ConfirmButton = ConfirmButton(Choice::Yes))]
+struct AnswerYes;
+
+/// The middle answer (see [`Question::alt`]).
+#[derive(Component, Default)]
+#[require(ConfirmButton = ConfirmButton(Choice::Alt))]
+struct AnswerAlt;
+
+/// The refusal, `N`.
+#[derive(Component, Default)]
+#[require(ConfirmButton = ConfirmButton(Choice::No))]
+struct AnswerNo;
+
+/// **The danger colour** for a destructive question's yes (UI-R03, #333). The safe answer takes focus instead.
+#[derive(Component, Default)]
+#[component(on_add = paint_danger)]
+struct DangerAnswer;
+
+fn paint_danger(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(bevy_gooey::ButtonVariant::Danger);
+}
+
+/// **The answer that takes focus**: the least destructive one, or a note's only one.
+#[derive(Component, Default)]
+#[component(on_add = take_focus)]
+struct FocusAnswer;
+
+fn take_focus(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(AutoFocus);
+}
+
+/// **The scrim stands at the sheet's `z.modal`**, in front of every panel (gooey's own is 100).
+#[derive(Component, Default)]
+#[component(on_add = stand_at_modal_height)]
+struct ConfirmScrim;
+
+fn stand_at_modal_height(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(GlobalZIndex(crate::style::metrics().z.modal));
+}
+
+/// **The card carries `Hovered`**, so "is the pointer over UI" still answers yes over an open question.
+#[derive(Component, Default)]
+#[component(on_add = answer_hovered)]
+struct ConfirmCard;
+
+fn answer_hovered(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    world.commands().entity(entity).insert(Hovered::default());
+}
+
 /// **A picture is being taken of the editor's result, so the question must not stand on it** (DL-01, #471).
 ///
 /// The turn ledger takes its after picture once the view has settled, which is after `blueprint/present` has asked the person Keep or Undo — and the
@@ -381,6 +436,7 @@ impl Plugin for ConfirmPlugin {
         // **The key line is four words** (HC-07, #774): `src/words/confirm.yaml`, redrawn when the file is saved.
         crate::words::ensure(app);
         app.require_words(&[KEYS_PRESENTATION, KEYS_WITH_ALT, KEYS_YES_OR_NO, KEYS_NO_ONLY]);
+        register_the_view(app);
         app.init_resource::<Confirm>()
             .init_resource::<PictureWithoutTheQuestion>()
             // **Before every phase of the keys** (`Sense`, `Text`, `Act`), so the frame a question is
@@ -394,6 +450,7 @@ impl Plugin for ConfirmPlugin {
                 Update,
                 (answer_by_key.in_set(ConfirmKeys), sync_dialog)
                     .chain()
+                    .after(crate::view_host::sync_views)
                     .before(crate::keys::Phase::Sense),
             )
             .add_systems(Last, |mut confirm: ResMut<Confirm>, mut kept_off: ResMut<PictureWithoutTheQuestion>, mut questions: Query<&mut bevy::camera::visibility::InheritedVisibility, With<QuestionDialog>>| {
@@ -409,6 +466,19 @@ impl Plugin for ConfirmPlugin {
             })
             .add_observer(answer_by_activate);
     }
+}
+
+/// **The question's view, `confirm`**: its marks and its source, registered once by the plugin.
+fn register_the_view(app: &mut App) {
+    use crate::view_host::ViewHostAppExt as _;
+    app.view_mark::<ConfirmScrim>("confirm_scrim")
+        .view_mark::<ConfirmCard>("confirm_card")
+        .view_mark::<AnswerYes>("confirm_answer_yes")
+        .view_mark::<AnswerAlt>("confirm_answer_alt")
+        .view_mark::<AnswerNo>("confirm_answer_no")
+        .view_mark::<DangerAnswer>("confirm_danger")
+        .view_mark::<FocusAnswer>("confirm_focus");
+    app.add_view_source("confirm_state", confirm_state);
 }
 
 /// **`Y` proceeds, `N` stops, `Esc` is a synonym for `N` — except on a hand-back, where `Y` answers nothing** (#719).
@@ -512,7 +582,6 @@ fn answer_by_activate(
 fn sync_dialog(
     mut commands: Commands,
     confirm: Res<Confirm>,
-    words: Res<Words>,
     kept_off: ResMut<PictureWithoutTheQuestion>,
     mut standing: Query<(Entity, &QuestionDialog, &mut bevy::camera::visibility::InheritedVisibility)>,
 ) {
@@ -542,59 +611,72 @@ fn sync_dialog(
     if built {
         return;
     }
-    let destructive = q.of.destructive();
-    let root = commands.spawn((dialog(), QuestionDialog(q.serial))).insert(GlobalZIndex(crate::style::metrics().z.modal)).id();
+    // **The view mounts on its own window-sized root**, the one the dialog's scrim fills and the pointer does not stop at.
+    let root = commands.spawn((ViewRoot { view: CONFIRM_VIEW.to_owned() }, QuestionDialog(q.serial), crate::project_page::dialog_mount())).id();
     // **Born out of the picture**, where the flag is up: the person still has the question, one frame later than the dialog would have been drawn.
     if hide {
-        commands
-            .entity(root)
-            .insert(bevy::camera::visibility::InheritedVisibility::HIDDEN);
+        commands.entity(root).insert(bevy::camera::visibility::InheritedVisibility::HIDDEN);
     }
-    commands
-        .entity(root)
-        .with_children(|scrim| {
-            scrim
-                .spawn((panel(), Hovered::default()))
-                .with_children(|card| {
-                    card.spawn(heading(q.title.clone()));
-                    if !q.body.is_empty() {
-                        card.spawn(label(q.body.clone()));
-                    }
-                    card.spawn(menu()).with_children(|answers| {
-                        if let Some(yes) = &q.yes {
-                            let mut button = answers.spawn((button(yes.clone()), ConfirmButton(Choice::Yes)));
-                            if destructive {
-                                // **A destructive answer says so** (UI-R03, #333): the danger colour, and the safe answer is focused.
-                                button.insert(bevy_gooey::ButtonVariant::Danger);
-                            } else {
-                                button.insert(AutoFocus);
-                            }
-                        }
-                        if let Some(alt) = &q.alt {
-                            answers.spawn((button(alt.label.clone()), ConfirmButton(Choice::Alt)));
-                        }
-                        // **A note's one answer is the focused one**, since there is nothing else to press.
-                        let mut no = answers.spawn((button(q.no.clone()), ConfirmButton(Choice::No)));
-                        if destructive || q.yes.is_none() {
-                            no.insert(AutoFocus);
-                        }
-                    });
-                    // **A hand-back says what `N` does and where the undo is** (NS-07, #719): `Y` answers nothing on this
-                    // one, so a line offering it would be a key that does not work, and the answer that throws a turn
-                    // away must name where it is.
-                    let keys = match (&q.yes, &q.alt) {
-                        (Some(_), None) if q.of == Asked::Presentation => WordText::new(KEYS_PRESENTATION),
-                        (Some(yes), Some(alt)) => WordText::new(KEYS_WITH_ALT)
-                            .with("yes", yes.clone())
-                            .with("key", key_letter(alt.key))
-                            .with("alt", alt.label.clone())
-                            .with("no", q.no.clone()),
-                        (Some(_), None) => WordText::new(KEYS_YES_OR_NO),
-                        (None, _) => WordText::new(KEYS_NO_ONLY),
-                    };
-                    card.spawn((label(words.draw(&keys)), keys));
-                });
-        });
+}
+
+/// The view that draws the question: `src/views/confirm.yaml`.
+const CONFIRM_VIEW: &str = "confirm";
+
+/// **The lines of the question on screen**, as the view `confirm` reads them. Which answers and which key line show is decided here from the
+/// question's kind; the words are the view's.
+///
+/// **A destructive answer says so** (UI-R03, #333): its yes takes the danger colour and the safe answer is focused. **A note's one answer is the
+/// focused one**, since there is nothing else to press. **A hand-back says what `N` does and where the undo is** (NS-07, #719): `Y` answers nothing on
+/// it, so the key line does not offer it.
+#[derive(serde::Serialize, Default)]
+struct ConfirmLines {
+    title: String,
+    body: String,
+    has_body: bool,
+    yes: String,
+    alt: String,
+    alt_key: String,
+    no: String,
+    yes_danger: bool,
+    yes_safe: bool,
+    has_alt: bool,
+    no_focus: bool,
+    no_plain: bool,
+    keys_presentation: bool,
+    keys_with_alt: bool,
+    keys_yes_or_no: bool,
+    keys_no_only: bool,
+}
+
+/// **`confirm_state`**: the question on screen, or empty lines when none is up.
+fn confirm_state(confirm: Res<Confirm>) -> Value {
+    let lines = confirm.question.as_ref().map(question_lines).unwrap_or_default();
+    serde_json::to_value(lines).unwrap_or_default()
+}
+
+fn question_lines(q: &Question) -> ConfirmLines {
+    let destructive = q.of.destructive();
+    let has_yes = q.yes.is_some();
+    let has_alt = q.alt.is_some();
+    let no_focus = destructive || !has_yes;
+    ConfirmLines {
+        title: q.title.clone(),
+        body: q.body.clone(),
+        has_body: !q.body.is_empty(),
+        yes: q.yes.clone().unwrap_or_default(),
+        alt: q.alt.as_ref().map(|alt| alt.label.clone()).unwrap_or_default(),
+        alt_key: q.alt.as_ref().map(|alt| key_letter(alt.key)).unwrap_or_default(),
+        no: q.no.clone(),
+        yes_danger: has_yes && destructive,
+        yes_safe: has_yes && !destructive,
+        has_alt,
+        no_focus,
+        no_plain: !no_focus,
+        keys_presentation: has_yes && !has_alt && q.of == Asked::Presentation,
+        keys_with_alt: has_yes && has_alt,
+        keys_yes_or_no: has_yes && !has_alt && q.of != Asked::Presentation,
+        keys_no_only: !has_yes,
+    }
 }
 
 #[cfg(test)]

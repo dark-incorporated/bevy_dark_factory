@@ -40,6 +40,23 @@
 //! than the centre reaches it without a verb.
 
 use bevy::prelude::*;
+use crate::words::{Word, Words};
+
+const TILES_EMPTY: Word = Word("build.tiles_empty");
+const TILES_COUNT: Word = Word("build.tiles_count(kit)");
+const ALREADY_ON_TILES: Word = Word("build.already_on_tiles(local,leave)");
+const CHORD_SAYS: Word = Word("build.chord_says(chord,text)");
+const ARROWS_WALK: Word = Word("build.arrows_walk");
+const NOTHING_TO_FLUSH: Word = Word("build.nothing_to_flush");
+const TILE_ALREADY_EMPTY: Word = Word("build.tile_already_empty");
+const NOTHING_TO_MOVE: Word = Word("build.nothing_to_move");
+const NOTHING_TO_TURN: Word = Word("build.nothing_to_turn");
+const NOTHING_TO_REMOVE: Word = Word("build.nothing_to_remove");
+const NAME_DROPPED: Word = Word("build.name_dropped");
+const LEFT_AS_IT_WAS: Word = Word("build.left_as_it_was");
+
+/// The words this file's notes read; the Tiles tab's plugin passes them to `require_words`.
+pub const REQUIRED_WORDS: &[Word] = &[TILES_EMPTY, TILES_COUNT, ALREADY_ON_TILES, CHORD_SAYS, ARROWS_WALK, NOTHING_TO_FLUSH, TILE_ALREADY_EMPTY, NOTHING_TO_MOVE, NOTHING_TO_TURN, NOTHING_TO_REMOVE, NAME_DROPPED, LEFT_AS_IT_WAS];
 
 use blueprint_model::composition::{Body, Composition, Envelope, Member};
 use blueprint_model::stack;
@@ -1441,7 +1458,9 @@ pub fn build_keys(
     // before this system (Act phase) ever sees it. Comparing the value across frames is immune to
     // ordering, and `None` covers the first frame of the app.
     mut seen: Local<Option<crate::tiles::Mode>>,
+    words: Option<Res<Words>>,
 ) {
+    let words = words.as_deref().unwrap_or(Words::compiled());
     use crate::keys::{Action, just_pressed};
     if *mode != crate::tiles::Mode::Tiles {
         // **Recorded on the way past, or the seed below can only ever fire once per process.** The
@@ -1493,13 +1512,10 @@ pub fn build_keys(
             }
             build.browsing = Some(landing_row(&project, &build));
             if kit == 0 {
-                state.status.note(
-                    "no tiles in the kit yet — New Tile +, or build and press Cmd+S".to_owned(),
-                );
+                state.status.note(words.text(TILES_EMPTY).to_owned());
             } else {
-                state.status.note(format!(
-                    "{kit} tile(s) — Enter opens one, right drills to the meshes"
-                ));
+                let kit = kit.to_string();
+                state.status.note(words.format(TILES_COUNT, &[("kit", kit.as_str())]));
             }
             return;
         }
@@ -1658,10 +1674,8 @@ pub fn build_keys(
                 } else {
                     format!("{} starts one", crate::keys::chord(Action::BuildNew))
                 };
-                state.status.note(format!(
-                    "already on the tiles — {local}, {} leaves the kit",
-                    crate::keys::chord(Action::MainMenu)
-                ));
+                let leave = crate::keys::chord(Action::MainMenu);
+                state.status.note(words.format(ALREADY_ON_TILES, &[("local", local.as_str()), ("leave", leave.as_str())]));
             }
             (false, _) => {
                 page_through_operation(&project, &mut build, &mut state, "tile_page_leave", serde_json::json!({}));
@@ -1739,7 +1753,7 @@ pub fn build_keys(
                             .status
                             .problem(format!("{chord}: {}", claims_no_tile(&id)));
                     }
-                    _ => state.status.note(format!("{chord}: {NO_TILE}")),
+                    _ => state.status.note(words.format(CHORD_SAYS, &[("chord", chord.as_str()), ("text", NO_TILE)])),
                 }
             }
             return;
@@ -1764,7 +1778,7 @@ pub fn build_keys(
         && just_pressed(&keyboard, *live, Action::Cancel)
     {
         build.placing = false;
-        state.status.note("arrows walk the library".to_owned());
+        state.status.note(words.text(ARROWS_WALK).to_owned());
         return;
     }
 
@@ -1793,7 +1807,7 @@ pub fn build_keys(
         if !focused(&build) {
             state
                 .status
-                .note("nothing to flush — Enter brings the picked mesh in".to_owned());
+                .note(words.text(NOTHING_TO_FLUSH).to_owned());
             return;
         }
         // **Through `tile_member_flush`** (E-002, #129 slice 29), the operation an agent calls. The camera's yaw is
@@ -1836,7 +1850,7 @@ pub fn build_keys(
     if pressed(Action::ClearTile) {
         let n = build.open.as_ref().map_or(0, |c| c.members.len());
         if n == 0 {
-            state.status.note("the tile is already empty".to_owned());
+            state.status.note(words.text(TILE_ALREADY_EMPTY).to_owned());
             return;
         }
         match hand_through_operation(&project, &mut build, "tile_clear", serde_json::json!({})) {
@@ -1886,7 +1900,7 @@ pub fn build_keys(
         if !focused(&build) {
             state
                 .status
-                .note("nothing to move yet — Enter brings the picked mesh in".to_owned());
+                .note(words.text(NOTHING_TO_MOVE).to_owned());
             return;
         }
         let (dx, dz) = if wish == Vec2::ZERO {
@@ -1957,7 +1971,7 @@ pub fn build_keys(
         if !focused(&build) {
             state
                 .status
-                .note("nothing to turn yet — Enter brings the picked mesh in".to_owned());
+                .note(words.text(NOTHING_TO_TURN).to_owned());
             return;
         }
         // Through `tile_member_turn` (E-002, #129 slice 28), the operation an agent calls: a quarter turn changes
@@ -1971,7 +1985,7 @@ pub fn build_keys(
     }
     if pressed(Action::BuildDropMember) {
         if !focused(&build) {
-            state.status.note("nothing to remove".to_owned());
+            state.status.note(words.text(NOTHING_TO_REMOVE).to_owned());
             return;
         }
         // **Through `tile_member_remove`** (E-002, #129 slice 28). A host cannot be removed out from under what rests on it:
@@ -2016,7 +2030,9 @@ pub fn naming_keys(
     mut build: ResMut<Build>,
     project: ResMut<crate::project::Project>,
     mut state: ResMut<crate::tiles::ImportState>,
+    words: Option<Res<Words>>,
 ) {
+    let words = words.as_deref().unwrap_or(Words::compiled());
     if *mode != crate::tiles::Mode::Tiles {
         // **Read before writing.** `is_some` goes through `Deref`, so a frame with nothing to cancel
         // does not dereference `ResMut<Build>` — `drive_build_preview` and the 3-D stage are gated
@@ -2024,11 +2040,7 @@ pub fn naming_keys(
         // is what flagging it on every quiet frame costs.
         if build.naming.is_some() {
             build.naming = None;
-            state.status.note(
-                "the tile name was dropped — the prompt belongs to the Tiles tab, and Esc could not \
-                 reach it from here"
-                    .to_owned(),
-            );
+            state.status.note(words.text(NAME_DROPPED).to_owned());
         }
         events.clear();
         return;
@@ -2055,7 +2067,7 @@ pub fn naming_keys(
             }
             bevy::input::keyboard::Key::Escape => {
                 build.naming = None;
-                state.status.note("left as it was".to_owned());
+                state.status.note(words.text(LEFT_AS_IT_WAS).to_owned());
                 return;
             }
             bevy::input::keyboard::Key::Backspace => {

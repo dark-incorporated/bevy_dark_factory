@@ -19,6 +19,13 @@ use blueprint_model::live::{KindVerdict, Verdict};
 use serde_json::{Value, json};
 
 use crate::project::{OpenMap, Project};
+use crate::words::{Word, Words, WordsAppExt as _};
+
+/// A game's verdict, said in the journal: the game's own message.
+const GAME_SAYS: Word = Word("live.game_says(message)");
+
+/// Every word Rust says here, for the plugin's `require_words`.
+const REQUIRED_WORDS: &[Word] = &[GAME_SAYS];
 
 /// The write-through. Inert unless [`LiveWrite`] is inserted.
 pub struct LivePlugin;
@@ -35,7 +42,8 @@ impl Plugin for LivePlugin {
             write_through.run_if(resource_exists::<LiveWrite>),
         );
         // Four looks a second at the game's verdict, only with `--live`.
-        app.add_systems(Update, poll_verdict.run_if(resource_exists::<LiveWrite>));
+        crate::words::ensure(app);
+        app.require_words(REQUIRED_WORDS).add_systems(Update, poll_verdict.run_if(resource_exists::<LiveWrite>));
     }
 }
 
@@ -134,6 +142,7 @@ fn poll_verdict(
     project: Option<Res<Project>>,
     mut game: ResMut<LiveGame>,
     state: Option<ResMut<crate::editor::EditorState>>,
+    words: Res<Words>,
     mut last: Local<Option<Instant>>,
     mut last_error: Local<Option<String>>,
 ) {
@@ -165,7 +174,7 @@ fn poll_verdict(
         game.reported_ms = v.at_unix_ms;
         if let Some(mut state) = state {
             if v.ok {
-                state.status.note(format!("game: {}", v.message));
+                state.status.note(words.format(GAME_SAYS, &[("message", v.message.as_str())]));
             } else {
                 let refused: Vec<String> = v
                     .kinds

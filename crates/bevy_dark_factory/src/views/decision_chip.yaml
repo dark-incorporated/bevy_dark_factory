@@ -1,0 +1,15 @@
+version: 1
+# The band's decision-model chip (DM-03, #454): a row that holds the LED and carries the hover (`decision_model.rs` writes its words every frame).
+# The row is the chip by its `decision_chip` mark, which gives it the hover, the pointer and its name. The LED is an off LED whose label
+# `decision_model::paint_the_led` writes every frame, from the model that answered or the chosen one; it stands at the band's rung by its
+# `decision_led` mark, and `led` needs a text to put the label in, empty until that first frame.
+root:
+  widget: chrome_gapped_row
+  mark: [decision_chip]
+  props: {gap: tight, align: center}
+  children:
+    - widget: led
+      id: led
+      mark: [decision_led]
+      text: !Glyph ""
+      props: {state: Off}

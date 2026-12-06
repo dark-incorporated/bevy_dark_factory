@@ -1,0 +1,4 @@
+version: 1
+# The command palette (`command_palette.rs`): gooey's own card, which the palette's chords open over the editor.
+root:
+  widget: command_palette

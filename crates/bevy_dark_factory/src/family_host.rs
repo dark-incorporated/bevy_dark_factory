@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use crate::editor::EditorState;
 use crate::project::Project;
 use crate::project_index::ProjectIndex;
+use crate::words::{Word, Words};
 
 /// Every crate this editor can host, whether or not this build has it. Add a name here in the
 /// commit that adds the cargo feature.
@@ -221,6 +222,13 @@ fn settle_refused(
     }
 }
 
+/// A settings file was read and its crate's settings replaced: the crate's name.
+const RELOADED: Word = Word("family_host.reloaded(krate)");
+/// A settings file was removed: its crate's defaults apply.
+const REMOVED: Word = Word("family_host.removed(krate)");
+/// Every word Rust says here, for `view_widgets::register`'s `require_words` (this module has no plugin of its own).
+pub(crate) const REQUIRED_WORDS: &[Word] = &[RELOADED, REMOVED];
+
 /// **Follow the settings files, and say what became of each edit** (#96, #200).
 ///
 /// A file that reads replaces the crate's settings; one that is not valid YAML is refused and the last
@@ -238,10 +246,12 @@ pub fn reload_settings(
     index: Res<ProjectIndex>,
     mut settings: ResMut<FamilySettings>,
     mut state: ResMut<EditorState>,
+    words: Option<Res<Words>>,
     mut reloads: Option<ResMut<crate::live::EditorReloads>>,
     mut held: Local<Option<Held>>,
 ) {
     let Some(project) = project else { return };
+    let words = words.as_deref().unwrap_or(Words::compiled());
     if held.as_ref().is_none_or(|h| h.root != project.root) {
         let fresh = FamilyWatch::new(&project.root);
         settings.text.clear();
@@ -294,7 +304,7 @@ pub fn reload_settings(
             SettingsChange::Reloaded { krate, text } => {
                 match read_as(&krate, &text) {
                     Ok(()) => {
-                        state.status.note(format!("{krate} settings reloaded"));
+                        state.status.note(words.format(RELOADED, &[("krate", krate.as_str())]));
                         held.bad.remove(&krate);
                         decided.push(KindVerdict::applied("family", settings_file(&krate)));
                         settings.text.insert(krate, text);
@@ -321,7 +331,7 @@ pub fn reload_settings(
                 }
             }
             SettingsChange::Removed { krate } => {
-                state.status.note(format!("{krate} settings removed; its defaults apply"));
+                state.status.note(words.format(REMOVED, &[("krate", krate.as_str())]));
                 held.bad.remove(&krate);
                 gone.push(settings_file(&krate));
                 settings.text.remove(&krate);

@@ -55,14 +55,20 @@ use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::ui::{CalculatedClip, ComputedNode, UiGlobalTransform, UiStack};
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
+use bevy_gooey::{ViewCall, ViewRoot};
 use blueprint_model::feedback::{
     self, Audience, CameraPose, Element, Pair, PairKind, PathStep, Pick, Picture, Report, Scene,
     Subject, WindowRecord, FEEDBACK_VERSION, TEXT_CAP,
 };
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::chrome;
 use crate::screen::Screen;
 use crate::view::Pointer;
+use crate::words::{Word, WordsAppExt as _};
 
 /// **How far the note box stands above the frozen picture it is written about**, in z: the picture is the
 /// sheet's `metrics.z.report` (above every modal: a report has to be able to point at a dialog, so the frozen
@@ -105,13 +111,19 @@ const PICK_TAKEN_SHARE: f32 = 0.5;
 /// How many lines of the editor's log a report carries.
 const LOG_TAIL_LINES: usize = 200;
 
-/// What the hint line says while the person is pointing.
-const PICK_HINT: &str =
-    "Click what is wrong · Tab or wheel steps the stack · Shift+click adds · Enter describes · Esc cancels";
-/// What it says once there is at least one pick and the person may add another.
-const MULTI_HINT: &str = "Shift+click adds another · Enter describes them · Esc cancels";
-/// What it says once the note is being typed.
-const NOTE_HINT: &str = "Type what is wrong, then Save · Esc cancels";
+/// Every word this module says, for the plugin's `require_words`: the pick overlay's three hints, and the
+/// note box's heading, field label and buttons. The pick line and the relation lines are made from what the
+/// person pointed at, so they are not words.
+const REQUIRED_WORDS: &[Word] = &[
+    Word("report.pick_hint"),
+    Word("report.multi_hint"),
+    Word("report.note_hint"),
+    Word("report.heading_developers"),
+    Word("report.heading_project"),
+    Word("report.what_is_wrong"),
+    Word("report.cancel"),
+    Word("report.save_report"),
+];
 
 /// **How long the note box's pick line may be**, in characters. Two or three picks is what a person
 /// adds; the cap is what stops a dozen from growing the box a paragraph.
@@ -384,14 +396,47 @@ pub struct ReportBox;
 
 /// **The note box's own field's row**, so `keep_the_note_boxs_keys` can find the field Bevy's
 /// `TextInput` sits on and give it back the keyboard when something else took it (#491).
-#[derive(Component)]
+#[derive(Component, Default)]
+#[component(on_add = stand_the_note_field)]
 pub struct NoteField;
 
 /// Everything this module draws, so a test can find the outline and the hit test can ignore its own
 /// layer: the frozen picture covers the whole window, so without this every click would answer "a
-/// picture of the editor".
-#[derive(Component)]
+/// picture of the editor". Set by `report_pick.yaml` and `report_dialog.yaml` on their nodes.
+#[derive(Component, Default)]
 pub struct ReportPart;
+
+/// The frozen picture the pick overlay draws over the window.
+#[derive(Component, Default)]
+pub struct ReportFrozen;
+
+/// The pick overlay's hint line, placed along the top edge of the frozen picture.
+#[derive(Component, Default)]
+pub struct ReportPickHint;
+
+/// The note box's scrim, raised above the pick layer when it is mounted.
+#[derive(Component, Default)]
+#[component(on_add = stand_the_dialog_scrim)]
+pub struct ReportDialogScrim;
+
+/// **How one pick box is drawn**: a pick taken earlier, the live outline, the box being dragged, or one
+/// arm of a mark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PickTone {
+    Taken,
+    Live,
+    Drag,
+    Arm,
+}
+
+/// One outlined box of the pick overlay: its tone and its `[left, top, right, bottom]` in frozen-frame
+/// logical pixels, before the overlay scale.
+#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct PickBox {
+    pub tone: PickTone,
+    pub rect: [f32; 4],
+}
 
 /// **The key was pressed: read the frame back and start pointing.**
 ///
@@ -1087,10 +1132,15 @@ fn report_escape(
     commands.spawn(bevy_gooey::toast(CANCELLED));
 }
 
-/// **Draw the frozen frame with what is picked outlined on it, and hold the keyboard inside it.**
+/// The view that draws the frozen frame with what is picked outlined on it (`report_pick.yaml`).
+const PICK_VIEW: &str = "report_pick";
+/// The view that holds the sentence box (`report_dialog.yaml`).
+const DIALOG_VIEW: &str = "report_dialog";
+
+/// **Keep the pick overlay mounted while the report points, and despawn it the frame it stops.**
 ///
-/// One root, despawned and respawned every frame — the shape `snip_overlay` has, and for the same
-/// reason: the frame a report closes, there is nothing stale left to draw.
+/// What it shows is the view's: the frozen frame, the outlines and the hint come from [`pick_state`],
+/// and [`paint_the_pick`] places them. This decides only whether the view is up.
 ///
 /// # The focus home
 ///
@@ -1098,125 +1148,253 @@ fn report_escape(
 /// `bevy_input_focus::tab_navigation::handle_tab_navigation` is an observer on
 /// `FocusedInput<KeyboardInput>`; with nothing focused it reaches the primary window, which has no
 /// `TabGroup`, and **warns on every press**. So the pointing root is given a **modal** `TabGroup` and
-/// a `TabIndex`, and focused. `Tab` then cycles inside the report — this root is its only tabbable
-/// node — so the editor's widgets never see it, while `ButtonInput<KeyCode>` still does, and
-/// [`report_pick`] is what actually moves the pick.
+/// a `TabIndex`, and [`focus_the_pick`] focuses it. `Tab` then cycles inside the report — this root is
+/// its only tabbable node — so the editor's widgets never see it, while `ButtonInput<KeyCode>` still
+/// does, and [`report_pick`] is what actually moves the pick.
 ///
 /// **This reopens `the_sweep_is_finished`'s focus decision, deliberately, and the marker says so.**
 /// That test's note assumes a `TabIndex` is how focus traversal creeps in, and its own condition is
-/// "whatever gains focus must be reachable without a click". This one is: **this system focuses it**
-/// (`focus.set` below) the frame the report starts pointing, and nothing else can — the overlay is
-/// `Pickable::IGNORE`, so a click does not land on it at all, and `report_pick` reads the pointer
-/// itself rather than going through `Hovered`. FVS-R-25's broken case is click-to-focus following the
-/// *window's* cursor, which is a path this overlay does not have. When the report closes the root is
-/// despawned and `bevy_input_focus` clears focus with it, so the editor's routing is untouched.
-fn report_overlay(
-    mut commands: Commands,
-    report: Res<ReportEdit>,
-    ui_scale: Res<UiScale>,
-    mut focus: ResMut<InputFocus>,
-    old: Query<Entity, With<ReportOpen>>,
-) {
-    for entity in &old {
-        commands.entity(entity).despawn();
-    }
-    let Some(open) = report.open.as_ref() else {
+/// "whatever gains focus must be reachable without a click". This one is: [`focus_the_pick`] focuses
+/// it the frame the report starts pointing, and nothing else can — the overlay is `cover`, so a click
+/// does not land on it at all, and `report_pick` reads the pointer itself rather than going through
+/// `Hovered`. FVS-R-25's broken case is click-to-focus following the *window's* cursor, which is a
+/// path this overlay does not have. When the report closes the root is despawned and
+/// `bevy_input_focus` clears focus with it, so the editor's routing is untouched.
+fn report_overlay(mut commands: Commands, report: Res<ReportEdit>, old: Query<Entity, With<ReportOpen>>) {
+    let pointing = report.open.as_ref().is_some_and(|open| open.phase != Phase::Capturing);
+    if !pointing {
+        for entity in &old {
+            commands.entity(entity).despawn();
+        }
         return;
-    };
-    let overlay_px = |px: f32| chrome::overlay_px(px, ui_scale.0);
-    let (outline, dragged, hint) = match open.phase {
-        Phase::Capturing => return,
-        Phase::Note => (open.hover, None, NOTE_HINT),
-        Phase::Picking if open.picks.is_empty() => (open.hover, open.area, PICK_HINT),
-        Phase::Picking => (open.hover, open.area, MULTI_HINT),
-    };
-    // **What has already been taken**, so a person adding a second pick can see the first: a box gets
-    // the same border in the quieter wash, and a point on the map gets a small cross.
-    let taken: Vec<[f32; 4]> = open.picks.iter().filter_map(rect_of_pick).collect();
-    let marks: Vec<Vec2> = open
-        .picks
-        .iter()
-        .filter(|pick| matches!(pick.subject, Subject::Scene(_)))
-        .map(|pick| Vec2::from_array(pick.at))
-        .collect();
-    let mut root = commands.spawn((
+    }
+    if !old.is_empty() {
+        return;
+    }
+    commands.spawn((
+        ViewRoot { view: PICK_VIEW.to_owned() },
         ReportOpen,
+        // The mount is the report's own layer too: the pick looks past it to what is under the pointer (`stack_under`).
         ReportPart,
-        // The whole frozen frame, drawn over the window rather than in any layout (`cover` lets the pointer through).
-        bevy_gooey::cover(),
         GlobalZIndex(report_z()),
-        // The focus home: see this function's note. Only while pointing, so the note box's field
-        // takes the keyboard the moment it is up.
         TabGroup::modal(),
         // FOCUS-DECISION-REOPENED: the report's `Tab` needs a focus home; see this function's note.
         TabIndex(0),
     ));
-    let root_id = root.id();
-    root.with_children(|root| {
-        if let Some(frozen) = open.frozen.clone() {
-            root.spawn((
-                ReportPart,
-                ImageNode::new(frozen),
-                // The frozen frame is the layer everything else is placed against.
-                bevy_gooey::cover(),
-            ));
-        }
-        // **The picks already taken, the live outline, and the box being dragged**, drawn the same
-        // way: what is outlined is what will be recorded, and a drag is that answer in the making.
-        let boxes = taken
-            .into_iter()
-            .map(|rect| (Some(rect), chrome::wash_at(chrome::ink().snip_wash, PICK_TAKEN_SHARE)))
-            .chain([(outline, Color::NONE), (dragged, chrome::ink().snip_wash)]);
-        for (rect, wash) in boxes {
-            let Some(rect) = rect else { continue };
-            root.spawn((
-                ReportPart,
-                // The outline is placed at the pick over the frozen frame, not in a layout: its corner, its size and a 3 px edge that is exactly 3 px, like the drag's own.
-                bevy_gooey::placed(UiRect { left: Val::Px(overlay_px(rect[0])), top: Val::Px(overlay_px(rect[1])), ..UiRect::all(Val::Auto) }),
-                bevy_gooey::Sizing {
-                    width: Some(bevy_gooey::Extent::Px(overlay_px((rect[2] - rect[0]).max(0.0)))),
-                    height: Some(bevy_gooey::Extent::Px(overlay_px((rect[3] - rect[1]).max(0.0)))),
-                    ..default()
-                },
-                bevy_gooey::BorderPx(bevy_gooey::Sides::all(crate::style::metrics().layout.snip_edge_w)),
-                bevy_gooey::InkOverride { edge: Some(chrome::ink().accent), ..default() },
-                BorderColor::all(chrome::ink().accent),
-                BackgroundColor(wash),
-            ));
-        }
-        for at in marks {
-            let arm = overlay_px(TAKEN_MARK_ARM_PX);
-            root.spawn((
-                ReportPart,
-                // A mark sits on its own pixel of the frozen frame: the horizontal arm.
-                bevy_gooey::placed(UiRect { left: Val::Px(overlay_px(at.x) - arm), top: Val::Px(overlay_px(at.y) - arm * 0.2), ..UiRect::all(Val::Auto) }),
-                bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(arm * 2.0)), height: Some(bevy_gooey::Extent::Px(arm * 0.4)), ..default() },
-                BackgroundColor(chrome::ink().accent),
-            ));
-            root.spawn((
-                ReportPart,
-                // The cross's other arm, on the same pixel.
-                bevy_gooey::placed(UiRect { left: Val::Px(overlay_px(at.x) - arm * 0.2), top: Val::Px(overlay_px(at.y) - arm), ..UiRect::all(Val::Auto) }),
-                bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Px(arm * 0.4)), height: Some(bevy_gooey::Extent::Px(arm * 2.0)), ..default() },
-                BackgroundColor(chrome::ink().accent),
-            ));
-        }
-        root.spawn((
-            ReportPart,
-            Text::new(hint.to_owned()),
-            chrome::typed(chrome::text::LABEL),
-            TextColor(chrome::ink().text),
-            TextLayout::default().with_no_wrap(),
-            // The hint rides the top edge of the frozen frame, not a panel: pinned left and right so it is as wide as the frame, its words centred.
-            bevy_gooey::placed(UiRect { left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(chrome::space(chrome::STEP_GROUP)), bottom: Val::Auto }),
-            bevy_gooey::RowLayout { justify: Some(JustifyContent::Center), ..default() },
-        ));
-    });
-    // **Focus the root while pointing**, so `Tab` cycles inside the report rather than warning on the
-    // window and reaching the editor's own widgets.
-    if open.phase == Phase::Picking && focus.get() != Some(root_id) {
-        focus.set(root_id, bevy::input_focus::FocusCause::Navigated);
+}
+
+/// **Focus the pick overlay while pointing**, so `Tab` cycles inside the report rather than warning on
+/// the window and reaching the editor's own widgets. Only while pointing: the note box's field takes
+/// the keyboard the moment it is up.
+fn focus_the_pick(report: Res<ReportEdit>, roots: Query<Entity, With<ReportOpen>>, mut focus: ResMut<InputFocus>) {
+    if !report.open.as_ref().is_some_and(|open| open.phase == Phase::Picking) {
+        return;
     }
+    let Ok(root) = roots.single() else {
+        return;
+    };
+    if focus.get() != Some(root) {
+        focus.set(root, bevy::input_focus::FocusCause::Navigated);
+    }
+}
+
+/// **What the pick overlay draws**: whether there is a frozen frame, each box and arm with its tone,
+/// and which hint line shows.
+fn pick_state(report: Res<ReportEdit>) -> Value {
+    let Some(open) = report.open.as_ref() else {
+        return json!({ "has_frozen": false, "items": [], "hint_pick": false, "hint_multi": false, "hint_note": false });
+    };
+    // **What has already been taken**, so a person adding a second pick can see the first: a box gets
+    // the quieter wash, and a point on the map gets a small cross.
+    let mut items: Vec<Value> = Vec::new();
+    for (index, pick) in open.picks.iter().enumerate() {
+        if let Some(rect) = rect_of_pick(pick) {
+            items.push(pick_item(format!("taken-{index}"), PickTone::Taken, rect));
+        }
+    }
+    // **The live outline, then the box being dragged**: what is outlined is what will be recorded, and
+    // a drag is that answer in the making. A note has no drag.
+    if let Some(rect) = open.hover {
+        items.push(pick_item("live".to_owned(), PickTone::Live, rect));
+    }
+    if let Some(rect) = open.area.filter(|_| open.phase == Phase::Picking) {
+        items.push(pick_item("drag".to_owned(), PickTone::Drag, rect));
+    }
+    for (index, pick) in open.picks.iter().enumerate() {
+        if !matches!(pick.subject, Subject::Scene(_)) {
+            continue;
+        }
+        let [x, y] = pick.at;
+        let arm = TAKEN_MARK_ARM_PX;
+        items.push(pick_item(format!("arm-{index}-across"), PickTone::Arm, [x - arm, y - arm * 0.2, x + arm, y + arm * 0.2]));
+        items.push(pick_item(format!("arm-{index}-down"), PickTone::Arm, [x - arm * 0.2, y - arm, x + arm * 0.2, y + arm]));
+    }
+    let picking = open.phase == Phase::Picking;
+    json!({
+        "has_frozen": open.frozen.is_some(),
+        "items": items,
+        "hint_pick": picking && open.picks.is_empty(),
+        "hint_multi": picking && !open.picks.is_empty(),
+        "hint_note": open.phase == Phase::Note,
+    })
+}
+
+/// One entry of [`pick_state`]: its repeat key and the box it is drawn as.
+fn pick_item(key: String, tone: PickTone, rect: [f32; 4]) -> Value {
+    json!({ "key": key, "box": serde_json::to_value(PickBox { tone, rect }).unwrap_or(Value::Null) })
+}
+
+/// **Place each box, arm and the hint on the frozen frame**, scaled as the overlay is.
+///
+/// A pick sits at its pixel of the frozen frame, so its corner and size are the picked rectangle, not a
+/// layout. The hint rides the top edge of the frame, pinned left and right so it is as wide as the frame.
+fn paint_the_pick(
+    mut commands: Commands,
+    report: Res<ReportEdit>,
+    ui_scale: Res<UiScale>,
+    boxes: Query<(Entity, &PickBox)>,
+    hints: Query<Entity, With<ReportPickHint>>,
+    mut frozen: Query<(Entity, Option<&mut ImageNode>), With<ReportFrozen>>,
+) {
+    let overlay_px = |px: f32| chrome::overlay_px(px, ui_scale.0);
+    let accent = chrome::ink().accent;
+    for (entity, outline) in &boxes {
+        let [left, top, right, bottom] = outline.rect;
+        // PLACES-ITSELF-OK: a pick is a position over the frozen frame, not part of a layout.
+        let mut paint = commands.entity(entity);
+        paint.insert((
+            bevy_gooey::PlacedAt(UiRect { left: Val::Px(overlay_px(left)), top: Val::Px(overlay_px(top)), ..UiRect::all(Val::Auto) }),
+            bevy_gooey::Sizing {
+                width: Some(bevy_gooey::Extent::Px(overlay_px((right - left).max(0.0)))),
+                height: Some(bevy_gooey::Extent::Px(overlay_px((bottom - top).max(0.0)))),
+                ..default()
+            },
+        ));
+        match outline.tone {
+            // A mark's arm is a solid bar with no edge of its own.
+            PickTone::Arm => {
+                paint.insert(BackgroundColor(accent));
+            }
+            tone => {
+                let wash = match tone {
+                    PickTone::Taken => chrome::wash_at(chrome::ink().snip_wash, PICK_TAKEN_SHARE),
+                    PickTone::Drag => chrome::ink().snip_wash,
+                    _ => Color::NONE,
+                };
+                paint.insert((
+                    bevy_gooey::BorderPx(bevy_gooey::Sides::all(crate::style::metrics().layout.snip_edge_w)),
+                    bevy_gooey::InkOverride { edge: Some(accent), ..default() },
+                    BorderColor::all(accent),
+                    BackgroundColor(wash),
+                ));
+            }
+        }
+    }
+    for entity in &hints {
+        // PLACES-ITSELF-OK: the hint is pinned to the frozen frame's top edge, as wide as the frame.
+        commands.entity(entity).insert(bevy_gooey::PlacedAt(UiRect {
+            left: Val::Px(0.0),
+            right: Val::Px(0.0),
+            top: Val::Px(chrome::space(chrome::STEP_GROUP)),
+            bottom: Val::Auto,
+        }));
+    }
+    if let Some(handle) = report.open.as_ref().and_then(|open| open.frozen.as_ref()) {
+        for (entity, image) in &mut frozen {
+            if image.is_none_or(|node| node.image != *handle) {
+                commands.entity(entity).insert(ImageNode::new(handle.clone()));
+            }
+        }
+    }
+}
+
+/// **The note box's words and relation lines**: which audience it is for, the picks and the relations
+/// between them, worked out and stated, never asked.
+fn dialog_state(report: Res<ReportEdit>) -> Value {
+    let audience = report.audience();
+    let relations: Vec<Value> = report
+        .relations()
+        .iter()
+        .enumerate()
+        .map(|(index, pair)| json!({ "key": index.to_string(), "line": relation_line(pair) }))
+        .collect();
+    json!({
+        "developers": matches!(audience, Some(Audience::Developers)),
+        "project": matches!(audience, Some(Audience::Project)),
+        "picks": picks_line(report.picks()),
+        "relations": relations,
+    })
+}
+
+/// **Close the note the way Cancel closes it**: the box goes, the report is over, and the person is told.
+fn cancel_the_note(report: &mut ReportEdit, commands: &mut Commands, boxes: &Query<Entity, With<ReportBox>>) {
+    report.close_now(commands, boxes);
+    commands.spawn(bevy_gooey::toast(CANCELLED));
+}
+
+/// **`Cancel` from inside the note box closes the report.** gooey sends `Cancel` up the tree from
+/// whatever had focus, so the box is found by walking the ancestors of the entity it was sent to.
+fn close_on_cancel(
+    cancel: On<bevy_gooey::Cancel>,
+    mut report: ResMut<ReportEdit>,
+    boxes: Query<Entity, With<ReportBox>>,
+    parents: Query<&ChildOf>,
+    mut commands: Commands,
+) {
+    if report.open.is_none() {
+        return;
+    }
+    let mut at = cancel.entity;
+    loop {
+        if boxes.contains(at) {
+            cancel_the_note(&mut report, &mut commands, &boxes);
+            return;
+        }
+        let Ok(parent) = parents.get(at) else {
+            return;
+        };
+        at = parent.parent();
+    }
+}
+
+/// **The note's field stands ready**: gooey hands it the keyboard at once, and its length is capped.
+fn stand_the_note_field(mut world: DeferredWorld, context: HookContext) {
+    world.commands().entity(context.entity).insert((bevy::input_focus::AutoFocus, bevy_gooey::TextLimit(NOTE_MAX_CHARS)));
+}
+
+/// **The dialog's scrim raises above the pick layer**, which is where the note stands.
+fn stand_the_dialog_scrim(mut world: DeferredWorld, context: HookContext) {
+    world.commands().entity(context.entity).insert(GlobalZIndex(note_z()));
+}
+
+/// **Register the report's views, their marks, sources and verbs** (`report_pick.yaml`, `report_dialog.yaml`).
+fn register_the_view(app: &mut App) {
+    use crate::view_host::ViewHostAppExt as _;
+    use bevy_gooey::ViewApp as _;
+    app.view_mark::<ReportPart>("report_part")
+        .view_mark::<ReportFrozen>("report_frozen")
+        .view_mark::<ReportPickHint>("report_pick_hint")
+        .view_mark::<ReportDialogScrim>("report_dialog_scrim")
+        .view_mark::<NoteField>("report_note_field")
+        .view_data_mark::<PickBox>("report_pick_box");
+    app.add_view_source("report_pick_state", pick_state).add_view_source("report_dialog_state", dialog_state);
+    app.add_view_verb("report_dialog_text", |call: In<ViewCall>, mut report: ResMut<ReportEdit>| {
+        let text = crate::project_page::value_text(&call)?;
+        if let Some(open) = report.open.as_mut() {
+            open.note = text;
+        }
+        Ok(())
+    });
+    app.add_view_verb("report_dialog_cancel", |_: In<ViewCall>, mut report: ResMut<ReportEdit>, boxes: Query<Entity, With<ReportBox>>, mut commands: Commands| {
+        cancel_the_note(&mut report, &mut commands, &boxes);
+        Ok(())
+    });
+    app.add_view_verb("report_dialog_save", |_: In<ViewCall>, mut report: ResMut<ReportEdit>| {
+        report.save_asked = true;
+        Ok(())
+    });
+    app.add_observer(close_on_cancel);
+    app.require_words(REQUIRED_WORDS);
 }
 
 /// **What one pick is, in words**, without the "Picked: " a whole line would repeat.
@@ -1353,96 +1531,15 @@ fn report_box(
         }
         return;
     }
-    if !boxes.is_empty() {
+    if !boxes.is_empty() || report.audience().is_none() || report.picks().is_empty() {
         return;
     }
-    let Some(audience) = report.audience() else {
-        return;
-    };
-    let picks = report.picks();
-    if picks.is_empty() {
-        return;
-    }
-    let relations = report.relations();
-    let heading = match audience {
-        Audience::Developers => "Report to those who make Dark Factory",
-        Audience::Project => "Report about this project",
-    };
-    let line = picks_line(picks);
-    commands
-        .spawn((
-            // **`dialog()` carries `GlobalZIndex(100)` of its own**, and a bundle with one twice is a
-            // spawn panic — so the box raises that component instead of adding a second.
-            bevy_gooey::dialog(),
-            ReportBox,
-            Name::new("feedback report"),
-            bevy_gooey::observe(
-                |_: On<bevy_gooey::Cancel>,
-                 mut report: ResMut<ReportEdit>,
-                 boxes: Query<Entity, With<ReportBox>>,
-                 mut commands: Commands| {
-                    report.close_now(&mut commands, &boxes);
-                    commands.spawn(bevy_gooey::toast(CANCELLED));
-                },
-            ),
-        ))
-        .insert(GlobalZIndex(note_z()))
-        .with_children(|scrim| {
-            scrim
-                .spawn(bevy_gooey::sized_panel(bevy_gooey::CardWidth::Text(crate::launcher::DIALOG_CARD_TEXT_SIZES)))
-                .with_children(|card| {
-                    card.spawn(bevy_gooey::heading(heading));
-                    card.spawn(bevy_gooey::label(line));
-                    // **The relation, worked out and stated, never asked.** A person's only decision is
-                    // the sentence they type; what the boxes do to each other is geometry.
-                    for pair in &relations {
-                        card.spawn(bevy_gooey::label(relation_line(pair)));
-                    }
-                    card.spawn((
-                        bevy_gooey::text_area("What is wrong", "", 6),
-                        bevy::input_focus::AutoFocus,
-                        bevy_gooey::TextLimit(NOTE_MAX_CHARS),
-                        NoteField,
-                        bevy_gooey::observe(
-                            |change: On<bevy_gooey::ValueChange<String>>,
-                             mut report: ResMut<ReportEdit>| {
-                                if let Some(open) = report.open.as_mut() {
-                                    open.note = change.value.clone();
-                                }
-                                // **A final change is NOT a save** (#491). gooey reports one whenever
-                                // the edit ends for any reason: the field losing focus to a bare
-                                // `Alt` tapped for the menu bar, `Tab` moving on, or a chord. Saving
-                                // on it meant a note was written the moment the keyboard moved, and
-                                // the owner lost a note to `Cmd+J`. Only the person's own acts save:
-                                // the Save button, or `Cmd+Enter` ([`report_note_chord`]).
-                            },
-                        ),
-                    ));
-                    chrome::end_row(card, Some(chrome::Gap::Group))
-                    .with_children(|row| {
-                        row.spawn((
-                            bevy_gooey::button("Cancel"),
-                            bevy_gooey::observe(
-                                |_: On<bevy_gooey::Activate>,
-                                 mut report: ResMut<ReportEdit>,
-                                 boxes: Query<Entity, With<ReportBox>>,
-                                 mut commands: Commands| {
-                                    report.close_now(&mut commands, &boxes);
-                                    commands.spawn(bevy_gooey::toast(CANCELLED));
-                                },
-                            ),
-                        ));
-                        row.spawn((
-                            bevy_gooey::button("Save report"),
-                            bevy_gooey::observe(
-                                |_: On<bevy_gooey::Activate>, mut report: ResMut<ReportEdit>| {
-                                    report.save_asked = true;
-                                },
-                            ),
-                        ));
-                    });
-                });
-        });
+    commands.spawn((
+        ViewRoot { view: DIALOG_VIEW.to_owned() },
+        ReportBox,
+        Name::new("feedback report"),
+        crate::project_page::dialog_mount(),
+    ));
 }
 
 /// **`Cmd+Enter` in the note box saves; nothing else ends the note** (#491).
@@ -1904,6 +2001,7 @@ pub struct ReportPlugin;
 
 impl Plugin for ReportPlugin {
     fn build(&self, app: &mut App) {
+        register_the_view(app);
         app.init_resource::<ReportEdit>()
             // **A saved map's picture, taken from the frame that is about to be drawn** (#506). The
             // system lives beside the report's because it is the same call — `Screenshot::image` on the
@@ -1917,13 +2015,18 @@ impl Plugin for ReportPlugin {
                     .in_set(crate::keys::Phase::Act)
                     .after(report_key),
             )
+            // **The pick overlay and the note box are views**, mounted between the editor's view sync and
+            // the bind, so the frame that opens either one draws it.
             .add_systems(
                 Update,
                 (report_overlay, report_box)
                     .chain()
+                    .after(crate::view_host::sync_views)
                     .after(report_pick)
                     .after(report_escape),
             )
+            // **The overlay's boxes are placed and painted once the views are bound**, and its focus is held.
+            .add_systems(Update, (focus_the_pick, paint_the_pick).after(bevy_gooey::ViewSet::Bind))
             // **The box's own keys, and its hold on them** (#491): `Cmd+Enter` saves, and nothing
             // else takes the field's keyboard while the box is up.
             .add_systems(Update, (report_note_chord, keep_the_note_boxs_keys).after(report_box))

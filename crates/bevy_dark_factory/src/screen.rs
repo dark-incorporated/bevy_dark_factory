@@ -760,6 +760,10 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     ("bevy_dark_factory::issue_compose_panel::Composer", Ownership::Project),
     ("bevy_dark_factory::issue_compose_panel::Filing", Ownership::Project),
     ("bevy_dark_factory::issue_compose_panel::Pending", Ownership::Project),
+    // **What the issue composer's labels field holds, as typed** (HC-36, #803): the composer's own text, which goes with the issue it belongs to.
+    ("bevy_dark_factory::issue_compose_panel::ComposerFields", Ownership::Project),
+    // **The pictures of the AGENT block's question** (HC-36, #803): decoded for the question on screen, kept as `Audit` and `Answers` are.
+    ("bevy_dark_factory::audit_view::AuditShown", Ownership::Session),
     // **A composed issue in progress** (#499): the six fields, the preview and the one filing in
     // flight. `Project`, not `Workspace`: the composer names files and line numbers of *this* kit, so
     // carrying a half-written report across a door change would file a report about the wrong one.

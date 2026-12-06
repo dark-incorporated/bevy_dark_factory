@@ -1,0 +1,45 @@
+version: 1
+# The question on the AGENT block (`audit_view.rs`): the report's line above the question, the question with its header, why, its pictures and text,
+# and its three answers. The mount is the one child of the block's container; the marks are the components the tests and the keys read, and the
+# two pictures are host widgets whose images `fill_the_pictures` sets. Every word is read from `words/audit_view.yaml`.
+root:
+  widget: column_with
+  id: audit
+  class: chrome-gap-tight
+  props: {gap: 0.0, shrink: 0.0}
+  children:
+    - widget: column_with
+      id: report
+      when: audit_view_state.has_line
+      mark: [audit_report_line]
+      class: chrome-gap-tight
+      props: {gap: 0.0, shrink: 0.0}
+      children:
+        - {widget: label, id: report_heading, text: !Word labels}
+        - {widget: label, id: report_line, text: !Bind audit_view_state.line}
+    - widget: column_with
+      id: question
+      when: audit_view_state.shown
+      mark: [audit_row]
+      class: chrome-gap-tight
+      props: {gap: 0.0, shrink: 0.0}
+      children:
+        - {widget: label, id: header, text: !Bind audit_view_state.header}
+        - {widget: label, id: why, text: !Bind audit_view_state.why}
+        - {widget: label, id: before_name, text: !Bind audit_view_state.before_label}
+        - {widget: audit_before_picture, id: before_picture, when: audit_view_state.has_before}
+        - {widget: label, id: after_name, text: !Bind audit_view_state.after_label}
+        - {widget: audit_after_picture, id: after_picture, when: audit_view_state.has_after}
+        - {widget: label, id: text, text: !Bind audit_view_state.text}
+        - widget: row_with
+          id: answers
+          class: chrome-gap-tight
+          props: {gap: 0.0}
+          for: audit_view_state.answers
+          key: item.answer
+          children:
+            - widget: button
+              id: answer
+              mark_bind: {audit_button: item.answer}
+              text: !Bind item.label
+              on_press: {verb: audit_view_answer}

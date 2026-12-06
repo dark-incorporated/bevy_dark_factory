@@ -1,0 +1,22 @@
+version: 1
+# The About dialog (`app_verbs::open_about`): what this is, which build, and under which licence. The scrim stands at the sheet's `z.modal` and the
+# card answers `Hovered`, both by the marks `app_verbs` registers. The picture is the home's splash, drawn by the host widget `about_picture`, and
+# shown only when the source says the home keeps one. Esc and Close leave it.
+root:
+  widget: dialog
+  id: dialog
+  mark: [about_scrim]
+  children:
+    - widget: panel
+      id: card
+      mark: [about_card]
+      children:
+        - {widget: about_picture, id: splash, when: about_state.has_splash}
+        - {widget: heading, id: title, text: !Word title}
+        - {widget: label, id: version, text: !Format {word: version, args: {version: about_state.version}}}
+        - {widget: label, id: blurb, text: !Word blurb}
+        - {widget: label, id: licence, text: !Format {word: licence, args: {licence: about_state.licence}}}
+        - widget: menu
+          id: answers
+          children:
+            - {widget: button, id: close, mark: [about_focus], text: !Word close, on_press: {verb: about_close}}
