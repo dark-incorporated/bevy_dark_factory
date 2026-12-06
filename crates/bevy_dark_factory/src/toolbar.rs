@@ -37,7 +37,19 @@ use crate::editor::{EditorState, Tool};
 use crate::chrome_files::{self, ChromeFiles, ChromeOutcome, ChromeVerdict, ChromeVerdicts};
 use crate::icons;
 use crate::tiles::Mode;
+use crate::words::{Word, Words, WordsAppExt as _};
 use crate::workspace::Workspace;
+
+/// The toolbar's view (`src/views/toolbar.yaml`).
+const VIEW: &str = "toolbar";
+
+/// What the status line says after a click on the bar (`src/words/toolbar.yaml`).
+const ASKED_FOR: Word = Word("toolbar.asked_for(title)");
+
+/// What the Place option is called when the pointer rests on it.
+pub(crate) const PLACE_TITLE: Word = Word("toolbar.place_title");
+
+const REQUIRED_WORDS: &[Word] = &[ASKED_FOR, PLACE_TITLE];
 
 /// The id on a toolbar button, so a click can be resolved back to the command it stands for and a test
 /// can find the armed tool's button by name rather than by position.
@@ -57,6 +69,8 @@ impl Plugin for ToolbarPlugin {
             app.add_plugins(crate::command_run::CommandRunPlugin);
         }
         crate::chrome_files::ensure(app);
+        crate::words::ensure(app);
+        app.require_words(REQUIRED_WORDS);
         app.add_systems(OnEnter(crate::screen::Screen::Editor), decode_the_sheet)
         .add_systems(Update, follow_the_sheet)
         .add_systems(
@@ -64,7 +78,7 @@ impl Plugin for ToolbarPlugin {
             (
                 // **Before gooey styles**, so the frame a control is enabled or disabled is the frame it is drawn
                 // so, and a bar spawned on this frame has its group's value before its option is lit.
-                (the_bar_follows_the_workspace, quiet_what_cannot_act_here, the_group_follows_the_armed_tool)
+                (the_bar_follows_the_workspace.after(crate::view_host::sync_views), quiet_what_cannot_act_here, the_group_follows_the_armed_tool)
                     .chain()
                     .after(crate::chrome::FrameSystems)
                     .before(bevy_gooey::GooeySystems::Style),
@@ -317,7 +331,6 @@ fn the_bar_follows_the_workspace(
     frame: Option<Res<crate::chrome::Frame>>,
     workspace: Option<Res<Workspace>>,
     atlas: Option<Res<ToolbarAtlas>>,
-    skin: Res<bevy_gooey::GooeySkin>,
     bars: Query<(Entity, Option<&ChildOf>), With<Toolbar>>,
 ) {
     let Some(frame) = frame else {
@@ -343,102 +356,16 @@ fn the_bar_follows_the_workspace(
     }
     if wanted
         && !drawn
-        && let Some(atlas) = atlas
+        && atlas.is_some()
     {
-        spawn_the_bar(&mut commands, &frame, &atlas, skin.gap);
+        spawn_the_bar(&mut commands, &frame);
     }
 }
 
 /// **Spawn the bar** into `frame`: a gooey [`toolbar`](bevy_gooey::toolbar) inserted straight after the chrome
 /// bar, so it is the window's shape and nothing a panel adds — the docks get what is left.
-fn spawn_the_bar(commands: &mut Commands, frame: &crate::chrome::Frame, atlas: &ToolbarAtlas, gap: f32) {
-    let (image, layout) = (atlas.image.clone(), atlas.layout.clone());
-    // **The first button stands off the window's edge by a skin gap** (#290). gooey keeps a tooltip
-    // `gap` clear of the window, and a box that cannot sit centred under a button at the bar's left end
-    // slides along the button's edge; a button nearer the edge than that margin makes every below-the-
-    // button place count as clipped, so the box was put *beside* the button, over its neighbours.
-    let edge = gap;
-
-    let bar = commands
-        .spawn((
-            Toolbar,
-            bevy_gooey::toolbar(Children::spawn(SpawnWith(move |parent: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
-                // **The tool modes are one gooey toggle group** (UI-37, #231): a group of options of
-                // which exactly one is on, which is a tool mode exactly. Its value is written from
-                // `EditorState` every frame by [`the_group_follows_the_armed_tool`], and a choice it
-                // reports is handed to the same chord queue every other button uses.
-                let mut modes = parent.spawn((
-                    ToolModes,
-                    bevy_gooey::toggle_group(
-                        std::iter::once(icons::index(PLACE_ICON).map(|index| {
-                            bevy_gooey::GroupOption::icon(
-                                bevy_gooey::IconSource::Atlas { image: image.clone(), layout: layout.clone(), index },
-                                bevy_gooey::Tooltip::new(PLACE_TITLE),
-                            )
-                        }))
-                        .flatten()
-                        .chain(tools().iter().filter_map(|(id, _)| {
-                            let command = commands::by_id(id)?;
-                            let index = icons::index(command.id)?;
-                            Some(bevy_gooey::GroupOption::icon(
-                                bevy_gooey::IconSource::Atlas { image: image.clone(), layout: layout.clone(), index },
-                                bevy_gooey::Tooltip::new(command.title).with_shortcut(command.shortcut),
-                            ))
-                        })),
-                        0,
-                    ),
-                ));
-                // The group stands off the window's edge by that gap, in logical px (`Space::Px`).
-                modes.insert(bevy_gooey::Spacing { margin: crate::chrome::margin_left(bevy_gooey::Space::Px(edge)), ..default() });
-                // **The one labelled button that is not a mode stands with the modes**, before the
-                // separator: `LABELLED_BUTTON`'s own doc says Fill is "which the brush's own row of
-                // tools stands beside". Spawning it in the command loop below put a 46.7-px worded
-                // button in a run of 30.8-px pictures — `feedback-1793927698061`, *"Why is the fill
-                // button larger here? It looks out of place."* — because that loop is where the
-                // pictures live and Fill is not one of them.
-                //
-                // It stays a one-shot command and not a group option: `toolbar.rs`'s header says Fill
-                // is "a one-shot flood from the cursor, not a mode", and a lit Fill would claim a mode
-                // the editor does not have.
-                if let Some(command) = commands::by_id(LABELLED_BUTTON.0)
-                    && let Some(index) = icons::index(command.id)
-                {
-                    parent.spawn((
-                        ToolbarCommand(command.id),
-                        bevy_gooey::ButtonVariant::Ghost,
-                        bevy_gooey::icon_button(
-                            bevy_gooey::IconSource::Atlas { image: image.clone(), layout: layout.clone(), index },
-                            bevy_gooey::Tooltip::new(command.title).with_shortcut(command.shortcut),
-                        ),
-                    ));
-                }
-                parent.spawn(bevy_gooey::toolbar_separator());
-                // **Everything else is a one-shot command**, so it is a button and never a member of a
-                // group: a lit "Undo" would be lying about what `Ctrl+Z` did.
-                for command in shown() {
-                    // The modes are the group above, and Fill is the labelled button above it: this loop
-                    // is the pictures, and neither belongs in it.
-                    if tools().iter().any(|(id, _)| *id == command.id) || command.id == LABELLED_BUTTON.0 {
-                        continue;
-                    }
-                    let Some(index) = icons::index(command.id) else {
-                        continue;
-                    };
-                    parent.spawn((
-                        ToolbarCommand(command.id),
-                        bevy_gooey::ButtonVariant::Ghost,
-                        bevy_gooey::icon_button(
-                            bevy_gooey::IconSource::Atlas { image: image.clone(), layout: layout.clone(), index },
-                            bevy_gooey::Tooltip::new(command.title).with_shortcut(command.shortcut),
-                        ),
-                    ));
-                    if command.id == "file.save" {
-                        parent.spawn(bevy_gooey::toolbar_separator());
-                    }
-                }
-            }))),
-        ))
-        .id();
+fn spawn_the_bar(commands: &mut Commands, frame: &crate::chrome::Frame) {
+    let bar = commands.spawn((bevy_gooey::ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::shell::toolbar_mount())).id();
     put_after_the_chrome_bar(commands, frame, bar);
 }
 
@@ -519,6 +446,7 @@ pub fn on_toolbar_activate(
     buttons: Query<&ToolbarCommand>,
     mut chords: ResMut<crate::command_run::Chords>,
     live: Res<crate::keys::Live>,
+    words: Res<Words>,
     mut state: Option<ResMut<EditorState>>,
 ) {
     let Ok(button) = buttons.get(activate.entity) else {
@@ -531,7 +459,7 @@ pub fn on_toolbar_activate(
     if let Some(state) = state.as_deref_mut() {
         // "Asked for", as the palette says: the chord goes down a frame or two from now and the
         // dispatcher judges it then.
-        state.status.note(format!("asked for {} from the toolbar", command.title));
+        state.status.note(words.format(ASKED_FOR, &[("title", command.title)]));
     }
 }
 
@@ -579,10 +507,7 @@ pub fn tools() -> [(&'static str, Option<Tool>); 4] {
 /// The icon of the group's first option, **Place**: the tool every other one goes back to. It is the
 /// tool the editor is in when none is armed, so it has no command of its own and no key — pressing the
 /// armed tool's key again, or Esc, is the way back, and this option asks for the same.
-const PLACE_ICON: &str = "map.place_mode";
-
-/// What the Place option is called when the pointer rests on it.
-const PLACE_TITLE: &str = "Place pieces";
+pub(crate) const PLACE_ICON: &str = "map.place_mode";
 
 /// How many options come before the tool commands in the mode group: Place.
 const PLACE_OPTIONS: usize = 1;
@@ -618,7 +543,7 @@ fn tool_label(tool: Tool) -> &'static str {
 
 /// The command whose button carries a word under its icon besides the tool modes: Fill, which the
 /// brush's own row of tools stands beside.
-const LABELLED_BUTTON: (&str, &str) = ("map.fill", "Fill");
+pub(crate) const LABELLED_BUTTON: (&str, &str) = ("map.fill", "Fill");
 
 /// On a button or option that already has its word under the icon, so the system that adds it runs
 /// once per control.
@@ -645,12 +570,7 @@ fn label_the_primary_group(
         if let Ok(mut node) = nodes.get_mut(entity) {
             node.flex_direction = FlexDirection::Column;
         }
-        commands.entity(entity).insert(Labelled).with_child((
-            Text::new(words),
-            role,
-            bevy::text::TextLayout::new(bevy::text::Justify::Center, bevy::text::LineBreak::NoWrap),
-            bevy::picking::Pickable::IGNORE,
-        ));
+        commands.entity(entity).insert(Labelled).with_child(crate::view_widgets::shell::the_label_under_an_icon(words, role));
     };
     let words: Vec<&'static str> = std::iter::once(tool_label(Tool::Place))
         .chain(tools().iter().filter_map(|(_, mode)| mode.map(tool_label)))
@@ -700,6 +620,7 @@ pub fn on_tool_mode_chosen(
     groups: Query<(), With<ToolModes>>,
     mut chords: ResMut<crate::command_run::Chords>,
     live: Res<crate::keys::Live>,
+    words: Res<Words>,
     mut state: Option<ResMut<EditorState>>,
 ) {
     if groups.get(change.source).is_err() {
@@ -715,6 +636,6 @@ pub fn on_tool_mode_chosen(
     };
     chords.queue(&command, *live);
     if let Some(state) = state.as_deref_mut() {
-        state.status.note(format!("asked for {} from the toolbar", command.title));
+        state.status.note(words.format(ASKED_FOR, &[("title", command.title)]));
     }
 }

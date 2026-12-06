@@ -207,7 +207,12 @@ rules:
   ".chrome-back": {gap: !Step 1, padding: {x: !Px 6, y: !Step 0}}
   # The one line's menu (UX-46, #768): a gooey menu bar with one title, drawn inside a line that is the target floor tall, so it adds no
   # inset and no row gap of its own and no hairline under it (the line has its own).
-  ".line-menu": {gap: !Px 0, padding: !Px 0, border: {all: 0.0}}
+  # **It is as wide as its one title**, not the row: gooey's bar is the parent's width, which would push the project's words to the row's middle.
+  ".one-line-menu": {gap: !Px 0, padding: !Px 0, border: {all: 0.0}, width: Auto}
+  # The line itself: the window wide, with a hairline along the side that faces the room (HC-27, #794). Its height is the target floor, written by `one_line::floor_the_line`.
+  ".one-line-row": {width: !Percent 100, border: {bottom: 1.0}}
+  # **A word of the line keeps 8 px either side**: the row's gap is zero, so the words are spaced by this alone.
+  ".one-line-word": {padding: {x: !Px 8}}
   ".chrome-agent-band": {gap: !Step 0}
   ".chrome-agent-band-half": {gap: !Step 0}
   # A container's rhythm (`chrome::Gap`): tight between things that belong together, a row step between the
@@ -248,14 +253,14 @@ rules:
   ".launcher-home-measure": {width: !Px 380, max_width: !Px 380}
   ".launcher-home-body": {min_height: !Px 0}
   ".chrome-update-bar": {width: !Px 216, height: !Px 6}
-  # The update controls at the end of the chrome bar keep the bar's own step between the button and the download bar.
-  ".chrome-update-row": {gap: !Step 3}
   # The rails' icon buttons (UX-42, #764; HC-27, #794): a target above the audit's 24-px floor, with 4 px of air each side in the 36-px rail.
   # A dock's two buttons, a gap apart (UX-43, #765; HC-27, #794).
   ".chrome-dock-pair": {gap: !Px 4}
   # A history row's Look and Undo are the bar's height tall (`layout.bar_h`, never under the 24-px target floor), so the audit sees them at `bar_h` and not at gooey's default (NS-23; HC-27, #794).
   ".inspector-view-button": {height: !Px 26}
   ".chrome-rail-button": {width: !Px 28, height: !Px 28}
+  # The update controls at the end of the chrome bar keep the bar's own step between the button and the download bar.
+  ".chrome-update-row": {gap: !Step 3}
   ".launcher-page": {padding: !Step 2, gap: !Step 3}
   # **The project page** (HC-22, #789), drawn from `src/views/project_*.yaml`: what the hand-built page wrote as `Spacing`, `Sizing` and a card's
   # gap are rules now. A block of cards or rows stands a row step in from the section's title; a card is `CARD_PX` wide (184), its lines a tight

@@ -1,0 +1,8 @@
+version: 1
+# The menu bar: every command in exactly one menu (UI-31, #225; HC-27, #794).
+# The bar's place at the top of the frame, its fold and the chords it was drawn with are its mount (`view_widgets::shell::menu_bar_mount`).
+# **One host widget, `shell_menu_bar`, because the menus are one interaction a view cannot say** (bevy_gooey#143 files `menu_bar`, `menu_title` and `submenu`): the structure is the data the editor already has (`menu_bar::MENUS`, the commands and the application's verbs), and the words of its own rows are `src/words/menu_bar.yaml`.
+root:
+  widget: shell_menu_bar
+  id: bar
+  props: {menu: full}

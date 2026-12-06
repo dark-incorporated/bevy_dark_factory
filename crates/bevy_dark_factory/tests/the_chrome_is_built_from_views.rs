@@ -21,7 +21,6 @@ use crate::chrome_scan_support as scan;
 /// **The files that still hold hand-built units, with the number each holds** (production code only). Sorted by path, one entry a line,
 /// each preceded by the row that owns it. Measured on 2026-12-05 by this test over the tree at HC-09.
 const HAND_BUILT_LEFT: &[(&str, usize)] = &[
-    // HC-27
     // HC-36
     ("agent_guide.rs", 2),
     // HC-36
@@ -51,7 +50,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-30
     ("design_view.rs", 30),
     // HC-27
-
     // HC-36
     ("empty_state.rs", 4),
     // HC-36
@@ -70,13 +68,9 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("live.rs", 1),
     // HC-36
     ("marks.rs", 1),
-    // HC-27
-    ("menu_bar.rs", 25),
     // HC-25
     // HC-36
     ("notice.rs", 4),
-    // HC-27
-    ("one_line.rs", 8),
     // HC-36
     ("ops_brp.rs", 4),
     // HC-36
@@ -100,8 +94,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-29
     // HC-29: 35 since HC-06 added the development-only editor_source row (#773); that row converts with the screen.
     // HC-27
-    // HC-27
-    ("shell_view.rs", 7),
     // HC-36
     ("snip.rs", 6),
     // HC-36
@@ -111,14 +103,11 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("terminal_pane.rs", 42),
     // HC-35
     ("terminal_view.rs", 4),
-    // HC-27
-    ("toolbar.rs", 9),
     // HC-36
     ("tour.rs", 5),
     // HC-36
     ("trusted.rs", 2),
     // HC-27
-
     // HC-36
     ("view_lease.rs", 1),
     // HC-36
