@@ -1,0 +1,19 @@
+version: 1
+# The Design workspace's tree panel (SG-05, #404; HC-30, #797): the panel's title over the design tree, in the left dock. The tree is the one host widget
+# (`design_tree`: gooey's `tree` is not in the registry); its rows and its chosen row are `design_view::keep_the_tree`'s, read from what the workspace holds.
+root:
+  widget: chrome_panel_root
+  id: panel
+  mark: [design_panel]
+  props: {side: left, width_px: 300.0, full_height: true}
+  text: !Word panel_label
+  children:
+    - widget: chrome_spaced
+      id: title
+      props: {ink: text, role: title, margin: {bottom: {Step: 1}}, wrap: word_or_character}
+      text: !Word panel_label
+    - widget: fill_region
+      id: tree_holder
+      class: chrome-gap-tight
+      children:
+        - {widget: design_tree, id: tree}

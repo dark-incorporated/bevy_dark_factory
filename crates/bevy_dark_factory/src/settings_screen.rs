@@ -253,21 +253,6 @@ fn step_in_twentieths(mut world: DeferredWorld, HookContext { entity, .. }: Hook
 #[serde(transparent)]
 struct SettingKey(String);
 
-/// **A node that is a page of the tabs** (`tab_page`): a column in the one grid cell every page shares, hidden until its tab is the turned one.
-/// A mark and not a widget, because the node is a column of the view and what it lacks is a role and a place.
-#[derive(Component, Default)]
-#[component(on_add = become_a_page)]
-struct TabPage;
-
-fn become_a_page(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
-    if let Some(mut node) = world.get_mut::<Node>(entity) {
-        node.flex_direction = FlexDirection::Column;
-        node.grid_row = GridPlacement::start(1);
-        node.grid_column = GridPlacement::start(1);
-    }
-    world.commands().entity(entity).remove::<bevy_gooey::LayoutGap>().insert((bevy_gooey::Role::TabPage, Visibility::Hidden));
-}
-
 /// **The development-only row that names the editor's source checkout** (HC-06, #773): drawn in development mode and never in a release.
 #[derive(Component, Default)]
 pub struct EditorSourceRow;
@@ -322,23 +307,24 @@ impl Files<'_> {
 struct Writer<'w, 's> {
     dialog: Query<'w, 's, &'static mut SettingsDialog>,
     files: Files<'w>,
-    words: Res<'w, Words>,
+    /// Optional, like every resource a global observer's bundle holds: a closed door has none, and the writer then does nothing.
+    words: Option<Res<'w, Words>>,
 }
 
 impl Writer<'_, '_> {
     /// Sets `key` in the edited file, or takes it out with `None`; a refusal is kept for the screen to say. Whether it was written.
     fn set(&mut self, key: &str, value: Option<Value>) -> bool {
-        let Ok(mut dialog) = self.dialog.single_mut() else { return false };
+        let (Ok(mut dialog), Some(words)) = (self.dialog.single_mut(), self.words.as_deref()) else { return false };
         // **The decision model is the person's own choice** (DM-03, #454): the project's file cannot make it, so a project-scope write
         // is refused here and says why, and nothing is written.
         if key == "decision_model" && dialog.scope == Scope::Project {
-            dialog.problem = Some(self.words.text(PROJECT_CANNOT_CHOOSE_THE_MODEL).to_owned());
+            dialog.problem = Some(words.text(PROJECT_CANNOT_CHOOSE_THE_MODEL).to_owned());
             dialog.writes += 1;
             return false;
         }
         let outcome = match self.files.path(dialog.scope) {
             Some(path) => setting_catalogue::write_key(&path, key, value),
-            None => Err(self.words.text(PROBLEM_NO_FILE).to_owned()),
+            None => Err(words.text(PROBLEM_NO_FILE).to_owned()),
         };
         let written = outcome.is_ok();
         dialog.problem = outcome.err();
@@ -349,10 +335,10 @@ impl Writer<'_, '_> {
     /// **Sets `key` in the file of `scope`**, whichever one the screen is editing (#425): the fix for a file that chose Custom with
     /// no command is written to that file, not to the one on screen.
     fn set_in(&mut self, scope: Scope, key: &str, value: Option<Value>) {
-        let Ok(mut dialog) = self.dialog.single_mut() else { return };
+        let (Ok(mut dialog), Some(words)) = (self.dialog.single_mut(), self.words.as_deref()) else { return };
         let outcome = match self.files.path(scope) {
             Some(path) => setting_catalogue::write_key(&path, key, value),
-            None => Err(self.words.text(PROBLEM_NO_FILE).to_owned()),
+            None => Err(words.text(PROBLEM_NO_FILE).to_owned()),
         };
         dialog.problem = outcome.err();
         dialog.writes += 1;
@@ -363,14 +349,14 @@ impl Writer<'_, '_> {
     /// refused by the write and said at the top.
     fn finish_editor_source(&mut self, typed: &str) {
         let typed = typed.trim().to_owned();
-        let Ok(mut dialog) = self.dialog.single_mut() else { return };
+        let (Ok(mut dialog), Some(words)) = (self.dialog.single_mut(), self.words.as_deref()) else { return };
         dialog.writes += 1;
         let outcome = match self.files.user() {
             Some(path) => setting_catalogue::edit_layer(&path, |layer| {
                 layer.editor_source = (!typed.is_empty()).then(|| PathBuf::from(&typed));
                 Ok(())
             }),
-            None => Err(self.words.text(PROBLEM_NO_FILE).to_owned()),
+            None => Err(words.text(PROBLEM_NO_FILE).to_owned()),
         };
         dialog.problem = outcome.err();
     }
@@ -386,7 +372,7 @@ impl Writer<'_, '_> {
     /// choice without it. A blank command saves nothing and closes the field.
     fn finish_command(&mut self, typed: &str) {
         let command = typed.trim().to_owned();
-        let Ok(mut dialog) = self.dialog.single_mut() else { return };
+        let (Ok(mut dialog), Some(words)) = (self.dialog.single_mut(), self.words.as_deref()) else { return };
         dialog.command_editing = false;
         dialog.writes += 1;
         if command.is_empty() {
@@ -398,7 +384,7 @@ impl Writer<'_, '_> {
                 layer.terminal_agent = Some(TerminalAgent::Custom);
                 Ok(())
             }),
-            None => Err(self.words.text(PROBLEM_NO_FILE).to_owned()),
+            None => Err(words.text(PROBLEM_NO_FILE).to_owned()),
         };
         dialog.problem = outcome.err();
     }
@@ -446,7 +432,6 @@ impl Plugin for SettingsScreenPlugin {
                 say_the_percentage.after(bevy_gooey::GooeySystems::Style),
             );
         app.view_mark::<PercentReadout>("settings_percent")
-            .view_mark::<TabPage>("settings_page")
             .view_mark::<EditorSourceRow>("settings_editor_source")
             .view_mark::<FocusWhenLaidOut>("settings_focus_when_laid_out")
             .view_data_mark::<SettingKey>("settings_key");

@@ -42,6 +42,7 @@ pub fn cover_mount() -> impl Bundle {
 pub mod anim;
 pub mod badges;
 pub mod compass;
+pub mod design;
 pub mod files;
 pub mod home;
 pub mod kit;
@@ -110,6 +111,8 @@ pub fn register(app: &mut App) {
         shell::register(&mut registry);
         // The Kit workspace's menu item and grid (HC-32, #799).
         kit::register(&mut registry);
+        // The Design workspace's tree, page and card grid (HC-30, #797).
+        design::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);

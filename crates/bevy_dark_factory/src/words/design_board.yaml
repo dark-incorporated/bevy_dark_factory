@@ -1,0 +1,9 @@
+version: 1
+# The words of the Design workspace's board panel (SG-05, #404; HC-30, #797): the panel's name, the sentence of an empty board and the three quiet lines a
+# card can carry beside its caption.
+words:
+  panel_label: "BOARD"
+  empty: "No pictures on this board. Drop a picture here to add one."
+  no_licence: "No licence given"
+  restricted: "Restricted: not shipped with the game"
+  missing: "Missing on this machine"
