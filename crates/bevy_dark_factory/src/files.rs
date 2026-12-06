@@ -905,8 +905,6 @@ impl Plugin for FilesPlugin {
     }
 }
 
-pub(crate) use crate::view_widgets::files::page_host;
-
 /// **The Files workspace's two views** (HC-33, #800): the panel in the left dock (`src/views/files_panel.yaml`) and the page over the code editor
 /// (`src/views/files_page.yaml`). The code editor itself is spawned by [`keep_the_editor`] while a file is open, so a workspace with no file open holds no editor.
 const PANEL_VIEW: &str = "files_panel";
