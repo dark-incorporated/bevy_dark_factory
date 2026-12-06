@@ -23,6 +23,21 @@ fn on_the_home(tag: &str) -> App {
     app
 }
 
+/// **The home with one recent project**: the Projects page draws its header (with its spacer) only when there is a project to list; a first run draws
+/// the welcome and no header, on every build.
+fn on_the_home_with_a_recent_project(tag: &str) -> App {
+    let root = fixtures::Fixture::new(&format!("pages_{tag}_{}", std::process::id())).descriptor("site/wall", "alpha").build("m");
+    let recent_file = root.join("recent.yaml");
+    bevy_dark_factory::recent::record(&recent_file, &root).unwrap_or_else(|e| panic!("{e}"));
+    let mut app = harness::build_headless(&root, "m", None).unwrap_or_else(|e| panic!("{e}"));
+    app.insert_resource(bevy_dark_factory::recent::RecentProjects(recent_file)).add_plugins(LauncherPlugin);
+    app.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Launcher);
+    for _ in 0..6 {
+        app.update();
+    }
+    app
+}
+
 fn page(app: &mut App, tab: HomeTab) -> Entity {
     let world = app.world_mut();
     let mut q = world.query::<(Entity, &HomePage)>();
@@ -75,7 +90,7 @@ fn the_homes_pages_are_gooey_regions_with_their_gaps() {
 /// **The sidebar's and the Projects header's spacers are gooey's `spacer()`**: they take the room their row leaves.
 #[test]
 fn the_home_spacers_are_gooey_spacers_that_take_the_room_left() {
-    let mut app = on_the_home("spacers");
+    let mut app = on_the_home_with_a_recent_project("spacers");
     let spacers: Vec<f32> = {
         let world = app.world_mut();
         let mut q = world.query::<(&Role, &Node)>();

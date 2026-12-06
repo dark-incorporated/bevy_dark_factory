@@ -78,13 +78,14 @@ fn texts(app: &mut App) -> Vec<String> {
     world.query::<(&Text, &ViewNodeOrigin)>().iter(world).filter(|(_, origin)| origin.view == "compose").map(|(text, _)| text.0.clone()).collect()
 }
 
-/// The text of the row the COMPOSE view lights, when there is one.
+/// The text of the group row the COMPOSE view lights, when there is one. A selected group also lights one of its members, so the row is chosen by
+/// its item key and never by which lit row the query meets first.
 fn lit_row(app: &mut App) -> Option<String> {
     let world = app.world_mut();
     let lit: Vec<Entity> = world
         .query_filtered::<(Entity, &ViewNodeOrigin), (With<bevy::ui::Selected>, With<bevy::ui_widgets::Button>)>()
         .iter(world)
-        .filter(|(_, origin)| origin.view == "compose")
+        .filter(|(_, origin)| origin.view == "compose" && origin.item_key.as_deref().is_some_and(|key| key.starts_with("is_group")))
         .map(|(entity, _)| entity)
         .collect();
     lit.into_iter().find_map(|row| {
