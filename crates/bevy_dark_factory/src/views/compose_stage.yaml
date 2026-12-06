@@ -1,0 +1,26 @@
+version: 1
+# The labels under the miniatures on the COMPOSE tab's stage (HC-32, #799): one for each group on the strip, the focal one in the accent at the body's size and its
+# neighbours in the quiet ink at the hint's, an armed group's with a star. Each is a text that floats (`kit_floats`: a `placed` node) and that `compose::place_labels`
+# puts where the camera projects the group (it writes the node's `PlacedAt`), and shows only while the tab is open (`Shown`): flow has no opinion about where a
+# point of the scene lands on the screen. The mount covers the window, so the labels' positions are the window's.
+root:
+  widget: placed
+  id: labels
+  props: {}
+  for: compose_stage_labels.labels
+  key: item.key
+  children:
+    - widget: chrome_typed
+      id: focal
+      when: item.is_focal
+      mark: [kit_floats]
+      mark_bind: {compose_slot_label: item.slot, shell_shown: item.shown}
+      props: {ink: accent, role: body}
+      text: !Bind item.text
+    - widget: chrome_typed
+      id: neighbour
+      when: item.is_neighbour
+      mark: [kit_floats]
+      mark_bind: {compose_slot_label: item.slot, shell_shown: item.shown}
+      props: {ink: dim, role: hint}
+      text: !Bind item.text

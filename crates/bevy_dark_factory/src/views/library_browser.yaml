@@ -1,0 +1,33 @@
+version: 1
+# The LIBRARY panel of the Kit workspace, in the right dock (UI-52, #238; NV-08, #385; HC-32, #799): a heading, a search box, a row of tag toggles and the
+# grid of portraits. The tag row is a `for` over the library's `kind` vocabulary (the source `library_browser_tags`), and its toggles keep their entities
+# while their `kind` stays in it. The grid is gooey's `card_grid`, which takes its cards as Rust values and so is drawn into the row marked `library_grid`
+# by `library_browser::draw_the_cards` (`view_widgets::kit::card_grid`).
+root:
+  widget: chrome_panel_root
+  id: panel
+  props: {side: right, width_metric: list, full_height: true, hidden: false}
+  text: !Word heading
+  children:
+    - widget: column
+      id: browser
+      class: chrome-gap-tight
+      mark: [library_browser]
+      props: {gap: 0.0}
+      children:
+        - {widget: chrome_typed, id: heading, props: {ink: label, role: heading}, text: !Word heading}
+        - {widget: text_input, id: search, mark: [library_search], on_change: {verb: library_browser_search}, text: !Word find}
+        - widget: chrome_wrapping_row
+          id: tags
+          mark: [library_tags]
+          props: {gap: tight, align: stretch}
+          for: library_browser_tags.rows
+          key: item.kind
+          children:
+            - widget: toggle
+              id: tag
+              mark_bind: {library_tag: item.kind}
+              value: item.on
+              on_change: {verb: library_browser_tag}
+              text: !Bind item.kind
+        - {widget: row, id: grid, mark: [library_grid], props: {gap: 0.0}}

@@ -1,0 +1,143 @@
+version: 1
+requires: [bevy_siren]
+# The SEMANTIC section of the Sound workspace's panel (bevy_siren#32, #33, #34; HC-32, #799): a description field and Search, then four lists of the same shape --
+# the results of the description, the palette, and the music and the effects that fit beside the anchor. Each list is a `for` over the rows the source
+# `semantic_panel_lists` says, one variant of the template to a row (`when`): a sentence that stands for rows (what to do, that it is searching, why it failed) or a
+# track with its score, its breakdown, its provenance, its three buttons and the lines of its audition. The sentences are formatted by `Words` in the source each
+# frame, so a saved words file redraws them. A track is keyed by its asset, so a row that stays in a list keeps its nodes.
+root:
+  widget: column
+  id: section
+  class: chrome-gap-tight
+  props: {gap: 0.0}
+  children:
+    - {widget: chrome_section, id: heading, text: !Word heading}
+    - {widget: text_input, id: description, mark: [semantic_panel_description], on_change: {verb: semantic_panel_describe}, text: !Word describe}
+    - {widget: button, id: search, mark: [semantic_panel_search], text: !Word search, on_press: {verb: semantic_panel_search}}
+    - widget: column
+      id: results
+      class: chrome-gap-tight
+      mark: [semantic_panel_results]
+      props: {gap: 0.0}
+      for: semantic_panel_lists.results
+      key: item.key
+      children:
+        - {widget: chrome_typed, id: results_note, when: item.is_note, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: column
+          id: results_row
+          when: item.is_row
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_typed, id: results_headline, props: {ink: text, role: body, wrap: word_or_character}, text: !Bind item.headline}
+            - {widget: chrome_typed, id: results_breakdown, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.breakdown}
+            - {widget: chrome_typed, id: results_provenance, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.provenance}
+            - widget: row
+              id: results_buttons
+              props: {gap: 0.5}
+              children:
+                - {widget: button, id: results_pick, when: item.can_pick, mark_bind: {semantic_panel_pick: item.asset}, text: !Bind item.pick_label, on_press: {verb: semantic_panel_pick}}
+                - {widget: button, id: results_keep, mark_bind: {semantic_panel_keep: item.asset}, text: !Bind item.keep_label, on_press: {verb: semantic_panel_keep}}
+                - {widget: button, id: results_audition, mark_bind: {semantic_panel_audition: item.audition_target}, text: !Word audition, on_press: {verb: semantic_panel_audition}}
+            - widget: column
+              id: results_audition_lines
+              props: {gap: 0.0}
+              for: item.audition
+              key: item.n
+              children:
+                - {widget: chrome_typed, id: results_line, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.text}
+    - {widget: chrome_section, id: palette_heading, text: !Word palette_heading}
+    - widget: column
+      id: palette
+      class: chrome-gap-tight
+      mark: [semantic_panel_palette]
+      props: {gap: 0.0}
+      for: semantic_panel_lists.palette
+      key: item.key
+      children:
+        - {widget: chrome_typed, id: palette_note, when: item.is_note, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: column
+          id: palette_row
+          when: item.is_row
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_typed, id: palette_headline, props: {ink: text, role: body, wrap: word_or_character}, text: !Bind item.headline}
+            - {widget: chrome_typed, id: palette_breakdown, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.breakdown}
+            - {widget: chrome_typed, id: palette_provenance, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.provenance}
+            - widget: row
+              id: palette_buttons
+              props: {gap: 0.5}
+              children:
+                - {widget: button, id: palette_pick, when: item.can_pick, mark_bind: {semantic_panel_pick: item.asset}, text: !Bind item.pick_label, on_press: {verb: semantic_panel_pick}}
+                - {widget: button, id: palette_keep, mark_bind: {semantic_panel_keep: item.asset}, text: !Bind item.keep_label, on_press: {verb: semantic_panel_keep}}
+                - {widget: button, id: palette_audition, mark_bind: {semantic_panel_audition: item.audition_target}, text: !Word audition, on_press: {verb: semantic_panel_audition}}
+            - widget: column
+              id: palette_audition_lines
+              props: {gap: 0.0}
+              for: item.audition
+              key: item.n
+              children:
+                - {widget: chrome_typed, id: palette_line, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.text}
+    - {widget: chrome_section, id: music_heading, text: !Word music_heading}
+    - widget: column
+      id: music
+      class: chrome-gap-tight
+      mark: [semantic_panel_music]
+      props: {gap: 0.0}
+      for: semantic_panel_lists.music
+      key: item.key
+      children:
+        - {widget: chrome_typed, id: music_note, when: item.is_note, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: column
+          id: music_row
+          when: item.is_row
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_typed, id: music_headline, props: {ink: text, role: body, wrap: word_or_character}, text: !Bind item.headline}
+            - {widget: chrome_typed, id: music_breakdown, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.breakdown}
+            - {widget: chrome_typed, id: music_provenance, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.provenance}
+            - widget: row
+              id: music_buttons
+              props: {gap: 0.5}
+              children:
+                - {widget: button, id: music_pick, when: item.can_pick, mark_bind: {semantic_panel_pick: item.asset}, text: !Bind item.pick_label, on_press: {verb: semantic_panel_pick}}
+                - {widget: button, id: music_keep, mark_bind: {semantic_panel_keep: item.asset}, text: !Bind item.keep_label, on_press: {verb: semantic_panel_keep}}
+                - {widget: button, id: music_audition, mark_bind: {semantic_panel_audition: item.audition_target}, text: !Word audition, on_press: {verb: semantic_panel_audition}}
+            - widget: column
+              id: music_audition_lines
+              props: {gap: 0.0}
+              for: item.audition
+              key: item.n
+              children:
+                - {widget: chrome_typed, id: music_line, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.text}
+    - {widget: chrome_section, id: effects_heading, text: !Word effects_heading}
+    - widget: column
+      id: effects
+      class: chrome-gap-tight
+      mark: [semantic_panel_effects]
+      props: {gap: 0.0}
+      for: semantic_panel_lists.effects
+      key: item.key
+      children:
+        - {widget: chrome_typed, id: effects_note, when: item.is_note, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.text}
+        - widget: column
+          id: effects_row
+          when: item.is_row
+          props: {gap: 0.0}
+          children:
+            - {widget: chrome_typed, id: effects_headline, props: {ink: text, role: body, wrap: word_or_character}, text: !Bind item.headline}
+            - {widget: chrome_typed, id: effects_breakdown, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.breakdown}
+            - {widget: chrome_typed, id: effects_provenance, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.provenance}
+            - widget: row
+              id: effects_buttons
+              props: {gap: 0.5}
+              children:
+                - {widget: button, id: effects_pick, when: item.can_pick, mark_bind: {semantic_panel_pick: item.asset}, text: !Bind item.pick_label, on_press: {verb: semantic_panel_pick}}
+                - {widget: button, id: effects_keep, mark_bind: {semantic_panel_keep: item.asset}, text: !Bind item.keep_label, on_press: {verb: semantic_panel_keep}}
+                - {widget: button, id: effects_audition, mark_bind: {semantic_panel_audition: item.audition_target}, text: !Word audition, on_press: {verb: semantic_panel_audition}}
+            - widget: column
+              id: effects_audition_lines
+              props: {gap: 0.0}
+              for: item.audition
+              key: item.n
+              children:
+                - {widget: chrome_typed, id: effects_line, props: {ink: dim, role: body, wrap: word_or_character}, text: !Bind item.text}

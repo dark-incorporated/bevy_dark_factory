@@ -42,8 +42,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("chrome_files.rs", 1),
     // HC-36
     ("command_palette.rs", 2),
-    // HC-32
-    ("compose.rs", 32),
     // HC-36
     ("confirm.rs", 9),
     // HC-35
@@ -78,14 +76,8 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-27
     // HC-36
     ("issue_compose_panel.rs", 19),
-    // HC-25
-    // HC-29
-    // HC-32
-    ("labels.rs", 6),
     // HC-36
     ("layout_arrangements.rs", 4),
-    // HC-32
-    ("library_browser.rs", 6),
     // HC-36
     ("light_overlay.rs", 3),
     // HC-36
@@ -108,16 +100,8 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("ops_play.rs", 3),
     // HC-36
     ("ops_pool.rs", 1),
-    // HC-27
-    // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
-    // HC-32
-    // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
-    ("palette_menu.rs", 4),
     // HC-36
     ("pie.rs", 2),
-    // HC-32
-    // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
-    ("piece_menu.rs", 4),
     // HC-36
     ("present.rs", 1),
     // HC-27
@@ -129,8 +113,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("report_issue.rs", 1),
     // HC-36
     ("scale_chords.rs", 1),
-    // HC-32
-    ("semantic_panel.rs", 8),
     // HC-27
     // HC-29
     // HC-29: 35 since HC-06 added the development-only editor_source row (#773); that row converts with the screen.

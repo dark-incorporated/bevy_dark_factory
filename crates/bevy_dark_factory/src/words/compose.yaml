@@ -1,0 +1,77 @@
+version: 1
+words:
+  # The panel's title, and what a screen reader calls it.
+  title: "COMPOSE"
+  # The COMPOSITIONS heading; the one that has the arrows says so.
+  compositions: "COMPOSITIONS"
+  compositions_arrows: "COMPOSITIONS  <- arrows"
+  # Where you are in the list, and how to move.
+  position: "{at} of {of}   {prev} / {next}"
+  # What the budget says: how many of the solver's prototypes the bounded tiles spend.
+  budget: "  {used} of {max} solver prototypes, from {tiles} bounded tile(s)"
+  budget_refused: "  {why}"
+  no_groups: "No groups. The project's `compositions.yaml` defines them — one collection, so a tile may seat any bound kit's pieces. A project with none stamps nothing, which is not a broken one."
+  # A composition's row.
+  envelope_anchored: "anchored"
+  envelope_bounded: "bounded {x}x{y}x{z}"
+  group: "{id}  —  {members} member(s), {envelope}"
+  # The MEMBERS heading; the one that has the arrows says so.
+  members_of: "MEMBERS OF `{id}`"
+  members_of_arrows: "MEMBERS OF `{id}`  <- arrows"
+  nothing_in_bounded: "`{id}` has nothing in it yet — open it on {tiles} and drop a piece in"
+  nothing_in_anchored: "`{id}` has nothing in it yet, and claims no tile — an anchored group's members come from `compositions.yaml`, or from a fresh capture on the Map with {chord}"
+  # A member's row.
+  member: "{id}: {what} {at}{rest}"
+  member_with: "{id}: {what} {at}{rest} — {extra}"
+  member_tip: "tip {tip}"
+  member_on: "on `{host}`"
+  member_patched: "patched"
+  member_nested: "nested"
+  member_open: "open"
+  member_yaw: " yaw {degrees}"
+  member_paint: " paint {paint}"
+  notes_join: ", "
+  # What the composition offers an actor.
+  offers: "OFFERS"
+  location: "    {id} over {props}"
+  props_join: ", "
+  interaction: "        {verb}: {roles}"
+  role: "{name} {kind} {min}-{max}{seat} needs {needs}"
+  role_seat: " at `{socket}`"
+  role_anybody: "anybody"
+  role_requires_join: "+"
+  roles_join: "; "
+  # Whether the members still match what the composition was built against.
+  up_to_date: "UP TO DATE — every member matches what it was built against"
+  stale: "STALE — {count} member(s) changed underneath this composition"
+  stale_member: "`{member}` was {was}, is now {now}"
+  unrecorded: "UNRECORDED — {count} member(s) have never been measured, so nothing can be said about drift yet"
+  cannot_check: "cannot check staleness: {why}"
+  # The interface the members derive.
+  anchored_no_boundary: "ANCHORED — claims no tile, so it has no boundary for anything to abut"
+  interface: "DERIVED INTERFACE"
+  read_off: "read off the members, never authored"
+  face_north: "north"
+  face_east: "east"
+  face_south: "south"
+  face_west: "west"
+  clean: "clean — this composition can constrain a neighbour"
+  faults: "{count} FAULT(S) — members disagree about a face"
+  cannot_derive: "cannot derive an interface: {why}"
+  # The Map door's picker.
+  picker_none: "none — this project stamps nothing"
+  armed_mark: "  *"
+  # A label under a miniature on the stage.
+  label_armed: "{id} *"
+  # What the status line says.
+  no_comp_arm: "no composition to arm"
+  armed_map: "`{id}` armed — the map stamps it"
+  armed_click: "`{id}` armed — the next click stamps it"
+  disarmed: "`{id}` disarmed"
+  no_comp_rename: "no composition to rename"
+  rename_prompt: "type a new name — Enter keeps it, Esc leaves it alone"
+  name_empty: "a name cannot be empty; nothing was changed"
+  not_renamed: "NOT RENAMED: {why}"
+  renamed: "{summary}. Rename it back to undo."
+  name_unchanged: "the name is unchanged"
+  not_changed: "NOT CHANGED: {why}"

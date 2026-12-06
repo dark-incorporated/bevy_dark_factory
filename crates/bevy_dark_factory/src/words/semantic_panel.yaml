@@ -1,0 +1,42 @@
+version: 1
+words:
+  # The section's headings and the field and button above the results.
+  heading: "SEMANTIC"
+  describe: "Describe a sound"
+  search: "Search"
+  palette_heading: "PALETTE"
+  music_heading: "FITS BESIDE THE ANCHOR: MUSIC"
+  effects_heading: "FITS BESIDE THE ANCHOR: EFFECTS"
+  # A row's three buttons.
+  pick: "Pick"
+  picked: "Picked"
+  keep: "Keep"
+  kept: "Kept"
+  audition: "Audition"
+  # What a list says when it has no rows.
+  empty_results: "Describe a sound and press Search"
+  empty_compatible: "Pick a track to see what fits beside it"
+  searching: "Searching…"
+  failed: "failed: {why}"
+  nothing_fit: "nothing fit: {summary}"
+  keep_a_track: "Keep a track to put it in the palette"
+  kept_named: "kept {name}  {id}"
+  kept_asset: "kept {asset}"
+  anchor: "anchor {asset}"
+  # Why a search is refused, or lost.
+  empty_description: "the description is empty: say what the sound should be like"
+  no_answer: "the search ended without an answer"
+  # A track's lines.
+  headline: "{number}. {name}  score {score}  {id}"
+  signal_added: "{signal} {added}"
+  signal_missing: "{signal} n/a"
+  joiner: " · "
+  by_author: "by {author}"
+  not_recorded: "provenance not recorded"
+  # What an audition shows under its row.
+  audition_refused: "audition refused: {why}"
+  no_stores: "Audition needs the sound crate's stores and the asset server, and this editor has not built them"
+  bus_of: "bus {line} of {voices} voices"
+  bus_line: "bus {line}"
+  bus_name: "bus {bus}"
+  cue_waiting: "`{cue}` is waiting for the crate's answer"

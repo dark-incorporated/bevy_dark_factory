@@ -1,0 +1,20 @@
+version: 1
+# The menu of a placed piece (UI-36, #230; UX-45, #767; HC-32, #799): the pie's *More* slice opens it at the pointer. One context menu for every piece; each
+# item runs the verb of its name on the piece the menu was opened for (gooey's `ContextTarget`). An item that has a key shows it, as the command's own chord
+# (`kit_menu_item`'s `chord`); `Note` and `Remove` have none.
+root:
+  widget: context_menu
+  id: menu
+  mark: [piece_menu]
+  children:
+    - {widget: kit_menu_item, id: turn_left, props: {chord: turn_left}, text: !Word turn_left, on_press: {verb: piece_menu_turn_left}}
+    - {widget: kit_menu_item, id: turn_right, props: {chord: turn_right}, text: !Word turn_right, on_press: {verb: piece_menu_turn_right}}
+    - {widget: kit_menu_item, id: tip_x, props: {chord: tip_x}, text: !Word tip_x, on_press: {verb: piece_menu_tip_x}}
+    - {widget: kit_menu_item, id: tip_z, props: {chord: tip_z}, text: !Word tip_z, on_press: {verb: piece_menu_tip_z}}
+    - {widget: kit_menu_item, id: lift, props: {chord: lift_up}, text: !Word lift, on_press: {verb: piece_menu_lift}}
+    - {widget: kit_menu_item, id: lower, props: {chord: lift_down}, text: !Word lower, on_press: {verb: piece_menu_lower}}
+    - {widget: separator, id: rule_move}
+    - {widget: kit_menu_item, id: move, props: {chord: move_mode}, text: !Word move, on_press: {verb: piece_menu_move}}
+    - {widget: menu_item, id: note, text: !Word note, on_press: {verb: piece_menu_note}}
+    - {widget: separator, id: rule_remove}
+    - {widget: menu_item, id: remove, text: !Word remove, on_press: {verb: piece_menu_remove}}

@@ -1,0 +1,6 @@
+version: 1
+words:
+  # The panel's heading, which also names the panel for a screen reader.
+  heading: "LIBRARY"
+  # What the empty search box says.
+  find: "Find a piece"

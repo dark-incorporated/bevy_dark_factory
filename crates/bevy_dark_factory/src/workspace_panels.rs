@@ -247,6 +247,6 @@ fn fill_the_slots(
     }
     #[cfg(feature = "bevy_siren")]
     for slot in &_semantic {
-        commands.entity(slot).with_children(crate::semantic_panel::spawn_section);
+        commands.entity(slot).insert(ViewRoot { view: crate::semantic_panel::VIEW.to_owned() });
     }
 }
