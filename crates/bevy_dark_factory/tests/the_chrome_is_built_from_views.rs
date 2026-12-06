@@ -33,8 +33,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("audio_panel.rs", 3),
     // HC-36
     ("audit_view.rs", 11),
-    // HC-28
-    ("badges.rs", 10),
     // HC-36
     ("build.rs", 12),
     // HC-36
