@@ -71,13 +71,15 @@ const REFUSALS: &[Site] = &[
         file: "editor.rs",
         marker: "placement_at(&open.map",
     },
+    // HC-32 (#799, director 2026-12-05): the two COMPOSE refusals became words (`compose.name_empty`, `compose.not_renamed` in
+    // `src/words/compose.yaml`), so the rows name the call that files each word instead of the sentence, which the source no longer holds.
     Site {
         file: "compose.rs",
-        marker: "a name cannot be empty; nothing was changed",
+        marker: "state.status.problem(words.text(NAME_EMPTY)",
     },
     Site {
         file: "compose.rs",
-        marker: "NOT RENAMED: {e}",
+        marker: "state.status.problem(words.format(NOT_RENAMED,",
     },
     Site {
         file: "tiles.rs",
@@ -119,13 +121,20 @@ const REFUSALS: &[Site] = &[
         file: "labels.rs",
         marker: "state.status.problem(e.0)",
     },
+    // HC-32 (#799, director 2026-12-05, a FLEET-CONTRACT of the kit lane): the sentences `nothing was sent to the model` and `Bring the
+    // decision endpoint up (...) and press Shift+L again` became words (`labels.not_started`, `labels.batch_stopped` in
+    // `src/words/labels.yaml`), so the source no longer holds them and the rows name the call that files each word. The not-started row is
+    // exact: its marker is the call with its word. **The batch-stopped row is weak, and says so**: the call spans three lines, so its marker
+    // is the problem call itself, and it would not notice that one call being changed to a note. The words' presence and placeholders are held
+    // by `every_word_is_drawn_somewhere` and `a_required_word_missing_from_its_file_is_refused`, and the walk's refusal and its slot by
+    // `labeller_requests_are_operations::a_walk_with_no_endpoint_is_refused_as_no_batch_for_the_key_and_for_an_agent`.
     Site {
         file: "labels.rs",
-        marker: "nothing was sent to the model",
+        marker: "state.status.problem(words.format(NOT_STARTED,",
     },
     Site {
         file: "labels.rs",
-        marker: "Bring the decision endpoint up (or change the Decision model in Settings) and press Shift+L again",
+        marker: "state.status.problem(words.format(",
     },
     // Owner exception (2026-11-13): re-pointed, because #129 slice 29 moved the refusal "a hole has no width to put flush" into
     // `tile_member_flush`, the operation the Shift+arrow key now dispatches. **This row is weak, and says so**: its marker is
