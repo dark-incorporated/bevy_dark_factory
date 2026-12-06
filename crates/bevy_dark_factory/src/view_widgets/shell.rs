@@ -647,7 +647,7 @@ fn make_the_toolbar(world: &mut World, id: Entity) {
     // the mount's children and this view node, which is the mount's first, stays an empty one that takes no room.
     let Some(mount) = world.get::<ChildOf>(id).map(ChildOf::parent) else { return };
     if let Ok(mut here) = world.get_entity_mut(id) {
-        here.insert(bevy_gooey::Shown::closed());
+        here.insert(bevy_gooey::ShownFollow::closed());
     }
     let Ok(mut node) = world.get_entity_mut(mount) else { return };
     // **The buttons are added to the mount's children, never in place of them**: the view's own node is one, and a mount that lost it would have its view built again.

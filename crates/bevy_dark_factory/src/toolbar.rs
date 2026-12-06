@@ -73,7 +73,6 @@ impl Plugin for ToolbarPlugin {
         app.require_words(REQUIRED_WORDS);
         app.add_systems(OnEnter(crate::screen::Screen::Editor), decode_the_sheet)
         .add_systems(Update, follow_the_sheet)
-        .add_systems(Update, redraw_the_toolbar_words.run_if(in_state(crate::screen::Screen::Editor)).run_if(resource_changed::<Words>))
         .add_systems(
             Update,
             (
@@ -85,6 +84,7 @@ impl Plugin for ToolbarPlugin {
                     .before(bevy_gooey::GooeySystems::Style),
                 mark_the_armed_tool,
                 label_the_primary_group,
+                redraw_the_toolbar_words.run_if(resource_changed::<Words>),
             )
                 .run_if(in_state(crate::screen::Screen::Editor)),
         )

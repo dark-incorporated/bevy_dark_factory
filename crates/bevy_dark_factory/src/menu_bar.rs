@@ -260,7 +260,14 @@ impl Plugin for MenuBarPlugin {
         app.require_words(REQUIRED_WORDS);
         app.add_systems(
             Update,
-            (keep_the_menu_bar.after(crate::view_host::sync_views), read_the_titles_as_controls, refresh_the_rows, follow_the_statistics_setting, follow_the_activity_bar_setting)
+            (
+                keep_the_menu_bar.after(crate::view_host::sync_views),
+                read_the_titles_as_controls,
+                refresh_the_rows,
+                follow_the_statistics_setting,
+                follow_the_activity_bar_setting,
+                redraw_the_menu_words.run_if(resource_changed::<Words>),
+            )
                 .chain()
                 .after(FrameSystems)
                 .run_if(in_state(Screen::Editor)),
@@ -273,7 +280,6 @@ impl Plugin for MenuBarPlugin {
                 .run_if(in_state(Screen::Editor)),
         )
         .add_systems(Update, restock_the_line_menu.after(FrameSystems).run_if(in_state(Screen::Editor)))
-        .add_systems(Update, redraw_the_menu_words.after(FrameSystems).run_if(in_state(Screen::Editor)).run_if(resource_changed::<Words>))
         .add_observer(on_menu_item_activate);
     }
 }
