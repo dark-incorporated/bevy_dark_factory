@@ -1265,7 +1265,7 @@ dependencies = [
 [[package]]
 name = "bevy_gooey"
 version = "0.66.0"
-source = "git+https://github.com/dark-incorporated/bevy_gooey?rev=e7909e4866d531a4df3599169882ef6942176e45#e7909e4866d531a4df3599169882ef6942176e45"
+source = "git+https://github.com/dark-incorporated/bevy_gooey?rev=34427401183b6aa3955f69f1828b05eb5468df44#34427401183b6aa3955f69f1828b05eb5468df44"
 dependencies = [
  "accesskit",
  "bevy",
