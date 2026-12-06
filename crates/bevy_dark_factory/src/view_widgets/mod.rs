@@ -52,6 +52,7 @@ pub mod overlays;
 pub mod project_page;
 pub mod settings;
 pub mod shell;
+pub mod terminal;
 pub mod tiles;
 pub mod world;
 
@@ -113,6 +114,8 @@ pub fn register(app: &mut App) {
         kit::register(&mut registry);
         // The Design workspace's tree, page and card grid (HC-30, #797).
         design::register(&mut registry);
+        // The terminal's grid (HC-35, #802).
+        terminal::register(&mut registry);
     }
     for command in crate::commands::all() {
         let verb = command_verb(command.id);
@@ -222,9 +225,9 @@ enum InkName {
     /// The fill of a chip or a row that is the one chosen (`Ink::row_selected`).
     RowSelected,
     PanelBg,
-    /// The fill of the bars (`Ink::bar_bg`).
+    /// The window's own chrome ground: the bar above the door strip, the band at its foot and the terminal's bar (`Ink::bar_bg`).
     BarBg,
-    /// The hairline of a panel or a bar (`Ink::panel_edge`).
+    /// The hairline that ends any surface (`Ink::panel_edge`).
     PanelEdge,
     EdgeStrong,
     /// No colour at all: a transparent border or fill.

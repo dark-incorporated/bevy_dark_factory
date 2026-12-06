@@ -45,10 +45,16 @@ use std::fmt::Debug;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
+use bevy_gooey::{ViewApp as _, ViewCall, ViewSet};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::chrome;
-use bevy::picking::hover::Hovered;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **How many lines the ring keeps.** Older ones are trimmed from the front, and [`Ring::dropped`] says how many fell off
 /// so the panel can say what it left out rather than looking complete.
@@ -66,7 +72,8 @@ static FRAME: AtomicU64 = AtomicU64::new(0);
 
 /// **What a line's level is, as the pills filter.** Deliberately not `tracing::Level`: the panel has four pills and
 /// `TRACE` is not one of them (nothing in this crate emits it, and a `trace` line would drown the panel it was put in).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Level {
     Debug,
     Info,
@@ -343,36 +350,95 @@ impl bevy::log::tracing::field::Visit for Fields {
     }
 }
 
-/// **Markers the panel is drawn by**, so a test can find each half rather than a column of words.
+/// The console's view (`src/views/console.yaml`, HC-35, #802).
+const VIEW: &str = "console";
+
+/// **Where the panel stands over the viewport, and how big it may be**: 6 % across, 8 % down, 80 % of the viewport wide and no taller than 76 % of it. The journal stands in
+/// the same kind of box ([`crate::view_widgets::overlays::spawn_overlay_box`]).
+const PANEL_BOX: crate::view_widgets::overlays::OverlayBox = crate::view_widgets::overlays::OverlayBox {
+    left_percent: 6.0,
+    top_percent: 8.0,
+    width: bevy_gooey::Extent::Percent(80.0),
+    max_height_percent: 76.0,
+};
+
+// **The words the panel's writers say** (`src/words/console.yaml`). The title, the hint, the pills' names and the tally are the view's; these are the ones Rust fills a row or the
+// details pane with.
+/// The details pane's text while no line is open.
+const DETAILS_IDLE: Word = Word("console.details_idle");
+/// The details of an open line: its sentence and the frame it was said in.
+const DETAILS: Word = Word("console.details(line,frame)");
+/// What follows the details of a line that folded repeats into itself.
+const DETAILS_REPEAT: Word = Word("console.details_repeat(count)");
+/// What follows the details of a line that names a piece.
+const DETAILS_PIECE: Word = Word("console.details_piece(piece)");
+/// What follows a row that folded repeats into itself.
+const ROW_REPEAT: Word = Word("console.row_repeat(count)");
+/// The hint under the title, the tally beside the pills (and the same with what fell off the ring) and the chip that selects the piece an open line names. The view draws them
+/// with a format, which `every_word_is_drawn_somewhere` does not read, so the editor names them here, with their arguments.
+const HINT: Word = Word("console.hint(toggle,close)");
+const TALLY: Word = Word("console.tally(shown,total)");
+const TALLY_DROPPED: Word = Word("console.tally_dropped(shown,total,dropped,max)");
+const SELECT_PIECE: Word = Word("console.select_piece(piece)");
+/// Every word Rust fills a row or the details pane with, and the formats the view draws, for `require_words`.
+const REQUIRED_WORDS: &[Word] = &[DETAILS_IDLE, DETAILS, DETAILS_REPEAT, DETAILS_PIECE, ROW_REPEAT, HINT, TALLY, TALLY_DROPPED, SELECT_PIECE];
+
+/// **The panel's box**, so a test can find it and read its `display`. It is the mount the view stands on.
 #[derive(Component)]
 pub struct ConsoleOverlay;
 
-/// One level pill, by the level it turns on and off.
-#[derive(Component, Clone, Copy)]
+/// One level pill, by the level it turns on and off. A data mark of the view.
+#[derive(Component, Clone, Copy, Deserialize)]
 pub struct ConsolePill(pub Level);
 
-/// The pill's label, rewritten when its count moves.
-#[derive(Component, Clone, Copy)]
+/// The pill's label, rewritten when its count moves. A data mark of the view.
+#[derive(Component, Clone, Copy, Deserialize)]
 pub struct ConsolePillLabel(pub Level);
 
 /// The line above the rows: how many are shown of how many the ring holds, and how many fell off.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct ConsoleTally;
 
 /// The column the rows are drawn into.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct ConsoleRows;
 
-/// One drawn row, by the id of the line it shows.
-#[derive(Component, Clone, Copy)]
+/// One drawn row, by the id of the line it shows. A data mark of the view.
+#[derive(Component, Clone, Copy, Deserialize)]
 pub struct ConsoleRow(pub u64);
 
+/// **A row is the open one**: the view binds it to the row's flag, and the row is `Selected` while it is true. A data mark of the view.
+#[derive(Component, Clone, Copy, Deserialize)]
+#[component(on_insert = select_the_open_row)]
+pub struct ConsoleRowOpen(pub bool);
+
+fn select_the_open_row(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    let open = world.get::<ConsoleRowOpen>(entity).is_some_and(|open| open.0);
+    if open {
+        world.commands().entity(entity).try_insert(bevy::ui::Selected);
+    } else {
+        world.commands().entity(entity).try_remove::<bevy::ui::Selected>();
+    }
+}
+
+/// **A row's words: one line, cut at the edge, in its level's ink.** The whole line is one click away in the details pane, which is what keeps a long message from wrapping
+/// into a wall (the journal draws its own lines the same way); the clip is on the text rather than a raw `Node` on the row (gooey has no clipping row yet: bevy-gooey#113). A data
+/// mark of the view.
+#[derive(Component, Clone, Copy, Deserialize)]
+#[component(on_insert = dress_the_row_text)]
+pub struct ConsoleRowLevel(pub Level);
+
+fn dress_the_row_text(mut world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    let Some(level) = world.get::<ConsoleRowLevel>(entity).map(|row| row.0) else { return };
+    world.commands().entity(entity).try_insert((TextColor(level.ink()), crate::view_widgets::overlays::one_line()));
+}
+
 /// The pane an open line is read in.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct ConsoleDetails;
 
-/// The chip in the details pane that selects the piece a line names.
-#[derive(Component, Clone)]
+/// The chip in the details pane that selects the piece a line names. A data mark of the view.
+#[derive(Component, Clone, Deserialize)]
 pub struct ConsolePieceChip(pub String);
 
 /// **The console's own plugin**: the ring, the panel, and the frame the lines are stamped with.
@@ -389,19 +455,34 @@ impl Plugin for ConsolePlugin {
         if !app.world().contains_resource::<Console>() {
             app.init_resource::<Console>();
         }
+        crate::view_host::ensure(app);
+        app.require_words(REQUIRED_WORDS);
+        app.view_mark::<ConsoleTally>("console_tally")
+            .view_mark::<ConsoleRows>("console_rows")
+            .view_mark::<ConsoleDetails>("console_details")
+            .view_data_mark::<ConsolePill>("console_pill")
+            .view_data_mark::<ConsolePillLabel>("console_pill_label")
+            .view_data_mark::<ConsoleRow>("console_row")
+            .view_data_mark::<ConsoleRowOpen>("console_row_open")
+            .view_data_mark::<ConsoleRowLevel>("console_row_level")
+            .view_data_mark::<ConsolePieceChip>("console_piece_chip");
+        app.add_view_source("console_state", console_state)
+            .add_view_verb("console_level", switch_a_level)
+            .add_view_verb("console_select_piece", select_the_piece);
         app.add_systems(
-            OnEnter(crate::screen::Screen::Editor),
-            spawn_the_console.after(chrome::FrameSystems),
-        )
-        .add_systems(
             Update,
             (
                 count_the_frames,
+                // **Mounted from `Update` after the views are read**, and only while there is no box, so a door that swept the old one is the frame this stands a new one in.
+                mount_the_console
+                    .after(crate::view_host::sync_views)
+                    .before(ViewSet::Bind)
+                    .run_if(in_state(crate::screen::Screen::Editor)),
                 toggle_the_console.in_set(crate::keys::Phase::Act),
-                // **After the chord**, so the frame a press opens the panel is the frame it is drawn in.
-                draw_the_console.after(crate::keys::Phase::Act).after(toggle_the_console),
             ),
-        );
+        )
+        // A click on a row opens it: gooey's quiet row is deliberately not on the `Activate` bus (`chrome::quiet_row`), so this is the pointer's own click.
+        .add_observer(open_a_line);
     }
 }
 
@@ -438,102 +519,24 @@ pub fn is_open(panels: &Query<&Node, With<ConsoleOverlay>>) -> bool {
     panels.iter().any(|node| node.display != Display::None)
 }
 
-/// **The console stands where the journal does** — an overlay over the viewport, hidden until its chord — and the journal
-/// keeps `Cmd+E`.
-fn spawn_the_console(mut commands: Commands, frame: Res<chrome::Frame>) {
-    let overlay = commands
-        .spawn((
-            bevy_gooey::placed(UiRect { left: Val::Percent(6.0), top: Val::Percent(8.0), ..UiRect::all(Val::Auto) }),
-            bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Percent(80.0)), max_height: Some(bevy_gooey::Extent::Percent(76.0)), ..default() },
-            bevy_gooey::RowLayout { direction: Some(FlexDirection::Column), ..default() },
-            // Its gap and inset are the sheet's `.chrome-overlay`, the journal's.
-            bevy_gooey::StyleClass::of("chrome-overlay"),
-            bevy_gooey::BorderPx(bevy_gooey::Sides::all(crate::style::metrics().layout.edge_w)),
-            bevy_gooey::InkFollow,
-            bevy_gooey::ShownFollow::closed(),
-            BackgroundColor(chrome::ink().panel_bg),
-            BorderColor::all(chrome::ink().key),
-            // **Over the art, and counted against it** (NS-25, #727): the console stands over the viewport, hidden until
-            // its chord and laid out to nothing while it is closed.
-            crate::chrome::Floats,
-            ConsoleOverlay,
-            Hovered::default(),
-        ))
-        // The overlay is an opaque box under the pointer: without this a click would place or delete on the map behind it
-        // (`chrome::notifications_overlay` carries the same line for the journal).
-        .insert(Pickable::default())
-        .id();
-    commands.entity(overlay).with_children(|p| {
-        chrome::title(p, "CONSOLE");
-        p.spawn((
-            Text::new(format!(
-                "every info, warn and error this process said  ·  {} shows and hides it  ·  {} closes it",
-                crate::terminal_pane::chord_words(&crate::chords::chord(crate::chords::Fixed::ConsoleToggle)),
-                crate::keys::chord(crate::keys::Action::Cancel)
-            )),
-            TextColor(chrome::ink().dim),
-            chrome::typed(chrome::text::LABEL),
-        ));
-        // The pills and the tally, on one row: each pill carries its own count, which is what makes it worth pressing.
-        p.spawn((bevy_gooey::row(0.0), bevy_gooey::StyleClass::of("console-pills"))).with_children(|row| {
-            for level in Level::ALL {
-                let mut pill = chrome::chip(
-                    row,
-                    ConsolePill(level),
-                    level.label(),
-                    chrome::text::LABEL,
-                    level.ink(),
-                    chrome::ink().row_bg,
-                    chrome::ink().panel_edge,
-                );
-                pill.observe(switch_a_level);
-                row.spawn((
-                    Text::new(String::new()),
-                    TextColor(level.ink()),
-                    chrome::typed(chrome::text::LABEL),
-                    ConsolePillLabel(level),
-                ));
-            }
-            row.spawn((
-                Text::new(String::new()),
-                TextColor(chrome::ink().dim),
-                chrome::typed(chrome::text::LABEL),
-                ConsoleTally,
-            ));
-        });
-        p.spawn((
-            Text::new(String::new()),
-            TextColor(chrome::ink().text),
-            chrome::typed(chrome::text::LABEL),
-            ConsoleDetails,
-        ));
-        p.spawn((
-            bevy_gooey::column(crate::ui::RELOAD_ROW_GAP),
-            bevy_gooey::TextFlow { grow: Some(1.0), ..default() },
-            ConsoleRows,
-        ));
-    });
-    commands.entity(overlay).insert(ChildOf(frame.viewport));
+/// **The console stands where the journal does** — an overlay over the viewport, hidden until its chord — and the journal keeps `Cmd+E`.
+fn mount_the_console(mut commands: Commands, frame: Option<Res<chrome::Frame>>, boxes: Query<(), With<ConsoleOverlay>>) {
+    let Some(frame) = frame else { return };
+    if boxes.is_empty() {
+        crate::view_widgets::overlays::spawn_overlay_box(&mut commands, VIEW, PANEL_BOX, frame.viewport, ConsoleOverlay);
+    }
 }
 
-/// **A pill turned off hides that level and every other one stays.** The pill's own words and count are its level's; the
-/// panel's `hidden` says which of the four it is.
-fn switch_a_level(
-    activate: On<bevy_gooey::Activate>,
-    pills: Query<&ConsolePill>,
-    mut console: ResMut<Console>,
-) {
-    let Ok(pill) = pills.get(activate.entity) else { return };
-    let at = pill.0.index();
+/// **A pill turned off hides that level and every other one stays.** The pill's own words and count are its level's; the panel's `hidden` says which of the four it is.
+fn switch_a_level(In(call): In<ViewCall>, mut console: ResMut<Console>) -> Result<(), String> {
+    let level = call.args.get("level").cloned().ok_or("a pill names no level")?;
+    let at = serde_json::from_value::<Level>(level).map_err(|e| format!("a pill names a level the console does not carry: {e}"))?.index();
     console.hidden[at] = !console.hidden[at];
+    Ok(())
 }
 
 /// **A row clicked opens its details; the same row clicked again closes them.**
-fn open_a_line(
-    click: On<bevy::picking::events::PointerClick>,
-    rows: Query<&ConsoleRow>,
-    mut console: ResMut<Console>,
-) {
+fn open_a_line(click: On<bevy::picking::events::PointerClick>, rows: Query<&ConsoleRow>, mut console: ResMut<Console>) {
     let Ok(row) = rows.get(click.entity) else { return };
     console.open = if console.open == Some(row.0) { None } else { Some(row.0) };
 }
@@ -545,136 +548,110 @@ fn open_a_line(
 /// piece the person was already on. A click on an outliner row holds the lock and sets the selection for exactly this
 /// reason, and a chip is that click.
 fn select_the_piece(
-    activate: On<bevy_gooey::Activate>,
-    chips: Query<&ConsolePieceChip>,
+    In(call): In<ViewCall>,
     open: Option<Res<crate::project::OpenMap>>,
     lock: Option<ResMut<crate::editor::TargetLock>>,
     mut selection: Option<ResMut<crate::selection::Selection>>,
-) {
-    let Ok(chip) = chips.get(activate.entity) else { return };
+) -> Result<(), String> {
+    let piece = call.args.get("piece").and_then(Value::as_str).ok_or("a chip names no piece")?;
     // The piece's own position, which is what the lock keeps for the marker the map draws.
     let at = open
         .as_deref()
-        .and_then(|open| open.map.placements.iter().find(|p| p.id == chip.0).map(|p| p.at))
+        .and_then(|open| open.map.placements.iter().find(|p| p.id == piece).map(|p| p.at))
         .unwrap_or_default();
     if let Some(mut lock) = lock {
-        lock.hold(&chip.0, at);
+        lock.hold(piece, at);
     }
     if let Some(selection) = selection.as_deref_mut() {
-        selection.only(&chip.0);
+        selection.only(piece);
     }
+    Ok(())
 }
 
-/// **Draw what changed, and nothing when nothing did.**
-///
-/// `Local` holds what was drawn — the ring's `pushed`, the level filters and the open line — because the ring moves
-/// outside the ECS and `is_changed` on the resource would be true whenever *anything* touched it. A settled frame
-/// therefore costs three comparisons and one relaxed read.
-#[allow(clippy::type_complexity)] // a bevy system: four queries and the `Local` of what was drawn are its parameters
-#[allow(clippy::too_many_arguments)] // a bevy system, as `editor::refresh_reload_list` is: one parameter per thing it reads
-fn draw_the_console(
-    mut commands: Commands,
-    console: Res<Console>,
-    overlay: Query<&Node, With<ConsoleOverlay>>,
-    rows: Query<Entity, With<ConsoleRows>>,
-    mut details: Query<&mut Text, (With<ConsoleDetails>, Without<ConsolePillLabel>, Without<ConsoleTally>)>,
-    mut labels: Query<(&mut Text, &ConsolePillLabel), Without<ConsoleDetails>>,
-    mut tally: Query<&mut Text, (With<ConsoleTally>, Without<ConsoleDetails>, Without<ConsolePillLabel>)>,
-    mut drawn: Local<Option<(u64, [bool; 4], Option<u64>)>>,
-) {
-    let ring = console.read();
-    let key = (ring.pushed(), console.hidden, console.open);
-    if drawn.as_ref() == Some(&key) {
-        return;
-    }
-    let counts = ring.counts();
-    let dropped = ring.dropped();
-    let total = ring.len();
-    let shown: Vec<Line> = ring.shown(&console.hidden).into_iter().cloned().collect();
-    let open = console.open.and_then(|id| ring.line(id).cloned());
-    drop(ring);
-    // **A closed panel costs one comparison.** Its nodes are `Display::None`, so nothing below would be laid out anyway,
-    // but the list would still be rebuilt every time a line arrived.
-    if overlay.iter().all(|node| node.display == Display::None) {
-        *drawn = Some(key);
-        return;
-    }
-    *drawn = Some(key);
+/// **What the panel last said of the ring**: what it was read for (the ring's `pushed`, the level filters, the open line and whether the panel was up) and the answer.
+/// `Local` holds it because the ring moves outside the ECS and `is_changed` on the resource would be true whenever *anything* touched it. A settled frame therefore costs three
+/// comparisons and one relaxed read, and a closed panel is not read again until it opens.
+#[derive(Default)]
+struct Said {
+    key: Option<(u64, [bool; 4], Option<u64>, bool)>,
+    shown: usize,
+    total: usize,
+    dropped: u64,
+    details: String,
+    piece: Option<String>,
+    rows: Vec<Value>,
+}
 
-    for (mut text, label) in &mut labels {
-        let want = counts[label.0.index()].to_string();
-        if text.0 != want {
-            text.0.clone_from(&want);
-        }
-    }
-    if let Ok(mut text) = tally.single_mut() {
-        let want = if dropped > 0 {
-            format!("{}/{total} shown · {dropped} fell off at {MAX_ROWS}", shown.len())
-        } else {
-            format!("{}/{total} shown", shown.len())
-        };
-        if text.0 != want {
-            text.0 = want;
-        }
-    }
-    if let Ok(mut text) = details.single_mut() {
-        let want = match &open {
-            None => "click a line to read it whole".to_owned(),
+/// **What the panel's view reads**: the chords the hint names, the pills' levels and counts, the tally, the open line's details, the piece it names and a row for each line the
+/// filters let through, newest first.
+fn console_state(console: Res<Console>, words: Res<Words>, overlay: Query<&Node, With<ConsoleOverlay>>, mut said: Local<Said>) -> Value {
+    let ring = console.read();
+    let open_panel = overlay.iter().any(|node| node.display != Display::None);
+    let key = (ring.pushed(), console.hidden, console.open, open_panel);
+    let counts = ring.counts();
+    if open_panel && said.key != Some(key) {
+        let shown: Vec<&Line> = ring.shown(&console.hidden);
+        let open = console.open.and_then(|id| ring.line(id));
+        said.shown = shown.len();
+        said.total = ring.len();
+        said.dropped = ring.dropped();
+        said.details = match open {
+            None => words.text(DETAILS_IDLE).to_owned(),
             Some(line) => {
-                let mut out = format!("{} {}: {}\nframe {}", line.level.label(), line.target, line.message, line.frame);
+                let mut out = words.format(DETAILS, &[("line", &say(line)), ("frame", &line.frame.to_string())]);
                 if line.count > 1 {
-                    out.push_str(&format!("  ·  ×{}", line.count));
+                    out.push_str(&words.format(DETAILS_REPEAT, &[("count", &line.count.to_string())]));
                 }
                 if let Some(piece) = &line.piece {
-                    out.push_str(&format!("\npiece {piece}"));
+                    out.push_str(&words.format(DETAILS_PIECE, &[("piece", piece)]));
                 }
                 out
             }
         };
-        if text.0 != want {
-            text.0 = want;
-        }
-    }
-    // **The chip is the details pane's, so it is rebuilt with it**: one piece is one chip, and a line about no piece has
-    // none.
-    for row in &rows {
-        commands.entity(row).despawn_related::<Children>();
-        commands.entity(row).with_children(|p| {
-            if let Some(piece) = open.as_ref().and_then(|line| line.piece.clone()) {
-                let mut chip = chrome::chip(
-                    p,
-                    ConsolePieceChip(piece.clone()),
-                    &format!("select {piece}"),
-                    chrome::text::LABEL,
-                    chrome::ink().accent,
-                    chrome::ink().row_bg,
-                    chrome::ink().panel_edge,
-                );
-                chip.observe(select_the_piece);
-            }
-            for line in &shown {
-                let mut text = format!("{} {}: {}", line.level.label(), line.target, line.message);
+        said.piece = open.and_then(|line| line.piece.clone());
+        said.rows = shown
+            .iter()
+            .map(|line| {
+                let mut text = say(line);
                 if line.count > 1 {
-                    text.push_str(&format!("  ×{}", line.count));
+                    text.push_str(&words.format(ROW_REPEAT, &[("count", &line.count.to_string())]));
                 }
-                let mut row = chrome::quiet_row(p, console.open == Some(line.id), ConsoleRow(line.id));
-                // **One row, cut at the edge** — the whole line is one click away in the details pane, which is what keeps
-                // a long message from wrapping into a wall (the journal draws its own lines the same way).
-                row.observe(open_a_line);
-                row.with_children(|row| {
-                    // **One line, cut at the edge** — the clip is on the text rather than a raw `Node`
-                    // on the row (gooey has no clipping row yet: bevy-gooey#113).
-                    row.spawn((
-                        Text::new(text),
-                        TextColor(line.level.ink()),
-                        chrome::typed(chrome::text::LABEL),
-                        TextLayout::new(Justify::Left, LineBreak::NoWrap),
-                        chrome::clipped_one_line(),
-                    ));
-                });
-            }
-        });
+                json!({ "id": line.id, "text": text, "level": line.level, "open": console.open == Some(line.id) })
+            })
+            .collect();
+        said.key = Some(key);
     }
+    drop(ring);
+    let (toggle, close) = (
+        crate::terminal_pane::chord_words(&crate::chords::chord(crate::chords::Fixed::ConsoleToggle)),
+        crate::keys::chord(crate::keys::Action::Cancel).to_string(),
+    );
+    json!({
+        "toggle": toggle,
+        "close": close,
+        "levels": { "debug": Level::Debug, "info": Level::Info, "warn": Level::Warn, "error": Level::Error },
+        "counts": levels_counts(counts),
+        "shown": said.shown.to_string(),
+        "total": said.total.to_string(),
+        "dropped": said.dropped.to_string(),
+        "max": MAX_ROWS.to_string(),
+        "some_fell_off": said.dropped > 0,
+        "none_fell_off": said.dropped == 0,
+        "details": said.details,
+        "has_piece": said.piece.is_some(),
+        "piece": said.piece.clone().unwrap_or_default(),
+        "rows": said.rows,
+    })
+}
+
+/// The pills' counts, by the level's name.
+fn levels_counts(counts: [usize; 4]) -> Value {
+    json!({
+        "debug": counts[Level::Debug.index()].to_string(),
+        "info": counts[Level::Info.index()].to_string(),
+        "warn": counts[Level::Warn.index()].to_string(),
+        "error": counts[Level::Error.index()].to_string(),
+    })
 }
 
 /// **A line's one sentence, for a test and for the tally**: `LEVEL target: message`.

@@ -1,0 +1,84 @@
+version: 1
+# The console (#509; HC-35, #802): every info, warn and error this process said, in an overlay over the viewport, hidden until its chord (`console::ConsolePlugin`). The box it stands in is the
+# mount (`view_widgets::overlays::spawn_overlay_box`); this is what it holds: the title, the hint that names the chords, the four level pills with their counts and the tally, the open line's
+# details, and the rows (the chip that selects the piece the open line names, then a row for each line the pills let through, newest first).
+# The pills are four nodes and not a list, because a pill's ink is its level's and an ink is a prop and not a binding. A row's ink, its one-line cut and its `Selected` are the marks
+# `console_row_level` and `console_row_open`; a click on a row is the pointer's own (`console::open_a_line`), because a quiet row is deliberately not on the `Activate` bus.
+root:
+  widget: column
+  id: panel
+  class: chrome-overlay-body
+  props: {gap: 0.0}
+  children:
+    - {widget: chrome_spaced, id: title, props: {role: title, ink: text, wrap: word_or_character, margin: {bottom: {Step: 1}}}, text: !Word title}
+    - widget: chrome_typed
+      id: hint
+      props: {ink: dim, role: label}
+      text: !Format {word: hint, args: {toggle: console_state.toggle, close: console_state.close}}
+    # The pills and the tally, on one row: each pill carries its own count, which is what makes it worth pressing.
+    - widget: row
+      id: pills
+      class: console-pills
+      props: {gap: 0.0}
+      children:
+        - widget: chrome_chip
+          id: pill_debug
+          mark_bind: {console_pill: console_state.levels.debug}
+          props: {role: label, ink: dim, fill: row_bg, border: panel_edge}
+          text: !Word level_debug
+          on_press: {verb: console_level, with: {level: debug}}
+        - {widget: chrome_typed, id: count_debug, mark_bind: {console_pill_label: console_state.levels.debug}, props: {ink: dim, role: label}, text: !Bind console_state.counts.debug}
+        - widget: chrome_chip
+          id: pill_info
+          mark_bind: {console_pill: console_state.levels.info}
+          props: {role: label, ink: text, fill: row_bg, border: panel_edge}
+          text: !Word level_info
+          on_press: {verb: console_level, with: {level: info}}
+        - {widget: chrome_typed, id: count_info, mark_bind: {console_pill_label: console_state.levels.info}, props: {ink: text, role: label}, text: !Bind console_state.counts.info}
+        - widget: chrome_chip
+          id: pill_warn
+          mark_bind: {console_pill: console_state.levels.warn}
+          props: {role: label, ink: accent, fill: row_bg, border: panel_edge}
+          text: !Word level_warn
+          on_press: {verb: console_level, with: {level: warn}}
+        - {widget: chrome_typed, id: count_warn, mark_bind: {console_pill_label: console_state.levels.warn}, props: {ink: accent, role: label}, text: !Bind console_state.counts.warn}
+        - widget: chrome_chip
+          id: pill_error
+          mark_bind: {console_pill: console_state.levels.error}
+          props: {role: label, ink: danger, fill: row_bg, border: panel_edge}
+          text: !Word level_error
+          on_press: {verb: console_level, with: {level: error}}
+        - {widget: chrome_typed, id: count_error, mark_bind: {console_pill_label: console_state.levels.error}, props: {ink: danger, role: label}, text: !Bind console_state.counts.error}
+        - widget: chrome_typed
+          id: tally_plain
+          when: console_state.none_fell_off
+          mark: [console_tally]
+          props: {ink: dim, role: label}
+          text: !Format {word: tally, args: {shown: console_state.shown, total: console_state.total}}
+        - widget: chrome_typed
+          id: tally_dropped
+          when: console_state.some_fell_off
+          mark: [console_tally]
+          props: {ink: dim, role: label}
+          text: !Format {word: tally_dropped, args: {shown: console_state.shown, total: console_state.total, dropped: console_state.dropped, max: console_state.max}}
+    - {widget: chrome_typed, id: details, mark: [console_details], props: {ink: text, role: label}, text: !Bind console_state.details}
+    # The chip is the details pane's, so it is there while the open line names a piece, and not otherwise.
+    - widget: chrome_chip
+      id: piece
+      when: console_state.has_piece
+      mark_bind: {console_piece_chip: console_state.piece}
+      props: {role: label, ink: accent, fill: row_bg, border: panel_edge}
+      text: !Format {word: select_piece, args: {piece: console_state.piece}}
+      on_press: {verb: console_select_piece, bind: {piece: console_state.piece}}
+    - widget: column
+      id: rows
+      mark: [console_rows]
+      props: {gap: 0.5}
+      for: console_state.rows
+      key: item.id
+      children:
+        - widget: chrome_quiet_row
+          id: row
+          mark_bind: {console_row: item.id, console_row_open: item.open}
+          children:
+            - {widget: chrome_typed, id: text, mark_bind: {console_row_level: item.level}, props: {role: label}, text: !Bind item.text}

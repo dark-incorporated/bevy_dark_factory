@@ -1,0 +1,10 @@
+version: 1
+# The status band's terminal label (#424; HC-35, #802): one click raises the pane, as its chord does. The pane starts collapsed on every screen, so this is where a person who has not met
+# the chord finds it, and the label says the chord too. Its tooltip says what the next press does, because a cycle has no state to see (#492).
+root:
+  widget: chrome_chip
+  id: label
+  mark: [terminal_status_label]
+  mark_bind: {shell_tip: terminal_status_state.tip}
+  props: {role: control, ink: text, fill: bar_bg, border: panel_edge}
+  text: !Format {word: terminal_pane.status_label, args: {chord: terminal_status_state.chord}}

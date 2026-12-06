@@ -1,0 +1,16 @@
+version: 1
+words:
+  title: "CONSOLE"
+  hint: "every info, warn and error this process said  ·  {toggle} shows and hides it  ·  {close} closes it"
+  level_debug: "DEBUG"
+  level_info: "INFO"
+  level_warn: "WARN"
+  level_error: "ERROR"
+  tally: "{shown}/{total} shown"
+  tally_dropped: "{shown}/{total} shown · {dropped} fell off at {max}"
+  details_idle: "click a line to read it whole"
+  details: "{line}\nframe {frame}"
+  details_repeat: "  ·  ×{count}"
+  details_piece: "\npiece {piece}"
+  row_repeat: "  ×{count}"
+  select_piece: "select {piece}"

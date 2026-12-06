@@ -1,0 +1,10 @@
+version: 1
+words:
+  title: "FRAME PROFILE"
+  hint: "{frames} frames of history  ·  {chord} shows and hides it"
+  tally: "frame {number} · {wall} ms, {busy} ms of it the schedules · heaviest {system} {ms} ms"
+  tally_dropped: "frame {number} · {wall} ms, {busy} ms of it the schedules · heaviest {system} {ms} ms · {dropped} fell off at {max}"
+  tally_quiet: "frame {number} · {wall} ms, {busy} ms of it the schedules · recording is off, so no span was named"
+  row: "{ms} ms  {share}%  {name}"
+  outside: "{ms} ms  {share}%  outside the schedules: extract, present, wait"
+  no_spans: "no spans: press the chord to record, and the next frame names what it ran"
