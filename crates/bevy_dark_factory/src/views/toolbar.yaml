@@ -1,0 +1,6 @@
+version: 1
+# The toolbar: the tool modes, undo and redo, save, and the view and capture helpers, as a row of icon buttons above the docks (UI-37, #231; HC-27, #794).
+# Its place in the frame is its mount (`view_widgets::shell::toolbar_mount`, straight after the chrome bar); which buttons it holds is the command registry's.
+root:
+  widget: shell_toolbar
+  id: bar

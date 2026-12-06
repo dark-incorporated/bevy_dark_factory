@@ -1,0 +1,50 @@
+version: 1
+# The one line: the three bars as one 24 px row while the bands are folded (UX-46, #768; HC-27, #794).
+# The line's place in the frame is its mount (`view_widgets::shell::one_line_mount`); the row, its words and its counts are this view, and the `one_line_state` source says what each word reads.
+# The row's own first child is the menu bar in its one-title form (`shell_line_row` makes it, so it stays the line's first child whatever is moved in after it);
+# the Art control is moved in at the problems count's place by `shell_view::float_the_art_share`.
+root:
+  widget: shell_line_row
+  id: line
+  class: chrome-bar one-line-row
+  mark: [one_line_row]
+  children:
+    - widget: shell_line_word
+      id: project
+      class: one-line-word
+      props: {ink: dim, shrink: 1.0}
+      mark_bind: {one_line_words: one_line_state.project.which, shell_shown: one_line_state.project.shown}
+      text: !Bind one_line_state.project.text
+    - widget: shell_line_word
+      id: map
+      class: one-line-word
+      props: {ink: text, shrink: 0.0}
+      mark_bind: {one_line_words: one_line_state.map.which, shell_shown: one_line_state.map.shown}
+      text: !Bind one_line_state.map.text
+    - widget: shell_line_word
+      id: workspace
+      class: one-line-word
+      props: {ink: dim, shrink: 0.0}
+      mark_bind: {one_line_words: one_line_state.workspace.which, shell_shown: one_line_state.workspace.shown}
+      text: !Bind one_line_state.workspace.text
+    - widget: shell_line_word
+      id: selection
+      class: one-line-word
+      props: {ink: dim, shrink: 0.0}
+      mark_bind: {one_line_words: one_line_state.selection.which, shell_shown: one_line_state.selection.shown}
+      text: !Bind one_line_state.selection.text
+    - {widget: spacer, id: gap}
+    - widget: shell_line_word
+      id: cue
+      class: one-line-word
+      props: {ink: key, shrink: 1.0}
+      mark_bind: {one_line_words: one_line_state.cue.which, shell_shown: one_line_state.cue.shown}
+      text: !Bind one_line_state.cue.text
+    - {widget: status_item_quiet, id: problems, mark: [one_line_problems], text: !Glyph ""}
+    - {widget: status_item_quiet, id: jobs, mark: [jobs_item, one_line_jobs], text: !Glyph ""}
+    - widget: chrome_chip
+      id: overflow
+      props: {role: control, ink: text, fill: bar_bg, border: panel_edge}
+      mark: [one_line_overflow]
+      mark_bind: {shell_tip: one_line_state.tip}
+      text: !Bind one_line_state.glyph

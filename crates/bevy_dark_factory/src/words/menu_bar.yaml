@@ -1,0 +1,23 @@
+version: 1
+words:
+  # The rows of the menu bar that the bar draws itself: a command's row says its title, and an application verb's its own.
+  open_recent: "Open recent"
+  arrangements: "Arrangements"
+  no_arrangements: "No arrangements yet — Save arrangement… keeps one"
+  # The ticks of the View menu.
+  show_agent: "Show agent"
+  pause_agent: "Pause agent writes"
+  follow_agent: "Follow the agent"
+  show_left_panel: "Show left panel"
+  zen_mode: "Zen mode"
+  show_reload_panel: "Show reload panel"
+  show_outliner: "Show outliner"
+  show_outline: "Show outline"
+  show_library: "Show library"
+  game_ui_preview: "Game UI preview"
+  light_map: "Light map"
+  show_style_areas: "Show style areas"
+  show_activity_bar: "Show activity bar"
+  show_statistics: "Show statistics"
+  # What the one line's first control says when the pointer rests on it.
+  line_tip: "Every menu: File, Edit, View, Map and the rest"

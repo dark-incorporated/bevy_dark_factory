@@ -205,7 +205,12 @@ rules:
   ".chrome-back": {gap: !Step 1, padding: {x: !Px 6, y: !Step 0}}
   # The one line's menu (UX-46, #768): a gooey menu bar with one title, drawn inside a line that is the target floor tall, so it adds no
   # inset and no row gap of its own and no hairline under it (the line has its own).
-  ".line-menu": {gap: !Px 0, padding: !Px 0, border: {all: 0.0}}
+  # **It is as wide as its one title**, not the row: gooey's bar is the parent's width, which would push the project's words to the row's middle.
+  ".one-line-menu": {gap: !Px 0, padding: !Px 0, border: {all: 0.0}, width: Auto}
+  # The line itself: the window wide, with a hairline along the side that faces the room (HC-27, #794). Its height is the target floor, written by `one_line::floor_the_line`.
+  ".one-line-row": {width: !Percent 100, border: {bottom: 1.0}}
+  # **A word of the line keeps 8 px either side**: the row's gap is zero, so the words are spaced by this alone.
+  ".one-line-word": {padding: {x: !Px 8}}
   ".chrome-agent-band": {gap: !Step 0}
   ".chrome-agent-band-half": {gap: !Step 0}
   # A container's rhythm (`chrome::Gap`): tight between things that belong together, a row step between the

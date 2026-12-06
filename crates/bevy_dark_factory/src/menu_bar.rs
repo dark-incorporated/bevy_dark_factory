@@ -22,7 +22,7 @@
 
 use std::path::PathBuf;
 
-use bevy::ecs::spawn::{SpawnIter, SpawnWith};
+use crate::words::{Word, Words, WordsAppExt as _};
 use bevy::prelude::*;
 
 use crate::app_verbs::AppVerb;
@@ -83,14 +83,111 @@ pub struct EditorMenuBar;
 /// (NS-27, #729) — without this the menu read "No arrangements yet" until the next door, which is the one
 /// way the issue gives a person to choose one.
 #[derive(Component)]
-struct DrawnWith {
-    rebound: crate::keys::Rebound,
-    arrangements: Vec<String>,
+pub(crate) struct DrawnWith {
+    pub(crate) rebound: crate::keys::Rebound,
+    pub(crate) arrangements: Vec<String>,
 }
 
 /// **The editor's name, which is the one line's first control** (UX-46, #768): the title that opens every menu of the full bar, one
 /// submenu each, while the bands are folded.
 pub const LINE_MENU_TITLE: &str = "Dark Factory";
+
+/// **The full bar's view** (`src/views/menu_bar.yaml`): its one node is the host widget `shell_menu_bar`.
+const FULL_VIEW: &str = "menu_bar";
+
+/// **The words of the rows the bar draws itself** (`src/words/menu_bar.yaml`); a command's row says its title, an application verb's its own.
+const OPEN_RECENT: Word = Word("menu_bar.open_recent");
+const ARRANGEMENTS: Word = Word("menu_bar.arrangements");
+const NO_ARRANGEMENTS: Word = Word("menu_bar.no_arrangements");
+const SHOW_AGENT: Word = Word("menu_bar.show_agent");
+const PAUSE_AGENT: Word = Word("menu_bar.pause_agent");
+const FOLLOW_AGENT: Word = Word("menu_bar.follow_agent");
+const SHOW_LEFT_PANEL: Word = Word("menu_bar.show_left_panel");
+const ZEN_MODE: Word = Word("menu_bar.zen_mode");
+const SHOW_RELOAD_PANEL: Word = Word("menu_bar.show_reload_panel");
+const SHOW_OUTLINER: Word = Word("menu_bar.show_outliner");
+const SHOW_OUTLINE: Word = Word("menu_bar.show_outline");
+const SHOW_LIBRARY: Word = Word("menu_bar.show_library");
+const GAME_UI_PREVIEW: Word = Word("menu_bar.game_ui_preview");
+const LIGHT_MAP: Word = Word("menu_bar.light_map");
+const SHOW_STYLE_AREAS: Word = Word("menu_bar.show_style_areas");
+const SHOW_ACTIVITY_BAR: Word = Word("menu_bar.show_activity_bar");
+const SHOW_STATISTICS: Word = Word("menu_bar.show_statistics");
+const LINE_TIP: Word = Word("menu_bar.line_tip");
+
+/// Every word Rust says here, for the plugin's `require_words`.
+const REQUIRED_WORDS: &[Word] = &[
+    OPEN_RECENT,
+    ARRANGEMENTS,
+    NO_ARRANGEMENTS,
+    SHOW_AGENT,
+    PAUSE_AGENT,
+    FOLLOW_AGENT,
+    SHOW_LEFT_PANEL,
+    ZEN_MODE,
+    SHOW_RELOAD_PANEL,
+    SHOW_OUTLINER,
+    SHOW_OUTLINE,
+    SHOW_LIBRARY,
+    GAME_UI_PREVIEW,
+    LIGHT_MAP,
+    SHOW_STYLE_AREAS,
+    SHOW_ACTIVITY_BAR,
+    SHOW_STATISTICS,
+    LINE_TIP,
+];
+
+/// **The words the host widget `shell_menu_bar` draws its rows with**, read once from [`Words`] when a bar is built: the spawners are closures the
+/// relationship machinery calls later, and they hold no world.
+#[derive(Clone, Debug)]
+pub(crate) struct RowWords {
+    pub(crate) open_recent: String,
+    pub(crate) arrangements: String,
+    pub(crate) no_arrangements: String,
+    pub(crate) show_agent: String,
+    pub(crate) pause_agent: String,
+    pub(crate) follow_agent: String,
+    pub(crate) show_left_panel: String,
+    pub(crate) zen_mode: String,
+    pub(crate) show_reload_panel: String,
+    pub(crate) show_outliner: String,
+    pub(crate) show_outline: String,
+    pub(crate) show_library: String,
+    pub(crate) game_ui_preview: String,
+    #[cfg_attr(not(feature = "bevy_light_grid"), allow(dead_code))]
+    pub(crate) light_map: String,
+    pub(crate) show_style_areas: String,
+    pub(crate) show_activity_bar: String,
+    pub(crate) show_statistics: String,
+    /// What the line's first control says when the pointer rests on it.
+    pub(crate) line_tip: String,
+}
+
+impl RowWords {
+    pub(crate) fn read(words: &Words) -> RowWords {
+        let say = |word: Word| words.text(word).to_owned();
+        RowWords {
+            open_recent: say(OPEN_RECENT),
+            arrangements: say(ARRANGEMENTS),
+            no_arrangements: say(NO_ARRANGEMENTS),
+            show_agent: say(SHOW_AGENT),
+            pause_agent: say(PAUSE_AGENT),
+            follow_agent: say(FOLLOW_AGENT),
+            show_left_panel: say(SHOW_LEFT_PANEL),
+            zen_mode: say(ZEN_MODE),
+            show_reload_panel: say(SHOW_RELOAD_PANEL),
+            show_outliner: say(SHOW_OUTLINER),
+            show_outline: say(SHOW_OUTLINE),
+            show_library: say(SHOW_LIBRARY),
+            game_ui_preview: say(GAME_UI_PREVIEW),
+            light_map: say(LIGHT_MAP),
+            show_style_areas: say(SHOW_STYLE_AREAS),
+            show_activity_bar: say(SHOW_ACTIVITY_BAR),
+            show_statistics: say(SHOW_STATISTICS),
+            line_tip: say(LINE_TIP),
+        }
+    }
+}
 
 /// **The menu bar the one line carries** (UX-46, #768): a gooey bar with one title ([`LINE_MENU_TITLE`]) whose menu holds the full bar's
 /// menus as submenus. It is spawned with the line, so it exists only while the bands are folded and the full bar stands, hidden, under
@@ -110,9 +207,11 @@ impl Plugin for MenuBarPlugin {
         if !app.is_plugin_added::<crate::command_run::CommandRunPlugin>() {
             app.add_plugins(crate::command_run::CommandRunPlugin);
         }
+        crate::words::ensure(app);
+        app.require_words(REQUIRED_WORDS);
         app.add_systems(
             Update,
-            (keep_the_menu_bar, read_the_titles_as_controls, refresh_the_rows, follow_the_statistics_setting, follow_the_activity_bar_setting)
+            (keep_the_menu_bar.after(crate::view_host::sync_views), read_the_titles_as_controls, refresh_the_rows, follow_the_statistics_setting, follow_the_activity_bar_setting)
                 .chain()
                 .after(FrameSystems)
                 .run_if(in_state(Screen::Editor)),
@@ -173,9 +272,7 @@ fn keep_the_menu_bar(
     frame: Option<Res<Frame>>,
     live: Option<Res<Live>>,
     settings: Option<Res<crate::settings::EditorSettings>>,
-    recents: Option<Res<crate::recent::RecentProjects>>,
     workspaces: Option<Res<crate::workspace::Workspace>>,
-    dev: Option<Res<crate::dev_mode::DevMode>>,
     bars: MenuBars<'_, '_>,
 ) {
     let Some(frame) = frame else { return };
@@ -199,22 +296,13 @@ fn keep_the_menu_bar(
     if standing {
         return;
     }
-    spawn_menu_bar(
-        &mut commands,
-        &frame,
-        live,
-        settings.as_deref().is_some_and(|s| s.show_statistics),
-        settings.as_deref().is_none_or(|s| s.show_activity_bar),
-        recent_projects(recents.as_deref()),
-        arrangements,
-        dev.is_some(),
-    );
+    spawn_menu_bar(&mut commands, &frame, rebound, arrangements);
 }
 
 /// **The last [`RECENT_SHOWN`] projects that are still there**, as File → Open recent lists them.
 ///
 /// [`RECENT_SHOWN`]: crate::app_verbs::RECENT_SHOWN
-fn recent_projects(recents: Option<&crate::recent::RecentProjects>) -> Vec<PathBuf> {
+pub(crate) fn recent_projects(recents: Option<&crate::recent::RecentProjects>) -> Vec<PathBuf> {
     let Some(Ok(recent)) = recents.map(|r| crate::recent::Recent::load(&r.0)) else { return Vec::new() };
     recent
         .listing()
@@ -235,7 +323,7 @@ pub struct NothingToChoose;
 ///
 /// The rows are the workspace's own: an arrangement kept on Map is not a row on Kit, because a layout
 /// is a shape for a set of panels and the two workspaces do not draw the same ones.
-fn arrangements_shown(
+pub(crate) fn arrangements_shown(
     settings: Option<&crate::settings::EditorSettings>,
     workspace: Option<&crate::workspace::Workspace>,
 ) -> Vec<String> {
@@ -268,7 +356,7 @@ fn read_the_titles_as_controls(
 /// **One row of a menu**: a command of the registry, a verb of the application, the recent projects as a submenu, a line
 /// between two groups, or the one setting the bar carries.
 #[derive(Clone, Debug)]
-enum Slot {
+pub(crate) enum Slot {
     Command(Action),
     Verb(AppVerb),
     /// **Every page of the written guide, in the guide's own order** (UI-91, #257): one row each, so
@@ -423,327 +511,44 @@ fn layout(category: &str, registry: &[Command], recent: Vec<PathBuf>, arrangemen
     slots
 }
 
-/// **The bar itself, at the top of the window.** The chrome bar was index 0 of the frame's root, so the
-/// menu bar goes above it: index 0, and the chrome bar moves to 1.
-#[allow(clippy::too_many_arguments)]
-fn spawn_menu_bar(
-    commands: &mut Commands,
-    frame: &Frame,
-    live: Option<Live>,
-    show_statistics: bool,
-    show_activity_bar: bool,
-    recent: Vec<PathBuf>,
-    arrangements: Vec<String>,
-    development: bool,
-) {
-    let live = live.unwrap_or_default();
-    // **What the bar is about to draw, put on it** so the next frame's comparison is against the same list
-    // the rows came from. Taken before `arrangements` is moved into the menus.
-    let arrangements_drawn = arrangements.clone();
-    // One `Vec` per menu, built here rather than inside the spawner: the spawners are closures the
-    // relationship machinery calls later, and a registry read inside one would be the second place
-    // that decides what a menu holds.
-    let menus = menus_for(&recent, &arrangements, development);
+/// **The bar itself, at the top of the window**: its mount (`view_widgets::shell::menu_bar_mount`) with `src/views/menu_bar.yaml` standing on it.
+/// The chrome bar was index 0 of the frame's root, so the menu bar goes above it: index 0, and the chrome bar moves to 1. The view is read by
+/// `view_host::sync_views`, so the system that spawns this runs after it.
+fn spawn_menu_bar(commands: &mut Commands, frame: &Frame, rebound: crate::keys::Rebound, arrangements: Vec<String>) {
     let bar = commands
-        .spawn((
-            // **`ShownFollow`: a bar folded to `Display::None` is hidden too** (`Visibility::Hidden`, so its `InheritedVisibility` is
-            // false). gooey's F10 and Alt take the keyboard to the first *visible* bar, and without this the folded full bar still
-            // counted as visible and won the pick over the line's menu whenever the query met it first.
-            (EditorMenuBar, DrawnWith { rebound: live.3, arrangements: arrangements_drawn.clone() }, bevy_gooey::ShownFollow),
-            bevy_gooey::menu_bar(Children::spawn(SpawnWith(move |parent: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
-                for (title, slots) in menus {
-                    parent.spawn(bevy_gooey::menu_title(
-                        title,
-                        Children::spawn(SpawnWith(move |menu: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
-                            for slot in slots {
-                                spawn_slot(menu, slot, live, show_statistics, show_activity_bar);
-                            }
-                        })),
-                    ));
-                }
-            }))),
-        ))
+        .spawn((bevy_gooey::ViewRoot { view: FULL_VIEW.to_owned() }, crate::view_widgets::shell::menu_bar_mount(DrawnWith { rebound, arrangements })))
         .id();
     commands.entity(frame.root).insert_children(0, &[bar]);
 }
 
 /// **Every menu of the bar, in order, with the rows it holds** — the one answer both the full bar and the one line's menu are drawn from
 /// (UX-46, #768), so a command cannot be in a menu of one and not of the other.
-fn menus_for(recent: &[PathBuf], arrangements: &[String], development: bool) -> Vec<(&'static str, Vec<Slot>)> {
+pub(crate) fn menus_for(recent: &[PathBuf], arrangements: &[String], development: bool) -> Vec<(&'static str, Vec<Slot>)> {
     // **Only the commands this mode has** (HC-06, #773): a release's View menu does not list the style inspector.
     let registry = commands::all_in(development);
     MENUS.iter().map(|(category, title)| (*title, layout(category, &registry, recent.to_vec(), arrangements.to_vec()))).collect()
 }
 
-/// **The one line's menu: [`LINE_MENU_TITLE`], with every menu of the full bar as a submenu of it** (UX-46, #768).
-///
-/// A person who has folded the bands still has every command a path: the title opens the same menus the hidden bar holds, and the
-/// chords that open them (F10, Alt) take focus to the first bar that is drawn, which is this one while the full bar is folded. Spawned
-/// as the line's first child, so `line` is the node it hangs from.
-pub(crate) fn spawn_line_menu(
-    commands: &mut Commands,
-    line: Entity,
-    live: Option<Live>,
-    settings: Option<&crate::settings::EditorSettings>,
-    recents: Option<&crate::recent::RecentProjects>,
-    workspace: Option<&crate::workspace::Workspace>,
-    development: bool,
-) {
-    let live = live.unwrap_or_default();
-    let show_statistics = settings.is_some_and(|s| s.show_statistics);
-    let show_activity_bar = settings.is_none_or(|s| s.show_activity_bar);
-    let arrangements = arrangements_shown(settings, workspace);
-    let arrangements_drawn = arrangements.clone();
-    let menus = menus_for(&recent_projects(recents), &arrangements, development);
-    let bar = commands
-        .spawn((
-            (LineMenu, DrawnWith { rebound: live.3, arrangements: arrangements_drawn }, bevy_gooey::StyleClass::of("line-menu")),
-            bevy_gooey::menu_bar(Children::spawn(SpawnWith(move |parent: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
-                parent.spawn((
-                    LineTitle,
-                    bevy_gooey::Tooltip::new("Every menu: File, Edit, View, Map and the rest"),
-                    bevy_gooey::menu_title(
-                        LINE_MENU_TITLE,
-                        Children::spawn(SpawnWith(move |menu: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
-                            for (title, slots) in menus {
-                                menu.spawn(bevy_gooey::submenu(
-                                    title,
-                                    Children::spawn(SpawnWith(move |rows: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>| {
-                                        for slot in slots {
-                                            spawn_slot(rows, slot, live, show_statistics, show_activity_bar);
-                                        }
-                                    })),
-                                ));
-                            }
-                        })),
-                    ),
-                ));
-            }))),
-        ))
-        .id();
-    // **The menu is as wide as its one title**, not the row: gooey's bar is the parent's width, which would push the project's words to
-    // the row's middle.
-    commands.entity(bar).insert(bevy_gooey::Sizing { width: Some(bevy_gooey::Extent::Auto), ..default() });
-    commands.entity(line).insert_children(0, &[bar]);
-}
-
 /// **The line's menu is drawn again when what its rows were drawn from moved**: a rebound key or a kept arrangement, as the full bar is
-/// ([`keep_the_menu_bar`]). Costs a comparison per frame while the line stands and nothing when it does not.
+/// ([`keep_the_menu_bar`]). Costs a comparison per frame while the line stands and nothing when it does not. The menu is the host widget
+/// `shell_menu_bar` inside the line's view, so it is rebuilt in place and the line keeps its place.
 fn restock_the_line_menu(
     mut commands: Commands,
     live: Option<Res<Live>>,
     settings: Option<Res<crate::settings::EditorSettings>>,
-    recents: Option<Res<crate::recent::RecentProjects>>,
     workspaces: Option<Res<crate::workspace::Workspace>>,
-    dev: Option<Res<crate::dev_mode::DevMode>>,
-    bars: Query<(Entity, &DrawnWith, Option<&ChildOf>), With<LineMenu>>,
+    bars: Query<(Entity, &DrawnWith), With<LineMenu>>,
 ) {
     if bars.is_empty() {
         return;
     }
-    let live = live.as_deref().copied();
-    let rebound = live.unwrap_or_default().3;
+    let rebound = live.as_deref().copied().unwrap_or_default().3;
     let arrangements = arrangements_shown(settings.as_deref(), workspaces.as_deref());
-    for (bar, drawn, parent) in &bars {
+    for (bar, drawn) in &bars {
         if drawn.rebound == rebound && drawn.arrangements == arrangements {
             continue;
         }
-        commands.entity(bar).despawn();
-        if let Some(parent) = parent {
-            spawn_line_menu(&mut commands, parent.parent(), live, settings.as_deref(), recents.as_deref(), workspaces.as_deref(), dev.is_some());
-        }
-    }
-}
-
-/// One row of a menu.
-fn spawn_slot(
-    menu: &mut bevy::ecs::relationship::RelatedSpawner<ChildOf>,
-    slot: Slot,
-    live: Live,
-    show_statistics: bool,
-    show_activity_bar: bool,
-) {
-    match slot {
-        Slot::Command(action) => {
-            let command = commands::command(action);
-            menu.spawn((MenuCommand(action), bevy_gooey::menu_item(command.title).with_shortcut(command.shortcut_in(live))));
-        }
-        Slot::Guide => {
-            for page in crate::help::PAGES {
-                menu.spawn((AppVerb::GuidePage(page.id), bevy_gooey::menu_item(page.title)));
-            }
-        }
-        Slot::Verb(verb) => {
-            let mut item = bevy_gooey::menu_item(verb.title());
-            if let Some(shortcut) = verb.shortcut() {
-                item = item.with_shortcut(shortcut);
-            }
-            menu.spawn((verb, item));
-        }
-        Slot::Recent(projects) => {
-            let rows: Vec<_> = projects
-                .into_iter()
-                .map(|path| {
-                    let verb = AppVerb::OpenRecent(path);
-                    let item = bevy_gooey::menu_item(verb.title());
-                    (verb, item)
-                })
-                .collect();
-            menu.spawn(bevy_gooey::submenu("Open recent", Children::spawn(SpawnIter(rows.into_iter()))));
-        }
-        Slot::Separator => {
-            menu.spawn(bevy_gooey::separator());
-        }
-        Slot::ResetLayout => {
-            menu.spawn((AppVerb::ResetLayout, bevy_gooey::menu_item(AppVerb::ResetLayout.title())));
-        }
-        Slot::SaveArrangement => {
-            let mut item = bevy_gooey::menu_item(AppVerb::SaveArrangement.title());
-            item = item.with_shortcut(crate::chords::chord(crate::chords::Fixed::SaveArrangement));
-            menu.spawn((AppVerb::SaveArrangement, item));
-        }
-        Slot::SwapBackArrangement => {
-            let mut item = bevy_gooey::menu_item(AppVerb::SwapBackArrangement.title());
-            item = item.with_shortcut(crate::chords::chord(crate::chords::Fixed::SwapBackArrangement));
-            menu.spawn((AppVerb::SwapBackArrangement, item));
-        }
-        Slot::Arrangements(names) => {
-            // **An empty list is a sentence, not an empty submenu.** A person who has kept none reads
-            // what the verb above does instead of opening a menu with nothing in it.
-            if names.is_empty() {
-                menu.spawn((crate::menu_bar::NothingToChoose, bevy_gooey::menu_item("No arrangements yet — Save arrangement… keeps one")));
-            } else {
-                let rows: Vec<_> = names
-                    .into_iter()
-                    .map(|name| {
-                        let verb = AppVerb::ChooseArrangement(name.clone());
-                        (verb, bevy_gooey::menu_item(name))
-                    })
-                    .collect();
-                menu.spawn(bevy_gooey::submenu("Arrangements", Children::spawn(SpawnIter(rows.into_iter()))));
-            }
-        }
-        Slot::NightShift => {
-            menu.spawn((
-                crate::night_shift::NightShiftItem,
-                bevy_gooey::check_item("Show agent", false),
-                bevy_gooey::observe(crate::night_shift::toggle_the_night_shift),
-            ));
-        }
-        Slot::PauseAgent => {
-            menu.spawn((
-                crate::night_shift::PauseItem,
-                bevy_gooey::check_item("Pause agent writes", false),
-                bevy_gooey::observe(crate::night_shift::toggle_the_pause),
-            ));
-        }
-        Slot::FollowAgent => {
-            menu.spawn((
-                crate::night_shift::FollowItem,
-                bevy_gooey::check_item("Follow the agent", true),
-                bevy_gooey::observe(crate::night_shift::toggle_the_follow),
-            ));
-        }
-        Slot::LeftPanel => {
-            menu.spawn((
-                crate::shell_view::LeftPanelItem,
-                bevy_gooey::check_item("Show left panel", true),
-                bevy_gooey::observe(crate::shell_view::toggle_the_left_panel),
-            ));
-        }
-        Slot::Zen => {
-            menu.spawn((
-                crate::shell_view::ZenItem,
-                bevy_gooey::check_item("Zen mode", false),
-                bevy_gooey::observe(crate::shell_view::toggle_zen),
-            ));
-        }
-        Slot::ReloadPanel => {
-            menu.spawn((
-                crate::shell_view::ReloadPanelItem,
-                bevy_gooey::check_item("Show reload panel", false),
-                bevy_gooey::observe(crate::shell_view::toggle_the_reload_panel),
-            ));
-        }
-        Slot::Outliner => {
-            menu.spawn((
-                crate::outliner::OutlinerItem,
-                bevy_gooey::check_item("Show outliner", false),
-                bevy_gooey::observe(crate::outliner::toggle_the_outliner),
-            ));
-        }
-        // **View ▸ Show outline** (SG-04, #403): spawned on demand, for the outliner's reason.
-        Slot::FileOutline => {
-            menu.spawn((
-                crate::file_outline::OutlineItem,
-                bevy_gooey::check_item("Show outline", false),
-                bevy_gooey::observe(crate::file_outline::toggle_the_outline),
-            ));
-        }
-        // **View ▸ Show library** (UI-52, #238): the library as a grid of portraits, with its own search and
-        // a tag row. Asked for here for the outliner's reason: a text box and a grid of cards are entities
-        // that the screens counting every button in the world would find.
-        Slot::Library => {
-            menu.spawn((
-                crate::library_browser::LibraryItem,
-                bevy_gooey::check_item("Show library", false),
-                bevy_gooey::observe(crate::library_browser::toggle_the_library),
-            ));
-        }
-        // **View ▸ Game UI preview** (UI-03, #211): the one place a project's game skin is drawn. Asked
-        // for here for the outliner's reason — the sample screen's buttons are entities the screens
-        // counting every button in the world would find — so the panel is spawned on demand.
-        Slot::GameUi => {
-            menu.spawn((
-                crate::game_ui_preview::GameUiPreviewItem,
-                bevy_gooey::check_item("Game UI preview", false),
-                bevy_gooey::observe(crate::game_ui_preview::toggle_the_preview),
-            ));
-        }
-        // **View ▸ Light map** (UI-80, #254). Gated with the slot: a build without the overlay has no
-        // row that looks live and does nothing, which is what `commands::enabled` exists to prevent.
-        #[cfg(feature = "bevy_light_grid")]
-        Slot::LightMap => {
-            menu.spawn((
-                crate::light_overlay::LightMapItem,
-                bevy_gooey::check_item("Light map", false),
-                bevy_gooey::observe(crate::light_overlay::on_light_map_item),
-            ));
-        }
-        // **View ▸ Show style areas** (SG-06, #405): a tick for the overlay that outlines the open map's areas. Off by default.
-        Slot::StyleAreas => {
-            menu.spawn((
-                crate::design_areas::StyleAreasItem,
-                bevy_gooey::check_item("Show style areas", false),
-                bevy_gooey::observe(crate::design_areas::on_style_areas_item),
-            ));
-        }
-        Slot::ActivityBar => {
-            menu.spawn((
-                ActivityBarItem,
-                bevy_gooey::check_item("Show activity bar", show_activity_bar),
-                bevy_gooey::observe(|change: On<bevy_gooey::ValueChange<bool>>, file: Option<Res<crate::settings::UserSettingsFile>>| {
-                    if let Some(file) = file
-                        && let Err(why) = crate::setting_catalogue::write_key(&file.0, "show_activity_bar", Some(crate::setting_catalogue::Value::On(change.value)))
-                    {
-                        bevy::log::warn!("could not save Show activity bar: {why}");
-                    }
-                }),
-            ));
-        }
-        Slot::Statistics => {
-            menu.spawn((
-                StatisticsItem,
-                bevy_gooey::check_item("Show statistics", show_statistics),
-                bevy_gooey::observe(|change: On<bevy_gooey::ValueChange<bool>>, file: Option<Res<crate::settings::UserSettingsFile>>| {
-                    if let Some(file) = file
-                        && let Err(why) = crate::setting_catalogue::write_key(&file.0, "show_statistics", Some(crate::setting_catalogue::Value::On(change.value)))
-                    {
-                        bevy::log::warn!("could not save Show statistics: {why}");
-                    }
-                }),
-            ));
-        }
+        commands.queue(move |world: &mut World| crate::view_widgets::shell::rebuild_the_line_menu(world, bar));
     }
 }
 

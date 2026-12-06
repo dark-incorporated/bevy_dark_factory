@@ -246,7 +246,8 @@ pub struct ShellViewPlugin;
 
 impl Plugin for ShellViewPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ShellView>()
+        app.add_plugins(crate::one_line::OneLinePlugin)
+            .init_resource::<ShellView>()
             .init_resource::<OpeningView>()
             .add_observer(reopen_the_folded_dock)
             .add_observer(the_art_share_flips_the_view)
@@ -270,7 +271,7 @@ impl Plugin for ShellViewPlugin {
                     fold_the_shell.after(FrameSystems),
                     // **The one line stands while the bands are folded** (UX-46, #768): spawned before the Art control is placed, so the control
                     // moves into it in the frame the fold is made, and taken down after the control has left it.
-                    crate::one_line::keep_the_line_up,
+                    crate::one_line::keep_the_line_up.after(crate::view_host::sync_views),
                     crate::shell_rails::show_the_rails,
                     crate::dock_float::keep_the_dock_pins.after(FrameSystems).after(crate::view_host::sync_views),
                     crate::dock_float::float_the_docks,
@@ -278,7 +279,6 @@ impl Plugin for ShellViewPlugin {
                     crate::dock_float::measure_the_cover,
                     float_the_art_share,
                     crate::one_line::drop_the_line,
-                    crate::one_line::paint_the_line,
                     name_the_workspace_in_look,
                     paint_the_art_share,
                     tick_the_menu_rows,
@@ -1084,23 +1084,7 @@ fn next_press_words(view: ShellView) -> &'static str {
 /// which is what the terminal tabs and the console pills are laid out for. Only this chip, whose words are two and
 /// whose row is a fixed-height band, needs the break off.
 pub fn spawn_the_art_share(band: &mut ChildSpawnerCommands) {
-    let ink = crate::chrome::ink();
-    let mut chip = crate::chrome::chip(band, ArtShare, &art_share_words(None), crate::chrome::text::CONTROL, ink.text, ink.bar_bg, ink.panel_edge);
-    // Queued after `chrome::chip`'s own command, so the word it rewrote exists by the time this runs.
-    let id = chip.id();
-    chip.commands().queue(move |world: &mut World| {
-        let kids: Vec<Entity> = world.get::<Children>(id).map(|kids| kids.iter().collect()).unwrap_or_default();
-        if let Some(words) = kids.into_iter().find(|kid| world.get::<Text>(*kid).is_some())
-            && let Ok(mut words) = world.get_entity_mut(words)
-        {
-            words.insert(TextLayout::default().with_no_wrap());
-        }
-    });
-    chip.insert((
-        Name::new("art share"),
-        bevy_gooey::TextFlow { shrink: Some(1.0), ..default() },
-        bevy_gooey::Tooltip::new(next_press_words(ShellView::default())),
-    ));
+    crate::view_widgets::shell::spawn_the_art_share_chip(band, ArtShare, &art_share_words(None), next_press_words(ShellView::default()).to_owned());
 }
 
 /// **The label follows the measurement, and the hover and the accessible name follow the view.** Measured only
@@ -1224,7 +1208,8 @@ pub(crate) fn float_the_art_share(
                     if let Some(at) = in_band(control) {
                         *home = at;
                     }
-                    let at = kids.iter().position(|kid| problems.contains(kid)).unwrap_or(kids.len());
+                    // **Not before the line's view has been built to its problems count**: a control put in earlier would stand first, ahead of the menu.
+                    let Some(at) = kids.iter().position(|kid| problems.contains(kid)) else { continue };
                     commands.entity(line).insert_children(at, &[control]);
                     in_flow(&mut node);
                 }
@@ -1335,15 +1320,7 @@ fn name_the_workspace_in_look(
     let inset = crate::chrome::space(crate::chrome::STEP_PAD);
     commands
         .spawn((
-            // Placed in the viewport's bottom-left corner, a pad in and one pad above the compass's square, drawn over the art and counted against it.
-            bevy_gooey::placed(UiRect { left: Val::Px(inset), bottom: Val::Px(inset + crate::compass::SIZE + inset), ..UiRect::all(Val::Auto) }),
-            bevy_gooey::RowLayout { direction: Some(FlexDirection::Row), align: Some(AlignItems::Center), ..default() },
-            // The cue's own backing: the sheet's opaque float surface, with the chip's inset and corner, and the tight gap between the icon and the words.
-            bevy_gooey::StyleClass::of("chrome-chip chrome-float chrome-gap-tight"),
-            GlobalZIndex(crate::style::metrics().z.compass),
-            // **Over the art, and counted against it** (NS-25, #727).
-            crate::chrome::Floats,
-            Name::new("workspace mark"),
+            crate::view_widgets::shell::workspace_mark(inset, crate::compass::SIZE, crate::style::metrics().z.compass),
             AccessibleLabel::new(format!("{}, {}", workspace.title(), said.chord)),
         ))
         .insert(WorkspaceMark { workspace, chord: said.chord.clone() })
@@ -1353,21 +1330,7 @@ fn name_the_workspace_in_look(
 
 /// **The mark's three words**: the workspace's icon (when the atlas is loaded), its title and its chord.
 fn fill_the_mark(row: &mut ChildSpawnerCommands, said: &WorkspaceMark, atlas: Option<&crate::toolbar::ToolbarAtlas>) {
-    let ink = crate::chrome::ink();
-    if let Some(atlas) = atlas
-        && let Some(index) = crate::icons::index(said.workspace.icon())
-    {
-        row.spawn(bevy_gooey::icon(bevy_gooey::IconSource::Atlas { image: atlas.image.clone(), layout: atlas.layout.clone(), index }));
-    }
-    row.spawn((
-        Text::new(said.workspace.title()),
-        TextColor(ink.text),
-        crate::chrome::typed(crate::chrome::text::CONTROL),
-        bevy::picking::Pickable::IGNORE,
-    ));
-    if !said.chord.is_empty() {
-        row.spawn((Text::new(said.chord.clone()), TextColor(ink.text), crate::chrome::typed(crate::chrome::text::HINT), bevy::picking::Pickable::IGNORE));
-    }
+    crate::view_widgets::shell::fill_the_workspace_mark(row, said.workspace.icon(), said.workspace.title(), &said.chord, atlas);
 }
 
 // ── what the shell says of itself to an agent (UX-29, #750) ─────────────────────────────────────

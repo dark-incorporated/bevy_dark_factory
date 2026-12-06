@@ -1,0 +1,6 @@
+version: 1
+words:
+  # What the Place option of the tool modes is called when the pointer rests on it.
+  place_title: "Place pieces"
+  # What the status line says after a click on the bar: the chord goes down a frame or two from now and the dispatcher judges it then.
+  asked_for: "asked for {title} from the toolbar"

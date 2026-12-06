@@ -1,0 +1,12 @@
+version: 1
+words:
+  # The overflow control's tooltip: the live link, the reloads and the key hint, one sentence each.
+  tip: "Live link: {link}  ·  Reloads: {reloaded}  ·  {hint}"
+  # The live link, when no game has answered (the editor reads a game's verdicts only with `--live`), and when one has.
+  no_game: "no game has answered (verdicts are read with --live)"
+  game_ok: "a game answered, and took the last reload"
+  game_refused: "a game answered, and refused the last reload"
+  # The reloads, when nothing was refused or waits for a restart.
+  reloads_applied: "every file applied"
+  # What the line says of a selection of several pieces.
+  selected: "{count} selected"
