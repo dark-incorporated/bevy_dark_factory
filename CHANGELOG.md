@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-05
 
+- **hc-28-badges** `7aab0a25c5` The key badges are a view: saving views/badges.yaml redraws every box and row while the shortcut key is held *No clip: visible, not yet recorded: fleet worker*
 - **hc-28-notes** `f861d42e0d` The note pills and cards, the balloon, the compass, the Night Shift cue and the Used by block are views, so a saved word or class redraws them *No clip: visible, not yet recorded: fleet worker*
 - **hc21-tiles-mesh-detail-view** `85bfe104` The Meshes tab's mesh detail is drawn from a view and a words file: the id, the description, the size, the mount and front, the tags, the findings and the subgrid are nodes of src/views/tiles_mesh_detail.yaml that patch in place when the piece changes, a saved word or class redraws them, and the ratchet's entry for tiles.rs falls from 85 to 0 (HC-21, #788) *No clip: visible, not yet recorded: fleet worker*
 - **hc29-settings-keymap-views** `b2bb1c6a44` The Settings and keymap screens are drawn from views: their words and the setting catalogue's are src/words/settings.yaml and keymap.yaml, so a saved word or class redraws them and the list keeps its scroll, its focus and its selection *No clip: visible, not yet recorded: fleet worker*
