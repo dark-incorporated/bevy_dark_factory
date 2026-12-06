@@ -125,6 +125,8 @@ const token = process.env.DARK_FACTORY_AGENT_TOKEN;
 const kind = process.env.DARK_FACTORY_AGENT_KIND;
 // How often the editor development agent asks the editor for a report it has not been handed (src/report_inbox.rs).
 const REPORT_POLL_MS = 1000;
+// How long the extension waits to hear that omp refused a report's message before it says the report was handed over. omp settles `sendUserMessage` when the turn the message starts has ended (19.8 s in the live run of 2026-12-06), so the handover is judged on this short wait and never on that promise: the message is in the session within a tenth of a second.
+const HANDOVER_MS = 400;
 
 async function ask(method: string, params: object): Promise<{ result?: any; error: string | null }> {
 	if (!port || !token) return { error: "BEVY_BRP_PORT or DARK_FACTORY_AGENT_TOKEN is not set" };
@@ -146,16 +148,23 @@ async function tell(session: string | null): Promise<string | null> {
 	return (await ask("blueprint/agent_session", { token, session })).error;
 }
 
-// One report at a time: the editor answers a report once, and the call that follows says it was handed over. `aside` lands at the next step boundary of a turn in progress and starts a turn when omp is idle (omp's extensions.md, "Message delivery semantics"), so there is no idle-or-busy branch here.
+// One report at a time: the editor answers a report once, and the call that follows says it was handed over. `aside` lands at the next step boundary of a turn in progress and starts a turn when omp is idle (omp's extensions.md, "Message delivery semantics"), so there is no idle-or-busy branch here. The call is started and not waited for: it settles when the turn ends, and the ack (the clock's `delivered` mark) waits for the turn and holds back every poll behind it. A refusal inside HANDOVER_MS is the error; a later one has no one to tell.
 async function deliver(pi: any): Promise<string | null> {
 	const inbox = await ask("editor/report_inbox", { token });
 	if (inbox.error) return inbox.error;
 	const report = inbox.result?.report;
 	if (!report) return null;
-	await pi.sendUserMessage(
-		`Editor report ${report.id}: ${JSON.stringify(String(report.note))}. Read it with editor_reports id=${report.id}, fix it in development mode, prove it with blueprint_capture_still, then close it with editor_report_close after the person answers.`,
-		{ deliverAs: "aside" },
+	const sent: Promise<string | null> = Promise.resolve(
+		pi.sendUserMessage(
+			`Editor report ${report.id}: ${JSON.stringify(String(report.note))}. Read it with editor_reports id=${report.id}, fix it in development mode, prove it with blueprint_capture_still, then close it with editor_report_close after the person answers.`,
+			{ deliverAs: "aside" },
+		),
+	).then(
+		() => null,
+		(e: unknown) => String(e),
 	);
+	const refused = await Promise.race([sent, new Promise<null>((done) => setTimeout(() => done(null), HANDOVER_MS))]);
+	if (refused) return refused;
 	return (await ask("editor/report_ack", { token, id: report.id })).error;
 }
 
