@@ -4,6 +4,7 @@ What each change added, newest first. A visible change has a clip: click the sti
 
 ## 2026-12-05
 
+- **hc27-bars-views** `f7add52c57` The menu bar, the toolbar and the one line are drawn from views (HC-27, #794) *No clip: visible, not yet recorded: fleet worker*
 - **hc-27-shell-views** `afe8657a` The problems list, dock rails and buttons, activity bar, document strip, outliner and the pose block's history are drawn from views, and saving their files redraws them (part of #794) *No clip: visible, not yet recorded: fleet worker*
 - **hc21-tiles-mesh-detail-view** `85bfe104` The Meshes tab's mesh detail is drawn from a view and a words file: the id, the description, the size, the mount and front, the tags, the findings and the subgrid are nodes of src/views/tiles_mesh_detail.yaml that patch in place when the piece changes, a saved word or class redraws them, and the ratchet's entry for tiles.rs falls from 85 to 0 (HC-21, #788) *No clip: visible, not yet recorded: fleet worker*
 - **hc29-settings-keymap-views** `b2bb1c6a44` The Settings and keymap screens are drawn from views: their words and the setting catalogue's are src/words/settings.yaml and keymap.yaml, so a saved word or class redraws them and the list keeps its scroll, its focus and its selection *No clip: visible, not yet recorded: fleet worker*
