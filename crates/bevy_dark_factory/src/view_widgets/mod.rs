@@ -44,6 +44,7 @@ pub mod anim;
 pub mod badges;
 pub mod compass;
 pub mod files;
+pub mod help;
 pub mod home;
 pub mod kit;
 pub mod map;

@@ -1,6 +1,0 @@
-version: 1
-# The row a panel's heading and its "?" share (UI-91, #257, #487): the heading gives up the gap under itself, and the row keeps the air. The Rust side
-# (`help.rs`) adds the heading and the "?" as its children, so the row has none of its own.
-root:
-  widget: chrome_gapped_row
-  props: {gap: tight, align: center, margin: {bottom: {Step: 1}}}

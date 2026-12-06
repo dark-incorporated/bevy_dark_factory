@@ -1,5 +1,0 @@
-version: 1
-# The Build button (`build_view.rs`): the code marks it `BuildButton` and observes its activation.
-root:
-  widget: button
-  text: !Word build_view.button

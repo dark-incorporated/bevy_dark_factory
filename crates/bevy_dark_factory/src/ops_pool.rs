@@ -156,7 +156,7 @@ pub fn register(app: &mut App) {
 /// left a test counting one reading two (`a_maps_lights_are_listed_without_bevy_lights`, #395). The heading is the panel's,
 /// because the fixtures list under it is drawn in every build; a section that drew a second one would drift from it.
 pub fn spawn_buttons(s: &mut ChildSpawnerCommands) {
-    s.spawn(ViewRoot { view: VIEW.to_owned() });
+    s.spawn((ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::mount_node()));
 }
 
 /// **The button** dispatches `light_pool` with the camera's ground point, in map space, as the focus, and

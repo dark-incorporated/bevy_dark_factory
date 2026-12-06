@@ -35,13 +35,14 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use bevy::prelude::*;
-use bevy_gooey::{Activate, ViewRoot};
+use bevy_gooey::{ViewApp as _, ViewCall, ViewRoot};
 use blueprint_model::play::PlayConfig;
 use serde_json::{Value, json};
 
 use crate::ops::{Ctx, Operation, Outcome, Refusal, Shown, Undo};
 use crate::project::Project;
 use crate::screen::Screen;
+use crate::view_host::ViewHostAppExt as _;
 use crate::words::{Word, Words, WordsAppExt as _};
 
 /// **The producer's key in [`crate::jobs::Jobs`]**, so the band, the popover and a stop request all
@@ -481,7 +482,9 @@ pub struct BuildPlugin;
 impl Plugin for BuildPlugin {
     fn build(&self, app: &mut App) {
         crate::words::ensure(app);
+        crate::view_host::ensure(app);
         app.require_words(&[STOPPED]);
+        app.view_mark::<BuildButton>("build_button").view_mark::<BuildLine>("build_line").add_view_verb("build_row_build", build_it);
         app.init_resource::<BuildState>()
             .add_systems(Update, (poll_the_build, follow_the_build_line).run_if(in_state(Screen::Editor)))
             // **A door change takes the build with it**: the job names this project's map and camera, and
@@ -718,12 +721,12 @@ pub fn untrusted_request(ctx: &Ctx, root: &Path) -> Result<Option<crate::trusted
 
 // ── what a person sees ───────────────────────────────────────────────────────────────────────────
 
-/// The PLAY section's Build button, which dispatches `game_build` through the operation an agent calls.
-#[derive(Component)]
+/// The PLAY section's Build button, which dispatches `game_build` through the operation an agent calls. It is the mark `build_button` of `views/build_row.yaml`.
+#[derive(Component, Default)]
 pub struct BuildButton;
 
-/// The build's own line, beside the button: what it is doing, or what it last said.
-#[derive(Component)]
+/// The build's own line, beside the button: what it is doing, or what it last said. It is the mark `build_line` of `views/build_row.yaml`.
+#[derive(Component, Default)]
 pub struct BuildLine;
 
 /// **The PLAY section's BUILD row**: the button, and the line that says what it is doing.
@@ -734,10 +737,8 @@ pub struct BuildLine;
 pub fn spawn_section(s: &mut ChildSpawnerCommands) {
     use crate::chrome::section;
     section(s, "BUILD");
-    s.spawn(ViewRoot { view: "build_row".to_owned() }).with_children(|row| {
-        row.spawn((ViewRoot { view: "build_button".to_owned() }, BuildButton)).observe(on_build_click);
-        crate::chrome::row_value(row, "", crate::chrome::ink().dim, BuildLine);
-    });
+    // The row stands in the section's block as the hand-built row did: the mount is a column with the chrome's tight gap (the block the heading is in) and the view's row, with the button and its line at their own widths, is stretched across it.
+    s.spawn((ViewRoot { view: "build_row".to_owned() }, crate::view_widgets::block_mount()));
 }
 
 /// **The Build button asks for a build**, through the same operation an agent calls, so the job, the
@@ -745,20 +746,22 @@ pub fn spawn_section(s: &mut ChildSpawnerCommands) {
 ///
 /// **A build no person has allowed is not started**: the question is raised, exactly as Play raises it
 /// for the game, because `play.yaml` names both programs.
-fn on_build_click(
-    activate: On<Activate>,
-    buttons: Query<(), With<BuildButton>>,
+fn build_it(
+    _: In<ViewCall>,
     project: Option<Res<Project>>,
     open: Option<Res<crate::project::OpenMap>>,
     camera: Query<&Transform, With<crate::view::MainCamera>>,
     mut state: Option<ResMut<crate::editor::EditorState>>,
-) {
-    if !buttons.contains(activate.entity) {
-        return;
-    }
-    let Some(state) = state.as_mut() else { return };
+) -> Result<(), String> {
+    ask_for_a_build(project.as_deref(), open.as_deref(), camera.iter().next().map(|t| t.translation.to_array()), state.as_deref_mut());
+    Ok(())
+}
+
+/// **What the Build button does**: the question, or the build, and what it said on the status line.
+fn ask_for_a_build(project: Option<&Project>, open: Option<&crate::project::OpenMap>, camera: Option<[f32; 3]>, state: Option<&mut crate::editor::EditorState>) {
+    let Some(state) = state else { return };
     let mut ctx = Ctx {
-        project: project.as_deref().cloned(),
+        project: project.cloned(),
         source: crate::ops::Source::Human,
         session: crate::ops::session_id(),
         trust_file: state.trust.file.clone(),
@@ -776,7 +779,7 @@ fn on_build_click(
         }
     }
     let mut params = json!({});
-    if let Some(camera) = camera.iter().next().map(|t| t.translation.to_array()) {
+    if let Some(camera) = camera {
         params["camera"] = json!(camera);
     }
     let _ = open;

@@ -1,5 +1,10 @@
 version: 1
-# The BUILD section's line (`build_view.rs`): the Build button and its line of words, which the code adds beside the root.
+# The BUILD section's line (`build_view.rs`): the Build button and the line of words beside it, level with each other (the row is `chrome::rigid_row`, which keeps its height
+# when the panel is short). The button is the mark `build_button` and asks for a build through the verb `build_row_build`; the line is the mark `build_line`, which
+# `build_view::follow_the_build_line` writes every frame and which is empty while the build has never run.
 root:
   widget: chrome_rigid_row
   props: {gap: tight, align: center}
+  children:
+    - {widget: button, id: build, mark: [build_button], text: !Word build_view.button, on_press: {verb: build_row_build}}
+    - {widget: chrome_typed, id: line, mark: [build_line], props: {role: body, ink: dim, wrap: word_or_character}, text: !Glyph ""}
