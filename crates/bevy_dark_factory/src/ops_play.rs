@@ -378,21 +378,11 @@ impl Operation for PlayStop {
     }
 }
 
-/// **One button of the PLAY section** (#97).
-#[derive(bevy::prelude::Component, Clone, Copy, Debug, PartialEq)]
+/// **One button of the PLAY section** (#97): a data mark of the Game panel's view (`src/views/game_view.yaml`), read from the button's own name.
+#[derive(bevy::prelude::Component, Clone, Copy, Debug, PartialEq, serde::Deserialize)]
 pub enum PlayButton {
     Play,
     Stop,
-}
-
-/// The PLAY section of the controls panel.
-pub fn spawn_section(s: &mut bevy::prelude::ChildSpawnerCommands) {
-    use crate::chrome::section;
-    section(s, "PLAY");
-    s.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Tight.class())).with_children(|r| {
-        r.spawn((bevy_gooey::button("Play"), PlayButton::Play));
-        r.spawn((bevy_gooey::button("Stop"), PlayButton::Stop));
-    });
 }
 
 #[cfg(test)]

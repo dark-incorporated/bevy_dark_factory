@@ -53,14 +53,47 @@ use std::time::Duration;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_gooey::Activate;
+use bevy_gooey::{Activate, ViewApp as _, ViewRoot, ViewSet};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::ops_play::{self, Exit};
+use crate::ops_play::{self, Exit, PlayButton};
 use crate::project::Project;
 use crate::project_index::{FileStamp, ProjectIndex, Snapshot as Listing};
 use crate::screen::Screen;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 use crate::workspace::Workspace;
+
+/// The Game panel's view (`src/views/game_view.yaml`, HC-34, #801).
+const VIEW: &str = "game_view";
+
+/// The note that says the game's window was asked to the front: the word `game_view.window_asked`, read from the words the editor started with, because the unit test of
+/// [`report_the_window`] builds a world with no `Words`.
+const WINDOW_ASKED: Word = Word("game_view.window_asked");
+
+// **The words `draw_the_game` and the panel's click say** (`src/words/game_view.yaml`, HC-34, #801). The sentences `GameView::status`, `GameView::log_text` and
+// `frame_and_memory` build stay Rust (their signatures are pinned by the tests that call them).
+/// The heading over a crashed game's last lines.
+const LAST_OUTPUT: Word = Word("game_view.last_output");
+/// A chosen entity whose components could not be read.
+const FIELDS_UNREADABLE: Word = Word("game_view.fields_unreadable(why)");
+/// A chosen entity that is being read.
+const READING: Word = Word("game_view.reading");
+/// A game whose state could not be read.
+const STATE_UNREADABLE: Word = Word("game_view.state_unreadable(why)");
+/// A running game with no named entities.
+const NO_ENTITIES: Word = Word("game_view.no_entities");
+/// A running game with entities to choose from.
+const CHOOSE: Word = Word("game_view.choose");
+/// A game that is not running.
+const APPEARS: Word = Word("game_view.appears");
+/// The game's resources could not be listed.
+const RESOURCES_UNAVAILABLE: Word = Word("game_view.resources_unavailable(why)");
+/// The game's resources.
+const RESOURCES: Word = Word("game_view.resources(list)");
+/// Show window was pressed with no game running.
+const NOT_RUNNING: Word = Word("game_view.not_running");
 
 /// How many of the game's last log lines are kept and drawn.
 pub const LOG_LINES: usize = 40;
@@ -355,6 +388,25 @@ pub struct GameViewPlugin;
 impl Plugin for GameViewPlugin {
     fn build(&self, app: &mut App) {
         crate::project_index::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(&[WINDOW_ASKED, LAST_OUTPUT, FIELDS_UNREADABLE, READING, STATE_UNREADABLE, NO_ENTITIES, CHOOSE, APPEARS, RESOURCES_UNAVAILABLE, RESOURCES, NOT_RUNNING]);
+        app.view_mark::<GameRoot>("game_view_root")
+            .view_mark::<GameRootPane>("game_view_pane")
+            .view_mark::<ShowWindowButton>("game_view_show_window")
+            .view_mark::<GameStatus>("game_view_status")
+            .view_mark::<GameLog>("game_view_log")
+            .view_mark::<GameFrame>("game_view_frame")
+            .view_mark::<GameFields>("game_view_fields")
+            .view_mark::<GameResources>("game_view_resources")
+            .view_mark::<GameBuildErrors>("game_view_build_errors")
+            .view_mark::<GameBuildSlot>("game_view_build_slot")
+            .view_mark::<GameEntities>("game_view_entities")
+            .view_mark::<GameFieldFiles>("game_view_field_files")
+            .view_data_mark::<PlayButton>("game_view_play_button")
+            .view_data_mark::<EntityButton>("game_view_entity_button")
+            .view_data_mark::<FieldFileButton>("game_view_field_file_button");
+        app.add_view_source("game_view_state", game_view_state).add_view_source("game_view_field_rows", game_view_field_rows);
+        app.init_resource::<FieldRows>();
         app.init_resource::<GameView>()
             // **Watching runs in every workspace**: a crash while a person is on the Map is the one they most need to hear of.
             .add_systems(Update, (watch_the_game, report_the_window).run_if(in_state(Screen::Editor)))
@@ -371,7 +423,16 @@ impl Plugin for GameViewPlugin {
                     .run_if(in_state(Screen::Editor))
                     .run_if(Workspace::game_is_open),
             )
-            .add_systems(OnEnter(Screen::Editor), spawn_game_panel.run_if(Workspace::game_is_open).after(crate::chrome::FrameSystems))
+            .add_systems(OnEnter(Screen::Editor), ask_for_the_game_panel.run_if(Workspace::game_is_open))
+            // **Mounted from `Update`, after the views are read**, and its build section filled the frame the slot is built.
+            .add_systems(
+                Update,
+                (mount_the_game_panel, fill_the_build_slot)
+                    .chain()
+                    .after(crate::view_host::sync_views)
+                    .before(ViewSet::Bind)
+                    .run_if(in_state(Screen::Editor)),
+            )
             .add_observer(on_game_click);
     }
 }
@@ -542,88 +603,94 @@ fn poll_the_game(time: Res<Time>, mut view: ResMut<GameView>) {
 // ── what is drawn ───────────────────────────────────────────────────────────────────────────────
 
 /// The Game panel's root.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct GameRoot;
 
 /// The sentence that says where the game stands.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct GameStatus;
 /// The game's log.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct GameLog;
 /// The frame time and memory line.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct GameFrame;
 /// The column of entity rows.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct GameEntities;
 /// The chosen entity's components.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct GameFields;
 /// The resources line.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct GameResources;
 /// The last build's errors.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct GameBuildErrors;
 /// Brings the game's window to the front.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct ShowWindowButton;
-/// One row of the state view: choosing it shows the entity's components.
-#[derive(Component, Clone, Copy)]
+/// One row of the state view: choosing it shows the entity's components. A data mark of the panel's view (the entity's id).
+#[derive(Component, Clone, Copy, Deserialize)]
+#[serde(transparent)]
 pub struct EntityButton(pub u64);
 /// **The column of Open file rows under the state view's components** (NV-09, #386; NV-07, #384): one for each component of the chosen entity that
 /// an entity file of the project sets.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct GameFieldFiles;
-/// **An Open file button of that column**: the entity file and the line that sets the component (0-based).
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+/// **An Open file button of that column**: the entity file and the line that sets the component (0-based). A data mark of the panel's view.
+#[derive(Component, Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct FieldFileButton {
     pub rel: String,
     pub line: usize,
 }
+/// **Where the build section stands in the panel**: the column `fill_the_build_slot` puts `build_view`'s section in the frame it is built.
+#[derive(Component, Default)]
+pub struct GameBuildSlot;
+/// The panel's scroll pane.
+#[derive(Component, Default)]
+pub struct GameRootPane;
 
-/// **The Game workspace's panel**: Play, Stop, Build, the status, the log, the state and the frame line.
-fn spawn_game_panel(mut commands: Commands, frame: Res<crate::chrome::Frame>) {
-    use crate::chrome::{self, section};
-    let root = chrome::panel_root(&mut commands, &frame, chrome::Side::Left, crate::style::metrics().layout.controls_w, true, false, "GAME").insert(GameRoot).id();
-    let dim = chrome::ink().dim;
-    let body = chrome::ink().text;
-    commands.entity(root).with_children(|p| {
-        chrome::title(p, "GAME");
-        // FOLLOW-OK: a stack of buttons, lines and fields, not a list the arrows walk: the scroll exists for height.
-        chrome::scroll_list(p, GameRootPane).with_children(|p| {
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class())).with_children(|s| {
-                crate::ops_play::spawn_section(s);
-                s.spawn((bevy_gooey::row(0.0), crate::chrome::Gap::Tight.class())).with_children(|r| {
-                    r.spawn((bevy_gooey::button("Show window"), ShowWindowButton));
-                });
-                chrome::row_value(s, "", body, GameStatus);
-            });
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()))
-                .with_children(|s| {
-                    crate::build_view::spawn_section(s);
-                    chrome::row_value(s, "", dim, GameBuildErrors);
-                });
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class())).with_children(|s| {
-                section(s, "LOG");
-                chrome::row_value(s, "", body, GameLog);
-            });
-            p.spawn((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class())).with_children(|s| {
-                section(s, "STATE");
-                s.spawn(((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()), GameEntities));
-                chrome::row_value(s, "", body, GameFields);
-                s.spawn(((bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class()), GameFieldFiles));
-                chrome::row_value(s, "", dim, GameResources);
-                chrome::row_value(s, "", dim, GameFrame);
-            });
-        });
-    });
+/// **The Game panel is to be mounted once the views are read**: said when the editor is entered with the workspace open, acted on by [`mount_the_game_panel`].
+#[derive(Resource)]
+struct MountGamePanel;
+
+fn ask_for_the_game_panel(mut commands: Commands) {
+    commands.insert_resource(MountGamePanel);
 }
 
-/// The panel's scroll pane.
-#[derive(Component)]
-pub struct GameRootPane;
+/// **The Game workspace's panel**, the frame after it is asked for: Play, Stop, Build, the status, the log, the state and the frame line, as the view
+/// `src/views/game_view.yaml` draws them. The mount is the panel's dock entry, a ground of its own kind and transparent (the panel inside it is the one drawn).
+fn mount_the_game_panel(mut commands: Commands, pending: Option<Res<MountGamePanel>>, frame: Option<Res<crate::chrome::Frame>>) {
+    let (Some(_), Some(frame)) = (pending, frame) else { return };
+    commands.spawn((ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::project_page::dock_mount(), crate::chrome::Ground(Color::NONE), ChildOf(frame.left)));
+    commands.remove_resource::<MountGamePanel>();
+}
+
+/// **Put the build section in its slot** the frame the slot is built (a saved view builds it again, and it is filled again then).
+fn fill_the_build_slot(mut commands: Commands, slots: Query<Entity, Added<GameBuildSlot>>) {
+    for slot in &slots {
+        commands.entity(slot).with_children(crate::build_view::spawn_section);
+    }
+}
+
+/// **What the Game panel's view reads that is not a text its writers keep**: the two buttons of PLAY (data marks, read from their names) and the named entities of the
+/// game, one row each.
+fn game_view_state(view: Res<GameView>) -> Value {
+    let entities: Vec<Value> = view.snapshot.entities.iter().map(|entity| json!({"id": entity.id, "name": entity.name})).collect();
+    json!({"play": "Play", "stop": "Stop", "entities": entities})
+}
+
+/// **The rows of the Open file column**: one for each component of the chosen entity that an entity file of the project sets.
+fn game_view_field_rows(rows: Res<FieldRows>) -> Value {
+    let rows: Vec<Value> = rows.0.iter().map(|(component, rel, line)| json!({"component": component, "file": {"rel": rel, "line": line}})).collect();
+    json!({"rows": rows})
+}
+
+/// **What the Open file column holds now** (component, file, line): [`draw_the_field_files`] reads it from the project's entity files when they, or the chosen entity,
+/// move, and the view draws a row of it for each.
+#[derive(Resource, Default)]
+struct FieldRows(Vec<(String, String, usize)>);
 
 /// **The Game panel's frame-and-memory line**, one reading a line (#519).
 ///
@@ -682,20 +749,16 @@ fn put<F: bevy::ecs::query::QueryFilter>(query: &mut Query<&mut Text, F>, want: 
     }
 }
 
-/// **Draw the game into the panel**: the status, the log, the build's errors, the frame line, the entity rows and the
-/// chosen entity's components. Each text is written only when it changed.
-fn draw_the_game(
-    view: Res<GameView>,
-    mut targets: Targets,
-    list: Query<(Entity, Option<&Children>), With<GameEntities>>,
-    rows: Query<&EntityButton>,
-    mut commands: Commands,
-) {
+/// **Draw the game into the panel**: the status, the log, the build's errors, the frame line and the chosen entity's components. Each text is written only when it
+/// changed. The entity rows are the view's: a `for` over `game_view_state.entities`.
+fn draw_the_game(view: Res<GameView>, mut targets: Targets, words: Res<Words>) {
     let mut status = view.status();
     if view.crashed() {
         let lines = view.crash_lines();
         if !lines.is_empty() {
-            status.push_str("\nLast output:\n");
+            status.push('\n');
+            status.push_str(words.text(LAST_OUTPUT));
+            status.push('\n');
             status.push_str(&lines.join("\n"));
         }
     }
@@ -707,22 +770,20 @@ fn draw_the_game(
             let name = view.snapshot.entities.iter().find(|e| e.id == *id).map_or("entity", |e| e.name.as_str());
             format!("{name}\n{}", lines.join("\n"))
         }
-        _ if view.selected.is_some() && view.snapshot.fields_error.is_some() => {
-            format!("The entity's components could not be read: {}", view.snapshot.fields_error.as_deref().unwrap_or_default())
-        }
-        _ if view.selected.is_some() => "Reading the entity…".to_owned(),
+        _ if view.selected.is_some() && view.snapshot.fields_error.is_some() => words.format(FIELDS_UNREADABLE, &[("why", view.snapshot.fields_error.as_deref().unwrap_or_default())]),
+        _ if view.selected.is_some() => words.text(READING).to_owned(),
         _ if view.snapshot.entities.is_empty() && view.pid.is_some() => match &view.snapshot.error {
-            Some(why) => format!("The game's state could not be read: {why}"),
-            None => "The game has no named entities".to_owned(),
+            Some(why) => words.format(STATE_UNREADABLE, &[("why", why)]),
+            None => words.text(NO_ENTITIES).to_owned(),
         },
-        _ if view.pid.is_some() => "Choose an entity to read its components. The view is read-only: the game changes through its files".to_owned(),
-        _ => "The game's entities and resources appear while it runs".to_owned(),
+        _ if view.pid.is_some() => words.text(CHOOSE).to_owned(),
+        _ => words.text(APPEARS).to_owned(),
     };
     put(&mut targets.fields, fields);
     let resources = match (&view.snapshot.resources_error, view.snapshot.resources.is_empty()) {
-        (Some(why), _) => format!("Resources unavailable: {why}"),
+        (Some(why), _) => words.format(RESOURCES_UNAVAILABLE, &[("why", why)]),
         (None, true) => String::new(),
-        (None, false) => format!("Resources: {}", view.snapshot.resources.join(", ")),
+        (None, false) => words.format(RESOURCES, &[("list", &view.snapshot.resources.join(", "))]),
     };
     put(&mut targets.resources, resources);
     let errors = if view.build_errors.is_empty() {
@@ -731,22 +792,6 @@ fn draw_the_game(
         view.build_errors.iter().take(crate::build_view::ERRORS_SHOWN).map(|e| format!("{}  {}", e.link(), e.message)).collect::<Vec<_>>().join("\n")
     };
     put(&mut targets.errors, errors);
-
-    // **The entity rows are rebuilt only when the list changed.**
-    let Ok((container, children)) = list.single() else { return };
-    let drawn: Vec<u64> = children.into_iter().flatten().filter_map(|c| rows.get(*c).ok()).map(|b| b.0).collect();
-    let want: Vec<u64> = view.snapshot.entities.iter().map(|e| e.id).collect();
-    if drawn == want {
-        return;
-    }
-    for child in children.into_iter().flatten() {
-        commands.entity(*child).despawn();
-    }
-    commands.entity(container).with_children(|c| {
-        for entity in &view.snapshot.entities {
-            c.spawn((bevy_gooey::button(&entity.name), EntityButton(entity.id)));
-        }
-    });
 }
 
 /// **How the state view separates a component's name from its value**: `module::Type: value`, the engine's own wording.
@@ -755,14 +800,13 @@ pub const STATE_VIEW_VALUE_SEP: &str = ": ";
 /// **How the engine separates a type's module from its own name.**
 pub const MODULE_SEP: &str = "::";
 
-/// **What the Open file column last drew**: the entity and the components the rows were read for, the entity files (with the project index's
-/// stamps) they were read from, the rows it drew (component, file, line), the index generation it last looked at, and why the index last could
-/// not answer. A named type, so the column's own memory reads as one thing.
+/// **What the Open file column last looked at**: the entity and the components the rows were read for, the entity files (with the project index's
+/// stamps) they were read from, the index generation it last looked at, and why the index last could not answer. A named type, so the column's own
+/// memory reads as one thing. The rows themselves are [`FieldRows`].
 #[derive(Default)]
 struct Drawn {
     key: Option<(String, Vec<String>)>,
     files: Vec<(String, FileStamp)>,
-    rows: Vec<(String, String, usize)>,
     generation: u64,
     refused: Option<String>,
 }
@@ -791,25 +835,16 @@ fn entity_files(listing: &Listing) -> Vec<(String, FileStamp)> {
         .collect()
 }
 
-/// **Draw an Open file row for each component the project's entity files set**, for the chosen entity. The state view stays read-only (the file is
-/// the truth, P3): a row does not change the game, it opens the YAML that does, at the line.
+/// **Read an Open file row for each component the project's entity files set**, for the chosen entity, into [`FieldRows`], which the panel's view draws. The state
+/// view stays read-only (the file is the truth, P3): a row does not change the game, it opens the YAML that does, at the line.
 ///
 /// **The entity files are read again when the project index says one of them moved** (its stamp), or the chosen entity or its components changed,
 /// and not on a clock: a frame where the index's generation and the choice are the same as last time looks at nothing, and a frame where the index
-/// moved for some other file compares the entity files' stamps and reads nothing. When the index has no listing the rows are left as drawn and the
+/// moved for some other file compares the entity files' stamps and reads nothing. When the index has no listing the rows are left as they are and the
 /// failure is said once.
-fn draw_the_field_files(
-    view: Res<GameView>,
-    project: Option<Res<Project>>,
-    index: Res<ProjectIndex>,
-    list: Query<(Entity, Option<&Children>), With<GameFieldFiles>>,
-    mut commands: Commands,
-    mut shown: Local<Drawn>,
-) {
-    let Ok((container, children)) = list.single() else { return };
+fn draw_the_field_files(view: Res<GameView>, project: Option<Res<Project>>, index: Res<ProjectIndex>, mut rows: ResMut<FieldRows>, mut shown: Local<Drawn>) {
     let key = field_key(&view);
-    let unfilled = !shown.rows.is_empty() && children.is_none_or(|c| c.is_empty());
-    if shown.key == key && shown.generation == index.generation() && !unfilled {
+    if shown.key == key && shown.generation == index.generation() {
         return;
     }
     let Some(listing) = index.snapshot() else {
@@ -825,7 +860,7 @@ fn draw_the_field_files(
     shown.refused = None;
     shown.generation = listing.generation;
     let files = entity_files(&listing);
-    if shown.key == key && shown.files == files && !unfilled {
+    if shown.key == key && shown.files == files {
         return;
     }
     let want: Vec<(String, String, usize)> = match (&key, project.as_deref()) {
@@ -837,25 +872,13 @@ fn draw_the_field_files(
     };
     shown.key = key;
     shown.files = files;
-    if shown.rows == want && !unfilled {
-        return;
+    if rows.0 != want {
+        rows.0 = want;
     }
-    for child in children.into_iter().flatten() {
-        commands.entity(*child).despawn();
-    }
-    commands.entity(container).with_children(|c| {
-        for (component, rel, line) in &want {
-            crate::chrome::gapped_row(c, Some(crate::chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Center)
-                .with_children(|r| {
-                    r.spawn((Text::new(component.clone()), TextColor(crate::chrome::ink().dim), crate::chrome::typed(crate::chrome::text::BODY)));
-                    r.spawn((bevy_gooey::button("Open file"), FieldFileButton { rel: rel.clone(), line: *line }));
-                });
-        }
-    });
-    shown.rows = want;
 }
 
 /// **A click in the Game panel**: choose an entity to read, or bring the game's window to the front.
+#[allow(clippy::too_many_arguments)]
 fn on_game_click(
     activate: On<Activate>,
     fields: Query<&FieldFileButton>,
@@ -863,6 +886,7 @@ fn on_game_click(
     windows: Query<(), With<ShowWindowButton>>,
     view: Option<ResMut<GameView>>,
     state: Option<ResMut<crate::editor::EditorState>>,
+    words: Res<Words>,
     mut commands: Commands,
 ) {
     // **Open file on a component** goes to the entity file at the line that sets it.
@@ -892,7 +916,7 @@ fn on_game_click(
                     *answer.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(result);
                 });
             }
-            None => state.status.problem("the game is not running, so there is no window to show. Press Play first.".to_owned()),
+            None => state.status.problem(words.text(NOT_RUNNING).to_owned()),
         }
     }
 }
@@ -902,7 +926,7 @@ fn report_the_window(view: Res<GameView>, state: Option<ResMut<crate::editor::Ed
     let answer = view.window.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     let (Some(answer), Some(mut state)) = (answer, state) else { return };
     match answer {
-        Ok(()) => state.status.note("asked the game's window to come to the front".to_owned()),
+        Ok(()) => state.status.note(Words::compiled().text(WINDOW_ASKED).to_owned()),
         Err(why) => state.status.problem(why),
     }
 }

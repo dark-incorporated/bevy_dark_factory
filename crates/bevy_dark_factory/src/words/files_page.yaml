@@ -1,0 +1,16 @@
+version: 1
+words:
+  page_label: "File editor"
+  no_file: "Open a file from the tree"
+  position: "Ln {line}, Col {col}"
+  saved: "saved {file}"
+  not_saved: "NOT SAVED: {why}"
+  no_comment: "{file} is in no language the editor knows a comment for, so Cmd+/ leaves it as it is"
+  not_commented: "NOT COMMENTED: {why}"
+  no_reference: "there is no reference under the caret to follow"
+  not_opened: "NOT OPENED: {why}"
+  conflict: "{file} changed on disk while you have unsaved edits."
+  reload: "Reload"
+  keep_mine: "Keep mine"
+  field_line_label: "Set a field"
+  field_line_hint: "path value"

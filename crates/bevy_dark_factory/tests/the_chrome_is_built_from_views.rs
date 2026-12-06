@@ -58,18 +58,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("empty_state.rs", 4),
     // HC-36
     ("family_host.rs", 2),
-    // HC-33
-    ("file_outline.rs", 2),
-    // HC-33
-    ("files.rs", 23),
-    // HC-33
-    // HC-39: the scanner counts the names bevy_gooey#140 registered; the code did not change.
-    ("files_menu.rs", 9),
-    // HC-33
-    ("files_panel.rs", 18),
-
-    // HC-34
-    ("game_view.rs", 16),
     // HC-36
     ("help.rs", 2),
     // HC-25
@@ -101,8 +89,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("ops_brp.rs", 4),
     // HC-36
     ("ops_people.rs", 1),
-    // HC-34
-    ("ops_play.rs", 3),
     // HC-36
     ("ops_pool.rs", 1),
     // HC-27

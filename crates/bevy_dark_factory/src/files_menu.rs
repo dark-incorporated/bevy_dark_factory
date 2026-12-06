@@ -27,18 +27,25 @@
 //! # A name is typed on the menu row, not in a second dialog
 //!
 //! `bevy_gooey` has no prompt widget, and a modal for one word is heavier than the row that asks for it. Each naming item is
-//! a row carrying a [`text_input`]: typing keeps the name on the row ([`PendingName`]) and the row's own click runs it. A
+//! a row carrying a `text_input`: typing keeps the name on the row ([`PendingName`]) and the row's own click runs it. A
 //! menu that closes loses the draft, which is what closing a menu means.
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, ValueChange};
-use bevy_gooey::{ContextMenu, ContextTarget, context_menu, menu_item, observe, separator, text_input};
+use bevy_gooey::{ContextMenu, ContextTarget, ViewApp as _, ViewCall, ViewRoot};
+use serde_json::Value;
 
 use crate::editor::EditorState;
 use crate::files::{FilesTree, TreeNames};
 use crate::project::Project;
+use crate::view_host::ViewHostAppExt as _;
 
-/// **The menu's items, top to bottom**, as the words a person reads. One table, so the menu and its test read the same list.
+/// **The menu's view** (`src/views/files_menu.yaml`, HC-33, #800): a context menu of three naming rows, a separator and two items.
+const VIEW: &str = "files_menu";
+
+/// **The menu's items, top to bottom**, as the words a person reads (`src/words/files_menu.yaml`, which `tests/the_files_words_are_the_constants.rs` holds equal to this
+/// table). One table, so the menu and its test read the same list.
 pub const ITEMS: [&str; 5] = ["New file", "New folder", "Rename", "Duplicate", "Delete"];
 
 /// What a naming row is for: the operation it runs and the thing it is about.
@@ -60,51 +67,89 @@ pub struct PendingName {
 }
 
 /// The menu's panel.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct FilesMenu;
 
-/// **A duplicate row** and **a delete row**, so an observer can tell them apart by component.
-#[derive(Component)]
-pub struct DuplicateItem;
-/// The Delete row.
-#[derive(Component)]
-pub struct DeleteItem;
+/// **The naming rows' marks**: each puts the row's own [`PendingName`], with what the row is for, on the row the moment it is built.
+#[derive(Component, Default)]
+#[component(on_add = pending_new_file)]
+pub struct NewFileRow;
+#[derive(Component, Default)]
+#[component(on_add = pending_new_folder)]
+pub struct NewFolderRow;
+#[derive(Component, Default)]
+#[component(on_add = pending_rename)]
+pub struct RenameRow;
+
+fn pending_row(mut world: DeferredWorld, entity: Entity, what: Naming) {
+    world.commands().entity(entity).insert(PendingName { what, text: String::new() });
+}
+
+fn pending_new_file(world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    pending_row(world, entity, Naming::Create { dir: false, dir_of: String::new() });
+}
+
+fn pending_new_folder(world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    pending_row(world, entity, Naming::Create { dir: true, dir_of: String::new() });
+}
+
+fn pending_rename(world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    pending_row(world, entity, Naming::Rename(String::new()));
+}
 
 /// The menu's entity, so the tree and its rows can name it.
 #[derive(Resource, Default, Clone, Copy)]
 pub struct FilesMenuHandle(pub Option<Entity>);
 
+/// **The menu is to be mounted once the views are read**: said when the editor is entered, acted on by [`mount_the_menu`].
+#[derive(Resource)]
+struct MountMenu;
+
 pub struct FilesMenuPlugin;
 
 impl Plugin for FilesMenuPlugin {
     fn build(&self, app: &mut App) {
+        crate::view_host::ensure(app);
+        app.view_mark::<FilesMenu>("files_menu_root")
+            .view_mark::<NewFileRow>("files_menu_new_file")
+            .view_mark::<NewFolderRow>("files_menu_new_folder")
+            .view_mark::<RenameRow>("files_menu_rename");
+        app.add_view_verb("files_menu_typed", files_menu_typed)
+            .add_view_verb("files_menu_naming", files_menu_naming)
+            .add_view_verb("files_menu_duplicate", files_menu_duplicate)
+            .add_view_verb("files_menu_delete", files_menu_delete);
         app.init_resource::<FilesMenuHandle>()
-            .add_systems(OnEnter(crate::screen::Screen::Editor), spawn_menu)
+            .add_systems(OnEnter(crate::screen::Screen::Editor), ask_for_the_menu)
+            // **Mounted from `Update`, after the views are read**: a view mounted before them is refused and never built.
             .add_systems(
                 Update,
-                (name_the_menu_on_the_tree, name_the_menu_on_rows).run_if(in_state(crate::screen::Screen::Editor)),
+                (mount_the_menu.after(crate::view_host::sync_views).before(bevy_gooey::ViewSet::Bind), keep_the_handle, name_the_menu_on_the_tree, name_the_menu_on_rows)
+                    .chain()
+                    .run_if(in_state(crate::screen::Screen::Editor)),
             );
     }
 }
 
-/// **Build the one menu** the tree and every row of it name, on entering the editor: the screen's sweep takes it when the
-/// door closes, so the next door needs its own.
-fn spawn_menu(mut commands: Commands, mut handle: ResMut<FilesMenuHandle>) {
-    let _timed = crate::profile::door_span("files_menu::spawn_menu");
-    let menu = commands
-        .spawn((
-            FilesMenu,
-            context_menu(children![
-                (text_input("New file", ""), PendingName { what: Naming::Create { dir: false, dir_of: String::new() }, text: String::new() }, observe(on_name_typed), observe(run_the_naming)),
-                (text_input("New folder", ""), PendingName { what: Naming::Create { dir: true, dir_of: String::new() }, text: String::new() }, observe(on_name_typed), observe(run_the_naming)),
-                (text_input("Rename", ""), PendingName { what: Naming::Rename(String::new()), text: String::new() }, observe(on_name_typed), observe(run_the_naming)),
-                separator(),
-                (menu_item(ITEMS[3]), DuplicateItem, observe(run_the_duplicate)),
-                (menu_item(ITEMS[4]), DeleteItem, observe(run_the_delete)),
-            ]),
-        ))
-        .id();
-    handle.0 = Some(menu);
+fn ask_for_the_menu(mut commands: Commands) {
+    let _timed = crate::profile::door_span("files_menu::ask_for_the_menu");
+    commands.insert_resource(MountMenu);
+}
+
+/// **Mount the one menu** the tree and every row of it name, the frame after the editor is entered: the screen's sweep takes it when the door closes, so the next
+/// door needs its own.
+fn mount_the_menu(mut commands: Commands, pending: Option<Res<MountMenu>>) {
+    if pending.is_none() {
+        return;
+    }
+    commands.spawn((ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::overlays::mount(), Name::new("files menu"), DespawnOnExit(crate::screen::Screen::Editor)));
+    commands.remove_resource::<MountMenu>();
+}
+
+/// **The handle follows the menu**: a menu built again (a saved view respawns it) is the one the tree names from then on.
+fn keep_the_handle(menus: Query<Entity, Added<FilesMenu>>, mut handle: ResMut<FilesMenuHandle>) {
+    if let Some(menu) = menus.iter().last() {
+        handle.0 = Some(menu);
+    }
 }
 
 /// **The tree's own node names the menu**, so a right-click on the tree's empty space targets the folder.
@@ -142,23 +187,33 @@ fn row_of(entity: Entity, parents: &Query<&ChildOf>, targets: &Query<&ContextTar
 }
 
 /// **The person typed a name into a naming row.** Kept on the row, so the item that runs knows what to make.
-fn on_name_typed(change: On<ValueChange<String>>, mut pending: Query<&mut PendingName>) {
-    if let Ok(mut pending) = pending.get_mut(change.source) {
-        pending.text = change.value.clone();
+fn files_menu_typed(In(call): In<ViewCall>, mut pending: Query<&mut PendingName>) -> Result<(), String> {
+    let value = call.args.get("value").and_then(Value::as_str).ok_or("a naming row's value is a string")?;
+    if let Ok(mut pending) = pending.get_mut(call.node) {
+        pending.text = value.to_owned();
     }
+    Ok(())
 }
 
 /// **Run a naming row**: New file, New folder or Rename, through its operation.
-fn run_the_naming(activate: On<Activate>, mut names: Query<&mut PendingName>, parents: Query<&ChildOf>, targets: Query<&ContextTarget>, rows: Query<&bevy_gooey::TableRow>, trees: Query<&TreeNames>, mut commands: Commands) {
-    let Ok(pending) = names.get_mut(activate.entity) else { return };
+fn files_menu_naming(
+    In(call): In<ViewCall>,
+    mut names: Query<&mut PendingName>,
+    parents: Query<&ChildOf>,
+    targets: Query<&ContextTarget>,
+    rows: Query<&bevy_gooey::TableRow>,
+    trees: Query<&TreeNames>,
+    mut commands: Commands,
+) -> Result<(), String> {
+    let Ok(pending) = names.get_mut(call.node) else { return Ok(()) };
     let typed = pending.text.trim().to_owned();
     if typed.is_empty() {
-        return;
+        return Ok(());
     }
     let what = pending.what.clone();
     // **The folder the new file goes in**: the right-clicked row when it is a folder, its parent when it is a file, and the
     // project's root when the click reached no row at all.
-    let target = row_of(activate.entity, &parents, &targets, rows, trees);
+    let target = row_of(call.node, &parents, &targets, rows, trees);
     let (dir_of, on_a_folder) = match &target {
         Some((rel, true)) => (rel.clone(), true),
         Some((rel, false)) => (folder_of(rel), false),
@@ -182,13 +237,21 @@ fn run_the_naming(activate: On<Activate>, mut names: Query<&mut PendingName>, pa
         let _ = on_a_folder;
         dispatch_and_say(world, dispatched.0, dispatched.1);
     });
+    Ok(())
 }
 
 /// **Run Duplicate**: the file under the right-click, made again beside itself.
-fn run_the_duplicate(activate: On<Activate>, parents: Query<&ChildOf>, targets: Query<&ContextTarget>, rows: Query<&bevy_gooey::TableRow>, trees: Query<&TreeNames>, mut commands: Commands) {
-    let Some((rel, is_dir)) = row_of(activate.entity, &parents, &targets, rows, trees) else { return };
+fn files_menu_duplicate(
+    In(call): In<ViewCall>,
+    parents: Query<&ChildOf>,
+    targets: Query<&ContextTarget>,
+    rows: Query<&bevy_gooey::TableRow>,
+    trees: Query<&TreeNames>,
+    mut commands: Commands,
+) -> Result<(), String> {
+    let Some((rel, is_dir)) = row_of(call.node, &parents, &targets, rows, trees) else { return Ok(()) };
     if is_dir {
-        return;
+        return Ok(());
     }
     // **Beside itself, with ` copy` in the name.** `file_create` refuses a path already there rather than overwriting, so a
     // second Duplicate is refused naming the copy: that refusal is the honest answer, where a number in the name would be the
@@ -197,17 +260,26 @@ fn run_the_duplicate(activate: On<Activate>, parents: Query<&ChildOf>, targets: 
     commands.queue(move |world: &mut World| {
         dispatch_and_say(world, "file_create", serde_json::json!({"path": copy, "copy_from": rel}));
     });
+    Ok(())
 }
 
 /// **Run Delete**: the file under the right-click, through its operation, which is where the guards are.
-fn run_the_delete(activate: On<Activate>, parents: Query<&ChildOf>, targets: Query<&ContextTarget>, rows: Query<&bevy_gooey::TableRow>, trees: Query<&TreeNames>, mut commands: Commands) {
-    let Some((rel, is_dir)) = row_of(activate.entity, &parents, &targets, rows, trees) else { return };
+fn files_menu_delete(
+    In(call): In<ViewCall>,
+    parents: Query<&ChildOf>,
+    targets: Query<&ContextTarget>,
+    rows: Query<&bevy_gooey::TableRow>,
+    trees: Query<&TreeNames>,
+    mut commands: Commands,
+) -> Result<(), String> {
+    let Some((rel, is_dir)) = row_of(call.node, &parents, &targets, rows, trees) else { return Ok(()) };
     if is_dir {
-        return;
+        return Ok(());
     }
     commands.queue(move |world: &mut World| {
         dispatch_and_say(world, "file_delete", serde_json::json!({"path": rel}));
     });
+    Ok(())
 }
 
 /// The file that makes an otherwise empty folder a folder a project keeps.
@@ -260,18 +332,14 @@ fn dispatch_and_say(world: &mut World, operation: &str, params: serde_json::Valu
     }
 }
 
-/// **A menu and its New-file row, for a test.** `(panel, new_file_row)`.
+/// **The menu and its New-file row, for a test.** `(panel, new_file_row)`: the menu the editor mounted, or one mounted here when the world has none (the view builds as it
+/// is spawned). A world with no views read has neither, and the pair is `Entity::PLACEHOLDER` twice, which a test reads as a failure of its own.
 #[doc(hidden)]
 pub fn spawn_for_test(world: &mut World) -> (Entity, Entity) {
-    let panel = world.spawn((FilesMenu, context_menu(()))).id();
-    let item = world
-        .spawn((
-            ChildOf(panel),
-            text_input("New file", ""),
-            PendingName { what: Naming::Create { dir: false, dir_of: String::new() }, text: String::new() },
-            observe(on_name_typed),
-            observe(run_the_naming),
-        ))
-        .id();
-    (panel, item)
+    if world.query_filtered::<Entity, With<FilesMenu>>().iter(world).next().is_none() {
+        world.spawn((ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::overlays::mount(), Name::new("files menu")));
+    }
+    let panel = world.query_filtered::<Entity, With<FilesMenu>>().iter(world).next();
+    let item = world.query::<(Entity, &PendingName)>().iter(world).find(|(_, pending)| pending.what == Naming::Create { dir: false, dir_of: String::new() }).map(|(entity, _)| entity);
+    (panel.unwrap_or(Entity::PLACEHOLDER), item.unwrap_or(Entity::PLACEHOLDER))
 }

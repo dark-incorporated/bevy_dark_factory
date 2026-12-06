@@ -15,17 +15,26 @@
 //! It holds no resource of its own.
 
 use bevy::prelude::*;
-use bevy_gooey::{SelectMode, Table, TableSelection, Tree, TreeNode, ValueChange, observe, tree};
+use bevy_gooey::{Table, TableSelection, Tree, TreeNode, ValueChange, ViewRoot};
 use serde_json::{Value, json};
 
 use crate::files::{self, FileOutline, Files, FilesPanel};
 use crate::files_lang::{self, Heading, Lang};
 use crate::screen::Screen;
 use crate::session::Session;
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, WordsAppExt as _};
 
-/// How tall the outline's tree is, in logical pixels: a tree needs a height to be virtualized in, and the file tree above it
-/// takes the rest of the panel.
-const OUTLINE_HEIGHT_PX: f32 = 220.0;
+/// **The outline block's view** (`src/views/file_outline.yaml`, HC-33, #800): a heading, a box 220 logical pixels tall (a tree needs a height to be virtualized
+/// in, and the file tree above it takes the rest of the panel) and the tree, which is the one host widget (`view_widgets::files`).
+const VIEW: &str = "file_outline";
+
+/// The outline block's heading, a word of `src/words/file_outline.yaml`.
+pub const HEADING: Word = Word("file_outline.heading");
+
+/// The node the outline block's view is mounted on: what View ▸ Show outline puts at the foot of the Files panel, and takes away.
+#[derive(Component)]
+pub struct OutlineMount;
 
 /// The View ▸ Show outline row.
 #[derive(Component)]
@@ -46,6 +55,9 @@ pub struct FileOutlinePlugin;
 
 impl Plugin for FileOutlinePlugin {
     fn build(&self, app: &mut App) {
+        crate::view_host::ensure(app);
+        app.require_words(&[HEADING]);
+        app.view_mark::<OutlineBlock>("file_outline_block");
         app.add_systems(Update, (keep_the_outline, tick_the_menu_row).chain().run_if(in_state(Screen::Editor)));
     }
 }
@@ -62,32 +74,26 @@ pub fn state_json(files: Option<&Files>, session: Option<&Session>) -> Value {
     json!({"file": rel, "headings": headings})
 }
 
-/// **View ▸ Show outline puts the block at the foot of the Files panel, and takes it out again.**
-pub fn toggle_the_outline(change: On<ValueChange<bool>>, panels: Query<Entity, With<FilesPanel>>, blocks: Query<Entity, With<OutlineBlock>>, mut commands: Commands) {
+/// **View ▸ Show outline puts the block at the foot of the Files panel, and takes it out again.** The block is a view (`src/views/file_outline.yaml`), mounted
+/// on a node of the panel and taken away whole.
+pub fn toggle_the_outline(change: On<ValueChange<bool>>, panels: Query<Entity, With<FilesPanel>>, mounts: Query<Entity, With<OutlineMount>>, mut commands: Commands) {
     if !change.value {
-        for block in &blocks {
-            commands.entity(block).despawn();
+        for mount in &mounts {
+            commands.entity(mount).despawn();
         }
         return;
     }
-    if !blocks.is_empty() {
+    if !mounts.is_empty() {
         return;
     }
     let Ok(panel) = panels.single() else { return };
-    let block = commands
-        .spawn((OutlineBlock::default(), Name::new("file_outline"), (bevy_gooey::column(0.0), crate::chrome::Gap::Tight.class())))
-        .with_children(|block| {
-            crate::chrome::list_heading(block, "OUTLINE");
-            block.spawn(bevy_gooey::sized(bevy_gooey::Sizing { height: Some(bevy_gooey::Extent::Px(OUTLINE_HEIGHT_PX)), ..default() })).with_children(|column| {
-                column.spawn((tree(Vec::<TreeNode>::new()), OutlineTree, SelectMode::Single, observe(jump_to_the_picked_heading)));
-            });
-        })
-        .id();
-    commands.entity(panel).add_child(block);
+    commands.entity(panel).with_children(|panel| {
+        panel.spawn((OutlineMount, ViewRoot { view: VIEW.to_owned() }, crate::view_widgets::block_mount(), Name::new("file_outline")));
+    });
 }
 
-/// A click on a heading puts the caret on its line.
-fn jump_to_the_picked_heading(picked: On<ValueChange<TableSelection>>, mut commands: Commands) {
+/// A click on a heading puts the caret on its line. The outline's tree (`view_widgets::files`) observes it.
+pub(crate) fn jump_to_the_picked_heading(picked: On<ValueChange<TableSelection>>, mut commands: Commands) {
     let Some(key) = picked.value.iter().next() else { return };
     commands.queue(move |world: &mut World| files::reveal_heading(world, key));
 }

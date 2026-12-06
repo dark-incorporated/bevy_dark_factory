@@ -42,6 +42,7 @@ pub fn cover_mount() -> impl Bundle {
 pub mod anim;
 pub mod badges;
 pub mod compass;
+pub mod files;
 pub mod home;
 pub mod map;
 pub mod notes;
@@ -88,6 +89,8 @@ pub fn register(app: &mut App) {
         furniture(&mut registry);
         // The project page's own host widgets and marks (HC-22, #789).
         project_page::register(&mut registry);
+        // The Files workspace's trees (HC-33, #800).
+        files::register(&mut registry);
         // The Map's host widgets (HC-19, #786).
         map::register(&mut registry);
         // The Tiles and Meshes tabs' own host widget (HC-21, #788).
