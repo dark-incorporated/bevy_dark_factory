@@ -211,6 +211,15 @@ pub struct Lead(pub [Entity; 3]);
 #[derive(Component)]
 pub struct LeadSeg;
 
+/// **Which anchor's leader a segment belongs to, and which of the three lines it is** — what `link_the_leads` ties a cluster's [`Lead`] by.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeadSlot {
+    /// The anchor the leader ties to its box.
+    pub home: Home,
+    /// The line: `0` the reach, `1` the run, `2` the landing.
+    pub seg: usize,
+}
+
 /// **Which tab's badges are up, in which [`keys::Stance`], and against which controls** — so the
 /// layer is rebuilt when the answer changes and not on every frame the key is held.
 ///
@@ -472,62 +481,175 @@ pub fn ink_now(world: &mut World) -> Vec<Rect> {
     ink(layer, &painters, &parents)
 }
 
+/// The view's id: `src/views/badges.yaml`.
+pub const VIEW: &str = "badges";
+
+/// **How many lines a control's leader is drawn in**: the reach out of the anchor, the run down the corridor, the landing into the box.
+pub const LEAD_SEGMENTS: usize = 3;
+
+/// **What the badge layer draws while the key is down**, written by `rebuild_badges` and read by the view's source `badges_state`: one plan for each anchor, in paint order (the legend
+/// first, so that where a leader passes its ground the box still draws over the line). Empty while the key is up, which is what takes the clusters down.
+#[derive(Resource, Default, Clone, PartialEq)]
+pub struct BadgeCensus {
+    clusters: Vec<ClusterPlan>,
+}
+
+/// One anchor's box: where it stands, the shape of it, and its rows.
+#[derive(Clone, PartialEq)]
+struct ClusterPlan {
+    home: Home,
+    /// A box of labelled rows (a dock's control, and the legend) or a row of bare chords (a control in a band).
+    labelled: bool,
+    /// The width of the chord column its rows share, logical px.
+    chord_col: f32,
+    /// How wide a description may run before it wraps, logical px.
+    does_col: f32,
+    rows: Vec<RowPlan>,
+}
+
+/// One badge: its chord as written, what it does, and the actions the chord fires.
+#[derive(Clone, PartialEq)]
+struct RowPlan {
+    chord: String,
+    does: &'static str,
+    actions: Vec<keys::Action>,
+}
+
+/// **What the view reads**: the three lines of each control's leader, then the boxes. A leader's lines come first in the view, so a line that meets a box passes under its face and
+/// the box stays readable, which is the reading order the whole overlay exists for (siblings paint in order).
+fn badges_state(census: Res<BadgeCensus>) -> serde_json::Value {
+    use crate::view_widgets::badges::HomeSpec;
+    let mut leads = Vec::new();
+    let mut clusters = Vec::with_capacity(census.clusters.len());
+    for plan in &census.clusters {
+        let home = HomeSpec::of(plan.home);
+        let key = home.key();
+        if matches!(plan.home, Home::Control(_)) {
+            for seg in 0..LEAD_SEGMENTS {
+                leads.push(serde_json::json!({ "key": format!("{key}_{seg}"), "mark": { "home": home, "seg": seg } }));
+            }
+        }
+        let chord_width = plan.labelled.then_some(plan.chord_col);
+        let rows: Vec<serde_json::Value> = plan
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(at, row)| {
+                serde_json::json!({
+                    "at": at,
+                    "chord": row.chord,
+                    "does": row.does,
+                    "boxed": plan.labelled,
+                    "bare": !plan.labelled,
+                    "mark": { "actions": row.actions.iter().map(|a| *a as usize).collect::<Vec<_>>(), "boxed": plan.labelled },
+                    "chord_column": { "min": chord_width, "max": chord_width, "rigid": true },
+                    "does_column": { "max": plan.does_col },
+                })
+            })
+            .collect();
+        clusters.push(serde_json::json!({
+            "key": key,
+            "shape": if plan.labelled { "labelled" } else { "band" },
+            "mark": { "home": home, "labelled": plan.labelled },
+            "rows": rows,
+        }));
+    }
+    serde_json::json!({ "leads": leads, "clusters": clusters })
+}
+
+/// Mounts the layer once the views are read and the frame is there.
+fn mount_the_layer(
+    mut commands: Commands,
+    frame: Option<Res<chrome::Frame>>,
+    defs: Option<Res<bevy_gooey::ViewDefs>>,
+    // **The veil the layer paints, from the editor's skin** (UI-02, #210).
+    skin: Option<Res<bevy_gooey::GooeySkin>>,
+    layers: Query<(), With<BadgeLayer>>,
+) {
+    let (Some(frame), Some(defs)) = (frame, defs) else { return };
+    // **A view mounted before the views are read is refused and never built** (gooey): the mount waits for them. A new frame is a new window, and the layer stood on the old one, so
+    // a layer that is not there is mounted again.
+    if !layers.is_empty() || !defs.0.contains_key(VIEW) {
+        return;
+    }
+    // Not a panel: a layer over the whole window, whose children are each placed by projecting a control's rect or a world point. `chrome::Frame` owns where a panel goes;
+    // nothing here is in the flow it governs.
+    commands.spawn((
+        bevy_gooey::ViewRoot { view: VIEW.to_owned() },
+        crate::view_widgets::badges::layer(BadgeInk::of(skin.as_deref())),
+        Name::new(VIEW),
+        ChildOf(frame.root),
+    ));
+}
+
+/// What is new in the layer this frame: a cluster or a leader's line, either of which can complete a leader.
+type NewBadgeParts = Or<(Added<BadgeCluster>, Added<LeadSlot>)>;
+
+/// **Tie each control's cluster to its three leader lines**, the frame the view draws either. The lines are spawned beside the boxes (a line paints under every box, so they are
+/// siblings of the boxes' container and not their children), so the link is made here, by the anchor each names.
+fn link_the_leads(
+    mut commands: Commands,
+    fresh: Query<(), NewBadgeParts>,
+    clusters: Query<(Entity, &BadgeCluster)>,
+    segs: Query<(Entity, &LeadSlot)>,
+) {
+    if fresh.is_empty() {
+        return;
+    }
+    for (cluster, BadgeCluster(home)) in &clusters {
+        let mut three = [Entity::PLACEHOLDER; LEAD_SEGMENTS];
+        let mut found = 0;
+        for (seg, slot) in segs.iter().filter(|(_, slot)| slot.home == *home && slot.seg < LEAD_SEGMENTS) {
+            three[slot.seg] = seg;
+            found += 1;
+        }
+        if found == LEAD_SEGMENTS {
+            commands.entity(cluster).insert(Lead(three));
+        }
+    }
+}
+
 pub struct BadgePlugin;
 
 impl Plugin for BadgePlugin {
     fn build(&self, app: &mut App) {
+        use crate::view_host::ViewHostAppExt as _;
+        use bevy_gooey::ViewApp as _;
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
         app.init_resource::<ShowingFor>()
-            // **After the frame.** `spawn_layer` reads `Res<Frame>` for the node it parents to, and
-            // in Bevy 0.20 a missing `Res<T>` panics its system rather than skipping it.
-            .add_systems(
-                OnEnter(crate::screen::Screen::Editor),
-                spawn_layer.after(chrome::FrameSystems),
-            )
-            // Chained: a cluster spawned this frame is placed this frame and lit this frame, rather
-            // than two frames later — which for a tap is the difference between a readout and a
-            // flicker. **Before gooey's cascade**, so a cluster spawned this frame wears its
-            // `.badge-row` box this frame: one laid out bare first is placed by the bare size, and a
-            // banded box sits off its control's middle until the next frame corrects it.
-            .add_systems(
-                Update,
-                (rebuild_badges.before(bevy_gooey::GooeySystems::Cascade), place_badges, flash_live_badges)
+            .init_resource::<BadgeCensus>()
+            .view_data_mark::<crate::view_widgets::badges::ClusterSpec>("badges_cluster")
+            .view_data_mark::<crate::view_widgets::badges::LeadSpec>("badges_lead")
+            .view_data_mark::<crate::view_widgets::badges::RowSpec>("badges_row")
+            .view_data_mark::<crate::view_widgets::badges::ColumnSpec>("badges_column")
+            .view_mark::<crate::view_widgets::badges::PassThrough>("badges_pass")
+            .view_mark::<crate::view_widgets::badges::ChordText>("badges_chord")
+            .view_mark::<crate::view_widgets::badges::DoesText>("badges_does");
+        app.add_view_source("badges_state", badges_state);
+        // **The census is written before the view reads it**, so a box decided this frame is drawn this frame, and the lines are linked to their boxes before they are placed. The
+        // layer is mounted after the views are read (`sync_views`) and before they are bound, from `Update`: a stepped editor runs its first transition before any view is read.
+        app.add_systems(
+            Update,
+            (
+                mount_the_layer
+                    .after(crate::view_host::sync_views)
+                    .before(bevy_gooey::ViewSet::Bind)
+                    .run_if(in_state(crate::screen::Screen::Editor)),
+                rebuild_badges
+                    .after(keys::Phase::Sense)
+                    .before(bevy_gooey::ViewSet::Bind)
+                    .run_if(in_state(crate::screen::Screen::Editor)),
+                // Chained: a cluster drawn this frame is placed this frame and lit this frame. **After the view is bound and before gooey's cascade has settled it**: a box
+                // wears its `.badges-row` inset the frame it is drawn (the view is bound before the cascade), so one laid out bare first is not placed by the bare size and a
+                // banded box does not sit off its control's middle until the next frame corrects it.
+                (link_the_leads, place_badges, flash_live_badges)
                     .chain()
                     .in_set(keys::Phase::Act)
                     .run_if(in_state(crate::screen::Screen::Editor)),
-            );
+            ),
+        );
     }
-}
-
-/// The layer, spawned once and hidden until the key is down.
-fn spawn_layer(
-    mut commands: Commands,
-    frame: Res<chrome::Frame>,
-    // **The veil the layer paints, from the editor's skin** (UI-02, #210).
-    skin: Option<Res<bevy_gooey::GooeySkin>>,
-) {
-    let ink = BadgeInk::of(skin.as_deref());
-    let layer = commands
-        .spawn((
-            BadgeLayer,
-            // Not a panel — a layer over the whole window, whose children are each placed by
-            // projecting a control's rect or a world point. `chrome::Frame` owns where a panel goes;
-            // nothing here is in the flow it governs: gooey's `cover` (placed on the whole window, which the pointer goes through),
-            // hidden through `Shown` until the key is down.
-            bevy_gooey::cover(),
-            bevy_gooey::Shown(false),
-            // **A full-screen container without this eats every world
-            // click. It must also never carry `Hovered`: `view::over_ui` and `view::drive` ask "is
-            // the pointer on the interface" by looking for any true one, and a layer covering the
-            // window would answer yes everywhere — killing zoom and click-to-place with nothing on
-            // screen to point at.
-            // Above the panels (0), the compass (100), the tab strip (101) and the name box (400).
-            // Below `confirm`'s 900, deliberately: a question you have to answer outranks a hint
-            // about keys.
-            GlobalZIndex(crate::style::metrics().z.badge),
-            BackgroundColor(ink.veil),
-        ))
-        .id();
-    commands.entity(frame.root).add_child(layer);
 }
 
 /// The controls query, as one `SystemState` so [`control_rect`] can ask it of a bare world.
@@ -691,10 +813,6 @@ pub fn resolve(home: Home, on_screen: &[keys::ControlId]) -> Home {
 struct Shortcut<'w> {
     keyboard: Res<'w, ButtonInput<KeyCode>>,
     live: Res<'w, keys::Live>,
-    /// **The badge layer's ink, from the editor's skin** (UI-02, #210): a project's skin file
-    /// reaches the keyboard legend like every other surface. Read here rather than as a system
-    /// parameter because it is one more thing a rebuild reads, not its own question.
-    skin: Option<Res<'w, bevy_gooey::GooeySkin>>,
     /// **How a rebound chord is spelled** (#553): the same host setting gooey's keycaps, menu rows and
     /// palette read. Read here for `skin`'s reason — a rebuild reads it, it is not its own question —
     /// and optional because a headless harness that never added `EditorUiPlugin` has no gooey plugin
@@ -704,33 +822,20 @@ struct Shortcut<'w> {
     dev: Option<Res<'w, crate::dev_mode::DevMode>>,
 }
 
-/// The clusters and leader segments a rebuild sweeps.
-#[derive(bevy::ecs::system::SystemParam)]
-struct Stale<'w, 's> {
-    clusters: Query<'w, 's, Entity, With<BadgeCluster>>,
-    // **The leader segments are swept with the clusters they serve.** They are children of the
-    // layer, not of any cluster — spawned first so lines paint under boxes — so despawning the
-    // clusters alone orphaned three hairlines per control home on every rebuild: an unbounded leak,
-    // and the orphans kept their last rects and visibility, drawing ghost elbows over the next
-    // overlay the moment the layer showed again.
-    segs: Query<'w, 's, Entity, With<LeadSeg>>,
-}
-
-/// Show the layer while the key is down, and rebuild its clusters when what is live changes.
+/// Show the layer while the key is down, and write what it draws when what is live changes.
+///
+/// **It spawns nothing**: the clusters, their rows and the leaders' segments are the view's, drawn from [`BadgeCensus`] by the source `badges_state`.
 fn rebuild_badges(
-    mut commands: Commands,
     shortcut: Shortcut<'_>,
     mode: Res<crate::tiles::Mode>,
     mut showing: ResMut<ShowingFor>,
+    mut census: ResMut<BadgeCensus>,
     mut layers: Query<(Entity, &mut bevy_gooey::Shown), With<BadgeLayer>>,
-    stale: Stale<'_, '_>,
     // **No fold queries here any more.** Whether a control is laid out is a fact about the control;
     // where its badge may go is a fact about the pane, and that is `place_badges`'s question.
     controls: Query<(Entity, &chrome::Control, &ComputedNode, &UiGlobalTransform)>,
 ) {
-    let Shortcut { keyboard, live, skin, bindings, dev } = shortcut;
-    let ink = BadgeInk::of(skin.as_deref());
-    let Stale { clusters, segs } = stale;
+    let Shortcut { keyboard, live, bindings, dev } = shortcut;
     let want = keys::pressed(&keyboard, *live, keys::Action::Shortcuts);
     for (_, mut shown) in &mut layers {
         if shown.0 != want {
@@ -748,19 +853,16 @@ fn rebuild_badges(
             .collect();
         (*mode, live.1, on_screen)
     });
-    // **`showing` is believed only while its clusters exist.** `screen::close_the_door` sweeps the
-    // layer's entities but resets no resources — `screen::OWNERSHIP` classifies this one `Door` and
-    // says itself that the list changes no behaviour — so after leaving a kit mid-hold and opening
-    // another, the stale key would match and suppress the first rebuild: a veil with zero badges.
-    // An unmatched key rebuilds as before; a matched key with nothing spawned rebuilds too.
-    if showing.0 == key && (key.is_none() || !clusters.is_empty()) {
+    // **`showing` is believed only while its clusters exist.** `screen::close_the_door` resets this census with it, but a key that matched an empty census
+    // would suppress the first rebuild and leave a veil with zero badges: an unmatched key rebuilds as before; a matched key with nothing drawn rebuilds too.
+    if showing.0 == key && (key.is_none() || !census.clusters.is_empty()) {
         return;
     }
     showing.0 = key.clone();
-    for entity in clusters.iter().chain(segs.iter()) {
-        commands.entity(entity).despawn();
-    }
     let Some((tab, stance, on_screen)) = key else {
+        if !census.clusters.is_empty() {
+            census.clusters.clear();
+        }
         return;
     };
 
@@ -825,91 +927,34 @@ fn rebuild_badges(
             + 1.0
     };
 
-    for (layer, _) in &mut layers {
-        // **Leaders under boxes.** Siblings paint in spawn order, so every segment is spawned
-        // before any cluster: a line that meets a box passes under its face and the box stays
-        // readable, which is the reading order the whole overlay exists for.
-        let mut leads: Vec<(Home, [Entity; 3])> = Vec::new();
-        for home in homes.iter().filter(|h| matches!(h, Home::Control(_))) {
-            let mut three = [Entity::PLACEHOLDER; 3];
-            commands.entity(layer).with_children(|p| {
-                for seg in &mut three {
-                    *seg = p
-                        .spawn((
-                            LeadSeg,
-                            // A leader segment, laid against its anchor and its box by `place_badges`, which writes its left, top, width and height: `HostGeometry`.
-                            bevy_gooey::placed(UiRect::all(Val::Auto)),
-                            bevy_gooey::HostGeometry,
-                            BackgroundColor(chrome::ink().key),
-                            Visibility::Hidden,
-                        ))
-                        .id();
-                }
-            });
-            leads.push((*home, three));
-        }
-        for home in &homes {
-            commands.entity(layer).with_children(|p| {
-                // **A legend is a column; everything else is a row of bare chords.** The
-                // difference is what each is for: a chord sitting on a control is read *with* the
-                // control, so it wants to be small and out of the words; a legend is read on its own
-                // and wants one verb per line — the shape a key list always should have had, and
-                // never did on a collapsed row.
-                let legend = *home == Home::Legend;
-                // **One shape for every dock**: a column of rows, the chord on the left and what it
-                // does on the right. A band has no column in it, so a badge there is the bare chord
-                // beside a control whose own words are already the verb.
-                //
-                // Asked for outright, after a sweep found a dock carrying a bare letter on one row, a
-                // labelled column beside a list, and a keypad drawn as a cross, all at the same time.
-                let labelled = match *home {
-                    Home::Legend => true,
-                    Home::Control(id) => !id.in_a_band(),
-                };
-                let mut spawned = p.spawn((
-                    BadgeCluster(*home),
-                    // A cluster stands where its anchor is, which flow has no opinion about: `place_badges` computes its left and top from a rect or a projection every frame
-                    // (`HostGeometry`). What it holds is a flow with a gap, which a placed node takes beside its place (`GapPx`, G-87).
-                    //
-                    // **A labelled cluster is ONE box, and its rows are rows**: a column with a box (the chip's inset and a 1 px edge) and `Stretch`, so the rows are one width;
-                    // a band's cluster is a row of bare chords that each hug their own, with no box. **A cluster never wraps** (`NoWrap`): a band cannot hang a second row below its
-                    // control (B-035). Its colours are the editor's (`InkFollow`), `flash_live_badges` and the theme move them.
-                    bevy_gooey::placed(UiRect::all(Val::Auto)),
-                    bevy_gooey::HostGeometry,
-                    bevy_gooey::RowLayout {
-                        direction: Some(if labelled { FlexDirection::Column } else { FlexDirection::Row }),
-                        align: Some(if labelled { AlignItems::Stretch } else { AlignItems::Start }),
-                        wrap: Some(FlexWrap::NoWrap),
-                        ..default()
-                    },
-                    // The cluster's gap and, for a labelled one, the chip's inset: the sheet's `.badge-cluster` and `.badge-cluster-labelled`.
-                    bevy_gooey::StyleClass::of(if labelled { "badge-cluster badge-cluster-labelled" } else { "badge-cluster" }),
-                    bevy_gooey::BorderPx(if labelled { bevy_gooey::Sides::all(crate::style::metrics().layout.edge_w) } else { bevy_gooey::Sides::default() }),
-                    bevy_gooey::InkFollow,
-                    BackgroundColor(if labelled { ink.panel } else { Color::NONE }),
-                    BorderColor::all(if labelled { ink.key } else { Color::NONE }),
-                    // Hidden, not `Display::None`: a node that is not displayed is never laid out,
-                    // so it could never acquire the size `place_badges` needs to position it. A
-                    // visibility-hidden UI node does occupy layout, which is the difference.
-                    Visibility::Hidden,
-                ));
-                if let Some((_, three)) = leads.iter().find(|(h, _)| h == home) {
-                    spawned.insert(Lead(*three));
-                }
-                spawned.with_children(|c| {
-                    for badge in live_badges.iter().filter(|b| b.home == *home) {
-                        one_badge(
-                            c,
-                            badge,
-                            labelled,
-                            chord_col(*home),
-                            if legend { DOES_COL } else { CONTROL_DOES_COL },
-                            ink,
-                        );
-                    }
-                });
-            });
-        }
+    // **One box per anchor, each row a badge, and the three lines of every control's leader** are what the view draws (`src/views/badges.yaml`): this is the census
+    // it reads, and it holds no entity. A legend is a column and everything else a row of bare chords (a chord sitting on a control is read *with* the control, so it
+    // wants to be small and out of the words; a legend is read on its own and wants one verb per line).
+    //
+    // **One shape for every dock**: a column of rows, the chord on the left and what it does on the right. A band has no column in it, so a badge there is the bare chord
+    // beside a control whose own words are already the verb. Asked for outright, after a sweep found a dock carrying a bare letter on one row, a labelled column beside
+    // a list, and a keypad drawn as a cross, all at the same time.
+    let plans: Vec<ClusterPlan> = homes
+        .iter()
+        .map(|home| ClusterPlan {
+            home: *home,
+            labelled: match *home {
+                Home::Legend => true,
+                Home::Control(id) => !id.in_a_band(),
+            },
+            chord_col: chord_col(*home),
+            // **Passed in rather than branched on where a row is drawn**: the legend has a whole stage to stand in and can afford a wide column, a control's box has to fit
+            // on whatever free ground is left beside it. That is a fact about the *home*.
+            does_col: if *home == Home::Legend { DOES_COL } else { CONTROL_DOES_COL },
+            rows: live_badges
+                .iter()
+                .filter(|b| b.home == *home)
+                .map(|b| RowPlan { chord: b.chord.clone(), does: b.does, actions: b.actions.clone() })
+                .collect(),
+        })
+        .collect();
+    if census.clusters != plans {
+        census.clusters = plans;
     }
 }
 
@@ -2399,121 +2444,6 @@ impl BadgeInk {
             veil: skin.tone("veil").unwrap_or(chrome::ink().veil),
         }
     }
-}
-
-/// **One badge, wherever it is going.** The pad and the ordinary flow spawn the same thing; a second
-/// spelling of a badge is the drift `chrome.rs` exists to stop, one module along.
-fn one_badge(
-    c: &mut ChildSpawnerCommands,
-    badge: &keys::Badge,
-    boxed: bool,
-    chord_col: f32,
-    does_col: f32,
-    ink: BadgeInk,
-) {
-    c.spawn((
-        Badge(badge.actions.clone()),
-        // A badge's row: the chord and what it does, a row step apart, **Start, not Center** (a wrapped description is two lines tall and its chord is one; centring floated the
-        // chord in the middle of the pair, so a column of chords stopped being a column). **A row inside a box needs no box of its own**: a labelled cluster draws one box, so its
-        // rows have no edge; a bare chord in a band is its own object and carries its own. The colours are the editor's (`InkFollow`): `BadgeRest` and `flash_live_badges`.
-        bevy_gooey::row_with(0.0, bevy_gooey::RowLayout { align: Some(AlignItems::Start), ..default() }),
-        // The row's gap and inset are the sheet's `.badge-row`.
-        bevy_gooey::StyleClass::of("badge-row"),
-        bevy_gooey::BorderPx(if boxed { bevy_gooey::Sides::default() } else { bevy_gooey::Sides::all(crate::style::metrics().layout.edge_w) }),
-        bevy_gooey::InkFollow,
-        // Opaque, and that is what makes a standalone badge legible over both
-        // grounds: against the bright viewport the near-black fill is maximum
-        // contrast, and against a panel — where the fill matches the ground —
-        // the border is what separates it. The border is not decoration.
-        BackgroundColor(if boxed { Color::NONE } else { ink.panel }),
-        BorderColor::all(if boxed { Color::NONE } else { ink.key }),
-        // The rest state a lit chord returns to. Transparent inside a box, which is what lets
-        // `flash_live_badges` still read: an unlit row shows the box's own fill, and a lit one
-        // takes `ROW_SELECTED` + `ACCENT` and stands out *within* the box rather than beside it.
-        BadgeRest(
-            if boxed { Color::NONE } else { ink.panel },
-            if boxed { Color::NONE } else { ink.key },
-        ),
-        bevy::picking::Pickable::IGNORE,
-    ))
-    .with_children(|b| {
-        // **The chord holds a column** so the descriptions line up down the box — the rule that a
-        // argument that a panel is rows and not strings, applied to the last thing in this editor that
-        // was still a string. Only inside a box: a bare chip in a band is its own object and hugs its
-        // chord.
-        //
-        // **A long chord wraps at its spaces** (#291). A row's chords are joined with ` · ` (`B · Shift+B ·
-        // Ctrl+B · M`), and one unbroken line made the column as wide as the longest of them — 24
-        // characters in the legend — so at the first-run window (1067 x 600 logical) the boxes were
-        // wider than the stage they stand in and could only be drawn on top of one another. The column
-        // is capped at [`CHORD_WRAP_CHARS`], and the width lives on a wrapper for the reason the
-        // description's does (below): a `Text` measures itself before its own `max_width` applies.
-        let chord = (
-            Text::new(badge.chord.clone()),
-            TextColor(ink.key),
-            // The chord is the one thing a badge exists to have read, so it gets the reading
-            // size — the descriptions stay at `HINT`, quieter on both axes.
-            chrome::typed(chrome::text::BODY),
-            TextLayout::new(Justify::Left, if boxed { LineBreak::WordBoundary } else { LineBreak::NoWrap }),
-            bevy::picking::Pickable::IGNORE,
-        );
-        b.spawn((
-            // The chord's column: `chord_col` wide inside a box, hugging the chord outside one, and never squeezed.
-            bevy_gooey::sized(bevy_gooey::Sizing {
-                min_width: boxed.then_some(bevy_gooey::Extent::Px(chord_col)),
-                max_width: boxed.then_some(bevy_gooey::Extent::Px(chord_col)),
-                ..default()
-            }),
-            bevy_gooey::TextFlow { shrink: Some(0.0), ..default() },
-            bevy::picking::Pickable::IGNORE,
-        ))
-        .with_children(|w| {
-            w.spawn(chord);
-        });
-        if boxed {
-            // **The width lives on a wrapper, not on the text node.**
-            //
-            // A `Text` measures itself, and a `max_width` on the same node it
-            // measures on is applied *after* — so it reported one line's height,
-            // the row was built that tall, and the second line drew below the box
-            // and through the row beneath it. Reported from the keyboard: *"the
-            // box is too small for the text, so the text just slips under it
-            // where it can't be seen."* Constrained from outside, the measure
-            // runs against the width it will actually get.
-            b.spawn((
-                // The description's wrapper, a cap and not a width:
-                    // A column, so the block has a width you can predict. Capping the
-                    // *cluster* instead was tried and is the wrong lever:
-                    // `align_items: Stretch` plus a shrinkable row let flex take the
-                    // words down to nothing rather than wrap them.
-                    // A cap, not a width: the wrapper hugs its words and wraps only past this, so a
-                    // short description costs exactly what it measures. The fixed width before it
-                    // made every box as wide as the longest description the census allows.
-                    // Passed in rather than branched on here: the legend has a whole stage to stand
-                    // in and can afford a wide column, a control's box has to fit on whatever free
-                    // ground is left beside it. That is a fact about the *home*, and the caller is
-                    // where the home is known.
-                bevy_gooey::sized(bevy_gooey::Sizing { max_width: Some(bevy_gooey::Extent::Px(does_col)), ..default() }),
-                // **The wrapper answers the pointer too, or the whole layer does.** It is the one
-                // node in this subtree that carries no marker, so an `Or<With<..>>` guard could not
-                // see it, and `build_hover_map` blocks on an entity with no `Pickable` by default —
-                // a hover stopping here is a hover `view::over_ui` reads as "the pointer is on the
-                // interface" everywhere the description happens to be.
-                bevy::picking::Pickable::IGNORE,
-            ))
-            .with_children(|w| {
-                w.spawn((
-                    Text::new(badge.does.to_owned()),
-                    // Quieter than the chord: the chord is what the eye scans
-                    // for, the words are what tell it whether to stop.
-                    TextColor(ink.dim),
-                    chrome::typed(chrome::text::HINT),
-                    TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-                    bevy::picking::Pickable::IGNORE,
-                ));
-            });
-        }
-    });
 }
 
 // **An accent halo on every anchored control was tried here, and removed.**

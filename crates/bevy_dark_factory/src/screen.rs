@@ -525,6 +525,7 @@ door_state![
     crate::notice::Showing,
     crate::notice::Toast,
     crate::badges::ShowingFor,
+    crate::badges::BadgeCensus,
     crate::view::Rig,
     crate::token_prompt::TokenPrompt,
     // The Environment panel's held hour (#98): what this door's preview is showing, released with it.
@@ -1295,6 +1296,8 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // built for has to go with them — a stale key would suppress the first rebuild on the next
     // kit and the badges would simply never appear.
     ("bevy_dark_factory::badges::ShowingFor", Ownership::Workspace),
+    // **What the layer draws is the key's answer**, so it goes with the key: a census that outlived its door would draw the old kit's boxes on the next one.
+    ("bevy_dark_factory::badges::BadgeCensus", Ownership::Workspace),
     // What the live tab is drawing into the viewport, re-derived every frame in `Phase::Sense` —
     // so a stale value survives no frame and this classification changes nothing. `Door` all the
     // same: it describes the door's own world, and a resource that says "the Map's cube is here"

@@ -1,0 +1,61 @@
+version: 1
+# **Every live key, drawn on the thing it acts on, while the shortcut key is held** (HC-28, #795). The layer is the mount `view_widgets::badges::layer` stands this view in:
+# the whole window, hidden until the key is down. `badges::rebuild_badges` decides what is live and writes it to the census; the source `badges_state` hands it here, and
+# `badges::place_badges` stands each box at its anchor every frame from a rect or a projection, which is why a box and a leader's line are `placed` nodes with no place of
+# their own. Each container is the layer's own size, as wide as the window: an absolute box takes the width it can fit in from its parent, so a container with no width
+# would wrap every description to one word a line. None of them answers the pointer. Two containers, in paint order: a control's leader first, so a line that meets a box passes under its face, then the boxes.
+root:
+  widget: cover
+  id: layer
+  mark: [badges_pass]
+  children:
+    # The three lines of a control's leader: the reach out of the anchor, the run down the corridor, the landing into the box. Each is a hairline in the badge-border ink.
+    - widget: cover
+      id: leads
+      mark: [badges_pass]
+      for: badges_state.leads
+      key: item.key
+      children:
+        - {widget: placed, id: lead, mark_bind: {badges_lead: item.mark}}
+    # One box for each anchor. **A labelled cluster is ONE box, and its rows are rows**; a band's cluster is a row of bare chords that each hug their own, with no box. The
+    # sheet's `.badges-cluster` is its gap and `.badges-cluster-labelled` the chip's inset.
+    - widget: cover
+      id: clusters
+      mark: [badges_pass]
+      for: badges_state.clusters
+      key: item.key
+      children:
+        - widget: placed
+          id: cluster
+          class_by:
+            path: item.shape
+            cases: {labelled: badges-cluster badges-cluster-labelled, band: badges-cluster}
+          mark_bind: {badges_cluster: item.mark}
+          for: item.rows
+          key: item.at
+          children:
+            # **A badge's row**: the chord and what it does, a row step apart, **Start, not Center** (a wrapped description is two lines tall and its chord is one;
+            # centring floated the chord in the middle of the pair, so a column of chords stopped being a column). The gap and inset are the sheet's `.badges-row`.
+            - widget: row_with
+              id: badge
+              class: badges-row
+              props: {gap: 0.0, align: Start}
+              mark_bind: {badges_row: item.mark}
+              children:
+                # **The chord holds a column** so the descriptions line up down the box: `chord_col` wide inside a box, hugging the chord outside one, and never squeezed.
+                # **A long chord wraps at its spaces** (#291): a row's chords are joined with ` · `, so wrapping at its spaces puts one chord on a line, and the width lives on a
+                # wrapper because a `Text` measures itself before its own `max_width` applies. The chord is the one thing a badge exists to have read, so it gets the reading size.
+                - widget: sized
+                  id: chord_column
+                  mark_bind: {badges_column: item.chord_column}
+                  children:
+                    - {widget: chrome_typed, id: chord_boxed, when: item.boxed, mark: [badges_chord], props: {role: body, ink: key, wrap: words}, text: !Bind item.chord}
+                    - {widget: chrome_typed, id: chord_bare, when: item.bare, mark: [badges_chord], props: {role: body, ink: key, wrap: no_wrap}, text: !Bind item.chord}
+                # **The description's width lives on a wrapper, not on the text node**, a cap and not a width: the wrapper hugs its words and wraps only past it, so a short
+                # description costs exactly what it measures. Only inside a box: a bare chip in a band is the chord alone.
+                - widget: sized
+                  id: does_column
+                  when: item.boxed
+                  mark_bind: {badges_column: item.does_column}
+                  children:
+                    - {widget: chrome_typed, id: does, mark: [badges_does], props: {role: hint, ink: dim, wrap: words}, text: !Bind item.does}

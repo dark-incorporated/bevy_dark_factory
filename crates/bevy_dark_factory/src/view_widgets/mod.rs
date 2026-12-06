@@ -40,6 +40,7 @@ pub fn cover_mount() -> impl Bundle {
 }
 
 pub mod anim;
+pub mod badges;
 pub mod compass;
 pub mod home;
 pub mod map;

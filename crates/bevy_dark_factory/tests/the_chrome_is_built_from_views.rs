@@ -30,8 +30,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("app_verbs.rs", 10),
     // HC-36
     ("audit_view.rs", 11),
-    // HC-28
-    ("badges.rs", 10),
     // HC-36
     ("build.rs", 12),
     // HC-36
@@ -95,7 +93,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-27
     ("menu_bar.rs", 25),
     // HC-25
-
     // HC-36
     ("notice.rs", 4),
     // HC-27

@@ -115,6 +115,7 @@ mod the_agent_workspace_takes_a_change_back_from_its_row;
 mod the_agent_query_reaches_the_widgets;
 mod the_agent_reads_which_of_its_changes_a_person_took_back;
 mod the_agent_view_reloads_live;
+mod the_badges_view_reloads_live;
 mod the_state_reports_the_rects;
 mod the_state_says_agent_writes_are_paused;
 mod the_checks_view_follows_the_project_index;

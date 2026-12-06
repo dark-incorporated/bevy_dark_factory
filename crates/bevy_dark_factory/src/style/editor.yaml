@@ -234,9 +234,9 @@ rules:
   # **The speech balloon of a dialogue preview** (HC-28, #795), drawn from `src/views/balloon.yaml`: `BALLOON_WIDTH_PX` wide, a row step of room inside, on the card's own fill.
   ".balloon-box": {width: !Px 220, padding: !Step 1, background: !Host overlay_bg}
   ".console-pills": {gap: !Px 25}
-  ".badge-cluster": {gap: !Step 0}
-  ".badge-cluster-labelled": {padding: {x: !Px 6, y: !Step 0}}
-  ".badge-row": {gap: !Step 1, padding: {x: !Px 6, y: !Step 0}}
+  ".badges-cluster": {gap: !Step 0}
+  ".badges-cluster-labelled": {padding: {x: !Px 6, y: !Step 0}}
+  ".badges-row": {gap: !Step 1, padding: {x: !Px 6, y: !Step 0}}
   # **The Projects home** (HC-23, #790), drawn from `src/views/launcher*.yaml`: a card is `CARD_PX` wide (184) and its lines a tight step apart by a bottom margin on each
   # one above the last; a card that is not a button is a box a step of inset with a tight step between its lines; the first run's column is 560 px; an entry's prose
   # keeps a 380 px measure (`NEWS_MEASURE_PX`); the Projects page may be nothing tall.
