@@ -3304,7 +3304,8 @@ impl Plugin for EditorPlugin {
             .init_resource::<DataEdit>()
             .init_resource::<TerrainEdit>()
             .init_resource::<CrowdEdit>()
-            .init_resource::<crate::balloon::BalloonPreview>()
+            // **The speech balloon of a dialogue preview** (HC-28, #795): its view, its words and the systems that keep it over its speaker.
+            .add_plugins(crate::balloon::BalloonPlugin)
             // **A note's pill at its anchor and the card that opens there** (#708): Zen keeps both,
             // because the pill is a child of the viewport slot and the card is its popover.
             .add_plugins(crate::note_card::NoteCardPlugin)
@@ -3590,8 +3591,6 @@ impl Plugin for EditorPlugin {
                     (
                         draw_edge_faults,
                         draw_crowd_heat,
-                        // The balloon is a `placed` node now: it writes its `PlacedAt`, which gooey's skin reads the same frame.
-                        crate::balloon::show_balloon.before(bevy_gooey::GooeySystems::Style),
                     )
                         .run_if(in_map_mode),
                 ),)
@@ -17267,7 +17266,7 @@ fn drive_marquee(
 
 /// **What one frame of hovering reads**, bundled so `sense_under_cursor` is under clippy's limit.
 #[derive(bevy::ecs::system::SystemParam)]
-struct SenseReads<'w, 's> {
+pub(crate) struct SenseReads<'w, 's> {
     pointer: Res<'w, crate::view::Pointer>,
     camera: Option<Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<MainCamera>>>,
     project: Res<'w, Project>,
@@ -17283,7 +17282,7 @@ struct SenseReads<'w, 's> {
     mouse: Res<'w, ButtonInput<MouseButton>>,
 }
 
-fn sense_under_cursor(
+pub(crate) fn sense_under_cursor(
     SenseReads { pointer, camera, project, open, mut lock, mut under, ui_nodes, areas, mut dwell, time, mouse }:
         SenseReads<'_, '_>,
 ) {

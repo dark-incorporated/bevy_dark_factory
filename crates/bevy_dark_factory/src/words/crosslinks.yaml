@@ -1,0 +1,7 @@
+version: 1
+words:
+  heading: "USED BY"
+  open_file: "Open file"
+  open_piece_file: "Open piece file"
+  not_opened: "NOT OPENED: {why}"
+  index_not_following: "the project index does not follow {root}, so the maps cannot be asked"

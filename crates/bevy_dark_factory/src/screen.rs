@@ -1160,6 +1160,12 @@ pub const OWNERSHIP: &[(&str, Ownership)] = &[
     // **`Session`**: a change with nothing on the map to frame is named in the cue for one step when the
     // person's Look passes it, which is about this sitting's reading, not this door's documents.
     ("bevy_dark_factory::follow::ShownChange", Ownership::Session),
+    // **`Session`, the drawn overlays' own bookkeeping** (HC-28, #795): each is rebuilt from the frame's other state every frame (the balloon's place, the dwell card's body, the Used by line, the notes' decoded
+    // captures), so none says anything about a map.
+    ("bevy_dark_factory::balloon::BalloonShown", Ownership::Session),
+    ("bevy_dark_factory::crosslinks::UsedBy", Ownership::Session),
+    ("bevy_dark_factory::note_card::DwellBox", Ownership::Session),
+    ("bevy_dark_factory::note_card::NoteCaptures", Ownership::Session),
     // **`Session`**: what the person has hidden of the shell (the left panel, Zen mode) is their call for the sitting, not a door's;
     // the next door's frame is folded the same way the frame of this one was.
     ("bevy_dark_factory::shell_view::ShellView", Ownership::Session),

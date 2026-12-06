@@ -987,6 +987,7 @@ mod the_editor_dev_tools_exist_only_in_development_mode;
 mod the_home_view_reloads_live;
 mod the_host_widgets_stay_small;
 mod the_map_view_reloads_live;
+mod the_notes_view_reloads_live;
 mod the_project_view_reloads_live;
 mod the_settings_defaults_are_a_chrome_file;
 mod the_settings_view_reloads_live;

@@ -33,8 +33,6 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("audit_view.rs", 11),
     // HC-28
     ("badges.rs", 10),
-    // HC-28
-    ("balloon.rs", 3),
     // HC-36
     ("build.rs", 12),
     // HC-36
@@ -45,16 +43,12 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("chrome_files.rs", 1),
     // HC-36
     ("command_palette.rs", 2),
-    // HC-28
-    ("compass.rs", 5),
     // HC-32
     ("compose.rs", 32),
     // HC-36
     ("confirm.rs", 9),
     // HC-35
     ("console.rs", 17),
-    // HC-28
-    ("crosslinks.rs", 6),
     // HC-36
     ("decision_model.rs", 3),
     // HC-25
@@ -77,8 +71,7 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     ("files_menu.rs", 9),
     // HC-33
     ("files_panel.rs", 18),
-    // HC-28
-    ("follow.rs", 9),
+
     // HC-34
     ("game_view.rs", 16),
     // HC-36
@@ -105,8 +98,7 @@ const HAND_BUILT_LEFT: &[(&str, usize)] = &[
     // HC-27
     ("menu_bar.rs", 25),
     // HC-25
-    // HC-28
-    ("note_card.rs", 32),
+
     // HC-36
     ("notice.rs", 4),
     // HC-27

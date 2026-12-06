@@ -36,13 +36,14 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use bevy::prelude::*;
-use bevy_gooey::Activate;
+use bevy_gooey::{ViewApp as _, ViewCall, ViewDefs, ViewRoot, ViewSet};
 
-use crate::chrome;
 use crate::editor::{DoorRequest, EditorState, TargetLock};
 use crate::files_lang::{self, Lang};
 use crate::inspector_view::PoseBlock;
 use crate::project::{OpenMap, Project};
+use crate::view_host::ViewHostAppExt as _;
+use crate::words::{Word, Words, WordsAppExt as _};
 use crate::workspace::Workspace;
 
 /// **The largest YAML file the scan reads**, in bytes: the Files workspace's own limit, so the scan never reads what the editor will not open.
@@ -307,21 +308,43 @@ pub fn follow_reference(world: &mut World, kind: &str, name: &str) -> Result<(),
 
 // ── The inspector's block ────────────────────────────────────────────────────
 
+/// The view's id: `src/views/crosslinks.yaml`.
+pub const VIEW: &str = "crosslinks";
+
+/// `USED BY`, the block's heading.
+const HEADING: Word = Word("crosslinks.heading");
+/// `Open file`, the first button.
+const OPEN_FILE: Word = Word("crosslinks.open_file");
+/// `Open piece file`, the second.
+const OPEN_PIECE_FILE: Word = Word("crosslinks.open_piece_file");
+/// `NOT OPENED: {why}`, the status line when a file cannot be opened.
+const NOT_OPENED: Word = Word("crosslinks.not_opened(why)");
+/// The line that says the project index does not follow the project, so the maps cannot be asked.
+const INDEX_NOT_FOLLOWING: Word = Word("crosslinks.index_not_following(root)");
+
 /// **The references block of the Map inspector**: what places the selected piece, and the two buttons that open its files.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct LinksBlock;
 
 /// The line that says which maps place the selected placement's piece.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct UsedByLine;
 
 /// **Open file**: the selected placement's row in its map's file.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct OpenFileButton;
 
 /// **Open piece file**: the selected placement's piece in the library's file.
-#[derive(Component)]
+#[derive(Component, Default)]
 pub struct OpenPieceFileButton;
+
+/// **The mount of the references block's view**, a child of the pose block: one stands while a piece is selected.
+#[derive(Component)]
+struct LinksMount;
+
+/// **What the `Used by` line says now**, which the view's source reads.
+#[derive(Resource, Default)]
+struct UsedBy(String);
 
 /// **How a map file's name ends**: what [`Project::maps_that_place`] reads.
 const MAP_FILE_SUFFIX: &str = ".map.yaml";
@@ -359,9 +382,11 @@ pub struct Selected<'w, 's> {
     lock: Option<Res<'w, TargetLock>>,
     poses: Query<'w, 's, (Entity, Option<&'static Children>), With<PoseBlock>>,
     blocks: Query<'w, 's, Entity, With<LinksBlock>>,
-    lines: Query<'w, 's, &'static mut Text, With<UsedByLine>>,
+    mounts: Query<'w, 's, Entity, With<LinksMount>>,
     index: Res<'w, crate::project_index::ProjectIndex>,
     moved: MessageReader<'w, 's, crate::project_index::ProjectFileChanged>,
+    words: Res<'w, Words>,
+    defs: Option<Res<'w, ViewDefs>>,
 }
 
 /// **Put the references block under the pose block while a piece is selected**, and keep its `Used by` line true. Spawned with the pose
@@ -369,7 +394,9 @@ pub struct Selected<'w, 's> {
 ///
 /// **The line is read again when the project index says a map file moved** (#501), or the selection changed: no timer and no `read_dir` of its own. The system runs in every state, so the index's messages (which live two frames) are
 /// read whether or not the map is open; it does nothing while there is no pose block.
-fn draw_the_links(mut commands: Commands, mut selected: Selected, mut shown: Local<Shown>) {
+///
+/// **The block is a view** (`src/views/crosslinks.yaml`, HC-28, #795): this system mounts it and says the line, which the view's source `crosslinks_state` reads.
+fn draw_the_links(mut commands: Commands, mut selected: Selected, mut shown: Local<Shown>, mut line: ResMut<UsedBy>) {
     let moved: Vec<String> = selected.moved.read().map(|event| event.rel.clone()).collect();
     if let Some(project) = selected.project.as_deref()
         && moved.iter().any(|rel| moves_the_used_by_line(project, rel))
@@ -381,18 +408,12 @@ fn draw_the_links(mut commands: Commands, mut selected: Selected, mut shown: Loc
         return;
     };
     if selected.blocks.is_empty() {
-        let dim = chrome::ink().dim;
-        commands.entity(block).with_children(|b| {
-            b.spawn((LinksBlock, Name::new("references block"), (bevy_gooey::column(0.0), chrome::Gap::Tight.class())))
-                .with_children(|l| {
-                    chrome::list_heading(l, "USED BY");
-                    l.spawn((UsedByLine, Text::new(""), TextColor(dim), chrome::typed(chrome::text::BODY)));
-                    chrome::wrapping_row(l, Some(chrome::Gap::Tight), crate::chrome::NO_MARGIN, AlignItems::Stretch).with_children(|r| {
-                        r.spawn((bevy_gooey::button("Open file"), OpenFileButton));
-                        r.spawn((bevy_gooey::button("Open piece file"), OpenPieceFileButton));
-                    });
-                });
-        });
+        // A view mounted before the views are read is refused and never built (gooey), so the mount waits for them.
+        if selected.mounts.is_empty() && selected.defs.as_deref().is_some_and(|defs| defs.0.contains_key(VIEW)) {
+            commands.entity(block).with_children(|b| {
+                b.spawn((LinksMount, ViewRoot { view: VIEW.to_owned() }, Name::new("references block")));
+            });
+        }
         shown.key = None;
         return;
     }
@@ -411,50 +432,48 @@ fn draw_the_links(mut commands: Commands, mut selected: Selected, mut shown: Loc
         USED_BY_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         used_by_line(project, &piece).unwrap_or_else(|why| why)
     } else {
-        let why = format!("the project index does not follow {}, so the maps cannot be asked", project.root.display());
+        let why = selected.words.format(INDEX_NOT_FOLLOWING, &[("root", &project.root.display().to_string())]);
         if !shown.refused {
             shown.refused = true;
             warn!("{why}");
         }
         why
     };
-    for mut line in &mut selected.lines {
-        if line.0 != words {
-            line.0 = words.clone();
-        }
+    if line.0 != words {
+        line.0 = words;
     }
 }
 
-/// **A click on Open file or Open piece file**: the file opens at the row, or the status line says why it cannot.
+/// What the references block's view reads: the line that says which maps place the piece.
+fn crosslinks_state(line: Res<UsedBy>) -> serde_json::Value {
+    serde_json::json!({ "used_by": line.0 })
+}
+
+/// **A press on Open file or Open piece file**: the file opens at the row, or the status line says why it cannot.
 #[allow(clippy::too_many_arguments)]
-fn on_open_file(
-    activate: On<Activate>,
-    files: Query<(), With<OpenFileButton>>,
-    pieces: Query<(), With<OpenPieceFileButton>>,
-    project: Option<Res<Project>>,
-    open: Option<Res<OpenMap>>,
-    lock: Option<Res<TargetLock>>,
-    mut state: Option<ResMut<EditorState>>,
-    mut commands: Commands,
+fn open_a_file(
+    piece_file: bool,
+    project: Option<&Project>,
+    open: Option<&OpenMap>,
+    lock: Option<&TargetLock>,
+    state: Option<&mut EditorState>,
+    words: &Words,
+    commands: &mut Commands,
 ) {
-    let (is_file, is_piece) = (files.contains(activate.entity), pieces.contains(activate.entity));
-    if !is_file && !is_piece {
-        return;
-    }
-    let (Some(project), Some(open), Some(lock)) = (project.as_deref(), open.as_deref(), lock.as_deref()) else { return };
+    let (Some(project), Some(open), Some(lock)) = (project, open, lock) else { return };
     let target = lock.placement_id().ok_or_else(|| "no piece is selected, so there is no file to open".to_owned()).and_then(|id| {
-        if is_file {
-            placement_line(project, open, id)
-        } else {
+        if piece_file {
             let piece = open.map.placements.iter().find(|p| p.id == id).map(|p| p.descriptor.clone()).ok_or_else(|| format!("`{id}` is no longer on this map"))?;
             piece_line(project, &piece)
+        } else {
+            placement_line(project, open, id)
         }
     });
     match target {
         Ok((rel, line)) => commands.queue(move |world: &mut World| open_in_files(world, &rel, Some(line))),
         Err(why) => {
-            if let Some(state) = state.as_mut() {
-                state.status.problem(format!("NOT OPENED: {why}"));
+            if let Some(state) = state {
+                state.status.problem(words.format(NOT_OPENED, &[("why", &why)]));
             }
         }
     }
@@ -467,6 +486,42 @@ impl Plugin for CrossLinksPlugin {
     fn build(&self, app: &mut App) {
         // **The links block reads the project index**, so the plugin that has the dependency adds it.
         crate::project_index::ensure(app);
-        app.add_systems(Update, draw_the_links).add_observer(on_open_file);
+        crate::chrome_files::ensure(app);
+        crate::view_host::ensure(app);
+        app.require_words(&[HEADING, OPEN_FILE, OPEN_PIECE_FILE, NOT_OPENED, INDEX_NOT_FOLLOWING]);
+        app.init_resource::<UsedBy>()
+            .view_mark::<LinksBlock>("crosslinks_block")
+            .view_mark::<UsedByLine>("crosslinks_used_by")
+            .view_mark::<OpenFileButton>("crosslinks_open_file")
+            .view_mark::<OpenPieceFileButton>("crosslinks_open_piece_file");
+        app.add_view_source("crosslinks_state", crosslinks_state);
+        app.add_view_verb(
+            "crosslinks_open_file",
+            |_: In<ViewCall>,
+             project: Option<Res<Project>>,
+             open: Option<Res<OpenMap>>,
+             lock: Option<Res<TargetLock>>,
+             mut state: Option<ResMut<EditorState>>,
+             words: Res<Words>,
+             mut commands: Commands| {
+                open_a_file(false, project.as_deref(), open.as_deref(), lock.as_deref(), state.as_deref_mut(), &words, &mut commands);
+                Ok(())
+            },
+        );
+        app.add_view_verb(
+            "crosslinks_open_piece_file",
+            |_: In<ViewCall>,
+             project: Option<Res<Project>>,
+             open: Option<Res<OpenMap>>,
+             lock: Option<Res<TargetLock>>,
+             mut state: Option<ResMut<EditorState>>,
+             words: Res<Words>,
+             mut commands: Commands| {
+                open_a_file(true, project.as_deref(), open.as_deref(), lock.as_deref(), state.as_deref_mut(), &words, &mut commands);
+                Ok(())
+            },
+        );
+        // **Before the view reads its source**, so the line a selection changed is the line drawn the same frame.
+        app.add_systems(Update, draw_the_links.before(ViewSet::Bind));
     }
 }

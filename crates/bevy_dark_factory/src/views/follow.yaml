@@ -1,0 +1,19 @@
+version: 1
+# The Night Shift cue over the Map viewport (AF-04, #360; NS-15, #723; UX-13, #742; HC-28, #795). One cue, one state at a time: its sentence leads and
+# its state's own buttons follow, and a state change swaps the buttons (`when`). It is drawn while it has something to say and taken down when it does not.
+# `follow::place_the_look_chip` keeps it at the viewport's corner.
+root:
+  widget: placed
+  id: chip
+  when: follow_chip.shown
+  class: chrome-chip chrome-float follow-look-chip
+  mark: [follow_chip_node]
+  mark_bind: {follow_cue_state: follow_chip.cue}
+  children:
+    - {widget: chrome_spaced, id: sentence, mark: [follow_no_pick], props: {ink: text, role: body, margin: {right: {Step: 1}}}, text: !Bind follow_chip.sentence}
+    - {widget: button, id: look, when: follow_chip.is_changed, mark: [project_page_submit, follow_look], text: !Word look}
+    - {widget: button, id: answer, when: follow_chip.is_asks, mark: [project_page_submit, follow_answer], text: !Word answer}
+    - {widget: button, id: resume_writes, when: follow_chip.is_refused, mark: [project_page_submit, follow_resume_writes], text: !Word resume_writes}
+    - {widget: button, id: hide_refusal, when: follow_chip.is_refused, mark: [follow_hide_refusal], text: !Word hide}
+    - {widget: button, id: put_back, when: follow_chip.is_view_changed, mark: [project_page_submit, follow_put_back], text: !Word put_back}
+    - {widget: button, id: hide_view, when: follow_chip.is_view_changed, mark: [follow_hide_view], text: !Word hide}

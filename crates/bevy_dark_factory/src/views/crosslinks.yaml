@@ -1,0 +1,18 @@
+version: 1
+# The references block of the Map inspector (HC-28, #795): which maps place the selected piece, and the two buttons that open its files.
+# `crosslinks::draw_the_links` mounts it under the pose block and says the line.
+root:
+  widget: column
+  id: block
+  class: chrome-gap-tight
+  mark: [crosslinks_block]
+  props: {gap: 0.0}
+  children:
+    - {widget: chrome_typed, id: heading, props: {role: heading, ink: label}, text: !Word heading}
+    - {widget: chrome_typed, id: used_by, mark: [crosslinks_used_by], props: {role: body, ink: dim}, text: !Bind crosslinks_state.used_by}
+    - widget: chrome_wrapping_row
+      id: opens
+      props: {gap: tight, align: stretch}
+      children:
+        - {widget: button, id: open_file, mark: [crosslinks_open_file], text: !Word open_file, on_press: {verb: crosslinks_open_file}}
+        - {widget: button, id: open_piece_file, mark: [crosslinks_open_piece_file], text: !Word open_piece_file, on_press: {verb: crosslinks_open_piece_file}}

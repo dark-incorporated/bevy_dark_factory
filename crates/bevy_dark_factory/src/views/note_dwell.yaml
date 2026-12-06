@@ -1,0 +1,16 @@
+version: 1
+# The card that names the piece the verbs will move, once the pointer has rested on it (#740, UX-11; HC-28, #795). An invisible box on the piece's
+# projected footprint (`note_card::place_the_dwell_anchor`) and, hung under it, the card: the piece's name and its place in the stack, and the verb keys.
+# It stands while the pointer rests and is taken down the frame it moves.
+root:
+  widget: placed
+  id: anchor
+  when: note_dwell_state.shown
+  mark: [note_dwell_anchor]
+  children:
+    - widget: column
+      id: card
+      mark: [note_dwell_card]
+      children:
+        - {widget: chrome_typed, id: title, props: {role: body, ink: text}, text: !Bind note_dwell_state.title}
+        - {widget: chrome_typed, id: keys, props: {role: label, ink: dim}, text: !Bind note_dwell_state.keys}
