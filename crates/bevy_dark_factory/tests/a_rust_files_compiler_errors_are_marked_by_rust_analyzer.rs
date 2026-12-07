@@ -5,8 +5,11 @@
 //!
 //! A fixture project is given a `Cargo.toml` and a `src/lib.rs` whose second line assigns a string to a `u32`. The file
 //! is opened in the Files workspace and frames run, at most [`FRAMES`] of them, until the open editor's `Diagnostics`
-//! hold an error. The error must be on line 2 and cover the string, both read back from its byte range against the
-//! editor's own text — not from anything the editor computed about lines.
+//! hold the compiler's error: rust-analyzer marks the line from its own analysis (`expected u32, found &'static str`), and
+//! the note `cargo check` sends says `mismatched types`. The editor draws what the server publishes in the server's order,
+//! and which of the two comes first depends on the host, so the test reads the note by what it says. That note must be on
+//! line 2 and cover the string, both read back from its byte range against the editor's own text — not from anything the
+//! editor computed about lines.
 //!
 //! The second test names a program that is not installed, opens the file and a second Rust file, and reads the status:
 //! exactly one problem names the missing program and the command that installs it, said once. The editor still holds the
@@ -107,6 +110,16 @@ fn problems(app: &App) -> Vec<String> {
     app.world().resource::<EditorState>().status.problems().iter().map(|p| p.line()).collect()
 }
 
+/// **The note this test is about is the compiler's**: `cargo check` answers some time after rust-analyzer's own analysis has marked the
+/// same line (`expected u32, found &'static str (rust-analyzer E0308)`), or before it, and the editor draws both. Measured on mac_air
+/// with the host loaded (load average 47-83): the own mark came first and the compiler's note 22-27 s later, as the second of three
+/// findings (the third is a hint on `u32`), and the list did not change in the 8 s after. Until #807 this test read the first error and
+/// found the compiler's, which held when [`settle_support::settle`]'s window (about 2.4 s) outlasted the check; the window is now 400 ms
+/// of frames, and the test names the note it is about.
+fn is_the_compilers(marked: &Marked) -> bool {
+    marked.severity == CodeSeverity::Error && marked.message.contains("mismatched types")
+}
+
 #[test]
 fn a_type_error_is_marked_on_its_line_by_rust_analyzer() {
     let (mut app, _root) = rig("marked", None);
@@ -114,17 +127,16 @@ fn a_type_error_is_marked_on_its_line_by_rust_analyzer() {
     for _ in 0..FRAMES {
         app.update();
         seen = marked(&mut app);
-        if seen.iter().any(|m| m.severity == CodeSeverity::Error) {
+        if seen.iter().any(is_the_compilers) {
             break;
         }
         std::thread::sleep(FRAME_GAP);
     }
-    let error = seen.iter().find(|m| m.severity == CodeSeverity::Error).unwrap_or_else(|| {
-        panic!("no error was marked within {FRAMES} frames: the editor marked {seen:?}; the status says {:?}", problems(&app))
+    let error = seen.iter().find(|m| is_the_compilers(m)).unwrap_or_else(|| {
+        panic!("the compiler's error was not marked within {FRAMES} frames: the editor marked {seen:?}; the status says {:?}", problems(&app))
     });
     assert_eq!(error.line, 2, "the error is on the line that assigns the string: {error:?}");
     assert!(error.covers.contains("forty-two"), "the error covers the string: {error:?}");
-    assert!(error.message.contains("mismatched types"), "the note is the compiler's: {error:?}");
     assert!(app.world().resource::<RustAnalyzer>().is_running(), "the server runs while its project is open");
 }
 

@@ -71,21 +71,28 @@ impl std::fmt::Debug for Frames {
 /// **How long one step of a wait sleeps**, so a wait does not spin a core and still sees a change within a frame or two.
 pub const STEP: Duration = Duration::from_millis(2);
 
+/// **What one frame of the editor's tests costs, besides its [`STEP`]**: about 9.5 ms, measured over the 150 slowest editor tests on
+/// mac_air (workbench `docs/test-time-spike.md`, finding 7), taken as 10. A window counted in frames divides by a frame *and* its
+/// pause; dividing by the pause alone made the 400 ms quiet window 200 frames, about 2.4 s.
+pub const FRAME_TAKES: Duration = Duration::from_millis(10);
+
 /// **How many frames a wait steps** before it says what never happened: ten seconds at [`STEP`], the same window
 /// `index_view_support` gives, and the number a reader of a failing test is told.
 pub const GIVE_UP: Frames = Frames::covering(Duration::from_secs(10), STEP);
 
-/// **How many frames the editor must leave what it holds alone before [`settle`] calls it laid out**: 400 ms at [`STEP`],
-/// the window `index_view_support::settle_until_the_index_is_quiet` has always used (`QUIET`), so a reader meets one idea
-/// twice. A panel that rewrites a row's text (a selection, a status) changes no entity count, which is why [`shape`] hashes
-/// the text too — the failing row of the 2026-11-23 gate, where a Notes row was not yet selected.
+/// **How many frames the editor must leave what it holds alone before [`settle`] calls it laid out**: 400 ms at [`STEP`] plus
+/// [`FRAME_TAKES`] a frame, 34 frames. That is the window `index_view_support::settle_until_the_index_is_quiet` has always
+/// used (`QUIET`), so a reader meets one idea twice. A panel that rewrites a row's text (a selection, a status) changes no
+/// entity count, which is why [`shape`] hashes the text too — the failing row of the 2026-11-23 gate, where a Notes row was not
+/// yet selected.
 ///
 /// **`settle` is for a frame or two of work, not for a panel's own timer.** A panel that looks every half second
 /// (`refresh_reload_list`) can be idle when `settle` returns; a test that needs what such a panel draws says
 /// `until(app, "...", condition)` with the thing it wants, which the settle window cannot answer for.
-const QUIET: Frames = Frames::covering(SETTLE_TAKES_AT_LEAST, STEP);
+const QUIET: Frames = Frames::covering(SETTLE_TAKES_AT_LEAST, STEP.saturating_add(FRAME_TAKES));
 
-/// **The least wall clock one [`settle`] takes**: its quiet frames, each pausing [`STEP`]. A wait that settles on every look
+/// **The wall clock one [`settle`]'s quiet frames are counted to cover**: [`QUIET`] frames of [`STEP`] and [`FRAME_TAKES`] each. A
+/// loaded host's slower frames make it longer; a host faster than mac_air makes it shorter. A wait that settles on every look
 /// counts its looks against this, not against its own pause, or its bound would be hundreds of times the window it names.
 pub const SETTLE_TAKES_AT_LEAST: Duration = Duration::from_millis(400);
 
